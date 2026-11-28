@@ -34,6 +34,10 @@ database and live desktop app.
      and speaker labels, plus saved AI insights (`get_meeting_insights`:
      rolling summary, key points, decisions, action items, risks, questions,
      and custom reports).
+   - Can also delegate live & post-meeting AI intelligence to an external MCP
+     agent (**External MCP agent** in Settings → Meeting Mode → Intelligence,
+     gated by **Act as Meeting Intelligence**). See
+     `references/meeting-intelligence.md`.
 3. **Walkthroughs** (`walkthrough`)
    - Narrated screenshot guides stored in capture folders (`YYYY-MM-DD_HH-MM-SS`)
      and numbered for easy reference (`#001`, `#002`, …, or `latest`).
@@ -106,6 +110,9 @@ database and live desktop app.
 ## Reference Files (Load On Demand)
 
 - `references/tools.md` — Full OpenWhisper MCP tool & permission reference.
+- `references/meeting-intelligence.md` — Acting as OpenWhisper's external MCP
+  Meeting Intelligence engine (reactive events, batched `patch_meeting_state`,
+  note adjustments, finalization, custom reports, and prompt-injection safety).
 - `references/organizing-and-notes.md` — Organizing transcripts, naming,
   tagging, agent notes, and external-database linking patterns.
 - `references/workflows.md` — End-to-end playbooks (daily digest, meeting

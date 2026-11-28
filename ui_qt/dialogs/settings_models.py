@@ -124,6 +124,11 @@ _MEETING_SDK_DESCRIPTION = (
     "and the final report with this endpoint and your API key."
 )
 
+_MEETING_EXTERNAL_MCP_DESCRIPTION = (
+    "An external agent connected over MCP runs live cards, the note taker, "
+    "transcript cleanup, custom reports, and post-meeting finalization."
+)
+
 _CLEANUP_ENDPOINT_DESCRIPTION = (
     "The provider and model that rewrite each dictation. Cleanup "
     "profiles use it too. The provider's key lives under API keys."
@@ -179,6 +184,8 @@ def agent_core_label(core: str) -> str:
         return "Pi (sidecar)"
     if core == MeetingAgentCore.OPENCODE:
         return "OpenCode SDK"
+    if core == MeetingAgentCore.EXTERNAL_MCP:
+        return "External MCP agent"
     if core in installed_agents.AGENT_SPECS:
         return installed_agents.AGENT_SPECS[core].name
     return "Unknown agent"
@@ -711,6 +718,9 @@ class ModelAssignments(QObject):
         oc_item = model.item(1) if hasattr(model, "item") else None
         if oc_item is not None:
             oc_item.setEnabled(self._opencode_payload_available)
+        self.meeting_agent_core_combo.addItem(
+            "External MCP agent (connect via MCP)", MeetingAgentCore.EXTERNAL_MCP
+        )
         self.meeting_agent_core_combo.currentIndexChanged.connect(
             self._on_meeting_agent_core_changed
         )
@@ -1143,6 +1153,8 @@ class ModelAssignments(QObject):
         self._apply_meeting_agent_choice(core)
         if core in MeetingAgentCore.INSTALLED:
             self._say(f"AI insights will run through {self.meeting_text_summary()}")
+        elif core == MeetingAgentCore.EXTERNAL_MCP:
+            self._say("AI insights will run through a connected external MCP agent")
         else:
             self._say(f"AI insights will run through {self.meeting_agent_picker.tiles[BUILTIN].name}")
             if self.rail.current_key() == MEETING_INTELLIGENCE:
@@ -1177,12 +1189,19 @@ class ModelAssignments(QObject):
         """Show the chosen agent, and chat settings only for packaged SDKs."""
         self.meeting_agent_picker.set_choice(core)
         agent = AGENT_SPECS.get(core) if core in MeetingAgentCore.INSTALLED else None
-        self.meeting_model_picker.setVisible(agent is None)
+        external_mcp = core == MeetingAgentCore.EXTERNAL_MCP
+        self.meeting_model_picker.setVisible(agent is None and not external_mcp)
         self.meeting_agent_core_field.setVisible(agent is None)
-        self.meeting_model_tile.set_description(
-            f"{agent.name} runs live cards, the note taker, polish, summaries, "
-            "and the final report." if agent is not None else _MEETING_SDK_DESCRIPTION
-        )
+        if agent is not None:
+            description = (
+                f"{agent.name} runs live cards, the note taker, polish, summaries, "
+                "and the final report."
+            )
+        elif external_mcp:
+            description = _MEETING_EXTERNAL_MCP_DESCRIPTION
+        else:
+            description = _MEETING_SDK_DESCRIPTION
+        self.meeting_model_tile.set_description(description)
         self._refresh_meeting_agent_core_notice(core)
         self._refresh_meeting_thinking(core)
 
@@ -1191,7 +1210,12 @@ class ModelAssignments(QObject):
         from services.thinking_levels import LABELS, agent_levels
         settings = self._settings_snapshot()
         combos = (self.meeting_live_thinking_combo, self.meeting_final_thinking_combo)
-        if core not in MeetingAgentCore.INSTALLED:
+        if core == MeetingAgentCore.EXTERNAL_MCP:
+            for combo in combos:
+                _fill_thinking_combo(combo, (), "")
+                combo.setEnabled(False)
+            note = "Your external MCP agent controls its own model and thinking settings."
+        elif core not in MeetingAgentCore.INSTALLED:
             # The packaged sidecars set Medium themselves.
             name = self.meeting_agent_picker.tiles[BUILTIN].name
             for combo in combos:
@@ -1226,6 +1250,15 @@ class ModelAssignments(QObject):
 
     def _refresh_meeting_agent_core_notice(self, core: str) -> None:
         """A missing SDK blocks AI insights, not recording or agent selection."""
+        if core == MeetingAgentCore.EXTERNAL_MCP:
+            notice = (
+                "Open Settings → Automate → API & MCP to enable the MCP server, "
+                "Follow live events (or MCP Events), and Act as Meeting Intelligence. "
+                "OpenWhisper will publish meeting events and accept validated updates over MCP."
+            )
+            self.meeting_agent_core_notice.setText(notice)
+            self.meeting_agent_core_notice.setVisible(True)
+            return
         notice = ""
         if core == MeetingAgentCore.PI and not self._pi_payload_available:
             if is_frozen():
@@ -2382,6 +2415,8 @@ class ModelAssignments(QObject):
         """Who runs AI insights, as the rail shows it."""
         settings = self._settings_snapshot()
         core = resolve_meeting_agent_core(settings)
+        if core == MeetingAgentCore.EXTERNAL_MCP:
+            return "External MCP agent"
         if core in MeetingAgentCore.INSTALLED:
             scanned = self.meeting_agent_picker.agents() if MEETING_INTELLIGENCE in self._built else None
             if scanned is not None:
@@ -2403,6 +2438,8 @@ class ModelAssignments(QObject):
         """``(value, detail)`` for the Overview's Meeting intelligence card."""
         settings = self._settings_snapshot()
         core = resolve_meeting_agent_core(settings)
+        if core == MeetingAgentCore.EXTERNAL_MCP:
+            return "External MCP agent", "Connected over OpenWhisper MCP"
         if core in MeetingAgentCore.INSTALLED:
             model = resolve_meeting_agent_model(core, settings)
             name = installed_agents.AGENT_SPECS[core].name
@@ -2419,10 +2456,10 @@ class ModelAssignments(QObject):
     def meeting_intelligence_is_remote(self, provider_is_remote: Callable[[str], bool]) -> bool:
         """Whether AI insights send transcript text off this computer.
 
-        An installed agent sends it to whichever provider it signs in to,
-        which OpenWhisper cannot see, so it counts as leaving.
+        An installed or external MCP agent sends it to whichever provider it
+        signs in to, which OpenWhisper cannot see, so it counts as leaving.
         """
-        if self.meeting_agent_is_installed():
+        if self.meeting_agent_is_installed() or self.meeting_agent_core() == MeetingAgentCore.EXTERNAL_MCP:
             return True
         return provider_is_remote(self._active_meeting_provider)
 

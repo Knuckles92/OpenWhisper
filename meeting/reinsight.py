@@ -63,6 +63,7 @@ class StoreToolHost:
         *,
         get_store: Optional[Callable[[], Optional[MeetingStateStore]]] = None,
         writes_allowed: Optional[Callable[[], bool]] = None,
+        actor_id: str = "agent",
     ) -> None:
         """
         Args:
@@ -73,12 +74,14 @@ class StoreToolHost:
                 it has none); used instead of ``store``.
             writes_allowed: Returns False once agent writes are revoked, so
                 a late or canceled agent cannot mutate durable state.
+            actor_id: Attribution id recorded alongside ``actor_type="agent"``.
         """
         self._current_store = get_store or (lambda: store)
         if repository is None:
             repository = getattr(store, "_repository", None)
         self._repository = repository
         self._writes_allowed = writes_allowed or (lambda: True)
+        self._actor_id = str(actor_id or "agent")
         self.applied = 0
 
     def _meeting_id(self) -> str:
@@ -103,7 +106,7 @@ class StoreToolHost:
                 for op in ops
             ]
         return self._record(
-            self._current_store().apply("agent", "agent", list(ops))
+            self._current_store().apply("agent", self._actor_id, list(ops))
         )
 
     def segment_exists(self, segment_id: str) -> bool:
@@ -169,7 +172,7 @@ class StoreToolHost:
         reason = self._refusal()
         if reason:
             return OpResult(ok=False, op=op, reason=reason)
-        return self._record(self._current_store().apply("agent", "agent", [op]))[0]
+        return self._record(self._current_store().apply("agent", self._actor_id, [op]))[0]
 
     def _record(self, results: List[OpResult]) -> List[OpResult]:
         self.applied += sum(1 for result in results if result.ok)

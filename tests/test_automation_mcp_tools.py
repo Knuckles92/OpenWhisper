@@ -176,6 +176,7 @@ def test_state_and_actions_need_only_the_token(client, control, settings):
         "text_filters": False,
         "agent_prompts": False,
         "control_meetings": False,
+        "meeting_intelligence": False,
         "read_walkthroughs": False,
         "control_walkthroughs": False,
         "manage_personalization": False,

@@ -97,6 +97,12 @@ def create_agent_core(kind: str, payload_dir: Optional[str] = None) -> AgentCore
 
         return RemoteAgentCore()
 
+    if kind == getattr(MeetingAgentCore, "EXTERNAL_MCP", "external_mcp"):
+        raise RuntimeError(
+            "External MCP agent runs outside OpenWhisper. Connect your agent "
+            "over MCP (Settings → Automate → API & MCP) to drive meeting insights."
+        )
+
     if kind in MeetingAgentCore.INSTALLED:
         from meeting.agent.installed.core import InstalledAgentCore
 

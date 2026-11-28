@@ -61,6 +61,7 @@ class EndRun:
         core_is_healthy: Callable[[], bool],
         offline_message: Callable[[], str],
         summary_stats: Callable[[], Dict[str, Any]],
+        external_finalize: Optional[Callable[..., Any]] = None,
     ) -> None:
         """
         Args:
@@ -98,6 +99,7 @@ class EndRun:
         self._core_is_healthy = core_is_healthy
         self._offline_message = offline_message
         self._summary_stats = summary_stats
+        self._external_finalize = external_finalize
         self.cloud_enabled = False
         self.want_polish = False
         self.want_report = False
@@ -169,11 +171,14 @@ class EndRun:
         self.cloud_enabled = cloud_enabled
         self.want_polish = want_polish
         self.want_report = want_report
+        agent_ready = (
+            self._external_finalize is not None
+            or (self.scheduler is not None and self._core_is_healthy())
+        )
         self.run_cloud = bool(
             self.cloud_enabled
             and self.complete
-            and self.scheduler is not None
-            and self._core_is_healthy()
+            and agent_ready
             and (self.want_polish or self.want_report)
         )
         self.steps = [make_step(step_id) for step_id, enabled in (
@@ -251,13 +256,16 @@ class EndRun:
         self.update_step("speaker_id", *speaker_step_outcome(speaker_result))
 
     def insights(self) -> None:
-        if self.run_cloud and self.scheduler is not None:
+        if self.run_cloud and (self.scheduler is not None or self._external_finalize is not None):
             self._run_cloud_passes()
         else:
             self._revoke_agent_writes()
             self._report_without_cloud()
 
     def _run_cloud_passes(self) -> None:
+        if self._external_finalize is not None:
+            self._run_external_passes()
+            return
         try:
             self._allow_agent_writes()
             if self.want_polish:
@@ -269,6 +277,65 @@ class EndRun:
                 message = "Transcript cleanup is ready."
         except Exception as exc:
             logger.exception("Post-end consolidation pass failed")
+            self._revoke_agent_writes()
+            self._set_finalization(
+                "failed",
+                f"Final insights failed: {exc}",
+                stage="failed",
+                current_step=self.total_steps,
+                total_steps=self.total_steps,
+                step_details=f"Final insights failed: {exc}",
+                steps=self.steps,
+            )
+        else:
+            self._revoke_agent_writes()
+            self._complete(status, message)
+
+    def _run_external_passes(self) -> None:
+        """Wait for an external MCP agent to polish/consolidate and finish."""
+        try:
+            self._allow_agent_writes()
+            waiting_msg = "Waiting for external MCP agent to finalize insights…"
+            if self.want_polish:
+                self.update_step(
+                    "polish",
+                    "running",
+                    "Waiting for external MCP agent to clean transcript…",
+                    message=waiting_msg,
+                )
+            if self.want_report:
+                self.update_step(
+                    "consolidation",
+                    "running",
+                    "Waiting for external MCP agent to finalize summary & action items…",
+                    message=waiting_msg,
+                )
+            outcome = self._external_finalize(
+                want_polish=self.want_polish,
+                want_report=self.want_report,
+                redecoded=self.offline_ok,
+            )
+            status = getattr(outcome, "status", "failed")
+            message = str(getattr(outcome, "message", "") or "")
+            step_status = "completed" if status == "completed" else "failed"
+            if self.want_polish:
+                self.update_step(
+                    "polish",
+                    step_status,
+                    "External MCP transcript cleanup finished"
+                    if step_status == "completed"
+                    else (message or "External MCP transcript cleanup failed"),
+                )
+            if self.want_report:
+                self.update_step(
+                    "consolidation",
+                    step_status,
+                    "External MCP summary & action items ready"
+                    if step_status == "completed"
+                    else (message or "External MCP finalization failed"),
+                )
+        except Exception as exc:
+            logger.exception("External MCP post-end finalization failed")
             self._revoke_agent_writes()
             self._set_finalization(
                 "failed",

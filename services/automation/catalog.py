@@ -27,6 +27,11 @@ MEETING_ENDED = "meeting.ended"
 MEETING_FINALIZED = "meeting.finalized"
 MEETING_SEGMENTS = "meeting.segments"
 MEETING_VOICE_COMMAND = "meeting.voice_command"
+MEETING_HUMAN_GUIDANCE = "meeting.human_guidance"
+MEETING_NOTE_ADJUSTMENT_REQUESTED = "meeting.note_adjustment_requested"
+MEETING_REDECODED = "meeting.redecoded"
+MEETING_FINALIZATION_READY = "meeting.finalization_ready"
+MEETING_CUSTOM_REPORT_REQUESTED = "meeting.custom_report_requested"
 WALKTHROUGH_STARTED = "walkthrough.started"
 WALKTHROUGH_SHOT_ADDED = "walkthrough.shot_added"
 WALKTHROUGH_FINISHED = "walkthrough.finished"
@@ -54,6 +59,11 @@ EVENT_TYPES: dict[str, str] = {
     MEETING_FINALIZED: "Post-meeting transcription, polish and insights finished.",
     MEETING_SEGMENTS: "New finished lines of a meeting transcript.",
     MEETING_VOICE_COMMAND: "Someone gave the meeting note-taker a spoken command.",
+    MEETING_HUMAN_GUIDANCE: "A participant edited meeting intent, user notes, or dashboard cards.",
+    MEETING_NOTE_ADJUSTMENT_REQUESTED: "A participant requested a live meeting note adjustment.",
+    MEETING_REDECODED: "Post-meeting offline transcription replaced the live meeting transcript.",
+    MEETING_FINALIZATION_READY: "A meeting finished capture/transcription and is ready for external MCP finalization.",
+    MEETING_CUSTOM_REPORT_REQUESTED: "A participant requested a tailored custom meeting report.",
     WALKTHROUGH_STARTED: "A walkthrough recording started.",
     WALKTHROUGH_SHOT_ADDED: "A screenshot was added to the active walkthrough.",
     WALKTHROUGH_FINISHED: "A walkthrough finished and its documents were saved.",
@@ -285,6 +295,64 @@ def meeting_segments(meeting_id: str, items: Iterable[Mapping[str, Any]]) -> dic
 
 def meeting_voice_command(meeting_id: str, command: str) -> dict:
     return {"meeting_id": meeting_id or "", "command": command or ""}
+
+
+def meeting_human_guidance(
+    meeting_id: str,
+    *,
+    kind: str,
+    entity: str,
+    item_id: Optional[str] = None,
+    text: str = "",
+) -> dict:
+    return {
+        "meeting_id": meeting_id or "",
+        "kind": kind or "",
+        "entity": entity or "",
+        "item_id": item_id or None,
+        "text": text or "",
+    }
+
+
+def meeting_note_adjustment_requested(meeting_id: str, request_id: str, text: str) -> dict:
+    return {
+        "meeting_id": meeting_id or "",
+        "request_id": request_id or "",
+        "text": text or "",
+    }
+
+
+def meeting_redecoded(meeting_id: str, segment_count: int, removed_count: int) -> dict:
+    return {
+        "meeting_id": meeting_id or "",
+        "segment_count": int(segment_count),
+        "removed_count": int(removed_count),
+    }
+
+
+def meeting_finalization_ready(
+    meeting_id: str,
+    *,
+    want_polish: bool,
+    want_report: bool,
+    redecoded: bool,
+    timeout_s: float,
+) -> dict:
+    return {
+        "meeting_id": meeting_id or "",
+        "want_polish": bool(want_polish),
+        "want_report": bool(want_report),
+        "redecoded": bool(redecoded),
+        "timeout_s": round(float(timeout_s), 1),
+    }
+
+
+def meeting_custom_report_requested(meeting_id: str, report_id: str, request: str) -> dict:
+    return {
+        "meeting_id": meeting_id or "",
+        "report_id": report_id or "",
+        "request": request or "",
+    }
 
 
 def walkthrough_started(job: Any, *, auto_mode: bool = False) -> dict:

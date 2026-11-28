@@ -2226,6 +2226,8 @@ class MeetingRuntime(QObject):
             elif engine is self._engine:
                 self._on_engine_event(kind, payload)
                 self._forward_public_event(engine, kind, payload)
+            elif engine in self._background_engines.values():
+                self._forward_public_event(engine, kind, payload)
 
     @staticmethod
     def _forward_public_event(engine: Any, kind: str, payload: Dict[str, Any]) -> None:
@@ -2253,7 +2255,16 @@ class MeetingRuntime(QObject):
     #: (voice_feedback) reach it over its own socket, so the desktop app shows
     #: no second bubble of its own; segments stream to it, and the Qt panel
     #: does not render them.
-    _DASHBOARD_ONLY_EVENTS = ("voice_feedback", "segments")
+    _DASHBOARD_ONLY_EVENTS = (
+        "voice_feedback",
+        "segments",
+        "voice_command",
+        "human_guidance",
+        "note_adjustment_requested",
+        "redecoded",
+        "external_finalization_ready",
+        "custom_report_requested",
+    )
 
     def _on_engine_event(self, kind: str, payload: Dict[str, Any]) -> None:
         """Bridge one engine listener event to controller signals.

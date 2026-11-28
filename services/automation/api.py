@@ -907,6 +907,164 @@ def _register_extended_routes(router, live: _LiveRoutes) -> None:
 
         return await live.respond("meetings.live.undo", work, status=200)
 
+    @router.get("/v1/meetings/intelligence/context", operation_id="get_meeting_intelligence_context")
+    async def meeting_intelligence_context(
+        meeting_id: str = Query(default="", max_length=200),
+        since_segment_id: str = Query(default="", max_length=200),
+        after_start_s: Optional[float] = Query(default=None, ge=0.0),
+        limit: int = Query(default=150, ge=1, le=300),
+        include_recent_context: int = Query(default=24, ge=0, le=50),
+    ):
+        return await live.respond(
+            "meetings.intelligence.context",
+            lambda: require_app_control().get_meeting_intelligence_context(
+                meeting_id=meeting_id or None,
+                since_segment_id=since_segment_id or None,
+                after_start_s=after_start_s,
+                limit=limit,
+                include_recent_context=include_recent_context,
+            ),
+            status=200,
+        )
+
+    @router.post("/v1/meetings/intelligence/patch", operation_id="patch_meeting_state")
+    async def meeting_intelligence_patch(request: Request):
+        try:
+            body = await read_json_body(request, 256 * 1024)
+        except _Invalid as exc:
+            return live.failure("meetings.intelligence.patch", exc)
+
+        def work():
+            permissions.require(live.saved(), permissions.MEETING_INTELLIGENCE)
+            ops = body.get("ops")
+            if not isinstance(ops, list) or not ops or len(ops) > 25:
+                raise _Invalid("ops must be a list of 1 to 25 patch operations.")
+            meeting_id = _string(body, "meeting_id", required=False, max_chars=200) if "meeting_id" in body else None
+            pass_kind = _string(body, "pass_kind", required=False, max_chars=32) or "cards"
+            agent_name = _string(body, "agent_name", required=False, max_chars=80) or ""
+            return require_app_control().patch_meeting_state(
+                ops=ops,
+                meeting_id=meeting_id or None,
+                pass_kind=pass_kind,
+                agent_name=agent_name,
+            )
+
+        return await live.respond("meetings.intelligence.patch", work, status=200)
+
+    @router.post("/v1/meetings/intelligence/activity", operation_id="report_meeting_agent_activity")
+    async def meeting_intelligence_activity(request: Request):
+        try:
+            body = await read_json_body(request, MAX_SMALL_BODY)
+        except _Invalid as exc:
+            return live.failure("meetings.intelligence.activity", exc)
+
+        def work():
+            permissions.require(live.saved(), permissions.MEETING_INTELLIGENCE)
+            label = _string(body, "label", required=True, max_chars=240)
+            kind = _string(body, "kind", required=False, max_chars=32) or "update"
+            tool = _string(body, "tool", required=False, max_chars=80) or ""
+            pass_kind = _string(body, "pass_kind", required=False, max_chars=32) or ""
+            agent_name = _string(body, "agent_name", required=False, max_chars=80) or ""
+            meeting_id = _string(body, "meeting_id", required=False, max_chars=200) if "meeting_id" in body else None
+            return require_app_control().report_meeting_agent_activity(
+                label=label,
+                kind=kind,
+                tool=tool,
+                pass_kind=pass_kind,
+                agent_name=agent_name,
+                meeting_id=meeting_id or None,
+            )
+
+        return await live.respond("meetings.intelligence.activity", work, status=200)
+
+    @router.post("/v1/meetings/intelligence/notes/complete", operation_id="complete_meeting_note_adjustment")
+    async def meeting_intelligence_note_complete(request: Request):
+        try:
+            body = await read_json_body(request, MAX_SMALL_BODY)
+        except _Invalid as exc:
+            return live.failure("meetings.intelligence.notes.complete", exc)
+
+        def work():
+            permissions.require(live.saved(), permissions.MEETING_INTELLIGENCE)
+            request_id = _string(body, "request_id", required=True, max_chars=200)
+            ok = body.get("ok", True)
+            if type(ok) is not bool:
+                raise _Invalid("ok must be true or false.")
+            message = _string(body, "message", required=False, max_chars=500) or ""
+            applied = body.get("applied", 0)
+            if isinstance(applied, bool) or not isinstance(applied, int) or applied < 0:
+                raise _Invalid("applied must be a non-negative integer.")
+            meeting_id = _string(body, "meeting_id", required=False, max_chars=200) if "meeting_id" in body else None
+            return require_app_control().complete_meeting_note_adjustment(
+                request_id=request_id,
+                ok=ok,
+                message=message,
+                applied=applied,
+                meeting_id=meeting_id or None,
+            )
+
+        return await live.respond("meetings.intelligence.notes.complete", work, status=200)
+
+    @router.post("/v1/meetings/intelligence/finalize", operation_id="complete_meeting_finalization")
+    async def meeting_intelligence_finalize(request: Request):
+        try:
+            body = await read_json_body(request, MAX_SMALL_BODY)
+        except _Invalid as exc:
+            return live.failure("meetings.intelligence.finalize", exc)
+
+        def work():
+            permissions.require(live.saved(), permissions.MEETING_INTELLIGENCE)
+            status_val = _string(body, "status", required=False, max_chars=32) or "completed"
+            if status_val not in ("completed", "failed"):
+                raise _Invalid("status must be 'completed' or 'failed'.")
+            message = _string(body, "message", required=False, max_chars=500) or ""
+            meeting_id = _string(body, "meeting_id", required=False, max_chars=200) if "meeting_id" in body else None
+            run_repair = body.get("run_repair", True)
+            if type(run_repair) is not bool:
+                raise _Invalid("run_repair must be true or false.")
+            return require_app_control().complete_meeting_finalization(
+                status=status_val,
+                message=message,
+                meeting_id=meeting_id or None,
+                run_repair=run_repair,
+            )
+
+        return await live.respond("meetings.intelligence.finalize", work, status=200)
+
+    @router.post("/v1/meetings/intelligence/reports/submit", operation_id="submit_meeting_custom_report")
+    async def meeting_intelligence_report_submit(request: Request):
+        try:
+            body = await read_json_body(request, 128 * 1024)
+        except _Invalid as exc:
+            return live.failure("meetings.intelligence.reports.submit", exc)
+
+        def work():
+            permissions.require(live.saved(), permissions.MEETING_INTELLIGENCE)
+            markdown = _string(body, "markdown", required=False, max_chars=60_000) or ""
+            meeting_id = _string(body, "meeting_id", required=False, max_chars=200) if "meeting_id" in body else None
+            report_id = _string(body, "report_id", required=False, max_chars=200) if "report_id" in body else None
+            title = _string(body, "title", required=False, max_chars=200) or ""
+            request_text = _string(body, "request_text", required=False, max_chars=2000) or ""
+            status_val = _string(body, "status", required=False, max_chars=32) or "ready"
+            if status_val not in ("ready", "failed"):
+                raise _Invalid("status must be 'ready' or 'failed'.")
+            message = _string(body, "message", required=False, max_chars=500) or ""
+            sources = body.get("sources")
+            if sources is not None and not isinstance(sources, dict):
+                raise _Invalid("sources must be an object.")
+            return require_app_control().submit_meeting_custom_report(
+                markdown=markdown,
+                meeting_id=meeting_id or None,
+                report_id=report_id or None,
+                title=title,
+                request_text=request_text,
+                status=status_val,
+                message=message,
+                sources=sources,
+            )
+
+        return await live.respond("meetings.intelligence.reports.submit", work, status=200)
+
     @router.get("/v1/walkthroughs", operation_id="list_walkthroughs")
     async def walkthroughs_list(q: str = Query(default="", max_length=200), limit: int = Query(default=20, ge=1, le=100)):
         def work():

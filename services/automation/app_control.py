@@ -505,6 +505,130 @@ class QtAppControl:
 
         return ext.undo_live_meeting_action(self._require(), event_seq=event_seq)
 
+    def get_meeting_intelligence_context(
+        self,
+        *,
+        meeting_id: Optional[str] = None,
+        since_segment_id: Optional[str] = None,
+        after_start_s: Optional[float] = None,
+        limit: int = 150,
+        include_recent_context: int = 24,
+    ) -> dict:
+        from services.automation import app_control_ext as ext
+
+        return ext.get_meeting_intelligence_context(
+            self._require(),
+            meeting_id=meeting_id,
+            since_segment_id=since_segment_id,
+            after_start_s=after_start_s,
+            limit=limit,
+            include_recent_context=include_recent_context,
+        )
+
+    def patch_meeting_state(
+        self,
+        *,
+        ops: list[dict],
+        meeting_id: Optional[str] = None,
+        pass_kind: str = "cards",
+        agent_name: str = "",
+    ) -> dict:
+        from services.automation import app_control_ext as ext
+
+        return ext.patch_meeting_state(
+            self._require(),
+            ops=ops,
+            meeting_id=meeting_id,
+            pass_kind=pass_kind,
+            agent_name=agent_name,
+        )
+
+    def report_meeting_agent_activity(
+        self,
+        *,
+        label: str,
+        kind: str = "update",
+        tool: str = "",
+        pass_kind: str = "",
+        agent_name: str = "",
+        meeting_id: Optional[str] = None,
+    ) -> dict:
+        from services.automation import app_control_ext as ext
+
+        return ext.report_meeting_agent_activity(
+            self._require(),
+            label=label,
+            kind=kind,
+            tool=tool,
+            pass_kind=pass_kind,
+            agent_name=agent_name,
+            meeting_id=meeting_id,
+        )
+
+    def complete_meeting_note_adjustment(
+        self,
+        *,
+        request_id: str,
+        ok: bool = True,
+        message: str = "",
+        applied: int = 0,
+        meeting_id: Optional[str] = None,
+    ) -> dict:
+        from services.automation import app_control_ext as ext
+
+        return ext.complete_meeting_note_adjustment(
+            self._require(),
+            request_id=request_id,
+            ok=ok,
+            message=message,
+            applied=applied,
+            meeting_id=meeting_id,
+        )
+
+    def complete_meeting_finalization(
+        self,
+        *,
+        status: str = "completed",
+        message: str = "",
+        meeting_id: Optional[str] = None,
+        run_repair: bool = True,
+    ) -> dict:
+        from services.automation import app_control_ext as ext
+
+        return ext.complete_meeting_finalization(
+            self._require(),
+            status=status,
+            message=message,
+            meeting_id=meeting_id,
+            run_repair=run_repair,
+        )
+
+    def submit_meeting_custom_report(
+        self,
+        *,
+        markdown: str = "",
+        meeting_id: Optional[str] = None,
+        report_id: Optional[str] = None,
+        title: str = "",
+        request_text: str = "",
+        status: str = "ready",
+        message: str = "",
+        sources: Optional[dict] = None,
+    ) -> dict:
+        from services.automation import app_control_ext as ext
+
+        return ext.submit_meeting_custom_report(
+            self._require(),
+            markdown=markdown,
+            meeting_id=meeting_id,
+            report_id=report_id,
+            title=title,
+            request_text=request_text,
+            status=status,
+            message=message,
+            sources=sources,
+        )
+
     # ---- Walkthroughs & screenshots ----
 
     def walkthrough_status(self) -> dict:

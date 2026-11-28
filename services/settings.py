@@ -383,10 +383,11 @@ class MeetingAgentCore:
     CODEX: Final[str] = "codex"              # Installed Codex CLI, headless
     OPENCODE: Final[str] = "opencode"      # Packaged OpenCode SDK; preserves saved settings
     OPENCODE_CLI: Final[str] = "opencode_cli"  # Installed OpenCode, over ACP
+    EXTERNAL_MCP: Final[str] = "external_mcp"  # External agent driving intelligence over MCP
     REMOTE_HOST: Final[str] = "remote_host"    # Delegated to paired OpenWhisper host
 
     INSTALLED: Final[Tuple[str, ...]] = (CLAUDE_CODE, CODEX, OPENCODE_CLI)
-    ALL: Final[Tuple[str, ...]] = (PI, OPENCODE, *INSTALLED, REMOTE_HOST)
+    ALL: Final[Tuple[str, ...]] = (PI, OPENCODE, *INSTALLED, EXTERNAL_MCP, REMOTE_HOST)
 
 
 class TypeSafeProvider:
@@ -994,6 +995,7 @@ class SettingsKey:
     API_AGENT_PROMPTS: Final = BoolSetting("api_agent_prompts", False)
     # Extended app control permissions: each powerful domain is opt-in and off by default.
     API_CONTROL_MEETINGS: Final = BoolSetting("api_control_meetings", False)
+    API_MEETING_INTELLIGENCE: Final = BoolSetting("api_meeting_intelligence", False)
     API_READ_WALKTHROUGHS: Final = BoolSetting("api_read_walkthroughs", False)
     API_CONTROL_WALKTHROUGHS: Final = BoolSetting("api_control_walkthroughs", False)
     API_MANAGE_PERSONALIZATION: Final = BoolSetting("api_manage_personalization", False)

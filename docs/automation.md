@@ -239,6 +239,7 @@ the read-only [History API](agent-api.md), not these routes.
 | Start recordings | off | starting, stopping and canceling recordings |
 | Change dictated text | off | text filters registered over the API |
 | Send words to my coding agents | off | with Run actions, Start recordings or Change dictated text: lets an Agent hotkey or Claude Code session action get words a program sent, a dictation it started, or words its text filter changed. Without it those words aren't sent; if you started the dictation, they're copied instead. |
+| Act as Meeting Intelligence | off | lets an external MCP agent write validated `proposed` meeting cards, notes, transcript cleanup, custom reports, and post-meeting finalization while preserving human edits |
 
 | Route | Permission | Result |
 | --- | --- | --- |
@@ -251,6 +252,12 @@ the read-only [History API](agent-api.md), not these routes.
 | `POST /v1/filters` `{"url", "stage", "timeout_ms"?}` | change text | 201 lease `{id, url, stage, timeout_ms, modes, expires_at, ttl_s}` |
 | `POST /v1/filters/{id}/renew`, `DELETE /v1/filters/{id}` | change text | 200 lease / 204 |
 | `POST /v1/notify` `{"text", "title"?}` | run actions | 202: a short notice near the pointer |
+| `GET /v1/meetings/intelligence/context` | token | compact dashboard + corrected incremental transcript + pending note/report/finalization flags for external MCP meeting intelligence |
+| `POST /v1/meetings/intelligence/patch` | meeting intelligence | apply up to 25 validated `actor_type="agent"` ops (`pass_kind`: `cards`, `notes`, `polish`, `consolidation`) |
+| `POST /v1/meetings/intelligence/activity` | meeting intelligence | report external agent heartbeat/activity (`label`, `kind`, `tool`, `pass_kind`, `agent_name`) |
+| `POST /v1/meetings/intelligence/notes/complete` | meeting intelligence | resolve a queued `meeting.note_adjustment_requested` request |
+| `POST /v1/meetings/intelligence/finalize` | meeting intelligence | complete post-meeting finalization after polish & consolidation |
+| `POST /v1/meetings/intelligence/reports/submit` | meeting intelligence | publish markdown for a queued or new custom meeting report |
 
 Errors are `{"error": {"code", "message"}}`: 401 without a valid token, 403
 `permission_denied` (the message says which switch to turn on), 404
@@ -323,9 +330,17 @@ file paths or audio.
 | `route.decided` | `job_id`, `action_id` or null, `confidence`, `fallback` |
 | `filter.failed` | `filter_id`, `name`, `stage`, `reason` |
 | `meeting.started` | `meeting_id`, `title` |
+| `meeting.paused` | `meeting_id` |
+| `meeting.resumed` | `meeting_id` |
 | `meeting.ended` | `meeting_id`, `status` |
+| `meeting.finalized` | `meeting_id`, `status`, `ok` |
 | `meeting.segments` | `meeting_id`, `items` (`segment_id`, `speaker`, `text`, `start_s`, `end_s`) |
 | `meeting.voice_command` | `meeting_id`, `command` |
+| `meeting.human_guidance` | `meeting_id`, `kind`, `entity`, `item_id`, `text` |
+| `meeting.note_adjustment_requested` | `meeting_id`, `request_id`, `text` |
+| `meeting.redecoded` | `meeting_id`, `segment_count`, `removed_count` |
+| `meeting.finalization_ready` | `meeting_id`, `want_polish`, `want_report`, `redecoded`, `timeout_s` |
+| `meeting.custom_report_requested` | `meeting_id`, `report_id`, `request` |
 
 ## MCP
 

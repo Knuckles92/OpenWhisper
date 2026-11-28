@@ -346,6 +346,7 @@ def _sanitize_settings(settings: dict[str, Any]) -> dict[str, Any]:
         "api_text_filters": False,
         "api_agent_prompts": False,
         "api_control_meetings": False,
+        "api_meeting_intelligence": False,
         "api_read_walkthroughs": False,
         "api_control_walkthroughs": False,
         "api_manage_personalization": False,
