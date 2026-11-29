@@ -31,7 +31,6 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
-from unittest.mock import patch
 
 from starlette.testclient import TestClient
 

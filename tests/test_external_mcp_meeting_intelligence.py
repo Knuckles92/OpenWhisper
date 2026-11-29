@@ -6,7 +6,6 @@ import os
 import threading
 import time
 from typing import Any, Dict, List, Optional, Sequence
-from unittest.mock import patch
 
 import pytest
 from starlette.testclient import TestClient
