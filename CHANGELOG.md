@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Added
+
+- **An outside agent can run Meeting Mode's AI insights over MCP.** Choose **External MCP agent** as the meeting agent in **Settings → Models**, and an agent connected over MCP takes over live cards, the note taker, transcript cleanup, custom reports and post-meeting finalization. Its changes go through the same checks as the built-in agents, so cards you edited or pinned stay protected. It needs the new **Act as Meeting Intelligence** permission (off by default) in **Settings → Automate → API & MCP**. If the agent doesn't finish final insights within 5 minutes, OpenWhisper finishes the meeting itself.
+
 ### Fixed
 
 - **Packaged builds move off a yanked PyAV release.** The release pin moves from PyAV 18.1.0 to 18.1.1. PyPI yanked 18.1.0 for memory corruption (a double free) when decoding audio with custom channel layouts, and OpenWhisper decodes uploaded files and recordings through PyAV. Source installs keep the `av>=11,<19` range, which still resolves to PyAV 18.

@@ -149,6 +149,19 @@ def _engine_snapshot(engine: Any) -> Optional[dict[str, Any]]:
         return None
 
 
+def _external_agent_status(engine: Any) -> Optional[dict[str, Any]]:
+    if engine is None:
+        return None
+    fn = getattr(engine, "external_agent_status", None)
+    if not callable(fn):
+        return None
+    try:
+        data = fn()
+        return dict(data) if isinstance(data, Mapping) else None
+    except Exception:
+        return None
+
+
 def _background_jobs(runtime: Any) -> list[dict[str, Any]]:
     bg = getattr(runtime, "_background_engines", None)
     if not isinstance(bg, Mapping):
@@ -156,13 +169,17 @@ def _background_jobs(runtime: Any) -> list[dict[str, Any]]:
     jobs: list[dict[str, Any]] = []
     for bg_id, bg_engine in list(bg.items()):
         snap = _engine_snapshot(bg_engine)
-        jobs.append({
+        entry = {
             "meeting_id": str(getattr(bg_engine, "meeting_id", None) or bg_id),
             "title": str((snap or {}).get("title") or ""),
             "status": str((snap or {}).get("status") or "finalizing"),
             "finalization": _finalization_payload((snap or {}).get("finalization")),
             "running_reports": _running_reports_from_snapshot(snap or {}),
-        })
+        }
+        ext_status = _external_agent_status(bg_engine)
+        if ext_status is not None:
+            entry["external_agent"] = ext_status
+        jobs.append(entry)
     return jobs
 
 
@@ -236,6 +253,7 @@ def meeting_status(controller) -> dict[str, Any]:
             "counts": _snapshot_counts(snap),
             "running_reports": _running_reports_from_snapshot(snap),
             "scheduler": _scheduler_job_status(engine),
+            "external_agent": _external_agent_status(engine),
         })
     return payload
 
@@ -434,6 +452,7 @@ def get_meeting_dashboard_state(
                 "state": snap,
                 "jobs": {
                     "scheduler": _scheduler_job_status(engine),
+                    "external_agent": _external_agent_status(engine),
                     "finalization": _finalization_payload(snap.get("finalization")),
                     "running_reports": _running_reports_from_snapshot(snap),
                     "background_jobs": bg_jobs,
@@ -453,6 +472,7 @@ def get_meeting_dashboard_state(
                 "state": snap,
                 "jobs": {
                     "scheduler": None,
+                    "external_agent": _external_agent_status(bg_engine),
                     "finalization": _finalization_payload(snap.get("finalization")),
                     "running_reports": _running_reports_from_snapshot(snap),
                     "background_jobs": bg_jobs,
@@ -832,6 +852,396 @@ def undo_live_meeting_action(controller, *, event_seq: int) -> dict[str, Any]:
         "meeting_id": str(getattr(engine, "meeting_id", "") or ""),
         "undone_seq": int(event_seq),
         "applied": sum(1 for r in results if getattr(r, "ok", False)),
+    }
+
+
+def _find_engine_for_meeting(runtime: Any, meeting_id: Optional[str]) -> tuple[Optional[str], Any]:
+    """Return ``(meeting_id, engine)`` for foreground or background engine, else ``(target_id, None)``."""
+    engine = getattr(runtime, "_engine", None)
+    engine_mid = str(getattr(engine, "meeting_id", "") or "") or None
+    target_id = (meeting_id or "").strip() or engine_mid
+    if target_id and engine is not None and engine_mid == target_id and getattr(engine, "store", None) is not None:
+        return target_id, engine
+    bg = getattr(runtime, "_background_engines", None)
+    if target_id and isinstance(bg, Mapping) and target_id in bg:
+        bg_engine = bg[target_id]
+        if getattr(bg_engine, "store", None) is not None:
+            return target_id, bg_engine
+    return target_id, None
+
+
+def _ensure_not_busy_saved(runtime: Any, meeting_id: str) -> None:
+    busy_fn = getattr(runtime, "meeting_busy", None)
+    if callable(busy_fn) and busy_fn(meeting_id):
+        raise ControlError(
+            BUSY,
+            "Meeting post-meeting steps are currently running; wait for them to finish.",
+        )
+
+
+def get_meeting_intelligence_context(
+    controller,
+    *,
+    meeting_id: Optional[str] = None,
+    since_segment_id: Optional[str] = None,
+    after_start_s: Optional[float] = None,
+    limit: int = 150,
+    include_recent_context: int = 24,
+) -> dict[str, Any]:
+    """Return compact dashboard state, new transcript segments, and external-agent status."""
+    runtime = getattr(controller, "meeting_runtime", None)
+    if runtime is None:
+        raise ControlError(UNAVAILABLE, "Meeting Mode is not available in this build.")
+
+    from meeting.agent.external_mcp import build_intelligence_context
+    from meeting.state.schema import FinalizationState, parse_state_json
+
+    target_id, engine = _find_engine_for_meeting(runtime, meeting_id)
+    if not target_id:
+        target_id = getattr(runtime, "_card_meeting_id", None)
+    if not target_id:
+        raise ControlError(REFUSED, "No active meeting; pass meeting_id to read a saved meeting.")
+
+    repo = _meeting_repository(controller, runtime)
+    if repo is None:
+        raise ControlError(UNAVAILABLE, "Meeting history repository is unavailable.")
+
+    elapsed_s = 0.0
+    ext_status = None
+    if engine is not None:
+        snap = _engine_snapshot(engine)
+        if snap is None:
+            raise ControlError(UNAVAILABLE, "Meeting state snapshot is unavailable.")
+        if bool(getattr(engine, "is_active", lambda: False)()):
+            try:
+                clock = getattr(engine, "clock", None)
+                if clock is not None:
+                    elapsed_s = float(clock.now_s())
+            except Exception:
+                elapsed_s = 0.0
+        ext_status = _external_agent_status(engine)
+    else:
+        meeting = repo.get_meeting(target_id)
+        if not meeting:
+            raise ControlError(NOT_FOUND, f"Meeting {target_id!r} was not found.")
+        snap = parse_state_json(meeting.get("state_json"))
+        if snap is None:
+            raise ControlError(
+                NOT_FOUND, f"No dashboard state snapshot is available for meeting {target_id!r}."
+            )
+        fin = FinalizationState.normalize_historical(
+            snap.get("finalization"),
+            cloud_enabled=bool(snap.get("cloud_enabled", False)),
+            meeting_status=str(meeting.get("status") or snap.get("status") or "ended"),
+        )
+        snap["finalization"] = fin.to_dict()
+
+    raw_segments = list(repo.get_segments(target_id) or [])
+    return build_intelligence_context(
+        snap,
+        raw_segments,
+        since_segment_id=(since_segment_id or "").strip() or None,
+        after_start_s=after_start_s,
+        limit=limit,
+        include_recent_context=include_recent_context,
+        elapsed_s=elapsed_s,
+        external_status=ext_status,
+    )
+
+
+def patch_meeting_state(
+    controller,
+    *,
+    ops: Sequence[dict[str, Any]],
+    meeting_id: Optional[str] = None,
+    pass_kind: str = "cards",
+    agent_name: str = "",
+) -> dict[str, Any]:
+    """Apply a validated batch of agent-actor state-patch operations."""
+    runtime = getattr(controller, "meeting_runtime", None)
+    if runtime is None:
+        raise ControlError(UNAVAILABLE, "Meeting Mode is not available in this build.")
+
+    from meeting.agent.external_mcp import apply_external_agent_ops
+    from meeting.agent.tool_policy import serialize_op_result
+    from meeting.stored import open_store
+
+    target_id, engine = _find_engine_for_meeting(runtime, meeting_id)
+    if not target_id:
+        raise ControlError(REFUSED, "No active meeting; pass meeting_id to update a saved meeting.")
+
+    if engine is not None:
+        apply_fn = getattr(engine, "apply_external_agent_ops", None)
+        try:
+            if callable(apply_fn):
+                results = apply_fn(list(ops), pass_kind=pass_kind, agent_name=agent_name)
+            else:
+                repo = getattr(engine, "repository", None) or _meeting_repository(controller, runtime)
+                writes_fn = getattr(engine, "agent_writes_allowed", None)
+                results = apply_external_agent_ops(
+                    engine.store,
+                    repo,
+                    list(ops),
+                    pass_kind=pass_kind,
+                    actor_id=agent_name or "external_mcp",
+                    writes_allowed=writes_fn if callable(writes_fn) else None,
+                )
+        except ValueError as exc:
+            raise ControlError(REFUSED, str(exc)) from exc
+    else:
+        repo = _meeting_repository(controller, runtime)
+        if repo is None:
+            raise ControlError(UNAVAILABLE, "Meeting history repository is unavailable.")
+        meeting = repo.get_meeting(target_id)
+        if not meeting:
+            raise ControlError(NOT_FOUND, f"Meeting {target_id!r} was not found.")
+        _ensure_not_busy_saved(runtime, target_id)
+        store = open_store(repo, target_id, meeting)
+        try:
+            results = apply_external_agent_ops(
+                store,
+                repo,
+                list(ops),
+                pass_kind=pass_kind,
+                actor_id=agent_name or "external_mcp",
+            )
+        except ValueError as exc:
+            raise ControlError(REFUSED, str(exc)) from exc
+
+    serialized = [serialize_op_result(r) for r in results]
+    applied = sum(1 for r in results if r.ok)
+    rejected = len(results) - applied
+    return {
+        "ok": True,
+        "meeting_id": target_id,
+        "pass_kind": pass_kind,
+        "applied": applied,
+        "rejected": rejected,
+        "results": serialized,
+    }
+
+
+def report_meeting_agent_activity(
+    controller,
+    *,
+    label: str,
+    kind: str = "update",
+    tool: str = "",
+    pass_kind: str = "",
+    agent_name: str = "",
+    meeting_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Publish a live activity tick to the meeting dashboard's host activity strip."""
+    runtime = getattr(controller, "meeting_runtime", None)
+    if runtime is None:
+        raise ControlError(UNAVAILABLE, "Meeting Mode is not available in this build.")
+    target_id, engine = _find_engine_for_meeting(runtime, meeting_id)
+    if engine is None or not target_id:
+        raise ControlError(REFUSED, "No active or finalizing meeting is open for activity updates.")
+    report_fn = getattr(engine, "report_external_agent_activity", None)
+    if not callable(report_fn):
+        raise ControlError(UNAVAILABLE, "This meeting engine does not support external activity ticks.")
+    tick = report_fn(
+        label,
+        kind=kind,
+        tool=tool,
+        pass_kind=pass_kind,
+        agent_name=agent_name,
+    )
+    return {
+        "ok": True,
+        "meeting_id": target_id,
+        "activity": tick,
+    }
+
+
+def complete_meeting_note_adjustment(
+    controller,
+    *,
+    request_id: str,
+    ok: bool = True,
+    message: str = "",
+    applied: int = 0,
+    meeting_id: Optional[str] = None,
+) -> dict[str, Any]:
+    """Resolve a pending dashboard note-adjustment request handled by an external MCP agent."""
+    runtime = getattr(controller, "meeting_runtime", None)
+    if runtime is None:
+        raise ControlError(UNAVAILABLE, "Meeting Mode is not available in this build.")
+    target_id, engine = _find_engine_for_meeting(runtime, meeting_id)
+    if engine is None or not target_id:
+        raise ControlError(REFUSED, "No active meeting is waiting on note-adjustment requests.")
+    complete_fn = getattr(engine, "complete_external_note_adjustment", None)
+    if not callable(complete_fn):
+        raise ControlError(REFUSED, "This meeting is not using an external MCP note agent.")
+    if not complete_fn(request_id, ok=ok, message=message, applied=applied):
+        raise ControlError(NOT_FOUND, f"No pending note-adjustment request {request_id!r} was found.")
+    return {
+        "ok": True,
+        "meeting_id": target_id,
+        "request_id": request_id,
+        "resolved_ok": bool(ok),
+    }
+
+
+def complete_meeting_finalization(
+    controller,
+    *,
+    status: str = "completed",
+    message: str = "",
+    meeting_id: Optional[str] = None,
+    run_repair: bool = True,
+) -> dict[str, Any]:
+    """Mark external MCP post-meeting polish & consolidation complete (or failed)."""
+    runtime = getattr(controller, "meeting_runtime", None)
+    if runtime is None:
+        raise ControlError(UNAVAILABLE, "Meeting Mode is not available in this build.")
+    norm_status = "failed" if str(status or "").strip().lower() == "failed" else "completed"
+    target_id, engine = _find_engine_for_meeting(runtime, meeting_id)
+    if not target_id:
+        raise ControlError(REFUSED, "No finalizing or saved meeting specified.")
+
+    if engine is not None:
+        complete_fn = getattr(engine, "complete_external_finalization", None)
+        if callable(complete_fn) and complete_fn(
+            status=norm_status, message=message, run_repair=run_repair
+        ):
+            return {
+                "ok": True,
+                "meeting_id": target_id,
+                "status": norm_status,
+                "mode": "live_finalization",
+            }
+        if bool(getattr(engine, "is_active", lambda: False)()):
+            raise ControlError(REFUSED, "End the meeting before completing finalization.")
+
+    repo = _meeting_repository(controller, runtime)
+    if repo is None:
+        raise ControlError(UNAVAILABLE, "Meeting history repository is unavailable.")
+    meeting = repo.get_meeting(target_id)
+    if not meeting:
+        raise ControlError(NOT_FOUND, f"Meeting {target_id!r} was not found.")
+    if engine is None:
+        _ensure_not_busy_saved(runtime, target_id)
+
+    from meeting.finalization import insights_ready_message, make_step, saved_state_detail, summary_stats
+    from meeting.state.repair import repair_meeting_state
+    from meeting.state.schema import FinalizationState
+    from meeting.stored import open_store
+    from meeting.time_utils import meeting_duration_s
+
+    store = engine.store if engine is not None else open_store(repo, target_id, meeting)
+    segments = list(repo.get_segments(target_id) or [])
+    if run_repair and segments:
+        repair_meeting_state(store, segments)
+    cards, questions = store.with_state(lambda s: (dict(s.cards), list(s.questions)))
+    duration_s = float(meeting_duration_s(meeting) or 0.0)
+    stats = summary_stats(cards, questions, segments, duration_s)
+    step_status = "completed" if norm_status == "completed" else "failed"
+    final_msg = (
+        (message or "").strip()[:500]
+        or (
+            insights_ready_message(stats)
+            if norm_status == "completed"
+            else "External MCP finalization failed."
+        )
+    )
+    steps = [
+        {
+            **make_step("consolidation", step_status),
+            "detail": "External MCP summary & action items ready"
+            if step_status == "completed"
+            else final_msg,
+        },
+        {
+            **make_step("finalize", "completed"),
+            "detail": saved_state_detail(stats),
+        },
+    ]
+    fin = FinalizationState(
+        status=norm_status,
+        message=final_msg,
+        stage="complete" if norm_status == "completed" else "failed",
+        current_step=len(steps),
+        total_steps=len(steps),
+        step_details=final_msg,
+        steps=steps,
+        summary_stats=stats,
+    )
+    store.update_runtime_fields(finalization=fin)
+    return {
+        "ok": True,
+        "meeting_id": target_id,
+        "status": norm_status,
+        "mode": "saved_meeting",
+        "message": final_msg,
+        "summary_stats": stats,
+    }
+
+
+def submit_meeting_custom_report(
+    controller,
+    *,
+    markdown: str = "",
+    meeting_id: Optional[str] = None,
+    report_id: Optional[str] = None,
+    title: str = "",
+    request_text: str = "",
+    status: str = "ready",
+    message: str = "",
+    sources: Optional[dict[str, Any]] = None,
+) -> dict[str, Any]:
+    """Publish a tailored custom report written by an external MCP agent."""
+    runtime = getattr(controller, "meeting_runtime", None)
+    if runtime is None:
+        raise ControlError(UNAVAILABLE, "Meeting Mode is not available in this build.")
+    from meeting.custom_report import submit_external_custom_report
+    from meeting.stored import open_store
+    from meeting.web.api import _REPORT_REJECTIONS
+
+    target_id, engine = _find_engine_for_meeting(runtime, meeting_id)
+    if not target_id:
+        target_id = getattr(runtime, "_card_meeting_id", None)
+    if not target_id:
+        raise ControlError(REFUSED, "No meeting specified; pass meeting_id.")
+
+    store = engine.store if engine is not None else None
+    actor_id = getattr(engine, "_me_participant_id", None) if engine is not None else None
+    if store is None:
+        repo = _meeting_repository(controller, runtime)
+        if repo is None:
+            raise ControlError(UNAVAILABLE, "Meeting history repository is unavailable.")
+        meeting = repo.get_meeting(target_id)
+        if not meeting:
+            raise ControlError(NOT_FOUND, f"Meeting {target_id!r} was not found.")
+        store = open_store(repo, target_id, meeting, historical=True)
+
+    result = submit_external_custom_report(
+        store,
+        markdown=markdown,
+        report_id=(report_id or "").strip() or None,
+        title=title,
+        request_text=request_text,
+        status=status,
+        message=message,
+        sources=sources,
+        actor_id=actor_id,
+    )
+    if not result.get("ok"):
+        err = str(result.get("error") or "rejected")
+        if err == "unknown_report":
+            raise ControlError(NOT_FOUND, f"Custom report {report_id!r} was not found.")
+        raise ControlError(
+            REFUSED,
+            _REPORT_REJECTIONS.get(err, f"Could not publish custom report: {err}"),
+        )
+    return {
+        "ok": True,
+        "meeting_id": target_id,
+        "report_id": result.get("report_id"),
+        "status": result.get("status"),
+        "title": result.get("title"),
+        "report": result.get("report"),
     }
 
 

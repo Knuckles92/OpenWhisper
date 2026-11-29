@@ -15,6 +15,9 @@ TEXT_FILTERS = SettingsKey.API_TEXT_FILTERS
 AGENT_PROMPTS = SettingsKey.API_AGENT_PROMPTS
 #: Start, pause, resume, end, retry, recover or open Meeting Mode.
 CONTROL_MEETINGS = SettingsKey.API_CONTROL_MEETINGS
+#: Act as Meeting Mode intelligence: agent-scoped state patches, transcript polish,
+#: activity updates, note-adjustment replies, custom reports, and external finalization.
+MEETING_INTELLIGENCE = SettingsKey.API_MEETING_INTELLIGENCE
 #: Read saved walkthroughs (transcripts, AI write-ups, references and screenshots).
 READ_WALKTHROUGHS = SettingsKey.API_READ_WALKTHROUGHS
 #: Start, snap, pause, edit, finish, cancel walkthroughs or take screenshots.
@@ -33,6 +36,7 @@ ALL: tuple[str, ...] = (
     TEXT_FILTERS,
     AGENT_PROMPTS,
     CONTROL_MEETINGS,
+    MEETING_INTELLIGENCE,
     READ_WALKTHROUGHS,
     CONTROL_WALKTHROUGHS,
     MANAGE_PERSONALIZATION,
@@ -48,6 +52,7 @@ PUBLIC_NAMES: dict[str, str] = {
     TEXT_FILTERS: "text_filters",
     AGENT_PROMPTS: "agent_prompts",
     CONTROL_MEETINGS: "control_meetings",
+    MEETING_INTELLIGENCE: "meeting_intelligence",
     READ_WALKTHROUGHS: "read_walkthroughs",
     CONTROL_WALKTHROUGHS: "control_walkthroughs",
     MANAGE_PERSONALIZATION: "manage_personalization",
@@ -62,6 +67,7 @@ _DENIED: dict[str, str] = {
     TEXT_FILTERS: "Allow changing dictated text in OpenWhisper Settings > API & MCP.",
     AGENT_PROMPTS: "Allow sending words to your coding agents in OpenWhisper Settings > API & MCP.",
     CONTROL_MEETINGS: "Allow controlling Meeting Mode in OpenWhisper Settings > API & MCP.",
+    MEETING_INTELLIGENCE: "Allow acting as Meeting Intelligence in OpenWhisper Settings > API & MCP.",
     READ_WALKTHROUGHS: "Allow reading saved walkthroughs in OpenWhisper Settings > API & MCP.",
     CONTROL_WALKTHROUGHS: "Allow controlling walkthroughs and screenshots in OpenWhisper Settings > API & MCP.",
     MANAGE_PERSONALIZATION: "Allow managing dictionary, snippets and styles in OpenWhisper Settings > API & MCP.",

@@ -36,15 +36,18 @@ class ArchivedMeetingDashboard:
         self.model_lease = model_lease
         from services.settings import MeetingAgentCore
 
-        # An installed agent brings its own model; the row's text endpoint
-        # would only mislead it.
-        installed = agent_core_kind in MeetingAgentCore.INSTALLED
+        # Installed and external MCP agents bring their own models; the row's
+        # text endpoint would only mislead them.
+        managed_elsewhere = (
+            agent_core_kind in MeetingAgentCore.INSTALLED
+            or agent_core_kind == MeetingAgentCore.EXTERNAL_MCP
+        )
         self.options = SimpleNamespace(
             spool_root=spool_root,
-            llm_provider=llm_provider if installed else (
+            llm_provider=llm_provider if managed_elsewhere else (
                 meeting.get("agent_provider") or llm_provider),
-            llm_model=llm_model if installed else (meeting.get("agent_model") or llm_model),
-            llm_endpoint=None if installed else (stored_endpoint(meeting) or llm_endpoint),
+            llm_model=llm_model if managed_elsewhere else (meeting.get("agent_model") or llm_model),
+            llm_endpoint=None if managed_elsewhere else (stored_endpoint(meeting) or llm_endpoint),
             agent_core_kind=agent_core_kind,
             sidecar_payload_dir=sidecar_payload_dir,
         )

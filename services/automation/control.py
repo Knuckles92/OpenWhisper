@@ -139,6 +139,62 @@ class AppControl(Protocol):
         self, *, request_text: str, meeting_id: Optional[str] = None
     ) -> dict: ...
     def undo_live_meeting_action(self, *, event_seq: int) -> dict: ...
+    def get_meeting_intelligence_context(
+        self,
+        *,
+        meeting_id: Optional[str] = None,
+        since_segment_id: Optional[str] = None,
+        after_start_s: Optional[float] = None,
+        limit: int = 150,
+        include_recent_context: int = 24,
+    ) -> dict: ...
+    def patch_meeting_state(
+        self,
+        *,
+        ops: list[dict],
+        meeting_id: Optional[str] = None,
+        pass_kind: str = "cards",
+        agent_name: str = "",
+    ) -> dict: ...
+    def report_meeting_agent_activity(
+        self,
+        *,
+        label: str,
+        kind: str = "update",
+        tool: str = "",
+        pass_kind: str = "",
+        agent_name: str = "",
+        meeting_id: Optional[str] = None,
+    ) -> dict: ...
+    def complete_meeting_note_adjustment(
+        self,
+        *,
+        request_id: str,
+        ok: bool = True,
+        message: str = "",
+        applied: int = 0,
+        meeting_id: Optional[str] = None,
+    ) -> dict: ...
+    def complete_meeting_finalization(
+        self,
+        *,
+        status: str = "completed",
+        message: str = "",
+        meeting_id: Optional[str] = None,
+        run_repair: bool = True,
+    ) -> dict: ...
+    def submit_meeting_custom_report(
+        self,
+        *,
+        markdown: str = "",
+        meeting_id: Optional[str] = None,
+        report_id: Optional[str] = None,
+        title: str = "",
+        request_text: str = "",
+        status: str = "ready",
+        message: str = "",
+        sources: Optional[dict] = None,
+    ) -> dict: ...
 
     # ---- Walkthroughs & screenshots ----
     def walkthrough_status(self) -> dict: ...

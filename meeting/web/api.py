@@ -540,6 +540,9 @@ def _report_endpoint(engine: Any, meeting: Dict[str, Any]) -> Dict[str, Any]:
     from services.settings import MeetingAgentCore
 
     kind = getattr(options, "agent_core_kind", "")
+    recorded_provider = str(meeting.get("agent_provider") or "")
+    if recorded_provider == MeetingAgentCore.EXTERNAL_MCP or kind == MeetingAgentCore.EXTERNAL_MCP:
+        return {"provider": MeetingAgentCore.EXTERNAL_MCP, "model": "", "endpoint": None}
     if kind in MeetingAgentCore.INSTALLED:
         # The meeting's installed agent writes the report too.
         return {"provider": kind, "model": getattr(options, "llm_model", "") or "",

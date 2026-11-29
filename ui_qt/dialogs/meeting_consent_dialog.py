@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 def _chosen_agent() -> str:
-    """The installed agent that runs AI insights, or "" for the built-in engine."""
+    """The installed or external MCP agent that runs AI insights, or "" for built-in."""
     try:
         from services.settings import (
             MeetingAgentCore,
@@ -32,7 +32,9 @@ def _chosen_agent() -> str:
     except Exception:
         logger.warning("Could not read who runs AI insights", exc_info=True)
         return ""
-    return core if core in MeetingAgentCore.INSTALLED else ""
+    if core in MeetingAgentCore.INSTALLED or core == MeetingAgentCore.EXTERNAL_MCP:
+        return core
+    return ""
 
 
 def _backup_agent_name() -> str:
@@ -97,7 +99,11 @@ class MeetingConsentDialog(QDialog):
         self.setObjectName("meetingConsentDialog")
         self.result_action = self.RESULT_CANCEL
         self.agent_id = _chosen_agent() if agent_id is None else agent_id
-        if self.agent_id:
+        from services.settings import MeetingAgentCore
+
+        if self.agent_id == MeetingAgentCore.EXTERNAL_MCP:
+            self.destination, self.remote = "your external MCP agent", True
+        elif self.agent_id:
             from services.installed_agents import AGENT_SPECS
 
             self.destination, self.remote = AGENT_SPECS[self.agent_id].name, True
@@ -159,6 +165,19 @@ class MeetingConsentDialog(QDialog):
 
     def _location_text(self) -> str:
         """Where transcript text goes, for the chosen engine."""
+        from services.settings import MeetingAgentCore
+
+        if self.agent_id == MeetingAgentCore.EXTERNAL_MCP:
+            return (
+                "To do this, the meeting transcript text and dashboard state "
+                "are made available over OpenWhisper's local MCP server to any "
+                "agent you have authorized with Act as Meeting Intelligence in "
+                "Settings → Automate → API & MCP.\n\n"
+                "That external agent uses its own model provider and tools, so "
+                "transcript text may leave this computer through that agent. "
+                "Prefer a restricted-tool agent session because meeting speech "
+                "is untrusted input."
+            )
         if self.agent_id:
             name = self.destination
             return (

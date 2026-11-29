@@ -150,6 +150,7 @@ def test_state_has_control_state_permissions_and_listeners(client, control, bus)
             "text_filters": False,
             "agent_prompts": False,
             "control_meetings": False,
+            "meeting_intelligence": False,
             "read_walkthroughs": False,
             "control_walkthroughs": False,
             "manage_personalization": False,
@@ -469,7 +470,7 @@ def test_without_settings_the_defaults_apply(tmp_path, control, bus):
         assert state["permissions"] == {
             "live_events": True, "run_actions": False,
             "control_recording": False, "text_filters": False,
-            "agent_prompts": False, "control_meetings": False,
+            "agent_prompts": False, "control_meetings": False, "meeting_intelligence": False,
             "read_walkthroughs": False, "control_walkthroughs": False,
             "manage_personalization": False, "manage_cleanup_rules": False, "control_app": False,
         }

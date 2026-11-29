@@ -136,6 +136,9 @@ class MeetingEngineOptions:
     #: headphones are detected or loopback audio is absent; fails open if
     #: ``pywebrtc-audio`` is unavailable.
     echo_cancellation: bool = True
+    #: How long post-meeting finalization waits for an external MCP agent to
+    #: call ``complete_meeting_finalization`` before timing out and repairing.
+    external_finalization_timeout_s: float = 300.0
 
 
 _INTELLIGENCE_OFFLINE_MESSAGE = (
@@ -234,6 +237,7 @@ class MeetingEngine:
         self._intelligence_start_lock = threading.RLock()
         self._intelligence_generation = 0
         self._scheduler: Optional[Any] = None
+        self._external_bridge: Optional[Any] = None
         self._fast_features_lock = threading.RLock()
         self._fast_features_stopped = False
         # Agent tool writes are allowed for live checkpoints and the active
@@ -940,6 +944,11 @@ class MeetingEngine:
                 core_is_healthy=self._core_is_healthy,
                 offline_message=self._intelligence_offline_message,
                 summary_stats=self._finalization_summary_stats,
+                external_finalize=(
+                    self._run_external_finalization
+                    if self._external_bridge is not None
+                    else None
+                ),
             )
             # Immediate repair still uses the live draft so the dashboard is
             # useful the moment capture ends; the offline pass may replace it.
@@ -1011,6 +1020,12 @@ class MeetingEngine:
             self._emit_status()
 
     def _prepare_scheduler_for_end(self) -> None:
+        bridge = getattr(self, "_external_bridge", None)
+        if bridge is not None:
+            try:
+                bridge.cancel_note_requests("Meeting ended.")
+            except Exception:
+                logger.exception("External MCP bridge cancel_note_requests failed")
         scheduler = self._scheduler
         if scheduler is None:
             return
@@ -1208,6 +1223,11 @@ class MeetingEngine:
         payload = {"items": rows, "removed_ids": deleted}
         self._emit("segments", payload)
         self._broadcast({"type": "segments", **payload})
+        self._emit("redecoded", {
+            "meeting_id": self.meeting_id,
+            "segment_count": len(rows),
+            "removed_count": len(deleted),
+        })
         logger.info(
             "Offline ASR replaced transcript: %d segments (%d removed)",
             len(rows), len(deleted),
@@ -1303,6 +1323,14 @@ class MeetingEngine:
         self._shutting_down = True
         self._processing_stop.set()
         self.revoke_agent_writes()
+        bridge = getattr(self, "_external_bridge", None)
+        if bridge is not None:
+            try:
+                bridge.cancel_finalization(
+                    "Final insights were interrupted by application shutdown."
+                )
+            except Exception:
+                logger.debug("External MCP bridge cancel during shutdown failed", exc_info=True)
         core = self._agent_core
         if core is not None:
             try:
@@ -2008,6 +2036,10 @@ class MeetingEngine:
         with self._intelligence_start_lock:
             self._start_intelligence()
 
+    def is_external_mcp_mode(self) -> bool:
+        """True when an outside MCP agent owns intelligence for this meeting."""
+        return str(self.options.agent_core_kind or "") == "external_mcp"
+
     def _start_intelligence(self) -> None:
         """Bring up agent core + scheduler when cloud processing is enabled.
 
@@ -2024,6 +2056,23 @@ class MeetingEngine:
                     or not self.store.with_state(lambda s: s.cloud_enabled)):
                 return
             generation = self._intelligence_generation
+        if self.is_external_mcp_mode():
+            from meeting.agent.external_mcp import ExternalMcpBridge
+
+            with self._lifecycle_lock:
+                if not self._intelligence_wanted(generation):
+                    return
+                if self._external_bridge is None:
+                    self._external_bridge = ExternalMcpBridge(
+                        meeting_id=self.meeting_id or "",
+                        on_activity=self._on_agent_activity,
+                    )
+                self.allow_agent_writes()
+                self.store.update_runtime_fields(intelligence_online=True)
+                self._set_finalization("pending", emit=False)
+                self._emit("intelligence", {"online": True, "mode": "external_mcp"})
+                self._emit_status()
+            return
         created_core = None
         try:
             from meeting.agent.base import create_agent_core
@@ -2346,9 +2395,15 @@ class MeetingEngine:
             generation = self._intelligence_generation
             scheduler = self._scheduler
             self._scheduler = None
+            bridge, self._external_bridge = self._external_bridge, None
             core, self._agent_core = self._agent_core, None
             pending, self._initializing_agent_core = self._initializing_agent_core, None
             self._intelligence_restarted = True
+        if bridge is not None:
+            try:
+                bridge.cancel_finalization("AI insights were turned off.")
+            except Exception:
+                logger.exception("External MCP bridge shutdown failed")
         if scheduler is not None:
             try:
                 scheduler.stop()
@@ -2450,12 +2505,182 @@ class MeetingEngine:
 
     def request_note_adjustment(self, text: str):
         """Submit a dashboard request without racing the agent's scheduled work."""
-        scheduler = self._scheduler
-        if (self.store is None or scheduler is None
+        if (self.store is None
                 or not self.is_active()
                 or not self.store.with_state(lambda s: s.cloud_enabled)):
             raise RuntimeError("Turn on AI insights in an active meeting first.")
+        bridge = self._external_bridge
+        if bridge is not None:
+            request_id, future = bridge.queue_note_request(text)
+            self._emit("note_adjustment_requested", {
+                "meeting_id": self.meeting_id,
+                "request_id": request_id,
+                "text": text.strip(),
+            })
+            return future
+        scheduler = self._scheduler
+        if scheduler is None:
+            raise RuntimeError("Turn on AI insights in an active meeting first.")
         return scheduler.request_note_adjustment(text)
+
+    # External MCP intelligence helpers
+
+    def external_agent_status(self) -> Optional[Dict[str, Any]]:
+        """Status of the external MCP intelligence bridge, when active."""
+        bridge = self._external_bridge
+        if bridge is None:
+            return None
+        return bridge.status_dict()
+
+    def apply_external_agent_ops(
+        self,
+        ops: List[Dict[str, Any]],
+        *,
+        pass_kind: str = "cards",
+        agent_name: str = "",
+    ) -> List[OpResult]:
+        """Apply validated agent-actor ops from an external MCP assistant."""
+        from meeting.agent.external_mcp import apply_external_agent_ops
+
+        if self.store is None:
+            return [
+                OpResult(ok=False, op=op if isinstance(op, dict) else {"op": op}, reason="inactive")
+                for op in (ops or [])
+            ]
+        bridge = self._external_bridge
+        if bridge is not None:
+            bridge.touch(agent_name=agent_name)
+        results = apply_external_agent_ops(
+            self.store,
+            self.repository,
+            ops,
+            pass_kind=pass_kind,
+            actor_id=agent_name or "external_mcp",
+            writes_allowed=lambda: (
+                self.store is not None
+                and self.agent_writes_allowed()
+                and self.store.with_state(lambda s: s.status in ("active", "paused", "ending", "ended"))
+            ),
+        )
+        return results
+
+    def report_external_agent_activity(
+        self,
+        label: str,
+        *,
+        kind: str = "update",
+        tool: str = "",
+        pass_kind: str = "",
+        agent_name: str = "",
+    ) -> Dict[str, str]:
+        """Publish an external agent activity tick to host dashboards."""
+        from meeting.agent.sidecar import ACTIVITY_KINDS, AgentActivity
+
+        bridge = self._external_bridge
+        if bridge is not None:
+            return bridge.record_activity(
+                label, kind=kind, tool=tool, pass_kind=pass_kind, agent_name=agent_name,
+            )
+        norm_kind = kind if kind in ACTIVITY_KINDS else "update"
+        activity = AgentActivity(
+            kind=norm_kind,
+            label=(label or "External MCP agent active").strip()[:240],
+            tool=(tool or "").strip()[:80],
+            pass_kind=(pass_kind or "").strip()[:40],
+            ts=datetime.now(timezone.utc).isoformat(),
+        )
+        self._on_agent_activity(activity)
+        return activity.to_dict()
+
+    def complete_external_note_adjustment(
+        self,
+        request_id: str,
+        *,
+        ok: bool = True,
+        message: str = "",
+        applied: int = 0,
+    ) -> bool:
+        """Resolve a pending live note-adjustment request from an external agent."""
+        bridge = self._external_bridge
+        if bridge is None:
+            return False
+        return bridge.complete_note_request(
+            request_id, ok=ok, message=message, applied=applied,
+        )
+
+    def complete_external_finalization(
+        self,
+        *,
+        status: str = "completed",
+        message: str = "",
+        run_repair: bool = True,
+    ) -> bool:
+        """Signal that the external MCP agent completed post-meeting finalization."""
+        bridge = self._external_bridge
+        if bridge is None:
+            return False
+        return bridge.complete_finalization(
+            status=status, message=message, run_repair=run_repair,
+        )
+
+    def _run_external_finalization(
+        self,
+        *,
+        want_polish: bool,
+        want_report: bool,
+        redecoded: bool,
+    ) -> Any:
+        """Wait for an external MCP agent to polish/consolidate after meeting end."""
+        from meeting.agent.external_mcp import (
+            EXTERNAL_FINALIZATION_TIMEOUT_S,
+            ExternalFinalizationOutcome,
+        )
+
+        bridge = self._external_bridge
+        if bridge is None:
+            return ExternalFinalizationOutcome(
+                status="failed",
+                message="External MCP agent bridge is unavailable.",
+                run_repair=False,
+            )
+        timeout_s = max(
+            0.05,
+            float(
+                getattr(
+                    self.options,
+                    "external_finalization_timeout_s",
+                    EXTERNAL_FINALIZATION_TIMEOUT_S,
+                )
+                or EXTERNAL_FINALIZATION_TIMEOUT_S
+            ),
+        )
+        bridge.begin_finalization_wait(timeout_s)
+        self._emit("external_finalization_ready", {
+            "meeting_id": self.meeting_id,
+            "want_polish": bool(want_polish),
+            "want_report": bool(want_report),
+            "redecoded": bool(redecoded),
+            "timeout_s": timeout_s,
+        })
+        outcome = bridge.wait_for_finalization(timeout_s)
+        self.revoke_agent_writes()
+        if outcome is None:
+            outcome = ExternalFinalizationOutcome(
+                status="failed",
+                message=(
+                    f"Timed out waiting for external MCP agent to finalize insights "
+                    f"after {int(round(timeout_s))}s. Live insights and transcript were kept."
+                ),
+                run_repair=True,
+            )
+        if outcome.run_repair and self.store is not None:
+            try:
+                from meeting.state.repair import repair_meeting_state
+
+                repair_meeting_state(self.store, self.get_transcript())
+            except Exception:
+                logger.exception("State repair after external finalization failed")
+        return outcome
 
     def apply_client_action(self, actor_type: str, actor_id,
                             op: Dict[str, Any]) -> List[OpResult]:
@@ -2495,10 +2720,48 @@ class MeetingEngine:
         just told the agent what to look for, and a quiet room must not
         delay it.
         """
-        if not any(result.ok and (
-                    ((result.effect or {}).get("item") or {}).get("card") == "user_notes"
-                    or (result.effect or {}).get("entity") == "intent"
-                   ) for result in results):
+        meeting_id = getattr(self, "meeting_id", "") or ""
+        guidance_event = None
+        wakes_scheduler = False
+        for result in results:
+            if not result.ok:
+                continue
+            effect = result.effect or {}
+            entity = effect.get("entity")
+            item = effect.get("item") if isinstance(effect.get("item"), dict) else {}
+            if entity == "intent":
+                wakes_scheduler = True
+                intent_obj = effect.get("intent") if isinstance(effect.get("intent"), dict) else {}
+                guidance_event = {
+                    "meeting_id": meeting_id,
+                    "kind": "intent",
+                    "entity": "intent",
+                    "item_id": None,
+                    "text": str(intent_obj.get("text") or ""),
+                }
+            elif item.get("card") == "user_notes":
+                wakes_scheduler = True
+                guidance_event = {
+                    "meeting_id": meeting_id,
+                    "kind": str(result.op.get("op") or "user_notes"),
+                    "entity": "user_notes",
+                    "item_id": str(item.get("id") or result.target_id or "") or None,
+                    "text": str(item.get("text") or ""),
+                }
+            elif entity == "item" and result.op.get("op") in (
+                "add_item", "update_item", "remove_item", "pin_item", "unpin_item", "confirm_item"
+            ):
+                if guidance_event is None:
+                    guidance_event = {
+                        "meeting_id": meeting_id,
+                        "kind": str(result.op.get("op") or "item"),
+                        "entity": str(item.get("card") or "item"),
+                        "item_id": str(item.get("id") or result.target_id or "") or None,
+                        "text": str(item.get("text") or ""),
+                    }
+        if guidance_event is not None and getattr(self, "_listener_lock", None) is not None:
+            self._emit("human_guidance", guidance_event)
+        if not wakes_scheduler:
             return
         notify = getattr(self._scheduler, "notify_guidance", None)
         if callable(notify):

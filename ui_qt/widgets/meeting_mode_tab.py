@@ -294,6 +294,11 @@ def ai_insights_destination(
         if settings is None:
             settings = settings_manager.load_all_settings()
         core = resolve_meeting_agent_core(settings)
+        if core == MeetingAgentCore.EXTERNAL_MCP:
+            return (
+                "External MCP agent",
+                "connected MCP agent receives transcript text, never audio",
+            )
         if core in MeetingAgentCore.INSTALLED:
             return installed_agent_destination(core, settings)
         profile = resolve_meeting_llm_profile(settings)

@@ -1033,11 +1033,16 @@ class TestMeetingDestinations(_DialogTestCase):
         dialog, _values = self._make_meeting_dialog()
         combo = dialog.meeting_agent_core_combo
         cores = [combo.itemData(i) for i in range(combo.count())]
-        assert cores == [MeetingAgentCore.PI, MeetingAgentCore.OPENCODE]
+        assert cores == [
+            MeetingAgentCore.PI,
+            MeetingAgentCore.OPENCODE,
+            MeetingAgentCore.EXTERNAL_MCP,
+        ]
         assert all("Standard API" not in combo.itemText(i) for i in range(combo.count()))
         assert "Downloads" not in dialog.meeting_model_tile.description_label.text()
         assert dialog_module.agent_core_label(MeetingAgentCore.CLAUDE_CODE) == "Claude Code"
         assert dialog_module.agent_core_label(MeetingAgentCore.OPENCODE_CLI) == "OpenCode"
+        assert dialog_module.agent_core_label(MeetingAgentCore.EXTERNAL_MCP) == "External MCP agent"
 
 
 class TestMeetingAgentChoice(_DialogTestCase):

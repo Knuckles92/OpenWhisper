@@ -254,6 +254,35 @@ PAYLOAD_SCHEMAS: dict[str, dict] = {
         },
     ),
     catalog.MEETING_VOICE_COMMAND: _object(meeting_id=_STRING, command=_TEXT),
+    catalog.MEETING_HUMAN_GUIDANCE: _object(
+        meeting_id=_STRING,
+        kind=_STRING,
+        entity=_STRING,
+        item_id=_NULLABLE_STRING,
+        text=_TEXT,
+    ),
+    catalog.MEETING_NOTE_ADJUSTMENT_REQUESTED: _object(
+        meeting_id=_STRING,
+        request_id=_STRING,
+        text=_TEXT,
+    ),
+    catalog.MEETING_REDECODED: _object(
+        meeting_id=_STRING,
+        segment_count={"type": "integer"},
+        removed_count={"type": "integer"},
+    ),
+    catalog.MEETING_FINALIZATION_READY: _object(
+        meeting_id=_STRING,
+        want_polish=_BOOLEAN,
+        want_report=_BOOLEAN,
+        redecoded=_BOOLEAN,
+        timeout_s={"type": "number"},
+    ),
+    catalog.MEETING_CUSTOM_REPORT_REQUESTED: _object(
+        meeting_id=_STRING,
+        report_id=_STRING,
+        request=_TEXT,
+    ),
     catalog.WALKTHROUGH_STARTED: _object(job_id=_STRING, source=_SOURCE, auto_mode=_BOOLEAN),
     catalog.WALKTHROUGH_SHOT_ADDED: _object(job_id=_STRING, shot_count={"type": "integer"}),
     catalog.WALKTHROUGH_FINISHED: _object(

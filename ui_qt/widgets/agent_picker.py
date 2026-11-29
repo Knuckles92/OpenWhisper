@@ -1355,7 +1355,12 @@ class AgentPicker(QWidget):
         """Show ``core`` (a ``MeetingAgentCore`` value) as the chosen tile."""
         self._choice = core if core in AGENT_ORDER else BUILTIN
         if self._choice == BUILTIN and self._purpose != "AI cleanup":
-            name, monogram = ("OpenCode SDK", "OC") if core == MeetingAgentCore.OPENCODE else ("Pi", "π")
+            if core == MeetingAgentCore.OPENCODE:
+                name, monogram = "OpenCode SDK", "OC"
+            elif core == MeetingAgentCore.EXTERNAL_MCP:
+                name, monogram = "External MCP", "MCP"
+            else:
+                name, monogram = "Pi", "π"
             self.tiles[BUILTIN].set_identity(name, monogram)
         self._sync_selection()
 

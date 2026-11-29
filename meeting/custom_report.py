@@ -88,6 +88,7 @@ __all__ = [
     "generate_report",
     "report_title",
     "start_custom_report",
+    "submit_external_custom_report",
 ]
 
 
@@ -1094,6 +1095,20 @@ def start_custom_report(store: Any, repository: Any, request: str, *,
         return {"ok": False, "report_id": None, "error": reason}
     report_id = results[0].target_id or ""
 
+    if provider == "external_mcp" and generator is None:
+        _publish_external_report_requested(
+            meeting_id=str(getattr(store, "meeting_id", "") or ""),
+            report_id=report_id,
+            request=request.strip(),
+        )
+        return {
+            "ok": True,
+            "report_id": report_id,
+            "run_id": run_id,
+            "error": None,
+            "external": True,
+        }
+
     args = (store, repository, report_id, run_id, request)
     kwargs = {"provider": provider, "model": model, "endpoint": endpoint,
               "timeout_s": timeout_s, "generator": generator}
@@ -1114,3 +1129,109 @@ def start_custom_report(store: Any, repository: Any, request: str, *,
         }])
         return {"ok": False, "report_id": report_id, "error": "start_failed"}
     return {"ok": True, "report_id": report_id, "error": None}
+
+
+def _publish_external_report_requested(
+    *, meeting_id: str, report_id: str, request: str
+) -> None:
+    """Publish ``meeting.custom_report_requested`` when running inside the app."""
+    if not meeting_id or not report_id:
+        return
+    try:
+        from services.automation import catalog
+        from services.automation.events import publish
+
+        publish(
+            catalog.MEETING_CUSTOM_REPORT_REQUESTED,
+            catalog.meeting_custom_report_requested(meeting_id, report_id, request),
+        )
+    except Exception:
+        logger.debug("Could not publish meeting.custom_report_requested", exc_info=True)
+
+
+def submit_external_custom_report(
+    store: Any,
+    *,
+    markdown: str = "",
+    report_id: Optional[str] = None,
+    title: str = "",
+    request_text: str = "",
+    status: str = "ready",
+    message: str = "",
+    sources: Optional[Dict[str, Any]] = None,
+    actor_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Publish a custom report written by an external MCP agent.
+
+    When ``report_id`` matches a ``running`` report (or when omitted and a
+    single ``running`` report is waiting), completes that report in place.
+    When no running report exists and ``request_text`` is provided, claims a
+    new report slot and finishes it immediately.
+    """
+    norm_status = "failed" if str(status or "").strip().lower() == "failed" else "ready"
+    cleaned_md = _clean_markdown(markdown) if norm_status == "ready" else ""
+    if norm_status == "ready" and not cleaned_md:
+        return {"ok": False, "report_id": report_id, "error": "empty_report"}
+
+    snap = store.snapshot()
+    reports = [r for r in (snap.get("custom_reports") or []) if isinstance(r, dict)]
+    target = None
+    if report_id:
+        target = next((r for r in reports if r.get("id") == report_id), None)
+        if target is None:
+            return {"ok": False, "report_id": report_id, "error": "unknown_report"}
+        if target.get("status") != "running":
+            return {"ok": False, "report_id": report_id, "error": "stale_report"}
+    else:
+        running = [r for r in reports if r.get("status") == "running"]
+        if running:
+            target = running[-1]
+
+    if target is not None:
+        target_id = str(target["id"])
+        run_id = str(target.get("run_id") or "")
+        effective_request = str(target.get("request") or request_text or "External MCP report")
+    else:
+        effective_request = (request_text or title or "External MCP report").strip()
+        if not effective_request or len(effective_request) > MAX_REQUEST_CHARS:
+            return {"ok": False, "report_id": None, "error": "invalid_request"}
+        run_id = new_id("run")
+        claimed = store.apply("host", actor_id, [{
+            "op": "request_custom_report",
+            "request": effective_request,
+            "run_id": run_id,
+        }])
+        if not claimed or not claimed[0].ok:
+            reason = claimed[0].reason if claimed else "rejected"
+            return {"ok": False, "report_id": None, "error": reason}
+        target_id = str(claimed[0].target_id or "")
+
+    effective_title = (
+        (title or "").strip()[:MAX_TITLE_CHARS]
+        or (report_title(cleaned_md, effective_request) if cleaned_md else "")
+    )
+    meta_sources = dict(sources or {})
+    meta_sources.setdefault("provider", "external_mcp")
+    finish_op = {
+        "op": "finish_custom_report",
+        "report_id": target_id,
+        "run_id": run_id,
+        "status": norm_status,
+        "markdown": cleaned_md,
+        "title": effective_title,
+        "message": (message or "").strip()[:MAX_MESSAGE_CHARS],
+        "sources": meta_sources,
+    }
+    res = store.apply("system", WORKER_ACTOR, [finish_op])
+    if not res or not res[0].ok:
+        reason = res[0].reason if res else "rejected"
+        return {"ok": False, "report_id": target_id, "error": reason}
+    report_dict = (res[0].effect or {}).get("report") if isinstance(res[0].effect, dict) else None
+    return {
+        "ok": True,
+        "report_id": target_id,
+        "status": norm_status,
+        "title": effective_title,
+        "report": report_dict,
+        "error": None,
+    }

@@ -1033,6 +1033,7 @@ LIVE_ENDPOINTS = (
     ("POST", "/v1/actions/{id}/run", "Run an action with text"),
     ("POST", "/v1/recording/start", "Start dictating; also /stop and /cancel"),
     ("POST", "/v1/meetings/start", "Control Meeting Mode (/pause, /resume, /end, /live)"),
+    ("POST", "/v1/meetings/intelligence/patch", "External MCP meeting intelligence (/context, /finalize, /reports/submit)"),
     ("GET", "/v1/walkthroughs", "List/read walkthroughs (#001), or /start, /snap, /finish, /cancel"),
     ("POST", "/v1/filters", "Change the words for a minute; renew or DELETE /v1/filters/{id}"),
     ("POST", "/v1/window", "Show/minimize window, Scratchpad, Compact Mode, or switch tabs"),
@@ -1166,6 +1167,13 @@ class LiveAutomationSection(QWidget):
                 "Control Meeting Mode",
                 "Start, pause, resume, end, background, retry or open Meeting Mode.",
                 "box-blue.svg",
+            ),
+            (
+                SettingsKey.API_MEETING_INTELLIGENCE,
+                "Act as Meeting Intelligence",
+                "Let a connected agent run live meeting insights, notes, transcript cleanup, "
+                "custom reports, and post-meeting finalization (your edits stay protected).",
+                "notes-blue.svg",
             ),
             (
                 SettingsKey.API_READ_WALKTHROUGHS,
