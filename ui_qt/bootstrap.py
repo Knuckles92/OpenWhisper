@@ -247,7 +247,7 @@ def run_with_ui_pulse(fn):
     return box["result"]
 
 
-def main() -> int:
+def main(*, on_qt_app_ready=None, on_main_window_shown=None) -> int:
     """Main application entry point."""
     profiler = StartupProfiler()
     profiler.mark("main_entered")
@@ -279,6 +279,8 @@ def main() -> int:
 
         qt_app = QtApplication()
         profiler.mark("qt_app_created")
+        if on_qt_app_ready is not None:
+            on_qt_app_ready(qt_app)
 
         loading_screen = LoadingScreen()
         profiler.mark("loading_screen_constructed")
@@ -363,6 +365,8 @@ def main() -> int:
         if not health_token:
             ui_controller.offer_guided_setup()
             ui_controller.build_settings_when_idle()
+        if on_main_window_shown is not None:
+            on_main_window_shown()
         from services.agent_mcp.runtime import runtime as mcp_runtime
         from services.settings import settings_manager
 

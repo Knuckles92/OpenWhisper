@@ -505,6 +505,10 @@ _QT_INVOKE_EVENT_TYPE = None
 def _run_on_qt_thread(callback) -> bool:
     """Invoke ``callback`` on the Qt GUI thread if a QApplication is active."""
     global _QT_INVOKE_EVENT_TYPE
+    # Never be the first thread to import PyQt6: on macOS, initializing Qt off
+    # the main thread causes QApplication creation / processEvents to segfault.
+    if "PyQt6.QtWidgets" not in sys.modules:
+        return False
     try:
         from PyQt6.QtCore import QCoreApplication, QEvent, QObject
         from PyQt6.QtWidgets import QApplication
@@ -546,7 +550,7 @@ def main() -> int:
     from services.remote_asr.invite import (
         InviteIpcServer,
         consume_pending_startup_invite,
-        peek_pending_startup_invite,
+        install_qt_file_open_filter,
     )
 
     ipc_server = None
@@ -561,46 +565,32 @@ def main() -> int:
         logging.getLogger(__name__).debug("Could not start invite IPC listener", exc_info=True)
         ipc_server = None
 
-    # Attach macOS FileOpen URL filter (and deliver any pending startup invite)
-    # once QApplication and MainWindow are ready.
-    def _attach_qt_invite_hooks() -> None:
-        import time as _time
+    file_open_bridge = None
 
-        from PyQt6.QtWidgets import QApplication
+    def _on_qt_app_ready(qt_app) -> None:
+        nonlocal file_open_bridge
+        try:
+            file_open_bridge = install_qt_file_open_filter(
+                dispatch_incoming_invite,
+                qt_app=getattr(qt_app, "app", None),
+            )
+        except Exception:
+            logging.getLogger(__name__).debug(
+                "Could not install Qt FileOpen invite filter", exc_info=True
+            )
 
-        from services.remote_asr.invite import install_qt_file_open_filter
-
-        file_open_installed = False
-        deadline = _time.monotonic() + 25.0
-        while _time.monotonic() < deadline:
-            app = QApplication.instance()
-            if app is not None and not file_open_installed:
-                file_open_installed = _run_on_qt_thread(
-                    lambda: install_qt_file_open_filter(dispatch_incoming_invite)
-                )
-            if app is not None and any(
-                hasattr(w, "restore_from_tray") and w.isVisible()
-                for w in app.topLevelWidgets()
-            ):
-                pending = consume_pending_startup_invite()
-                if pending is not None:
-                    _run_on_qt_thread(lambda inv=pending: dispatch_incoming_invite(inv))
-                return
-            if file_open_installed and peek_pending_startup_invite() is None:
-                return
-            _time.sleep(0.15)
-
-    import threading as _threading
-
-    _threading.Thread(
-        target=_attach_qt_invite_hooks,
-        name="openwhisper-qt-invite-hooks",
-        daemon=True,
-    ).start()
+    def _on_main_window_shown() -> None:
+        pending = consume_pending_startup_invite()
+        if pending is not None:
+            dispatch_incoming_invite(pending)
 
     try:
-        return _bootstrap_main()
+        return _bootstrap_main(
+            on_qt_app_ready=_on_qt_app_ready,
+            on_main_window_shown=_on_main_window_shown,
+        )
     finally:
+        file_open_bridge = None
         if ipc_server is not None:
             ipc_server.stop()
 
