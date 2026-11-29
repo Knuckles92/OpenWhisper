@@ -234,3 +234,57 @@ def test_pair_with_invite_verifies_tls_fingerprint_and_requires_replace_confirma
         assert len(saved) == 1
     finally:
         speech_host.stop()
+
+
+def test_run_on_qt_thread_does_not_import_pyqt6_before_main_thread(monkeypatch):
+    import sys
+
+    import main as main_mod
+
+    monkeypatch.delitem(sys.modules, "PyQt6.QtWidgets", raising=False)
+    called = []
+    assert main_mod._run_on_qt_thread(lambda: called.append(True)) is False
+    assert "PyQt6.QtWidgets" not in sys.modules
+    assert called == []
+
+
+def test_main_attaches_invite_hooks_on_main_thread_via_bootstrap(monkeypatch, tmp_path):
+    import main as main_mod
+
+    link = invite.InviteLink("192.168.1.60", 47821, FP_A, "654321", "MacHost")
+    invite.set_pending_startup_invite(link)
+
+    events: list[tuple[str, object, bool]] = []
+    fake_qapp = object()
+    fake_qt_app = SimpleNamespace(app=fake_qapp)
+
+    def fake_install_filter(deliver, *, qt_app=None):
+        events.append(("filter", qt_app, threading.current_thread() is threading.main_thread()))
+        return object()
+
+    def fake_dispatch(incoming):
+        events.append(("dispatch", incoming, threading.current_thread() is threading.main_thread()))
+        return True
+
+    def fake_bootstrap_main(*, on_qt_app_ready=None, on_main_window_shown=None):
+        assert on_qt_app_ready is not None
+        assert on_main_window_shown is not None
+        on_qt_app_ready(fake_qt_app)
+        on_main_window_shown()
+        return 0
+
+    monkeypatch.setattr(main_mod, "data_root", lambda: str(tmp_path))
+    monkeypatch.setattr(main_mod, "_bootstrap_main", fake_bootstrap_main)
+    monkeypatch.setattr(main_mod, "dispatch_incoming_invite", fake_dispatch)
+    monkeypatch.setattr(invite, "install_qt_file_open_filter", fake_install_filter)
+
+    try:
+        assert main_mod.main() == 0
+    finally:
+        invite.consume_pending_startup_invite()
+
+    assert events == [
+        ("filter", fake_qapp, True),
+        ("dispatch", link, True),
+    ]
+    assert invite.peek_pending_startup_invite() is None
