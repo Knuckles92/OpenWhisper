@@ -2,21 +2,29 @@
 
 from __future__ import annotations
 
+import asyncio
 from concurrent.futures import Future
+from contextlib import ExitStack
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from meeting.persist.repository import SqlMeetingRepository as MeetingRepository
+from meeting.refinalize import FinalizationClaim
 from meeting.state.schema import CustomReport, FinalizationState, MeetingState, Participant
 from meeting.state.store import MeetingStateStore
+from meeting.stored import open_store
+from meeting.web.archive import ArchivedMeetingDashboard
+from meeting.web.server import MeetingWebServer
 from services.agent_mcp.app import create_app
 from services.automation import app_control_ext
 from services.automation.control import ControlError, set_app_control
 from services.database import DatabaseManager
+from services.runtime.meeting import MeetingRuntime
 from services.settings import SettingsKey, settings_manager
 from tests.fakes.settings import InMemorySettings
+from tests.helpers import make_meeting, make_segment
 
 TOKEN = "mcp-live-meeting-" + "d" * 32
 MODERN = "2026-07-28"
@@ -258,7 +266,8 @@ class _DirectControlBridge:
         )
 
     def update_meeting_transcript_or_speaker(
-        self, *, action, participant_id=None, display_name=None, segment_id=None, text=None
+        self, *, action, participant_id=None, display_name=None, segment_id=None,
+        text=None, meeting_id=None,
     ):
         return app_control_ext.update_meeting_transcript_or_speaker(
             self._controller,
@@ -267,6 +276,7 @@ class _DirectControlBridge:
             display_name=display_name,
             segment_id=segment_id,
             text=text,
+            meeting_id=meeting_id,
         )
 
     def request_meeting_note_adjustment(self, *, text, wait=True, timeout_s=60.0):
@@ -310,6 +320,103 @@ def _call_tool(client: TestClient, name: str, arguments: dict | None = None):
     res = _rpc(client, "tools/call", {"name": name, "arguments": arguments or {}})
     assert "result" in res, res
     return res["result"]
+
+
+@pytest.mark.parametrize("dashboard_mode", ["closed", "historical", "owner"])
+def test_mcp_edits_saved_meeting_speakers(tmp_path, dashboard_mode):
+    db = DatabaseManager(str(tmp_path / "speakers.db"))
+    repo = MeetingRepository(db)
+    meeting_id = make_meeting(repo)
+    repo.update_meeting(meeting_id, status="ended")
+    paired_id = make_meeting(repo, "m_paired")
+    repo.update_meeting(paired_id, status="ended", origin_device_id="paired-device")
+    repo.add_segments([make_segment(meeting_id)])
+    meeting = repo.get_meeting(meeting_id)
+    store = open_store(repo, meeting_id, meeting, historical=True)
+    speaker = store.apply("host", None, [{"op": "upsert_participant", "display_name": "Speaker 1"}])[0]
+    assert speaker.ok
+
+    controller = SimpleNamespace(database=db, meeting_active=False)
+    runtime = controller.meeting_runtime = MeetingRuntime(controller)
+    runtime._repo = repo
+    settings = InMemorySettings()
+    tool = "update_meeting_transcript_or_speaker"
+    rename = {
+        "meeting_id": meeting["ref"], "action": "rename_participant",
+        "participant_id": speaker.target_id, "display_name": "Ada",
+    }
+    set_app_control(_DirectControlBridge(controller))
+    try:
+        with ExitStack() as stack:
+            dashboard = None
+            if dashboard_mode != "closed":
+                if dashboard_mode == "owner":
+                    target = repo.get_meeting(meeting_id)
+                else:
+                    current = _LiveEngineHarness(repo, "m_live_1")
+                    runtime._engine = current
+                    target = repo.get_meeting(current.meeting_id)
+                archive = ArchivedMeetingDashboard(repo, target, spool_root=str(tmp_path))
+                server = MeetingWebServer(archive, repo)
+                archive.attach_server(server)
+                dashboard = stack.enter_context(TestClient(server.app))
+                server._loop = dashboard.portal.call(asyncio.get_running_loop)
+                # TestClient serves the dashboard on its own event loop.
+                server.is_running = lambda: True
+                runtime._archive_dashboard = archive
+            mcp = stack.enter_context(TestClient(
+                create_app(db.db_path, TOKEN, settings=settings), base_url="http://127.0.0.1"
+            ))
+
+            denied = _call_tool(mcp, tool, rename)
+            assert denied["isError"] and "permission_denied" in denied["content"][0]["text"]
+            settings.save_setting(SettingsKey.API_CONTROL_MEETINGS, True)
+            for target_id, error in (("m_missing", "not_found"), (paired_id, "not_found"), (" ", "refused")):
+                rejected = _call_tool(mcp, tool, {**rename, "meeting_id": target_id})
+                assert rejected["isError"] and error in rejected["content"][0]["text"]
+            claim = FinalizationClaim(meeting_id)
+            try:
+                busy = _call_tool(mcp, tool, rename)
+                assert busy["isError"] and "busy" in busy["content"][0]["text"]
+            finally:
+                claim.release()
+            if dashboard_mode == "historical":
+                busy = _call_tool(mcp, tool, {**rename, "meeting_id": current.meeting_id})
+                assert busy["isError"] and "busy" in busy["content"][0]["text"]
+                live = _call_tool(mcp, tool, {
+                    "action": "rename_participant", "participant_id": "p_spk1", "display_name": "Grace",
+                })
+                assert live["structuredContent"]["meeting_id"] == current.meeting_id
+
+            renamed = _call_tool(mcp, tool, rename)["structuredContent"]
+            assert renamed["meeting_id"] == meeting_id
+            assert renamed["effect"]["participant"]["display_name"] == "Ada"
+            assert renamed["effect"]["participant"]["name_source"] == "human"
+            assert claim.is_current
+            reassigned = _call_tool(mcp, tool, {
+                "meeting_id": meeting_id, "action": "reassign_speaker",
+                "segment_id": "sg_aaa111", "participant_id": speaker.target_id,
+            })["structuredContent"]
+            assert reassigned["seq"] == renamed["seq"] + 1
+            assert repo.get_event(meeting_id, reassigned["seq"])["inverse"]
+
+            segment = _call_tool(mcp, "get_meeting_segment", {
+                "meeting_id": meeting_id, "segment_id": "sg_aaa111",
+            })["structuredContent"]
+            assert segment["speaker_participant_id"] == speaker.target_id
+            assert repo.get_segment(meeting_id, "sg_aaa111")["speaker_pinned"] is True
+            assert segment["text"] == "hello world"
+            insights = _call_tool(mcp, "get_meeting_insights", {
+                "meeting_id": meeting_id,
+            })["structuredContent"]
+            assert insights["participants"][0]["display_name"] == "Ada"
+
+            if dashboard is not None:
+                detail = dashboard.get(f"/api/meetings/{meeting_id}", params={"token": target["host_token"]})
+                assert detail.status_code == 200
+                assert detail.json()["state"]["participants"][speaker.target_id]["display_name"] == "Ada"
+    finally:
+        set_app_control(None)
 
 
 def test_meeting_status_and_dashboard_state_expose_live_and_job_progress(tmp_path):

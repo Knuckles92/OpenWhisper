@@ -800,7 +800,7 @@ class FinalizationClaim:
     after release and must not be shared by concurrent pipeline calls.
     """
 
-    def __init__(self, meeting_id: str):
+    def __init__(self, meeting_id: str, *, track_latest: bool = True):
         self.meeting_id = meeting_id
         self._active = False
         with _running_lock:
@@ -809,7 +809,8 @@ class FinalizationClaim:
                     "post-meeting steps are already running for this meeting"
                 )
             _running_meetings.add(meeting_id)
-            _latest_claims[meeting_id] = self
+            if track_latest:
+                _latest_claims[meeting_id] = self
             self._active = True
 
     @property

@@ -528,7 +528,10 @@ def _meeting_repository(controller, runtime):
 
 def _apply_live_op(engine, op: dict[str, Any]):
     me_id = getattr(engine, "_me_participant_id", None)
-    results = engine.apply_client_action("host", me_id, op)
+    return _accepted_meeting_op(engine.apply_client_action("host", me_id, op))
+
+
+def _accepted_meeting_op(results):
     if not results or not results[0].ok:
         reason = results[0].reason if results else "rejected"
         raise ControlError(REFUSED, f"Meeting action rejected: {reason}")
@@ -829,9 +832,18 @@ def update_meeting_transcript_or_speaker(
     display_name: Optional[str] = None,
     segment_id: Optional[str] = None,
     text: Optional[str] = None,
+    meeting_id: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Rename a live meeting participant or reassign a transcript segment's speaker."""
-    _runtime, engine = _require_live_meeting_engine(controller)
+    """Apply a speaker edit to the active meeting or an explicitly selected saved meeting."""
+    if meeting_id is None:
+        _, engine = _require_live_meeting_engine(controller)
+    else:
+        runtime = getattr(controller, "meeting_runtime", None)
+        if runtime is None:
+            raise ControlError(UNAVAILABLE, "Meeting Mode is not available in this build.")
+        meeting_id = _resolve_meeting_ref(controller, runtime, meeting_id)
+        if meeting_id is None:
+            raise ControlError(REFUSED, "Pass a meeting ID or ref to edit a saved meeting.")
     act = (action or "").strip().lower()
     if act == "rename_participant":
         if not participant_id or not display_name or not display_name.strip():
@@ -855,10 +867,14 @@ def update_meeting_transcript_or_speaker(
             "action must be one of: rename_participant, reassign_speaker.",
         )
 
-    res = _apply_live_op(engine, op)
+    if meeting_id is None:
+        res = _apply_live_op(engine, op)
+        meeting_id = str(getattr(engine, "meeting_id", "") or "")
+    else:
+        res = _accepted_meeting_op(runtime.apply_saved_speaker_action(meeting_id, op))
     return {
         "ok": True,
-        "meeting_id": str(getattr(engine, "meeting_id", "") or ""),
+        "meeting_id": meeting_id,
         "action": act,
         "seq": res.seq,
         "target_id": res.target_id,

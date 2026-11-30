@@ -276,8 +276,14 @@ def _register_meeting_control_tools(mcp, hints, live_call) -> None:
         participant_id: OptShortStr = None,
         display_name: OptShortStr = None,
         segment_id: OptShortStr = None,
+        meeting_id: ShortStr | None = None,
     ) -> dict[str, object]:
-        """Rename a participant or reassign a transcript segment's speaker in the active meeting; needs Control Meeting Mode."""
+        """Rename a participant or reassign a segment's speaker. Needs Control Meeting Mode.
+
+        Omit meeting_id for the active meeting. For a finished local meeting,
+        pass its ID or ref from list_meetings. Get participant IDs from
+        get_meeting_insights and segment IDs from list_meeting_segments.
+        """
         return await live_call(
             permissions.CONTROL_MEETINGS,
             lambda _saved: require_app_control().update_meeting_transcript_or_speaker(
@@ -285,6 +291,7 @@ def _register_meeting_control_tools(mcp, hints, live_call) -> None:
                 participant_id=participant_id,
                 display_name=display_name,
                 segment_id=segment_id,
+                meeting_id=meeting_id,
             ),
         )
 

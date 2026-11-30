@@ -477,6 +477,7 @@ class QtAppControl:
         display_name: Optional[str] = None,
         segment_id: Optional[str] = None,
         text: Optional[str] = None,
+        meeting_id: Optional[str] = None,
     ) -> dict:
         from services.automation import app_control_ext as ext
 
@@ -487,6 +488,7 @@ class QtAppControl:
             display_name=display_name,
             segment_id=segment_id,
             text=text,
+            meeting_id=meeting_id,
         )
 
     def request_meeting_note_adjustment(

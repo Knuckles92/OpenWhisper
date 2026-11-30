@@ -47,6 +47,7 @@ from meeting.stored import (
 from meeting.time_utils import meeting_duration_s
 from meeting.web.auth import resolve_role
 from meeting.web.ws import WsHub
+from services.automation.control import BUSY, ControlError
 from services.titles import normalize_title
 
 logger = logging.getLogger(__name__)
@@ -328,7 +329,9 @@ class _AppContext:
         store = self.live_store(meeting_id)
         if store is not None:
             return store
-        if meeting_id not in self.review_stores:
+        store = self.review_stores.get(meeting_id)
+        # A different dashboard may have committed a saved edit.
+        if store is None or store.seq < (meeting.get("state_seq") or 0):
             self.review_stores[meeting_id] = open_store(
                 self.repository, meeting_id, meeting, historical=True
             )
@@ -392,9 +395,20 @@ class _AppContext:
         store = self.live_store(meeting_id)
         if store is not None:
             return await asyncio.to_thread(store.snapshot)
-        if meeting_id in self.review_stores:
-            return await asyncio.to_thread(self.review_stores[meeting_id].snapshot)
+        cached = self.review_stores.get(meeting_id)
+        if cached is not None:
+            snapshot = await asyncio.to_thread(cached.snapshot)
+            if snapshot["seq"] >= (meeting.get("state_seq") or 0):
+                return snapshot
         return await asyncio.to_thread(_stored_state, meeting_id, meeting)
+
+    async def apply_saved_speaker_action(self, meeting_id: str, op: Dict[str, Any]):
+        """Use the same historical store as insight reviews and reports."""
+        meeting = await self.saved_meeting(meeting_id)
+        if meeting_id in self.insights_running:
+            raise ControlError(BUSY, "Wait for the meeting's current work to finish.")
+        store = self.owning_store(meeting_id, meeting)
+        return await asyncio.to_thread(store.apply, "host", None, [op])
 
     async def retitle_saved_meeting(self, meeting_id: str, title: str) -> Dict[str, Any]:
         """Shared local action; callers establish authorization before dispatch."""
@@ -408,10 +422,10 @@ class _AppContext:
                 self.engine.apply_client_action, "host", None, set_title,
             )
             return {"ok": _first_result_ok(results), "title": title}
-        await self.saved_meeting(meeting_id)
+        meeting = await self.saved_meeting(meeting_id)
         if meeting_id in self.review_stores:
             results = await asyncio.to_thread(
-                self.review_stores[meeting_id].apply, "host", None, [set_title],
+                self.owning_store(meeting_id, meeting).apply, "host", None, [set_title],
             )
             return {"ok": _first_result_ok(results), "title": title}
         await asyncio.to_thread(self.repository.rename_meeting, meeting_id, title)
@@ -773,6 +787,7 @@ def _register_title_and_review_routes(app: FastAPI, ctx: _AppContext) -> None:
 
     app.state.retitle_saved_meeting = ctx.retitle_saved_meeting
     app.state.refresh_saved_meeting_title = ctx.refresh_saved_meeting_title
+    app.state.apply_saved_speaker_action = ctx.apply_saved_speaker_action
 
     @app.post("/api/meetings/{meeting_id}/rename")
     async def api_rename_meeting(meeting_id: str, request: Request,

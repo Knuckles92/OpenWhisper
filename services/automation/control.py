@@ -138,6 +138,7 @@ class AppControl(Protocol):
         display_name: Optional[str] = None,
         segment_id: Optional[str] = None,
         text: Optional[str] = None,
+        meeting_id: Optional[str] = None,
     ) -> dict: ...
     def request_meeting_note_adjustment(
         self, *, text: str, wait: bool = True, timeout_s: float = 60.0

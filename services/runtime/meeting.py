@@ -728,6 +728,45 @@ class MeetingRuntime(QObject):
                 # closed; repository writes also preserve the canonical title.
                 logger.exception("Could not refresh a dashboard's meeting title")
 
+    def apply_saved_speaker_action(self, meeting_id: str, op: Dict[str, Any]):
+        """Apply an authorized speaker edit through the saved meeting's owning store."""
+        from meeting.refinalize import FinalizationBusyError, FinalizationClaim
+        from meeting.stored import open_store
+        from services.automation.control import BUSY, NOT_FOUND, ControlError
+
+        claim = None
+        try:
+            with self._lock:
+                repo = self._repository()
+                if self._archive_starting or self.meeting_busy(meeting_id):
+                    raise ControlError(BUSY, "Wait for the meeting's current work to finish.")
+                # Exclude reruns without superseding their queued progress events.
+                claim = FinalizationClaim(meeting_id, track_latest=False)
+                meeting = repo.get_meeting(meeting_id)
+                if meeting is None or meeting.get("origin_device_id") is not None:
+                    raise ControlError(NOT_FOUND, "Local meeting not found.")
+                if meeting["status"] not in {"ended", "failed"}:
+                    raise ControlError(BUSY, "Wait for the meeting's current work to finish.")
+                owners = [self._engine, self._archive_dashboard, *self._background_engines.values()]
+                for owner in owners:
+                    if (getattr(owner, "meeting_id", None) == meeting_id
+                            and getattr(owner, "store", None) is not None):
+                        return owner.apply_client_action("host", None, op)
+                for owner in owners:
+                    server = getattr(owner, "_server", None)
+                    if server is not None and server.is_running():
+                        break
+                else:
+                    store = open_store(repo, meeting_id, meeting, historical=True)
+                    return store.apply("host", None, [op])
+            # An open dashboard can already own a review store for this ID.
+            return server.apply_saved_speaker_action(meeting_id, op)
+        except FinalizationBusyError as exc:
+            raise ControlError(BUSY, "Wait for the meeting's current work to finish.") from exc
+        finally:
+            if claim is not None:
+                claim.release()
+
     def skip_finalization(self, meeting_id: Optional[str] = None) -> bool:
         """Skip waiting for an external MCP agent to finalize insights."""
         with self._lock:

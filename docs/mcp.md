@@ -120,7 +120,8 @@ of an incorrect Running status.
 | `run_action`, `run_transform` | Run a saved action or text transform on text; needs **Run actions** |
 | `notify_user` | Show a short notice near the pointer; needs **Run actions** |
 | `start_dictation`, `stop_dictation`, `cancel_dictation` | Record for dictation, an action, a cleanup profile, or voice routing; needs **Start recordings** |
-| `get_meeting_live_state`, `get_meeting_dashboard_state`, `start_meeting`, `pause_meeting`, `resume_meeting`, `end_meeting`, `background_meeting`, `retry_meeting_finalization`, `manage_recovered_meeting`, `open_meeting_view`, `update_live_meeting`, `manage_meeting_card_item`, `manage_meeting_question`, `update_meeting_transcript_or_speaker`, `request_meeting_note_adjustment`, `request_meeting_custom_report`, `undo_live_meeting_action` | Inspect live Meeting Mode status, duration, job progress (scheduler, finalization steps, background jobs, running reports), and full dashboard state; control lifecycle, live metadata/AI toggle, cards, Q&A, speakers/segments, note adjustments, custom reports, and undo; mutations need **Control Meeting Mode** |
+| `get_meeting_live_state`, `get_meeting_dashboard_state`, `start_meeting`, `pause_meeting`, `resume_meeting`, `end_meeting`, `background_meeting`, `retry_meeting_finalization`, `manage_recovered_meeting`, `open_meeting_view`, `update_live_meeting`, `manage_meeting_card_item`, `manage_meeting_question`, `request_meeting_note_adjustment`, `request_meeting_custom_report`, `undo_live_meeting_action` | Inspect live Meeting Mode status, duration, job progress (scheduler, finalization steps, background jobs, running reports), and full dashboard state; control lifecycle, live metadata/AI toggle, cards, Q&A, note adjustments, custom reports, and undo; mutations need **Control Meeting Mode** |
+| `update_meeting_transcript_or_speaker` | Rename a speaker or reassign a segment in the active meeting or a finished local meeting; needs **Control Meeting Mode** |
 | `get_meeting_intelligence_context`, `patch_meeting_state`, `report_meeting_agent_activity`, `complete_meeting_note_adjustment`, `complete_meeting_finalization`, `submit_meeting_custom_report` | Act as Meeting Mode's external AI intelligence engine: fetch compact dashboard + corrected incremental transcript context (live read), apply batched `actor_type="agent"` updates (`proposed` status, human-edit locks, `sg_...` evidence validation, `pass_kind` scopes), report heartbeat activity, resolve note-adjustment requests, complete post-meeting finalization, and submit custom reports; writes need **Act as Meeting Intelligence** |
 | `list_walkthroughs`, `get_walkthrough` | Browse and read saved walkthroughs by `#001` reference, `latest`, or folder ID (with optional screenshots); needs **Read saved walkthroughs** |
 | `start_walkthrough`, `finish_walkthrough`, `cancel_walkthrough`, `set_walkthrough_paused`, `snap_walkthrough`, `choose_walkthrough_snap_mode`, `edit_walkthrough_shots`, `run_walkthrough_writeup`, `take_screenshot` | Control walkthrough recording, screenshots, shot order, and AI write-ups; needs **Control walkthroughs & screenshots** |
@@ -231,6 +232,14 @@ both the desktop and MCP. Meeting retitling updates the saved state and any
 open dashboard. Titles must contain 1–200 characters without control characters.
 Only local records can be changed; active, paused, recovering, or finalizing
 meetings must finish first.
+
+To edit a saved meeting's speaker labels, pass its ID or local ref (for example,
+`M-001`) as `meeting_id` to `update_meeting_transcript_or_speaker`. Use
+`get_meeting_insights` for participant IDs and `list_meeting_segments` for segment
+IDs. With `action="rename_participant"`, supply `participant_id` and `display_name`.
+With `action="reassign_speaker"`, supply `segment_id` and the new `participant_id`.
+Reassignments are pinned so later automatic speaker identification preserves them.
+Omit `meeting_id` to edit the active meeting. Both actions require **Control Meeting Mode**.
 
 **Read app preferences** permits reading the supported preference catalog.
 Each preference has its own checkbox granting write access. The initial catalog
