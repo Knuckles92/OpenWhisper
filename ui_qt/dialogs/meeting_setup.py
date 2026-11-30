@@ -33,11 +33,14 @@ class MeetingSetupDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Set up Meeting Mode")
         self.setMinimumWidth(420)
+        self._starting = starting
+        self._models = None
         self._models_ready = False
         self._audio_ready = False
         self._checked_audio = False
         self._permission_missing = False
         self._system_audio_verified = False
+        self._microphone_verified = False
         self._future = None
         self._checking_audio = False
         self._pending_result = None
@@ -54,18 +57,19 @@ class MeetingSetupDialog(QDialog):
         title = self._label("Set up Meeting Mode")
         title.setObjectName("headerLabel")
         layout.addWidget(title)
-        layout.addWidget(self._label(
-            "Prepare your meeting speech and speaker models. Then speak and play "
-            "sound through the output your calls use while the audio check runs. "
-            "The test audio is discarded."
-        ))
-        self.model_status = self._label("Checking meeting models…")
+        self.model_status = self._label("Checking speech and speaker identification…")
         layout.addWidget(self.model_status)
         self.prepare_button = Button("Download missing files")
         self.prepare_button.clicked.connect(self._prepare)
         layout.addWidget(self.prepare_button)
+        self.recheck_button = Button("Recheck speech and speakers")
+        self.recheck_button.clicked.connect(self._inspect)
+        layout.addWidget(self.recheck_button)
 
-        self.audio_status = self._label("Microphone and system audio have not been checked.")
+        self.audio_status = self._label(
+            "Microphone · Not checked\nSystem audio · Not checked\n"
+            "During the check, speak and play sound through your call output. Test audio is discarded."
+        )
         layout.addWidget(self.audio_status)
         self.audio_levels = QWidget()
         levels_layout = QVBoxLayout(self.audio_levels)
@@ -98,7 +102,7 @@ class MeetingSetupDialog(QDialog):
         cancel.clicked.connect(self.reject)
         footer.addWidget(cancel)
         self.skip_button = Button("Start anyway")
-        self.skip_button.setVisible(starting)
+        self.skip_button.hide()
         self.skip_button.clicked.connect(self.accept)
         footer.addWidget(self.skip_button)
         self.start_hint = self._label("")
@@ -107,7 +111,7 @@ class MeetingSetupDialog(QDialog):
         self.finish_button.clicked.connect(self._finish)
         footer.addWidget(self.finish_button)
         layout.addLayout(footer)
-        self._run(inspect_models, self._show_models, self.model_status)
+        self._inspect()
 
     @property
     def system_audio_policy(self) -> str:
@@ -163,9 +167,15 @@ class MeetingSetupDialog(QDialog):
         except Exception as exc:
             logger.warning("Meeting setup step failed", exc_info=True)
             self._status_label.setText(
-            f"Couldn't complete this step. {friendly_error_message(exc)}"
-        )
+                f"Couldn't complete this step. {friendly_error_message(exc)}"
+            )
         self._update_buttons()
+
+    def _inspect(self):
+        self._models = None
+        self._models_ready = False
+        self.model_status.setText("Checking speech and speaker identification…")
+        self._run(inspect_models, self._show_models, self.model_status)
 
     def _prepare(self):
         cancel, report = self._cancel, self._progress.put
@@ -173,27 +183,32 @@ class MeetingSetupDialog(QDialog):
         self._run(lambda: prepare_models(cancel, report), self._show_models, self.model_status)
 
     def _show_models(self, models):
-        missing = models.missing
-        self._models_ready = not missing
-        text = f"Speech engine: {models.label}\n"
-        if missing:
-            text += "Still needed: " + ", ".join(missing)
+        self._models = models
+        self._models_ready = not (models.missing or models.speech_error or models.speaker_warning)
+        if models.speech_error:
+            speech = f"Unavailable. {models.speech_error}"
+        elif models.remote_speech:
+            speech = f"Ready · {models.label}"
+        elif models.speech_download or models.runtime:
+            needed = [name for name, missing in (("model", models.speech_download),
+                                                 ("runtime", models.runtime)) if missing]
+            speech = f"{models.label} · Download needed ({' and '.join(needed)})"
         else:
-            text += "Required local files are ready."
-        self.model_status.setText(text)
+            speech = f"{models.label} · Local files installed"
+        self.model_status.setText(
+            f"Speech transcription · {speech}\nLive speaker labels · {models.speaker_status}"
+        )
 
     def _check_audio(self):
         self._checked_audio = False
         self._audio_ready = False
         self._system_audio_verified = False
+        self._microphone_verified = False
         allowed = True
         if system_audio_permission_required() and not system_audio_permission_granted():
             allowed = request_system_audio_permission()
         self._permission_missing = not allowed
         self.audio_settings.setVisible(self._permission_missing)
-        self.skip_button.setText(
-            "Start with microphone only" if self._permission_missing else "Start anyway"
-        )
         self.audio_status.setText("Opening audio devices…")
         for meter in self.audio_meters:
             meter.setValue(0)
@@ -228,35 +243,55 @@ class MeetingSetupDialog(QDialog):
     def _show_audio(self, audio):
         self._checked_audio = True
         self._audio_ready = audio.ready
+        self._microphone_verified = audio.microphone == "Signal detected"
         self._system_audio_verified = audio.system_audio_verified
-        message = f"Microphone: {audio.microphone}\nSystem audio: {audio.system_audio}"
+        mic = f"Microphone ({audio.microphone_name})" if audio.microphone_name else "Microphone"
+        message = f"{mic} · {audio.microphone}\nSystem audio · {audio.system_audio}"
+        self.audio_button.setText("Check audio again")
         if self._permission_missing:
             message += "\nGrant access in System Settings. You may need to relaunch OpenWhisper before retrying."
+        elif audio.system_audio == "No signal detected":
+            message += "\nPlay sound through the output used for calls, then check again."
         elif sys.platform.startswith("linux") and not self._system_audio_verified:
             message += "\nCheck the default output in Sound settings and make sure PulseAudio or PipeWire-Pulse is running."
+        elif not self._system_audio_verified:
+            message += "\nCheck your system audio capture settings, then try again."
         if audio.microphone == "No signal detected":
             message += "\nSpeak close to the microphone or turn up its input level, then retry."
+        elif audio.microphone != "Signal detected":
+            message += "\nCheck the selected microphone and microphone access, then retry."
         self.audio_status.setText(message)
 
     def _update_buttons(self):
         idle = self._future is None
-        self.prepare_button.setEnabled(idle and not self._models_ready)
+        models = self._models
+        self.prepare_button.setVisible(bool(idle and models and models.missing))
+        self.recheck_button.setVisible(bool(idle and (models is None or models.speech_error
+                                                     or models.speaker_warning)))
         self.audio_button.setEnabled(idle)
-        self.skip_button.setEnabled(idle and self._checked_audio
-                                    and not (self._models_ready and self._audio_ready))
-        ready = idle and self._models_ready and self._audio_ready
-        self.finish_button.set_active(ready)
-        self.finish_button.setEnabled(ready)
-        if not idle:
-            hint = "Wait for the audio check." if self._checking_audio else "Wait for model preparation."
-        elif not self._models_ready:
-            hint = "Prepare the required meeting models to continue."
-        elif not self._checked_audio:
-            hint = "Run the audio check to continue."
+        ready = self._models_ready and self._audio_ready
+        can_override = bool(self._starting and self._checked_audio and models
+                            and not models.speech_error and not ready)
+        self.skip_button.setVisible(can_override)
+        self.skip_button.setEnabled(idle and can_override)
+        if self._permission_missing:
+            override = ("Start with microphone only" if self._microphone_verified
+                        else "Start with unverified microphone only")
+        elif models and (models.speech_download or models.runtime):
+            override = "Start without live transcription"
         elif not self._audio_ready:
-            hint = "Retry the audio check after resolving the issues above."
+            override = "Start with unverified audio"
         else:
-            hint = ""
+            override = "Start with basic speaker labels"
+        self.skip_button.setText(override)
+        self.finish_button.setVisible(not can_override)
+        self.finish_button.set_active(idle and ready)
+        self.finish_button.setEnabled(idle and ready)
+        hint = ""
+        if idle and models and models.speech_error:
+            hint = "Meeting Mode needs a working speech engine on the paired computer."
+        elif idle and ready:
+            hint = "Ready to start a meeting."
         self.start_hint.setText(hint)
         self.start_hint.setVisible(bool(hint))
 

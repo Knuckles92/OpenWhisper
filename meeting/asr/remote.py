@@ -71,6 +71,30 @@ def _is_this_computer(fingerprint: str) -> bool:
     return bool(own) and hmac.compare_digest(own, str(fingerprint).upper())
 
 
+def meeting_host_model(ready: dict, host_name: str) -> tuple[str, str]:
+    """Validate the advertised engine for both setup and live meetings."""
+    from config import config
+    from services.local_asr.catalog import MODELS
+
+    engine = ready.get("engine") or {}
+    family, model = engine.get("family"), engine.get("model")
+    supported = (
+        family == "local_whisper" and model in config.WHISPER_MODEL_CHOICES
+    ) or (
+        model in MODELS and MODELS[model].backend == family and MODELS[model].meeting
+    )
+    if not engine.get("available"):
+        raise RemoteMeetingUnavailable(
+            f"{host_name}: {engine.get('status') or 'speech engine is not ready'}."
+        )
+    if not supported:
+        raise RemoteMeetingUnavailable(
+            f"{host_name}'s engine does not support meetings. Select Whisper, "
+            "Parakeet, Nemotron or Moonshine in Remote engine → Manage host models."
+        )
+    return family, model
+
+
 class MeetingRemoteBackend(RemoteSpeechBackend):
     """Independent of dictation; never switches the host's shared engine."""
 
@@ -103,25 +127,7 @@ class MeetingRemoteBackend(RemoteSpeechBackend):
             self._connection_busy = exc
             raise
         try:
-            engine = ready.get("engine") or {}
-            family, model = engine.get("family"), engine.get("model")
-            from services.local_asr.catalog import MODELS
-            from config import config
-
-            supported = (
-                family == "local_whisper" and model in config.WHISPER_MODEL_CHOICES
-            ) or (
-                model in MODELS and MODELS[model].backend == family and MODELS[model].meeting
-            )
-            if not engine.get("available"):
-                raise RemoteMeetingUnavailable(
-                    f"{self.host_name}: {engine.get('status') or 'speech engine is not ready'}."
-                )
-            if not supported:
-                raise RemoteMeetingUnavailable(
-                    f"{self.host_name}'s engine does not support meetings. Select Whisper, "
-                    "Parakeet, Nemotron or Moonshine in Remote engine → Manage host models."
-                )
+            family, model = meeting_host_model(ready, self.host_name)
             if self.route.get("model") and (
                 family != self.route.get("family") or model != self.route["model"]
             ):

@@ -36,18 +36,67 @@ def test_inspect_models_checks_selected_meeting_runtime(monkeypatch, cached):
     resolve.assert_called_once_with("parakeet", "auto")
 
 
-def test_inspect_remote_does_not_require_local_speech_models(monkeypatch):
+@pytest.mark.parametrize("available,model,expected_error", [
+    (True, "base", ""),
+    (False, "base", "Loading"),
+    (True, "unsupported", "does not support meetings"),
+])
+def test_remote_setup_uses_meeting_engine_and_speaker_capabilities(
+    monkeypatch, available, model, expected_error,
+):
     from services import components, hf_access
+    from services.remote_asr import meeting_client
 
     monkeypatch.setattr(meeting_setup.settings_manager, "load_all_settings", lambda: {
         SettingsKey.MEETING_SPEECH_SEPARATE: True,
         SettingsKey.MEETING_ASR_SOURCE: "remote",
+        SettingsKey.MEETING_SPEAKER_ID_BACKEND: "remote_host",
     })
-    monkeypatch.setattr(components, "speaker_model_path", lambda: "speaker.onnx")
-    cached = Mock()
-    monkeypatch.setattr(hf_access, "is_model_cached", cached)
-    assert meeting_setup.inspect_models().missing == []
-    cached.assert_not_called()
+    connection = Mock(ready={
+        "host": {"name": "Studio"},
+        "engine": {"family": "local_whisper", "model": model,
+                   "available": available, "status": "Loading"},
+        "capabilities": {"speaker_diarization": True},
+    })
+    connect = Mock(return_value=connection)
+    monkeypatch.setattr(meeting_client, "_default_connect", connect)
+    monkeypatch.setattr(components, "speaker_model_path", lambda: pytest.fail("Local speaker lookup"))
+    monkeypatch.setattr(hf_access, "is_model_cached", lambda _: pytest.fail("Local speech lookup"))
+
+    plan = meeting_setup.inspect_models()
+    assert not plan.missing
+    assert plan.speaker_status == "Available on Studio"
+    assert not plan.speaker_warning
+    if expected_error:
+        assert expected_error in plan.speech_error
+    else:
+        assert plan.speech_error == ""
+        assert plan.label == "base on Studio"
+    connect.assert_called_once_with()
+    connection.close.assert_called_once_with()
+    connection.request.assert_not_called()
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_local_speaker_setup_follows_runtime_fallback(monkeypatch, available):
+    from services import components, hf_access
+    from services.remote_asr import meeting_client
+
+    monkeypatch.setattr(meeting_setup.settings_manager, "load_all_settings", lambda: {
+        SettingsKey.MEETING_SPEECH_SEPARATE: True,
+        SettingsKey.MEETING_ASR_MODEL: "base",
+        SettingsKey.MEETING_SPEAKER_ID_BACKEND: "local",
+    })
+    monkeypatch.setattr("meeting.diarize.embedder.has_local_speaker_runtime", lambda: False)
+    monkeypatch.setattr(components, "speaker_model_path", lambda: pytest.fail("Local speaker lookup"))
+    monkeypatch.setattr(hf_access, "is_model_cached", lambda _model: True)
+    monkeypatch.setattr(meeting_client, "inspect_paired_host", lambda: {
+        "capabilities": {"speaker_diarization": available},
+    })
+    plan = meeting_setup.inspect_models()
+    assert not plan.missing
+    assert plan.speaker_warning is not available
+    assert not plan.remote_speech
 
 
 def test_prepare_installs_only_missing_files_and_releases_claims(monkeypatch):
@@ -104,7 +153,7 @@ def test_audio_check_routes_and_closes_both_devices(monkeypatch, platform, backe
     from services import audio_devices
 
     monkeypatch.setattr(meeting_setup, "sys", SimpleNamespace(platform=platform))
-    device = {"index": 0, "samplerate": 16000, "channels": 1}
+    device = {"index": 0, "samplerate": 16000, "channels": 1, "name": "Desk mic"}
     monkeypatch.setattr(audio_devices, "load_priority", lambda: [])
     monkeypatch.setattr(devices, "find_mic_device", lambda _priority: device)
     find_loopback = Mock(return_value=device if backend == "wasapi" else None)
@@ -135,6 +184,7 @@ def test_audio_check_routes_and_closes_both_devices(monkeypatch, platform, backe
     monkeypatch.setattr(soundcard_stream, "SoundcardLoopbackSource", soundcard)
     result = meeting_setup.check_audio(threading.Event(), seconds=0)
     assert result.ready is ready
+    assert result.microphone_name == "Desk mic"
     assert result.microphone == "Signal detected"
     assert result.system_audio == ("Signal detected" if ready else "No signal detected")
     assert stopped == [CHANNEL_LOOPBACK, CHANNEL_MIC]
@@ -248,6 +298,42 @@ def _wait_until_idle(dialog, timeout_ms=5000):
     assert dialog.audio_button.isEnabled()
 
 
+def test_offline_host_blocks_start_until_recheck_even_with_good_audio(monkeypatch):
+    from services.remote_asr import meeting_client
+
+    monkeypatch.setattr(meeting_setup.settings_manager, "load_all_settings", lambda: {
+        SettingsKey.MEETING_SPEECH_SEPARATE: True,
+        SettingsKey.MEETING_ASR_SOURCE: "remote",
+        SettingsKey.MEETING_SPEAKER_ID_BACKEND: "off",
+    })
+    monkeypatch.setattr(meeting_client, "inspect_paired_host", Mock(side_effect=[
+        RuntimeError("Studio is offline."), {
+            "host": {"name": "Studio"},
+            "engine": {"available": True, "family": "local_whisper", "model": "base"},
+        },
+    ]))
+    monkeypatch.setattr(ui, "system_audio_permission_required", lambda: False)
+    monkeypatch.setattr(ui, "check_audio", lambda *_args, **_kwargs:
+                        meeting_setup.AudioCheck("Signal detected", "Signal detected"))
+    dialog = ui.MeetingSetupDialog(starting=True)
+    try:
+        _wait_until_idle(dialog)
+        assert "Studio is offline" in dialog.model_status.text()
+        assert dialog.prepare_button.isHidden()
+        assert not dialog.recheck_button.isHidden()
+        dialog.audio_button.click()
+        _wait_until_idle(dialog)
+        assert not dialog.finish_button.isEnabled()
+        assert dialog.skip_button.isHidden()
+        dialog.recheck_button.click()
+        _wait_until_idle(dialog)
+        assert "base on Studio" in dialog.model_status.text()
+        assert dialog.finish_button.isEnabled()
+        assert dialog.recheck_button.isHidden()
+    finally:
+        dialog.close()
+
+
 @pytest.mark.usefixtures("isolated_app_theme")
 @pytest.mark.parametrize("mode", ["classic", "omarchy"])
 @pytest.mark.parametrize("font_percent", [100, 130])
@@ -256,7 +342,9 @@ def test_setup_fits_narrow_windows(monkeypatch, tmp_path, mode, font_percent):
     from ui_qt.utils.theme_manager import ThemeManager
 
     monkeypatch.setenv("OPENWHISPER_UI", mode)
-    monkeypatch.setattr(ui, "inspect_models", lambda: meeting_setup.ModelSetup("Parakeet"))
+    monkeypatch.setattr(ui, "inspect_models", lambda: meeting_setup.ModelSetup(
+        "Parakeet on Studio", remote_speech=True, speaker_status="Available on Studio",
+    ))
     apply_ui_font_scale(font_percent, app=QApplication.instance(), theme_manager=ThemeManager())
     dialog = ui.MeetingSetupDialog(starting=True)
     try:

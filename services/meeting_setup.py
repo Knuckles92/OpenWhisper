@@ -39,6 +39,10 @@ class ModelSetup:
     speech_download: str = ""
     runtime: str = ""
     speaker_download: bool = False
+    speech_error: str = ""
+    remote_speech: bool = False
+    speaker_status: str = "Off (Me / Others)"
+    speaker_warning: bool = False
 
     @property
     def missing(self) -> list[str]:
@@ -55,18 +59,64 @@ def inspect_models() -> ModelSetup:
     from services.components import is_installed, speaker_model_path
     from services.hf_access import is_model_cached
     from services.local_asr.catalog import MODELS, resolve_runtime, selected_device
-    from transcriber.local_backend import LocalWhisperBackend
 
     settings = settings_manager.load_all_settings()
-    speaker_download = (
-        resolve_meeting_speaker_id_backend(settings) != MeetingSpeakerIdBackend.OFF
-        and not speaker_model_path()
-    )
-    if resolve_meeting_asr_source(settings) == "remote":
-        return ModelSetup("Remote speech engine", speaker_download=speaker_download)
+    remote_speech = resolve_meeting_asr_source(settings) == "remote"
+    speaker = resolve_meeting_speaker_id_backend(settings)
+    remote_speaker = speaker == MeetingSpeakerIdBackend.REMOTE_HOST
+    if speaker in (MeetingSpeakerIdBackend.LOCAL, MeetingSpeakerIdBackend.OPENAI):
+        # MeetingEngine falls back to host embeddings when ONNX cannot load.
+        from meeting.diarize.embedder import has_local_speaker_runtime
+        remote_speaker = not has_local_speaker_runtime()
+
+    ready = {}
+    host_error = ""
+    if remote_speech or remote_speaker:
+        from services.remote_asr.meeting_client import inspect_paired_host
+
+        try:
+            ready = inspect_paired_host()
+        except Exception as exc:
+            logger.info("Meeting setup could not check the paired host: %s", exc)
+            host_error = str(exc) or "Could not reach the paired host."
+    host = (ready.get("host") or {}).get("name") or "paired host"
+
+    speaker_download = False
+    speaker_warning = False
+    if speaker == MeetingSpeakerIdBackend.OFF:
+        speaker_status = "Off (Me / Others)"
+    elif remote_speaker:
+        available = (ready.get("capabilities") or {}).get("speaker_diarization") is True
+        speaker_warning = not available
+        if available:
+            speaker_status = f"Available on {host}"
+        elif host_error:
+            speaker_status = "Host unavailable. Meeting will use Me / Others."
+            if not remote_speech:
+                speaker_status += f" {host_error}"
+        else:
+            speaker_status = f"Unavailable on {host}. Check speaker identification on the host or use Me / Others."
+    else:
+        speaker_download = not speaker_model_path()
+        speaker_status = "Download needed" if speaker_download else "Local model installed"
+
+    if remote_speech:
+        from meeting.asr.remote import RemoteMeetingUnavailable, meeting_host_model
+
+        label = host
+        if not host_error:
+            try:
+                _family, model = meeting_host_model(ready, host)
+                label = f"{model} on {host}"
+            except RemoteMeetingUnavailable as exc:
+                host_error = str(exc)
+        return ModelSetup(label, speaker_download=speaker_download, remote_speech=True,
+                          speech_error=host_error, speaker_status=speaker_status,
+                          speaker_warning=speaker_warning)
 
     model = resolve_meeting_whisper_model(settings)
     if model == "auto":
+        from transcriber.local_backend import LocalWhisperBackend
         model = LocalWhisperBackend(model_name="auto", load=False).resolve_auto_model()
     entry = MODELS.get(model)
     runtime = ""
@@ -79,6 +129,8 @@ def inspect_models() -> ModelSetup:
         speech_download="" if is_model_cached(model) else model,
         runtime=runtime,
         speaker_download=speaker_download,
+        speaker_status=speaker_status,
+        speaker_warning=speaker_warning,
     )
 
 
@@ -141,6 +193,7 @@ def prepare_models(cancel: threading.Event, status) -> ModelSetup:
 class AudioCheck:
     microphone: str
     system_audio: str
+    microphone_name: str = ""
 
     @property
     def ready(self) -> bool:
@@ -198,10 +251,16 @@ def check_audio(
                     return ScreenCaptureKitLoopbackSource()
                 return None
 
-            mic = open_source(
-                CHANNEL_MIC, lambda: portaudio_source(CHANNEL_MIC, find_mic_device(load_priority())),
-                signal_rms=_SETUP_MIC_SIGNAL_RMS,
-            )
+            mic_name = ""
+
+            def microphone_source():
+                nonlocal mic_name
+                device = find_mic_device(load_priority())
+                if device:
+                    mic_name = device.get("name") or ""
+                return portaudio_source(CHANNEL_MIC, device)
+
+            mic = open_source(CHANNEL_MIC, microphone_source, signal_rms=_SETUP_MIC_SIGNAL_RMS)
             loopback = None
             if not cancel.is_set() and system_audio_allowed:
                 if sys.platform == "darwin":
@@ -243,6 +302,6 @@ def check_audio(
             system_result = (
                 result(loopback) if system_audio_allowed else "Screen & System Audio Recording permission needed"
             )
-            return AudioCheck(result(mic), system_result)
+            return AudioCheck(result(mic), system_result, mic_name)
     finally:
         _audio_check_lock.release()

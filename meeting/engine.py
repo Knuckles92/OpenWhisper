@@ -1825,7 +1825,9 @@ class MeetingEngine:
 
         # Automatic fallback when onnxruntime is absent (e.g. Client-Only build)
         # and a paired host advertises speaker_diarization.
-        if not self._has_onnxruntime():
+        from meeting.diarize.embedder import has_local_speaker_runtime
+
+        if not has_local_speaker_runtime():
             remote_diarizer = self._try_remote_diarizer_fallback()
             if remote_diarizer is not None:
                 if self._processing_stop.is_set():
@@ -1870,14 +1872,6 @@ class MeetingEngine:
                     diarization_available=available, diarization_reason=reason,
                 )
         self._emit_status()
-
-    @staticmethod
-    def _has_onnxruntime() -> bool:
-        try:
-            import onnxruntime  # noqa: F401
-        except ImportError:
-            return False
-        return True
 
     @staticmethod
     def _close_diarizer_embedder(diarizer: Any) -> None:

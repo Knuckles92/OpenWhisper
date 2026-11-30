@@ -98,6 +98,15 @@ def _default_connect() -> RemoteConnection:
     return conn
 
 
+def inspect_paired_host() -> dict:
+    """Read the authenticated host's advertised engine and capabilities without sending audio."""
+    connection = _default_connect()
+    try:
+        return connection.ready
+    finally:
+        connection.close()
+
+
 def _file_sha256(path: str) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as handle:
