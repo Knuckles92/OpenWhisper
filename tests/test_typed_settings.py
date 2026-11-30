@@ -222,11 +222,13 @@ def test_the_on_off_resolvers_were_all_found():
 
 #: Choices deliberately added after the 77b63c1 snapshot, tested directly rather
 #: than against the pre-feature oracle: remote_host in tests/test_remote_ai_services.py,
-#: external_mcp in tests/test_external_mcp_meeting_intelligence.py, and openai on
-#: typesafe_provider in tests/test_openai_decisions.py.
+#: external_mcp in tests/test_external_mcp_meeting_intelligence.py, openai on
+#: typesafe_provider in tests/test_openai_decisions.py, and none on
+#: meeting_agent_core for optional built-in meeting notes.
 NEW_CHOICES_SINCE_SNAPSHOT: frozenset[str] = frozenset({"remote_host", "external_mcp"})
 NEW_KEY_CHOICES_SINCE_SNAPSHOT: frozenset[tuple[str, str]] = frozenset({
     (str(SettingsKey.TYPESAFE_PROVIDER), "openai"),
+    (str(SettingsKey.MEETING_AGENT_CORE), "none"),
 })
 
 

@@ -380,6 +380,7 @@ class RecentMeetingRow(QFrame):
         self.title_label.setObjectName("meetingTitle")
         words.addWidget(self.title_label)
         meta = " · ".join(part for part in (
+            str(meeting.get("ref") or "").strip(),
             format_meeting_started_at(meeting.get("started_at")),
             format_meeting_duration(meeting),
         ) if part)

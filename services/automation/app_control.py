@@ -352,11 +352,18 @@ class QtAppControl:
         return ext.meeting_status(self._require())
 
     def start_meeting(
-        self, *, title: str = "", cloud: Optional[bool] = None, source: str = "mcp"
+        self,
+        *,
+        title: str = "",
+        intent: str = "",
+        cloud: Optional[bool] = None,
+        source: str = "mcp",
     ) -> dict:
         from services.automation import app_control_ext as ext
 
-        return call_on_qt(partial(ext.start_meeting, self._require(), title=title, cloud=cloud))
+        return call_on_qt(
+            partial(ext.start_meeting, self._require(), title=title, intent=intent, cloud=cloud)
+        )
 
     def pause_meeting(self) -> dict:
         from services.automation import app_control_ext as ext

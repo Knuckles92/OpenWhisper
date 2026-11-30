@@ -36,6 +36,9 @@ INSTRUCTIONS = (
     "with include_remote when a client is offline. Live client records are read-only. "
     "Walkthroughs carry easy reference numbers such as #001 (shown in the ready popup "
     "and list_walkthroughs); pass ref='#001', 'latest', or a folder id to get_walkthrough. "
+    "Local meetings carry easy reference numbers such as M-001 (shown in Past Meetings, "
+    "list_meetings, and get_history_digest); pass 'M-001', '#001', 'latest', 'active', "
+    "or a canonical m_... meeting_id to meeting tools, retitle_meeting, and annotations. "
     "Use get_history_digest to pull a bounded chronological batch of recent dictations, "
     "meetings, and (if allowed) walkthroughs with existing annotations (pass "
     "only_unannotated=true for incremental organizing). Use list_tags, get_record_annotation, "
@@ -84,6 +87,9 @@ Cursor = Annotated[str | None, Field(max_length=2048)]
 Query = Annotated[str, Field(min_length=1, max_length=500)]
 RecordId = Annotated[
     str, Field(min_length=1, max_length=200, pattern=r"^[^/\\?#\x00-\x1f]+$")
+]
+MeetingRef = Annotated[
+    str, Field(min_length=1, max_length=200, pattern=r"^[^/\\?\x00-\x1f]+$")
 ]
 Seconds = Annotated[float | None, Field(ge=0, allow_inf_nan=False)]
 Title = Annotated[str, Field(min_length=1, max_length=MAX_TITLE_LENGTH)]
@@ -271,11 +277,12 @@ def _register_control_tools(mcp, hints, controls):
         return await _control_call(controls.retitle, "transcription", record_id, title)
 
     @mcp.tool(annotations=hints["write"])
-    async def retitle_meeting(meeting_id: RecordId, title: Title) -> dict[str, object]:
+    async def retitle_meeting(meeting_id: MeetingRef, title: Title) -> dict[str, object]:
         """Set a finished local meeting's title (1–200 characters).
 
-        Requires retitling permission. Active meetings and paired-computer records
-        cannot be changed.
+        Accepts a canonical meeting_id (m_...), short ref (M-001 / #001 / 1), or
+        'latest'. Requires retitling permission. Active meetings and paired-computer
+        records cannot be changed.
         """
         return await _control_call(controls.retitle, "meeting", meeting_id, title)
 
@@ -286,6 +293,7 @@ def _register_control_tools(mcp, hints, controls):
     ) -> dict[str, object]:
         """Read saved agent notes, summary, tags, and external_refs for a transcription, meeting, or walkthrough.
 
+        For meetings, record_id may be a canonical m_... id, 'M-001', '#001', 'latest', or 'active'.
         For walkthroughs, record_id may be a folder id, '#001', or 'latest'
         (requires Read saved walkthroughs).
         """
@@ -699,7 +707,10 @@ def _register_meeting_tools(mcp, hints, get):
         since: datetime | None = None,
         before: datetime | None = None,
     ) -> dict[str, object]:
-        """List meetings newest first. q matches titles; use search_history to search speech."""
+        """List meetings newest first with M-001 refs, display_title, duration_s, segment_count, and preview.
+
+        q matches titles, generated topics, or local M-001 refs; use search_history to search speech.
+        """
         return await get(
             "/v1/meetings",
             q=q,
@@ -714,16 +725,19 @@ def _register_meeting_tools(mcp, hints, get):
 
     @mcp.tool(annotations=hints["read"])
     async def get_meeting(
-        meeting_id: RecordId, include_remote: bool = False, device_id: RecordId | None = None
+        meeting_id: MeetingRef, include_remote: bool = False, device_id: RecordId | None = None
     ) -> dict[str, object]:
-        """Read a meeting's title, timestamps, lifecycle status, and origin."""
+        """Read a meeting's ref, title, display_title, preview, duration, timestamps, status, and origin.
+
+        meeting_id accepts a canonical m_... id, local ref ('M-001', '#001', '1'), 'latest', or 'active'.
+        """
         return await get(
             f"/v1/meetings/{quote(meeting_id, safe='')}", include_remote=include_remote, device_id=device_id
         )
 
     @mcp.tool(annotations=hints["read"])
     async def list_meeting_segments(
-        meeting_id: RecordId,
+        meeting_id: MeetingRef,
         limit: Limit = 20,
         cursor: Cursor = None,
         include_remote: bool = False,
@@ -733,6 +747,7 @@ def _register_meeting_tools(mcp, hints, get):
     ) -> dict[str, object]:
         """Read transcript segments in speaking order; time bounds are seconds from meeting start.
 
+        meeting_id accepts a canonical m_... id, local ref ('M-001', '#001', '1'), 'latest', or 'active'.
         start_s is inclusive and end_s is exclusive. Use nearby segments to
         establish context and get_meeting_segment to resolve evidence IDs.
         """
@@ -748,12 +763,15 @@ def _register_meeting_tools(mcp, hints, get):
 
     @mcp.tool(annotations=hints["read"])
     async def get_meeting_segment(
-        meeting_id: RecordId,
+        meeting_id: MeetingRef,
         segment_id: RecordId,
         include_remote: bool = False,
         device_id: RecordId | None = None,
     ) -> dict[str, object]:
-        """Resolve an evidence segment ID to its original text, speaker, and timestamps."""
+        """Resolve an evidence segment ID to its original text, speaker, and timestamps.
+
+        meeting_id accepts a canonical m_... id, local ref ('M-001', '#001', '1'), 'latest', or 'active'.
+        """
         return await get(
             f"/v1/meetings/{quote(meeting_id, safe='')}/segments/{quote(segment_id, safe='')}",
             include_remote=include_remote,
@@ -762,10 +780,11 @@ def _register_meeting_tools(mcp, hints, get):
 
     @mcp.tool(annotations=hints["read"])
     async def get_meeting_insights(
-        meeting_id: RecordId, include_remote: bool = False, device_id: RecordId | None = None
+        meeting_id: MeetingRef, include_remote: bool = False, device_id: RecordId | None = None
     ) -> dict[str, object]:
         """Read saved summary, notes, decisions, actions, questions, reports, and evidence IDs.
 
+        meeting_id accepts a canonical m_... id, local ref ('M-001', '#001', '1'), 'latest', or 'active'.
         A missing snapshot is explicit. Proposed insights are not confirmed facts.
         """
         return await get(

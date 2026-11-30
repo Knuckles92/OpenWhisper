@@ -5739,7 +5739,8 @@ QToolButton#walkthroughReadyRef:hover {
     background-color: rgba(@accent-rgb, 0.24);
 }
 
-QLabel#walkthroughCardRef {
+QLabel#walkthroughCardRef,
+QLabel#pastMeetingRef {
     color: @accent-soft;
     background-color: rgba(@accent-rgb, 0.12);
     border: 1px solid @accent-tint-border;

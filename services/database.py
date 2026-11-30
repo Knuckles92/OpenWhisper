@@ -17,7 +17,7 @@ from services.models import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 
 
 def _table_exists(conn, table: str) -> bool:
@@ -193,6 +193,34 @@ def _migrate_to_v20(conn) -> None:
     logger.info("Migration v19->v20: Added indexes for history, stats, and meeting tables")
 
 
+def _migrate_to_v21(conn) -> None:
+    """Add stable monotonic ``meeting_number`` (M-001) to local meeting_sessions."""
+    if not _table_exists(conn, "meeting_sessions"):
+        return
+    existing = _table_columns(conn, "meeting_sessions")
+    if "meeting_number" not in existing:
+        conn.execute(text("ALTER TABLE meeting_sessions ADD COLUMN meeting_number INTEGER"))
+    conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS idx_msessions_number ON meeting_sessions (meeting_number)"
+    ))
+    max_num = conn.execute(text(
+        "SELECT COALESCE(MAX(meeting_number), 0) FROM meeting_sessions WHERE origin_device_id IS NULL"
+    )).scalar() or 0
+    rows = conn.execute(text(
+        "SELECT id FROM meeting_sessions "
+        "WHERE origin_device_id IS NULL AND meeting_number IS NULL "
+        "ORDER BY COALESCE(julianday(started_at), 0.0) ASC, id ASC"
+    )).fetchall()
+    next_num = int(max_num) + 1
+    for (mid,) in rows:
+        conn.execute(
+            text("UPDATE meeting_sessions SET meeting_number = :num WHERE id = :id"),
+            {"num": next_num, "id": mid},
+        )
+        next_num += 1
+    logger.info("Migration v20->v21: Added and backfilled meeting_sessions.meeting_number")
+
+
 # (schema version a step brings the database to, step). A step runs when the
 # database is older than its version; steps run in this order. v16 needed none.
 _MIGRATIONS = (
@@ -210,6 +238,7 @@ _MIGRATIONS = (
     (18, _migrate_to_v18),
     (19, _migrate_to_v19),
     (20, _migrate_to_v20),
+    (21, _migrate_to_v21),
 )
 
 

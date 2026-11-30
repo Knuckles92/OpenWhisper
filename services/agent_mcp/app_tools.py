@@ -97,9 +97,10 @@ def _register_meeting_control_tools(mcp, hints, live_call) -> None:
     async def get_meeting_dashboard_state(
         meeting_id: OptShortStr = None,
     ) -> dict[str, object]:
-        """Read the full Meeting Mode dashboard state and job progress (active meeting by default, or a saved meeting_id).
+        """Read the full Meeting Mode dashboard state and job progress (active meeting by default, or a saved meeting_id/ref).
 
-        Returns everything shown on the live dashboard: title, intent, topic, rolling_summary,
+        meeting_id accepts a canonical m_... id, local ref ('M-001', '#001', '1'), 'latest', or 'active'.
+        Returns everything shown on the live dashboard: ref, display_title, title, intent, topic, rolling_summary,
         participants, all cards (with item IDs, pinned/confirmed status, evidence), questions,
         live_highlights, voice_feedback, capture/speech health, cloud/diarization status,
         custom_reports, and job progress (scheduler, finalization steps, running reports).
@@ -113,19 +114,25 @@ def _register_meeting_control_tools(mcp, hints, live_call) -> None:
 
     @mcp.tool(annotations=hints["record"])
     async def start_meeting(
-        title: OptShortStr = None, cloud: bool | None = None
+        title: OptShortStr = None,
+        intent: Annotated[str | None, Field(max_length=2_000)] = None,
+        cloud: bool | None = None,
     ) -> dict[str, object]:
-        """Start Meeting Mode (mic + system audio); needs Control Meeting Mode.
+        """Start Meeting Mode (mic + system audio) with an optional title and standing intent/brief; needs Control Meeting Mode.
 
+        title names the meeting directly; intent sets the standing brief for the AI note-taker.
         Refuses cleanly if cloud intelligence consent has not yet been accepted
         in OpenWhisper (pass cloud=false for local-only transcription).
         """
-        return await live_call(
-            permissions.CONTROL_MEETINGS,
-            lambda _saved: require_app_control().start_meeting(
-                title=title or "", cloud=cloud, source="mcp"
-            ),
-        )
+        def _start(_saved):
+            ctrl = require_app_control()
+            if intent:
+                return ctrl.start_meeting(
+                    title=title or "", intent=intent, cloud=cloud, source="mcp"
+                )
+            return ctrl.start_meeting(title=title or "", cloud=cloud, source="mcp")
+
+        return await live_call(permissions.CONTROL_MEETINGS, _start)
 
     @mcp.tool(annotations=hints["stop"])
     async def pause_meeting() -> dict[str, object]:
@@ -164,7 +171,7 @@ def _register_meeting_control_tools(mcp, hints, live_call) -> None:
         step: Literal["failed", "all", "redecode", "speaker_id", "polish", "insights", "report"] = "failed",
         meeting_id: OptShortStr = None,
     ) -> dict[str, object]:
-        """Retry post-meeting finalization steps; needs Control Meeting Mode."""
+        """Retry post-meeting finalization steps (meeting_id accepts m_..., 'M-001', or 'latest'); needs Control Meeting Mode."""
         return await live_call(
             permissions.CONTROL_MEETINGS,
             lambda _saved: require_app_control().retry_meeting_finalization(
@@ -176,7 +183,7 @@ def _register_meeting_control_tools(mcp, hints, live_call) -> None:
     async def manage_recovered_meeting(
         meeting_id: ShortStr, action: Literal["finalize", "discard"]
     ) -> dict[str, object]:
-        """Finalize or discard a recovered interrupted meeting; needs Control Meeting Mode."""
+        """Finalize or discard a recovered interrupted meeting (accepts m_... or 'M-001'); needs Control Meeting Mode."""
         return await live_call(
             permissions.CONTROL_MEETINGS,
             lambda _saved: require_app_control().manage_recovered_meeting(meeting_id, action),
@@ -187,7 +194,7 @@ def _register_meeting_control_tools(mcp, hints, live_call) -> None:
         meeting_id: OptShortStr = None,
         view: Literal["dashboard", "report"] = "dashboard",
     ) -> dict[str, object]:
-        """Open the live or archived meeting dashboard/report in the desktop browser; needs Control Meeting Mode."""
+        """Open the live or archived meeting dashboard/report in the desktop browser (meeting_id accepts m_..., 'M-001', 'latest', or 'active'); needs Control Meeting Mode."""
         return await live_call(
             permissions.CONTROL_MEETINGS,
             lambda _saved: require_app_control().open_meeting_view(

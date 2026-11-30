@@ -27,6 +27,7 @@ from ui_qt.widgets.history_calendar import CalendarGlyphButton
 from PyQt6.QtCore import QObject, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QFont
 from PyQt6.QtWidgets import (
+    QApplication,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -112,6 +113,7 @@ class PastMeetingItem(QFrame):
         self.meeting = dict(meeting)
         self._annotation = annotation
         self.meeting_id = str(meeting.get("id") or "")
+        self.meeting_ref = str(meeting.get("ref") or "").strip()
         #: The paired host that keeps this meeting, when it isn't kept here.
         self.stored_on = str(meeting.get("stored_on") or "")
         self.setObjectName("pastMeetingItem")
@@ -131,12 +133,24 @@ class PastMeetingItem(QFrame):
         apply_scaled_font(self.title_label, 12, QFont.Weight.DemiBold)
         layout.addWidget(self.title_label)
 
+        meta_row = QHBoxLayout()
+        meta_row.setContentsMargins(0, 0, 0, 0)
+        meta_row.setSpacing(6)
+        if self.meeting_ref:
+            self.ref_label = QLabel(self.meeting_ref, self)
+            self.ref_label.setObjectName("pastMeetingRef")
+            self.ref_label.setToolTip(f"Meeting reference {self.meeting_ref} (usable in MCP/chat)")
+            meta_row.addWidget(self.ref_label)
+        else:
+            self.ref_label = None
         self.date_label = QLabel(
             format_meeting_started_at(meeting.get("started_at")), self
         )
         self.date_label.setObjectName("pastMeetingMeta")
         apply_scaled_font(self.date_label, 10)
-        layout.addWidget(self.date_label)
+        meta_row.addWidget(self.date_label)
+        meta_row.addStretch(1)
+        layout.addLayout(meta_row)
 
         preview = meeting_preview_text(meeting)
         self.preview_label = QLabel(preview, self)
@@ -276,6 +290,10 @@ class PastMeetingItem(QFrame):
             lambda: self.copy_transcript_requested.emit(self.meeting_id)
         )
 
+        if self.meeting_ref:
+            copy_ref_action = menu.addAction(f"Copy reference ({self.meeting_ref})")
+            copy_ref_action.triggered.connect(self._copy_ref)
+
         # Always listed so the menu keeps its shape, but only live while this
         # meeting's recordings are still spooled on disk.
         show_in_folder_action = menu.addAction("Show in Folder")
@@ -297,6 +315,13 @@ class PastMeetingItem(QFrame):
             lambda: self.delete_requested.emit(self.meeting_id)
         )
         menu.exec(self.mapToGlobal(pos))
+
+    def _copy_ref(self) -> None:
+        if not self.meeting_ref:
+            return
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self.meeting_ref)
 
     def _emit_selected(self) -> None:
         if self.meeting_id:

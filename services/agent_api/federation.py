@@ -104,6 +104,13 @@ class FederatedHistory:
                     item.origin_device_id = device
                 if hasattr(item, "origin_device_name"):
                     item.origin_device_name = name
+                if isinstance(item, Meeting):
+                    item.ref = None
+                    item.number = None
+                    if not item.display_title:
+                        item.display_title = item.title or "Meeting"
+                elif isinstance(item, MeetingInsights):
+                    item.ref = None
                 if isinstance(item, SearchHit):
                     from urllib.parse import quote
 

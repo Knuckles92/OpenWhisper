@@ -214,6 +214,10 @@ class MeetingRuntime(QObject):
         # pattern in ModelRuntime.
         self._consent_pending_kind: Optional[str] = None
         self._pending_system_audio_policy: str = "auto"
+        #: The optional title supplied before the meeting starts (via MCP, API,
+        #: or call detection). Every start rewrites it so an abandoned start
+        #: cannot leak into the next.
+        self._pending_title: str = ""
         #: The brief typed on the Meeting Mode tab for the start now in
         #: flight. Held here because a cloud-consent dialog can suspend the
         #: start between the click and ``_build_options``. Every start
@@ -223,6 +227,7 @@ class MeetingRuntime(QObject):
         self._call_watcher = None
         self._pending_call_app_id: Optional[str] = None
         self._pending_call_app_label: Optional[str] = None
+        self._pending_call_title: str = ""
         self._pending_call_auto_started: bool = False
 
     def connect_signals(self) -> None:
@@ -377,6 +382,9 @@ class MeetingRuntime(QObject):
             self._pending_call_app_label = (
                 candidate.app_label() if hasattr(candidate, "app_label") else None
             )
+            self._pending_call_title = (
+                candidate.suggested_title() if hasattr(candidate, "suggested_title") else ""
+            )
             self._pending_call_auto_started = True
         self.meeting_call_auto_started.emit(candidate)
         self.start_meeting()
@@ -399,6 +407,9 @@ class MeetingRuntime(QObject):
             self._pending_call_app_id = getattr(candidate, "application", None)
             self._pending_call_app_label = (
                 candidate.app_label() if hasattr(candidate, "app_label") else None
+            )
+            self._pending_call_title = (
+                candidate.suggested_title() if hasattr(candidate, "suggested_title") else ""
             )
             self._pending_call_auto_started = False
         self.start_meeting()
@@ -435,6 +446,9 @@ class MeetingRuntime(QObject):
                 self._pending_call_app_id = getattr(candidate, "application", None)
                 self._pending_call_app_label = (
                     candidate.app_label() if hasattr(candidate, "app_label") else None
+                )
+                self._pending_call_title = (
+                    candidate.suggested_title() if hasattr(candidate, "suggested_title") else ""
                 )
                 self._pending_call_auto_started = True
             self.start_meeting()
@@ -901,6 +915,7 @@ class MeetingRuntime(QObject):
         cloud_enabled: Optional[bool] = None,
         system_audio_policy: str = "auto",
         intent: str = "",
+        title: str = "",
     ) -> None:
         """Start a meeting using the explicit or remembered cloud setting."""
         self._begin_start(
@@ -908,6 +923,7 @@ class MeetingRuntime(QObject):
             demo=False,
             system_audio_policy=system_audio_policy,
             intent=intent,
+            title=title,
         )
 
     def start_demo_meeting(
@@ -938,6 +954,7 @@ class MeetingRuntime(QObject):
         demo: bool,
         system_audio_policy: str = "auto",
         intent: str = "",
+        title: str = "",
     ) -> None:
         # ``is_active`` is engine-derived and stays False for the seconds
         # ``_start_worker`` takes, so the authoritative guard is the
@@ -1006,6 +1023,12 @@ class MeetingRuntime(QObject):
 
         self._pending_system_audio_policy = str(system_audio_policy or "auto")
         self._pending_intent = str(intent or "")
+        from services.titles import MAX_TITLE_LENGTH
+
+        clean_title = "".join(
+            ch for ch in str(title or "").strip() if ord(ch) >= 32 and ord(ch) != 127
+        ).strip()[:MAX_TITLE_LENGTH]
+        self._pending_title = clean_title
         if cloud and not self._cloud_consent_given():
             # One-time informed consent before any transcript leaves the
             # machine; the controller shows the dialog on the Qt main thread
@@ -1177,6 +1200,7 @@ class MeetingRuntime(QObject):
         with self._lock:
             self._pending_call_app_id = None
             self._pending_call_app_label = None
+            self._pending_call_title = ""
             self._pending_call_auto_started = False
             watcher = self._call_watcher
         if watcher is not None:
@@ -1245,6 +1269,7 @@ class MeetingRuntime(QObject):
             auto_started = self._pending_call_auto_started
             self._pending_call_app_id = None
             self._pending_call_app_label = None
+            self._pending_call_title = ""
             self._pending_call_auto_started = False
             watcher = self._call_watcher
         if watcher is not None and not demo:
@@ -1297,8 +1322,13 @@ class MeetingRuntime(QObject):
             not demo and speaker_backend != MeetingSpeakerIdBackend.OFF
         )
 
+        effective_title = (
+            "Demo Planning Sync"
+            if demo
+            else (self._pending_title or self._pending_call_title or "")
+        )
         return MeetingEngineOptions(
-            title="Demo Planning Sync" if demo else "",
+            title=effective_title,
             intent=self._pending_intent,
             cloud_enabled=cloud,
             mic_priority=tuple(load_priority(settings, manager=settings_manager)),

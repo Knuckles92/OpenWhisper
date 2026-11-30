@@ -51,7 +51,9 @@ transcriptions, meetings, and walkthroughs:
 ### Step 2: Craft Clean Titles, Tags & Notes
 - **Titles (1–200 chars)**: Short, scannable, topic-first (e.g.
   `"Q4 Billing Migration — Stripe Webhook Plan"`, `"Bug Report: Audio Echo on Resume"`).
-  Avoid redundant dates (timestamps are already displayed).
+  Avoid redundant dates (timestamps are already displayed). Note that
+  `retitle_meeting` only applies to finished local meetings; use
+  `update_live_meeting(title=...)` while a meeting is active or paused.
 - **Tags**: Lowercase kebab-case or `namespace:value` (`project:openwhisper`,
   `follow-up`, `idea`, `bug`, `standup`). Stick to 2–5 high-signal tags per record.
 - **Summary**: One crisp sentence capturing the gist or outcome.

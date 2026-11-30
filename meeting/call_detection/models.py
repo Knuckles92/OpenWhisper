@@ -176,6 +176,19 @@ class CallCandidate:
             return self.title
         return "Start Meeting Mode to record and transcribe?"
 
+    def suggested_title(self) -> str:
+        """Default meeting title derived from a detected call, or '' if too generic."""
+        if self.named and self.title.strip():
+            return self.title.strip()
+        if self.source == CallSource.MANUAL:
+            return ""
+        label = self.app_label().strip()
+        if not label or label.casefold() in {"meeting", "browser", "browser call"}:
+            return ""
+        if label.casefold().endswith(("call", "huddle")):
+            return label
+        return f"{label} call"
+
     def provider(self) -> Optional[CallProvider]:
         """The provider key and display label used for per-app/site policies."""
         from meeting.call_detection.catalog import (

@@ -514,7 +514,7 @@ class FastJudgmentsSection(QObject):
             "Fast judgments are off and no key is set. Turning anything on "
             "below has no effect until there is one."
         )
-        if other_present:
+        if other_present and other is not None:
             same_model = {route.id, other.id} == {JEV_TYPESAFE_ROUTE.id, JEV_OPENROUTER_ROUTE.id}
             capability = (
                 "run the same model instead"

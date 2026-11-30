@@ -311,7 +311,7 @@ class TestSettingsGeneralLayout(unittest.TestCase):
                 dialog.cleanup_rules_list.parentWidget(),
                 dialog.cleanup_rules_library_tile.body,
             )
-            self.assertEqual(len(intelligence.findChildren(InfoTile)), 1)
+            self.assertEqual(len(intelligence.findChildren(InfoTile)), 3)
             self.assertIs(
                 dialog.models.meeting_model_picker.parentWidget(),
                 dialog.meeting_model_tile.body,

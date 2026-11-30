@@ -719,10 +719,14 @@ def _register_extended_routes(router, live: _LiveRoutes) -> None:
         def work():
             permissions.require(live.saved(), permissions.CONTROL_MEETINGS)
             title = _string(body, "title", required=False, max_chars=200)
+            intent = _string(body, "intent", required=False, max_chars=2000)
             cloud = body.get("cloud")
             if cloud is not None and type(cloud) is not bool:
                 raise _Invalid("cloud must be true or false.")
-            return require_app_control().start_meeting(title=title, cloud=cloud, source="api")
+            ctrl = require_app_control()
+            if intent:
+                return ctrl.start_meeting(title=title, intent=intent, cloud=cloud, source="api")
+            return ctrl.start_meeting(title=title, cloud=cloud, source="api")
 
         return await live.respond("meetings.start", work, status=202)
 

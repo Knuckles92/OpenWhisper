@@ -21,6 +21,12 @@ from meeting.corrections import (StaleCorrectionSelection, correct_segment_text,
                                  term_rules)
 
 from meeting.interfaces import OpResult, TranscriptSegment
+from meeting.refs import (
+    format_meeting_ref,
+    load_local_meeting_numbers,
+    parse_meeting_ref,
+    resolve_meeting_id_in_conn,
+)
 from meeting.state.schema import parse_state_json
 from meeting.time_utils import utc_now_iso
 from services.titles import normalize_title
@@ -64,8 +70,12 @@ def interval_iou(
 
 
 def _session_to_dict(row: MeetingSession) -> Dict[str, Any]:
+    number = row.meeting_number if row.origin_device_id is None else None
     return {
-        "id": row.id, "title": row.title, "status": row.status,
+        "id": row.id,
+        "meeting_number": number,
+        "ref": format_meeting_ref(number),
+        "title": row.title, "status": row.status,
         "started_at": row.started_at, "ended_at": row.ended_at,
         "paused_total_s": row.paused_total_s,
         "host_token": row.host_token, "guest_token": row.guest_token,
@@ -292,15 +302,20 @@ def _search_filter(session: Any, sessions: Any, needle: str) -> Any:
     ).filter(
         MeetingSegment.text.ilike(pattern, escape="\\")
     ).distinct()
-    return sessions.filter(
-        or_(
-            MeetingSession.title.ilike(pattern, escape="\\"),
-            MeetingSession.started_at.ilike(pattern, escape="\\"),
-            MeetingSession.status.ilike(pattern, escape="\\"),
-            MeetingSession.state_json.ilike(pattern, escape="\\"),
-            MeetingSession.id.in_(transcript_matches),
+    clauses = [
+        MeetingSession.title.ilike(pattern, escape="\\"),
+        MeetingSession.started_at.ilike(pattern, escape="\\"),
+        MeetingSession.status.ilike(pattern, escape="\\"),
+        MeetingSession.state_json.ilike(pattern, escape="\\"),
+        MeetingSession.id.in_(transcript_matches),
+    ]
+    ref_num = parse_meeting_ref(needle)
+    if ref_num is not None:
+        clauses.append(
+            (MeetingSession.origin_device_id.is_(None))
+            & (MeetingSession.meeting_number == ref_num)
         )
-    )
+    return sessions.filter(or_(*clauses))
 
 
 def _origin_filter(sessions: Any, origin: Any) -> Any:
@@ -664,6 +679,14 @@ class SqlMeetingRepository:
 
     def create_meeting(self, **fields) -> None:
         with self._db.get_session() as session:
+            if fields.get("origin_device_id") is None and fields.get("meeting_number") is None:
+                max_num = session.query(func.max(MeetingSession.meeting_number)).filter(
+                    MeetingSession.origin_device_id.is_(None)
+                ).scalar() or 0
+                local_count = session.query(func.count(MeetingSession.id)).filter(
+                    MeetingSession.origin_device_id.is_(None)
+                ).scalar() or 0
+                fields = {**fields, "meeting_number": max(int(max_num), int(local_count)) + 1}
             session.add(MeetingSession(**fields))
 
     def update_meeting(self, meeting_id: str, **fields) -> None:
@@ -706,7 +729,28 @@ class SqlMeetingRepository:
     def get_meeting(self, meeting_id: str) -> Optional[Dict[str, Any]]:
         with self._db.get_session() as session:
             row = session.get(MeetingSession, meeting_id)
-            return _session_to_dict(row) if row else None
+            if not row:
+                return None
+            result = _session_to_dict(row)
+            if row.origin_device_id is None and row.meeting_number is None:
+                num = load_local_meeting_numbers(
+                    session.connection(), MeetingSession.__table__
+                ).get(row.id)
+                result["meeting_number"] = num
+                result["ref"] = format_meeting_ref(num)
+            return result
+
+    def resolve_meeting_id(
+        self, ref: str, *, include_remote: bool = False
+    ) -> Optional[str]:
+        """Resolve an ID, ref (``M-001`` / ``#001`` / ``1``), ``latest``, or ``active``."""
+        with self._db.get_session() as session:
+            return resolve_meeting_id_in_conn(
+                session.connection(),
+                MeetingSession.__table__,
+                ref,
+                include_remote=include_remote,
+            )
 
     def list_meetings(self) -> List[Dict[str, Any]]:
         with self._db.get_session() as session:
@@ -777,6 +821,17 @@ class SqlMeetingRepository:
             audio_by_meeting, transcript_count, preview_by_meeting = (
                 _content_aggregates(session, meeting_ids)
             )
+            needs_fallback_numbers = any(
+                row.origin_device_id is None and row.meeting_number is None
+                for row in rows
+            )
+            fallback_numbers = (
+                load_local_meeting_numbers(
+                    session.connection(), MeetingSession.__table__
+                )
+                if needs_fallback_numbers
+                else {}
+            )
             result: List[Dict[str, Any]] = []
             for row in rows:
                 audio_count, has_loopback = audio_by_meeting.get(
@@ -785,6 +840,10 @@ class SqlMeetingRepository:
                 segment_count = transcript_count.get(row.id, 0)
                 preview = preview_by_meeting.get(row.id, "").strip()
                 meeting = _session_to_dict(row)
+                if row.origin_device_id is None and meeting.get("meeting_number") is None:
+                    num = fallback_numbers.get(row.id)
+                    meeting["meeting_number"] = num
+                    meeting["ref"] = format_meeting_ref(num)
                 meeting["content_summary"] = _content_summary(
                     audio_count, has_loopback, segment_count, preview,
                 )

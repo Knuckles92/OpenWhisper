@@ -13,6 +13,12 @@ import threading
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
+from meeting.refs import (
+    is_active_alias,
+    is_latest_alias,
+    meeting_display_title_fallback,
+    parse_meeting_ref,
+)
 from services.automation.control import BUSY, NOT_FOUND, REFUSED, UNAVAILABLE, ControlError
 from services.settings import SettingsKey, settings_manager
 
@@ -162,16 +168,96 @@ def _external_agent_status(engine: Any) -> Optional[dict[str, Any]]:
         return None
 
 
-def _background_jobs(runtime: Any) -> list[dict[str, Any]]:
+def _meeting_ref_for_id(controller: Any, runtime: Any, meeting_id: Optional[str]) -> Optional[str]:
+    """Look up the local ``M-001`` ref for ``meeting_id``, or None if unavailable."""
+    if not meeting_id:
+        return None
+    try:
+        repo = _meeting_repository(controller, runtime)
+        if repo is None:
+            return None
+        row = repo.get_meeting(meeting_id)
+        if isinstance(row, Mapping):
+            ref = str(row.get("ref") or "").strip()
+            return ref or None
+    except Exception:
+        return None
+    return None
+
+
+def _resolve_meeting_ref(
+    controller: Any,
+    runtime: Any,
+    meeting_id: Optional[str],
+    *,
+    allow_not_found: bool = False,
+) -> Optional[str]:
+    """Resolve ``meeting_id`` (canonical ``m_...``, ``M-001``, ``#001``, ``latest``, ``active``)."""
+    token = (meeting_id or "").strip()
+    if not token:
+        return None
+    engine = getattr(runtime, "_engine", None)
+    engine_mid = str(getattr(engine, "meeting_id", "") or "") or None
+    if engine_mid and token == engine_mid:
+        return engine_mid
+    bg = getattr(runtime, "_background_engines", None)
+    if isinstance(bg, Mapping) and token in bg:
+        return token
+
+    if is_active_alias(token):
+        if engine_mid:
+            return engine_mid
+        repo = _meeting_repository(controller, runtime)
+        if repo is not None and callable(getattr(repo, "resolve_meeting_id", None)):
+            resolved = repo.resolve_meeting_id(token)
+            if resolved:
+                return resolved
+        if allow_not_found:
+            return None
+        raise ControlError(NOT_FOUND, "No active meeting was found.")
+
+    if is_latest_alias(token):
+        if engine_mid and (bool(getattr(runtime, "is_active", False)) or bool(getattr(runtime, "is_finalizing", False))):
+            return engine_mid
+        repo = _meeting_repository(controller, runtime)
+        if repo is not None and callable(getattr(repo, "resolve_meeting_id", None)):
+            resolved = repo.resolve_meeting_id(token)
+            if resolved:
+                return resolved
+        if allow_not_found:
+            return None
+        raise ControlError(NOT_FOUND, f"Meeting {token!r} was not found.")
+
+    if parse_meeting_ref(token) is not None:
+        repo = _meeting_repository(controller, runtime)
+        if repo is not None and callable(getattr(repo, "resolve_meeting_id", None)):
+            resolved = repo.resolve_meeting_id(token)
+            if resolved:
+                return resolved
+        if allow_not_found:
+            return None
+        raise ControlError(NOT_FOUND, f"Meeting {token!r} was not found.")
+
+    return token
+
+
+def _background_jobs(runtime: Any, controller: Any = None) -> list[dict[str, Any]]:
     bg = getattr(runtime, "_background_engines", None)
     if not isinstance(bg, Mapping):
         return []
     jobs: list[dict[str, Any]] = []
     for bg_id, bg_engine in list(bg.items()):
         snap = _engine_snapshot(bg_engine)
+        mid = str(getattr(bg_engine, "meeting_id", None) or bg_id)
+        title = str((snap or {}).get("title") or "")
         entry = {
-            "meeting_id": str(getattr(bg_engine, "meeting_id", None) or bg_id),
-            "title": str((snap or {}).get("title") or ""),
+            "meeting_id": mid,
+            "ref": _meeting_ref_for_id(controller, runtime, mid),
+            "title": title,
+            "display_title": meeting_display_title_fallback(
+                {"title": title, "status": str((snap or {}).get("status") or "finalizing")},
+                snap,
+            ),
             "status": str((snap or {}).get("status") or "finalizing"),
             "finalization": _finalization_payload((snap or {}).get("finalization")),
             "running_reports": _running_reports_from_snapshot(snap or {}),
@@ -192,6 +278,7 @@ def meeting_status(controller) -> dict[str, Any]:
             "paused": False,
             "finalizing": False,
             "meeting_id": None,
+            "ref": None,
             "status": "idle",
             "elapsed_s": 0.0,
             "background_count": 0,
@@ -221,17 +308,19 @@ def meeting_status(controller) -> dict[str, Any]:
         status = "starting"
     elif finalizing:
         status = "finalizing"
-    bg_jobs = _background_jobs(runtime)
+    bg_jobs = _background_jobs(runtime, controller)
     snap = _engine_snapshot(engine) if engine is not None else None
     fin_summary = _finalization_payload((snap or {}).get("finalization")) or _finalization_payload(
         getattr(runtime, "_finalization", None)
     )
+    resolved_mid = meeting_id or getattr(runtime, "_card_meeting_id", None)
     payload: dict[str, Any] = {
         "active": active,
         "starting": starting,
         "paused": paused,
         "finalizing": finalizing,
-        "meeting_id": meeting_id or getattr(runtime, "_card_meeting_id", None),
+        "meeting_id": resolved_mid,
+        "ref": _meeting_ref_for_id(controller, runtime, resolved_mid),
         "status": status,
         "elapsed_s": elapsed_s,
         "background_count": len(bg_jobs),
@@ -239,8 +328,12 @@ def meeting_status(controller) -> dict[str, Any]:
         "finalization": fin_summary,
     }
     if snap is not None:
+        title = str(snap.get("title") or "")
         payload.update({
-            "title": str(snap.get("title") or ""),
+            "title": title,
+            "display_title": meeting_display_title_fallback(
+                {"title": title, "status": status}, snap
+            ),
             "cloud_enabled": bool(snap.get("cloud_enabled", False)),
             "intelligence_online": bool(snap.get("intelligence_online", False)),
             "diarization_available": bool(snap.get("diarization_available", False)),
@@ -259,7 +352,13 @@ def meeting_status(controller) -> dict[str, Any]:
 
 
 
-def start_meeting(controller, *, title: str = "", cloud: Optional[bool] = None) -> dict[str, Any]:
+def start_meeting(
+    controller,
+    *,
+    title: str = "",
+    intent: str = "",
+    cloud: Optional[bool] = None,
+) -> dict[str, Any]:
     runtime = getattr(controller, "meeting_runtime", None)
     if runtime is None:
         raise ControlError(UNAVAILABLE, "Meeting Mode is not available in this build.")
@@ -284,6 +383,9 @@ def start_meeting(controller, *, title: str = "", cloud: Optional[bool] = None) 
             "or start the meeting with cloud=false.",
         )
 
+    clean_title = (title or "").strip()[:200]
+    clean_intent = (intent or "").strip()[:2000]
+
     messages: list[str] = []
 
     def capture(msg: str) -> None:
@@ -291,7 +393,11 @@ def start_meeting(controller, *, title: str = "", cloud: Optional[bool] = None) 
 
     runtime.meeting_status_update.connect(capture)
     try:
-        runtime.start_meeting(cloud_enabled=effective_cloud, intent=(title or "").strip()[:200])
+        runtime.start_meeting(
+            cloud_enabled=effective_cloud,
+            title=clean_title,
+            intent=clean_intent,
+        )
     finally:
         try:
             runtime.meeting_status_update.disconnect(capture)
@@ -300,11 +406,16 @@ def start_meeting(controller, *, title: str = "", cloud: Optional[bool] = None) 
 
     if not runtime.is_claimed and not runtime.is_active:
         raise ControlError(REFUSED, messages[-1] if messages else "OpenWhisper could not start Meeting Mode.")
-    return {
+    response: dict[str, Any] = {
         "started": True,
         "cloud": effective_cloud,
         "status": "active" if runtime.is_active else "starting",
     }
+    if clean_title:
+        response["title"] = clean_title
+    if clean_intent:
+        response["intent"] = clean_intent
+    return response
 
 
 def pause_meeting(controller) -> dict[str, Any]:
@@ -354,8 +465,9 @@ def retry_meeting_finalization(
         step_key = "redecode"
     if runtime.is_active or runtime.is_claimed:
         raise ControlError(BUSY, "End the active meeting before retrying finalization.")
-    runtime.retry_finalization(step_key, meeting_id=meeting_id or None)
-    return {"retrying": True, "step": step_key, "meeting_id": meeting_id or None}
+    resolved_id = _resolve_meeting_ref(controller, runtime, meeting_id)
+    runtime.retry_finalization(step_key, meeting_id=resolved_id)
+    return {"retrying": True, "step": step_key, "meeting_id": resolved_id}
 
 
 def manage_recovered_meeting(controller, meeting_id: str, action: str) -> dict[str, Any]:
@@ -366,11 +478,12 @@ def manage_recovered_meeting(controller, meeting_id: str, action: str) -> dict[s
         raise ControlError(REFUSED, "action must be 'finalize' or 'discard'.")
     if runtime.is_active or runtime.is_claimed:
         raise ControlError(BUSY, "End the active meeting before managing recovered meetings.")
+    resolved_id = _resolve_meeting_ref(controller, runtime, meeting_id) or meeting_id
     if action == "finalize":
-        runtime.finalize_recovered(meeting_id)
-        return {"meeting_id": meeting_id, "action": "finalize", "started": True}
-    runtime.discard_recovered(meeting_id)
-    return {"meeting_id": meeting_id, "action": "discard", "discarded": True}
+        runtime.finalize_recovered(resolved_id)
+        return {"meeting_id": resolved_id, "action": "finalize", "started": True}
+    runtime.discard_recovered(resolved_id)
+    return {"meeting_id": resolved_id, "action": "discard", "discarded": True}
 
 
 def open_meeting_view(controller, *, meeting_id: str = "", view: str = "dashboard") -> dict[str, Any]:
@@ -379,13 +492,16 @@ def open_meeting_view(controller, *, meeting_id: str = "", view: str = "dashboar
         raise ControlError(UNAVAILABLE, "Meeting Mode is not available.")
     if view not in {"dashboard", "report"}:
         raise ControlError(REFUSED, "view must be 'dashboard' or 'report'.")
-    if meeting_id:
-        runtime.open_past_meeting(meeting_id, view="" if view == "dashboard" else view)
+    resolved_id = _resolve_meeting_ref(controller, runtime, meeting_id)
+    engine = getattr(runtime, "_engine", None)
+    engine_mid = str(getattr(engine, "meeting_id", "") or "") or None
+    if resolved_id and resolved_id != engine_mid:
+        runtime.open_past_meeting(resolved_id, view="" if view == "dashboard" else view)
     elif view == "report":
         runtime.open_report()
     else:
         runtime.open_dashboard()
-    return {"opened": True, "view": view, "meeting_id": meeting_id or None}
+    return {"opened": True, "view": view, "meeting_id": resolved_id}
 
 
 def _require_live_meeting_engine(controller):
@@ -428,11 +544,15 @@ def get_meeting_dashboard_state(
         raise ControlError(UNAVAILABLE, "Meeting Mode is not available in this build.")
     engine = getattr(runtime, "_engine", None)
     engine_mid = str(getattr(engine, "meeting_id", "") or "") or None
-    target_id = (meeting_id or "").strip() or engine_mid or getattr(runtime, "_card_meeting_id", None)
+    target_id = (
+        _resolve_meeting_ref(controller, runtime, meeting_id)
+        or engine_mid
+        or getattr(runtime, "_card_meeting_id", None)
+    )
     if not target_id:
         raise ControlError(REFUSED, "No active meeting; pass meeting_id to read a saved meeting.")
 
-    bg_jobs = _background_jobs(runtime)
+    bg_jobs = _background_jobs(runtime, controller)
     if engine is not None and engine_mid == target_id:
         snap = _engine_snapshot(engine)
         if snap is not None:
@@ -446,6 +566,11 @@ def get_meeting_dashboard_state(
                     elapsed_s = 0.0
             return {
                 "meeting_id": target_id,
+                "ref": _meeting_ref_for_id(controller, runtime, target_id),
+                "display_title": meeting_display_title_fallback(
+                    {"title": str(snap.get("title") or ""), "status": str(snap.get("status") or "")},
+                    snap,
+                ),
                 "is_live": bool(runtime.is_active),
                 "finalizing": bool(runtime.is_finalizing),
                 "elapsed_s": elapsed_s,
@@ -466,6 +591,11 @@ def get_meeting_dashboard_state(
         if snap is not None:
             return {
                 "meeting_id": target_id,
+                "ref": _meeting_ref_for_id(controller, runtime, target_id),
+                "display_title": meeting_display_title_fallback(
+                    {"title": str(snap.get("title") or ""), "status": str(snap.get("status") or "")},
+                    snap,
+                ),
                 "is_live": False,
                 "finalizing": True,
                 "elapsed_s": 0.0,
@@ -499,6 +629,8 @@ def get_meeting_dashboard_state(
     snap["finalization"] = fin.to_dict()
     return {
         "meeting_id": target_id,
+        "ref": str(meeting.get("ref") or "") or None,
+        "display_title": meeting_display_title_fallback(meeting, snap),
         "is_live": False,
         "finalizing": False,
         "elapsed_s": 0.0,
@@ -795,7 +927,7 @@ def request_meeting_custom_report(
 
     engine = getattr(runtime, "_engine", None)
     engine_mid = str(getattr(engine, "meeting_id", "") or "") or None
-    target_id = (meeting_id or "").strip() or engine_mid
+    target_id = _resolve_meeting_ref(controller, runtime, meeting_id) or engine_mid
     if not target_id:
         raise ControlError(REFUSED, "No active meeting; pass meeting_id to generate a report for a saved meeting.")
 
@@ -855,11 +987,14 @@ def undo_live_meeting_action(controller, *, event_seq: int) -> dict[str, Any]:
     }
 
 
-def _find_engine_for_meeting(runtime: Any, meeting_id: Optional[str]) -> tuple[Optional[str], Any]:
+def _find_engine_for_meeting(
+    runtime: Any, meeting_id: Optional[str], controller: Any = None
+) -> tuple[Optional[str], Any]:
     """Return ``(meeting_id, engine)`` for foreground or background engine, else ``(target_id, None)``."""
     engine = getattr(runtime, "_engine", None)
     engine_mid = str(getattr(engine, "meeting_id", "") or "") or None
-    target_id = (meeting_id or "").strip() or engine_mid
+    resolved = _resolve_meeting_ref(controller, runtime, meeting_id) if meeting_id else None
+    target_id = resolved or engine_mid
     if target_id and engine is not None and engine_mid == target_id and getattr(engine, "store", None) is not None:
         return target_id, engine
     bg = getattr(runtime, "_background_engines", None)
@@ -896,7 +1031,7 @@ def get_meeting_intelligence_context(
     from meeting.agent.external_mcp import build_intelligence_context
     from meeting.state.schema import FinalizationState, parse_state_json
 
-    target_id, engine = _find_engine_for_meeting(runtime, meeting_id)
+    target_id, engine = _find_engine_for_meeting(runtime, meeting_id, controller)
     if not target_id:
         target_id = getattr(runtime, "_card_meeting_id", None)
     if not target_id:
@@ -969,7 +1104,7 @@ def patch_meeting_state(
     from meeting.agent.tool_policy import serialize_op_result
     from meeting.stored import open_store
 
-    target_id, engine = _find_engine_for_meeting(runtime, meeting_id)
+    target_id, engine = _find_engine_for_meeting(runtime, meeting_id, controller)
     if not target_id:
         raise ControlError(REFUSED, "No active meeting; pass meeting_id to update a saved meeting.")
 
@@ -1038,7 +1173,7 @@ def report_meeting_agent_activity(
     runtime = getattr(controller, "meeting_runtime", None)
     if runtime is None:
         raise ControlError(UNAVAILABLE, "Meeting Mode is not available in this build.")
-    target_id, engine = _find_engine_for_meeting(runtime, meeting_id)
+    target_id, engine = _find_engine_for_meeting(runtime, meeting_id, controller)
     if engine is None or not target_id:
         raise ControlError(REFUSED, "No active or finalizing meeting is open for activity updates.")
     report_fn = getattr(engine, "report_external_agent_activity", None)
@@ -1071,7 +1206,7 @@ def complete_meeting_note_adjustment(
     runtime = getattr(controller, "meeting_runtime", None)
     if runtime is None:
         raise ControlError(UNAVAILABLE, "Meeting Mode is not available in this build.")
-    target_id, engine = _find_engine_for_meeting(runtime, meeting_id)
+    target_id, engine = _find_engine_for_meeting(runtime, meeting_id, controller)
     if engine is None or not target_id:
         raise ControlError(REFUSED, "No active meeting is waiting on note-adjustment requests.")
     complete_fn = getattr(engine, "complete_external_note_adjustment", None)
@@ -1100,7 +1235,7 @@ def complete_meeting_finalization(
     if runtime is None:
         raise ControlError(UNAVAILABLE, "Meeting Mode is not available in this build.")
     norm_status = "failed" if str(status or "").strip().lower() == "failed" else "completed"
-    target_id, engine = _find_engine_for_meeting(runtime, meeting_id)
+    target_id, engine = _find_engine_for_meeting(runtime, meeting_id, controller)
     if not target_id:
         raise ControlError(REFUSED, "No finalizing or saved meeting specified.")
 
@@ -1202,7 +1337,7 @@ def submit_meeting_custom_report(
     from meeting.stored import open_store
     from meeting.web.api import _REPORT_REJECTIONS
 
-    target_id, engine = _find_engine_for_meeting(runtime, meeting_id)
+    target_id, engine = _find_engine_for_meeting(runtime, meeting_id, controller)
     if not target_id:
         target_id = getattr(runtime, "_card_meeting_id", None)
     if not target_id:

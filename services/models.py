@@ -196,6 +196,8 @@ class MeetingSession(Base):
     __tablename__ = 'meeting_sessions'
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
+    # Monotonic local reference number (rendered as M-001); NULL on remote copies.
+    meeting_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     title: Mapped[str] = mapped_column(String, nullable=False, default='')
     # active | paused | ended | failed | needs_recovery
     status: Mapped[str] = mapped_column(String, nullable=False)
@@ -226,6 +228,7 @@ class MeetingSession(Base):
 
     __table_args__ = (
         Index('idx_msessions_started', 'started_at'),
+        Index('idx_msessions_number', 'meeting_number'),
     )
 
 

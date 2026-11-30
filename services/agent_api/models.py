@@ -47,11 +47,17 @@ class Transcription(TranscriptionSummary):
 
 class Meeting(BaseModel):
     id: str
+    ref: str | None = None
+    number: int | None = None
     device_id: str | None = None
     title: str
+    display_title: str = ""
     status: str
     started_at: str
     ended_at: str | None = None
+    duration_s: float | None = None
+    segment_count: int = 0
+    preview: str = ""
     state_seq: int
     origin_device_id: str | None = None
     origin_device_name: str | None = None
@@ -114,6 +120,7 @@ class Report(BaseModel):
 
 class MeetingInsights(BaseModel):
     meeting_id: str
+    ref: str | None = None
     device_id: str | None = None
     state_seq: int
     snapshot_available: bool
