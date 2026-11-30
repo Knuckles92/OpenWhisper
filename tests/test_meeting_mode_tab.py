@@ -89,6 +89,10 @@ class TestMeetingModeTabRegistration(unittest.TestCase):
         )
         self.assertTrue(tab.cloud_checkbox.accessibleDescription())
         self.assertTrue(tab.dashboard_button.accessibleDescription())
+        prompt_button = tab.agent_prompt_button
+        self.assertIs(prompt_button.parentWidget(), tab.capability_grid_widget)
+        self.assertIn("MCP", prompt_button.toolTip())
+        self.assertEqual(prompt_button.accessibleDescription(), prompt_button.toolTip())
 
         tab.set_status_text("Paused")
         self.assertEqual(
@@ -427,7 +431,6 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.assertTrue(self.tab.session_card.isHidden())
         self.assertFalse(self.tab.is_meeting_active)
         self.assertTrue(self.tab.demo_button.isHidden())
-        self.assertTrue(self.tab.demo_hint.isHidden())
 
     def test_platform_copy_does_not_promise_unavailable_system_audio(self):
         subtitle, linux_hint = meeting_audio_support_copy("linux")
@@ -487,7 +490,6 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.app.processEvents()
 
         self.assertFalse(self.tab.demo_button.isHidden())
-        self.assertFalse(self.tab.demo_hint.isHidden())
 
         self.tab.cloud_checkbox.setChecked(True)
         self.tab.demo_button.click()
@@ -496,6 +498,36 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.tab.set_meeting_state({"active": True, "status": "active"})
         self.app.processEvents()
         self.assertTrue(self.tab.demo_button.isHidden())
+
+    def test_live_pulses_status_line_tracks_jev_and_insights(self):
+        from ui_qt.widgets.meeting_mode_tab import live_pulses_status_text
+        from services.settings import TypeSafeProvider
+
+        off_settings = {
+            SettingsKey.TYPESAFE_ENABLED: False,
+            SettingsKey.TYPESAFE_HIGHLIGHTS_ENABLED: True,
+        }
+        self.assertEqual(live_pulses_status_text(off_settings, cloud_enabled=True), "")
+
+        on_settings = {
+            SettingsKey.TYPESAFE_ENABLED: True,
+            SettingsKey.TYPESAFE_HIGHLIGHTS_ENABLED: True,
+            SettingsKey.TYPESAFE_PROVIDER: TypeSafeProvider.TYPESAFE,
+        }
+        with patch("services.typesafe.key_present", return_value=True):
+            self.assertEqual(
+                live_pulses_status_text(on_settings, cloud_enabled=True),
+                "Live pulses · Jev on",
+            )
+            self.assertIn(
+                "turn on AI insights",
+                live_pulses_status_text(on_settings, cloud_enabled=False),
+            )
+        with patch("services.typesafe.key_present", return_value=False):
+            self.assertIn(
+                "add API key",
+                live_pulses_status_text(on_settings, cloud_enabled=True),
+            )
 
     def test_active_payload_switches_layout(self):
         """Active state payload swaps to the in-meeting session card."""
@@ -687,18 +719,21 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.assertLessEqual(max(map(len, tooltip.splitlines())), 52)
 
     def test_ai_insights_switch_names_the_feature_not_the_location(self):
-        """The switch says what it produces; the model line says where."""
+        """The switch says what it produces; the Notes tile describes where."""
         self.assertEqual(self.tab.cloud_checkbox.text(), "AI insights")
-        self.assertTrue(self.tab.ai_destination.text())
+        self.assertTrue(self.tab.notes_tile.value_text())
+        self.assertTrue(self.tab.notes_tile.accessibleDescription())
 
     def test_remote_speech_status_names_actual_host_and_connection(self):
         speech = {"source": "remote", "host": "devbox", "model": "base", "connected": False,
                   "message": "Reconnecting; audio saved locally."}
         self.tab.set_meeting_state({"active": True, "status": "active", "speech": speech})
-        self.assertIn("devbox", self.tab.speech_destination.text())
-        self.assertIn("Reconnecting", self.tab.speech_destination.text())
+        self.assertIn("devbox", self.tab.speech_tile.toolTip())
+        self.assertIn("Reconnecting", self.tab.speech_tile.value_text())
+        self.assertIn("Reconnecting", self.tab.speech_tile.toolTip())
         self.tab.set_meeting_state({"speech": {**speech, "connected": True}})
-        self.assertNotIn("Reconnecting", self.tab.speech_destination.text())
+        self.assertIn("devbox", self.tab.speech_tile.value_text())
+        self.assertNotIn("Reconnecting", self.tab.speech_tile.toolTip())
 
     def test_beta_tag_marks_the_title_not_the_speech_note(self):
         """Beta labels the feature, so it shares a row with the title only."""
@@ -709,40 +744,53 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.assertGreaterEqual(heading.indexOf(title), 0)
         self.assertGreaterEqual(heading.indexOf(self.tab.beta_tag), 0)
         self.assertIn("inaccurate", self.tab.beta_tag.toolTip())
-        self.assertGreaterEqual(body.indexOf(self.tab.speech_destination), 0)
+        self.assertIs(self.tab.speech_tile.parentWidget(), self.tab.capability_grid_widget)
         self.assertIsNone(self.tab.column.findChild(QLabel, "meetingBetaBadge"))
 
     def test_ai_details_show_only_while_setting_up(self):
-        """A live meeting keeps only the switch; every other state explains it."""
-        self.assertFalse(self.tab.ai_details.isHidden())
-        self.assertFalse(self.tab.ai_settings_button.isHidden())
-        self.assertTrue(self.tab.ai_compact_destination.isHidden())
+        """Speech & Built-in Notes tiles lock during a live meeting; Own Agent stays live."""
+        self.assertTrue(self.tab.speech_tile.isEnabled())
+        self.assertTrue(self.tab.notes_tile.isEnabled())
+        self.assertTrue(self.tab.agent_prompt_button.isEnabled())
 
         self.tab.set_meeting_state({"active": True, "status": "active"})
         self.app.processEvents()
-        # The switch acts on the live meeting, so it stays in view.
         self.assertFalse(self.tab.ai_panel.isHidden())
-        self.assertTrue(self.tab.ai_details.isHidden())
-        self.assertTrue(self.tab.ai_settings_button.isHidden())
-        self.assertFalse(self.tab.ai_compact_destination.isHidden())
+        self.assertFalse(self.tab.speech_tile.isEnabled())
+        self.assertFalse(self.tab.notes_tile.isEnabled())
+        self.assertTrue(self.tab.pulses_tile.isEnabled())
+        self.assertTrue(self.tab.agent_prompt_button.isEnabled())
 
         self._show_result({"status": "failed", "message": "Final insights failed."})
         # A failed result is on the stage; the column still sets up the next.
         self.assertFalse(self.tab.ai_panel.isHidden())
-        self.assertFalse(self.tab.ai_details.isHidden())
-        self.assertTrue(self.tab.ai_compact_destination.isHidden())
+        self.assertTrue(self.tab.speech_tile.isEnabled())
+        self.assertTrue(self.tab.notes_tile.isEnabled())
 
         self.tab.set_meeting_state({
             "finalization": {"status": "completed", "message": "Final insights are ready."},
         })
         self.app.processEvents()
-        self.assertFalse(self.tab.ai_details.isHidden())
+        self.assertTrue(self.tab.notes_tile.isEnabled())
 
     def test_change_link_requests_intelligence_settings(self):
         requested = []
         self.tab.ai_settings_requested.connect(lambda: requested.append(True))
         self.tab.ai_settings_button.click()
         self.assertEqual(requested, [True])
+
+    def test_pulses_tile_requests_fast_judgments_and_brief_toggles(self):
+        requested = []
+        self.tab.fast_judgments_requested.connect(lambda: requested.append(True))
+        self.tab.pulses_tile.click()
+        self.assertEqual(requested, [True])
+
+        self.tab.cloud_checkbox.setChecked(True)
+        self.assertTrue(self.tab.brief_body.isHidden())
+        self.tab.brief_toggle.click()
+        self.assertFalse(self.tab.brief_body.isHidden())
+        self.tab.brief_toggle.click()
+        self.assertTrue(self.tab.brief_body.isHidden())
 
     def test_ai_destination_holds_still_during_a_meeting(self):
         """A running meeting keeps the endpoint it started with."""
@@ -751,18 +799,16 @@ class TestMeetingModeTabState(unittest.TestCase):
         with patch(target, return_value=local):
             self.tab.refresh_ai_destination()
         self.assertEqual(
-            self.tab.ai_destination.text(),
+            self.tab.notes_tile.accessibleDescription(),
             "Ollama on this PC · llama3.1 — transcript text stays on this computer.",
         )
-        self.assertEqual(
-            self.tab.ai_compact_destination.text(), "Ollama on this PC · llama3.1"
-        )
+        self.assertEqual(self.tab.notes_tile.value_text(), "Ollama")
 
         self.tab.set_meeting_state({"active": True, "status": "active"})
         remote = ("OpenAI · gpt-5-mini", "sends transcript text, never audio")
         with patch(target, return_value=remote):
             self.tab.refresh_ai_destination()
-        self.assertIn("Ollama", self.tab.ai_destination.text())
+        self.assertIn("Ollama", self.tab.notes_tile.accessibleDescription())
 
     def test_brief_field_behaves_like_a_form_control(self):
         """Tab leaves the field, and its height is counted in text lines."""
@@ -975,6 +1021,30 @@ class TestMeetingModeTabState(unittest.TestCase):
             "message": "Re-running final insights…",
         })
         self.assertTrue(self.tab.finalization_retry_button.isHidden())
+        self.assertTrue(self.tab.finalization_skip_button.isHidden())
+
+    def test_skippable_running_finalization_shows_skip_button_and_emits_signal(self):
+        """External MCP waiting state shows Skip & finish now button and emits signal."""
+        skipped = []
+        self.tab.skip_finalization_requested.connect(lambda: skipped.append(True))
+        self._show_result({
+            "status": "running",
+            "message": "Waiting for external MCP agent to finalize insights…",
+            "can_skip": True,
+            "current_step": 2,
+            "total_steps": 3,
+        })
+        self.assertFalse(self.tab.finalization_skip_button.isHidden())
+        self.assertTrue(self.tab.finalization_skip_button.isEnabled())
+        self.tab.finalization_skip_button.click()
+        self.assertEqual(skipped, [True])
+        self.assertFalse(self.tab.finalization_skip_button.isEnabled())
+
+        self._show_result({
+            "status": "completed",
+            "message": "Skipped waiting for external MCP agent.",
+        })
+        self.assertTrue(self.tab.finalization_skip_button.isHidden())
 
     def _completed_with_speaker_gate(self, offered, reason, steps=None):
         self._show_result({

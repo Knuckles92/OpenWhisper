@@ -407,6 +407,7 @@ class MeetingEngine:
         steps: Optional[List[Dict[str, Any]]] = None,
         summary_stats: Optional[Dict[str, Any]] = None,
         emit: bool = True,
+        can_skip: bool = False,
     ) -> bool:
         """Persist and optionally broadcast a finalization outcome.
 
@@ -439,6 +440,7 @@ class MeetingEngine:
             "current_step": current_step,
             "total_steps": total_steps,
             "step_details": step_details,
+            "can_skip": bool(can_skip) and status == "running",
         }
         if steps is not None:
             payload["steps"] = [dict(s) for s in steps]
@@ -962,6 +964,7 @@ class MeetingEngine:
             end.plan(
                 cloud_enabled=(
                     bool(self.store.with_state(lambda s: s.cloud_enabled))
+                    and not self.is_no_agent_mode()
                     if self.store is not None else False
                 ),
                 want_polish=bool(self.options.end_polish),
@@ -2034,6 +2037,10 @@ class MeetingEngine:
         """True when an outside MCP agent owns intelligence for this meeting."""
         return str(self.options.agent_core_kind or "") == "external_mcp"
 
+    def is_no_agent_mode(self) -> bool:
+        """True when built-in notes are off (transcript, live pulses, and optional MCP)."""
+        return str(self.options.agent_core_kind or "") == "none"
+
     def _start_intelligence(self) -> None:
         """Bring up agent core + scheduler when cloud processing is enabled.
 
@@ -2050,6 +2057,13 @@ class MeetingEngine:
                     or not self.store.with_state(lambda s: s.cloud_enabled)):
                 return
             generation = self._intelligence_generation
+        if self.is_no_agent_mode():
+            with self._lifecycle_lock:
+                if not self._intelligence_wanted(generation):
+                    return
+                self.allow_agent_writes()
+                self._emit_status()
+            return
         if self.is_external_mcp_mode():
             from meeting.agent.external_mcp import ExternalMcpBridge
 
@@ -2519,6 +2533,12 @@ class MeetingEngine:
 
     # External MCP intelligence helpers
 
+    def touch_external_agent(self, *, agent_name: str = "") -> None:
+        """Record external MCP agent liveness when an agent reads or polls this meeting."""
+        bridge = self._external_bridge
+        if bridge is not None:
+            bridge.touch(agent_name=agent_name)
+
     def external_agent_status(self) -> Optional[Dict[str, Any]]:
         """Status of the external MCP intelligence bridge, when active."""
         bridge = self._external_bridge
@@ -2617,12 +2637,22 @@ class MeetingEngine:
             status=status, message=message, run_repair=run_repair,
         )
 
+    def skip_external_finalization(self, *, reason: str = "") -> bool:
+        """Skip waiting for an external MCP agent to finalize insights."""
+        bridge = self._external_bridge
+        if bridge is None:
+            return False
+        if reason:
+            return bridge.skip_finalization(reason)
+        return bridge.skip_finalization()
+
     def _run_external_finalization(
         self,
         *,
         want_polish: bool,
         want_report: bool,
         redecoded: bool,
+        on_wait: Optional[Callable[[], None]] = None,
     ) -> Any:
         """Wait for an external MCP agent to polish/consolidate after meeting end."""
         from meeting.agent.external_mcp import (
@@ -2637,6 +2667,34 @@ class MeetingEngine:
                 message="External MCP agent bridge is unavailable.",
                 run_repair=False,
             )
+        segments = self.get_transcript()
+        if not segments:
+            self.revoke_agent_writes()
+            return ExternalFinalizationOutcome(
+                status="completed",
+                message="No speech was transcribed; skipped external finalization.",
+                run_repair=False,
+                skipped=True,
+            )
+        if not bridge.is_connected():
+            self.revoke_agent_writes()
+            outcome = ExternalFinalizationOutcome(
+                status="completed",
+                message=(
+                    "No external MCP agent connected during this meeting; "
+                    "skipped external finalization."
+                ),
+                run_repair=True,
+                skipped=True,
+            )
+            if self.store is not None:
+                try:
+                    from meeting.state.repair import repair_meeting_state
+
+                    repair_meeting_state(self.store, segments)
+                except Exception:
+                    logger.exception("State repair after skipped external finalization failed")
+            return outcome
         timeout_s = max(
             0.05,
             float(
@@ -2649,6 +2707,8 @@ class MeetingEngine:
             ),
         )
         bridge.begin_finalization_wait(timeout_s)
+        if callable(on_wait):
+            on_wait()
         self._emit("external_finalization_ready", {
             "meeting_id": self.meeting_id,
             "want_polish": bool(want_polish),

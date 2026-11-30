@@ -714,6 +714,22 @@ class MeetingRuntime(QObject):
                 # closed; repository writes also preserve the canonical title.
                 logger.exception("Could not refresh a dashboard's meeting title")
 
+    def skip_finalization(self, meeting_id: Optional[str] = None) -> bool:
+        """Skip waiting for an external MCP agent to finalize insights."""
+        with self._lock:
+            if meeting_id:
+                engine = (
+                    self._engine
+                    if getattr(self._engine, "meeting_id", None) == meeting_id
+                    else self._background_engines.get(meeting_id)
+                )
+            else:
+                engine = self._engine
+        skip_fn = getattr(engine, "skip_external_finalization", None)
+        if not callable(skip_fn):
+            return False
+        return bool(skip_fn())
+
     def continue_in_background(self) -> bool:
         """Detach the ended meeting once its local transcription model is free."""
         with self._lock:

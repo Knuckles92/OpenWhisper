@@ -89,12 +89,14 @@ class ExternalFinalizationOutcome:
     status: str  # "completed" | "failed"
     message: str = ""
     run_repair: bool = True
+    skipped: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "status": self.status,
             "message": self.message,
             "run_repair": bool(self.run_repair),
+            "skipped": bool(self.skipped),
         }
 
 
@@ -120,6 +122,69 @@ def _segment_ids_for_repair(
         logger.debug("Could not fetch segment IDs for evidence repair", exc_info=True)
         return ()
     return tuple(str(row.get("id")) for row in rows if isinstance(row, dict) and row.get("id"))
+
+
+def _segment_start_times(repository: Any, meeting_id: str) -> Dict[str, float]:
+    if repository is None or not meeting_id:
+        return {}
+    try:
+        rows = repository.get_segments(meeting_id) or []
+    except Exception:
+        return {}
+    starts: Dict[str, float] = {}
+    for row in rows:
+        if isinstance(row, dict) and row.get("id"):
+            try:
+                starts[str(row["id"])] = max(0.0, float(row.get("start_s") or 0.0))
+            except (TypeError, ValueError):
+                starts[str(row["id"])] = 0.0
+    return starts
+
+
+def _normalize_external_ops(
+    ops: Sequence[Dict[str, Any]],
+    repository: Any,
+    meeting_id: str,
+) -> List[Dict[str, Any]]:
+    """Fill optional convenience defaults (like ``start_s``) from cited evidence.
+
+    Keeps strict ``sg_...`` evidence verification intact while letting external
+    MCP agents push ``live_notes`` or ``timeline`` entries without manually
+    copying segment timestamps into ``data.start_s``.
+    """
+    needs_starts = any(
+        isinstance(op, dict)
+        and op.get("op") == "add_item"
+        and op.get("card") in ("live_notes", "timeline")
+        and isinstance(op.get("data") or {}, dict)
+        and "start_s" not in (op.get("data") or {})
+        for op in ops
+    )
+    starts = _segment_start_times(repository, meeting_id) if needs_starts else {}
+    normalized: List[Dict[str, Any]] = []
+    for op in ops:
+        if (
+            isinstance(op, dict)
+            and op.get("op") == "add_item"
+            and op.get("card") in ("live_notes", "timeline")
+            and isinstance(op.get("data") or {}, dict)
+            and "start_s" not in (op.get("data") or {})
+        ):
+            ev = op.get("evidence")
+            if isinstance(ev, list):
+                inferred = next(
+                    (starts[str(sid)] for sid in ev if str(sid) in starts),
+                    None,
+                )
+                if inferred is not None:
+                    op_copy = dict(op)
+                    data_copy = dict(op.get("data") or {})
+                    data_copy["start_s"] = round(inferred, 3)
+                    op_copy["data"] = data_copy
+                    normalized.append(op_copy)
+                    continue
+        normalized.append(op)
+    return normalized
 
 
 def apply_external_agent_ops(
@@ -169,7 +234,7 @@ def apply_external_agent_ops(
         writes_allowed=writes_allowed,
         actor_id=_sanitize_actor_id(actor_id),
     )
-    return apply_patch_ops(host, list(ops), scope)
+    return apply_patch_ops(host, _normalize_external_ops(ops, repository, meeting_id), scope)
 
 
 def _corrected_segments(snapshot: Dict[str, Any], raw_segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -441,6 +506,16 @@ class ExternalMcpBridge:
             if agent_name and agent_name.strip():
                 self._agent_name = agent_name.strip()[:80]
 
+    def is_connected(self) -> bool:
+        """True once any external MCP agent has interacted with this meeting."""
+        with self._lock:
+            return bool(self._connected)
+
+    def is_awaiting_finalization(self) -> bool:
+        """True while EndRun is waiting for external MCP finalization."""
+        with self._lock:
+            return bool(self._awaiting_finalization)
+
     def queue_note_request(self, text: str) -> Tuple[str, Future]:
         """Queue a live note-adjustment request for the external MCP agent."""
         cleaned = (text or "").strip()
@@ -556,6 +631,32 @@ class ExternalMcpBridge:
             self._awaiting_finalization = False
             self._finalization_event.set()
         self.touch()
+        return True
+
+    def skip_finalization(
+        self,
+        reason: str = (
+            "Skipped waiting for external MCP agent. "
+            "Live insights and transcript were kept."
+        ),
+    ) -> bool:
+        """User-initiated skip of the post-meeting external MCP finalization wait."""
+        outcome = ExternalFinalizationOutcome(
+            status="completed",
+            message=(reason or "").strip()[:500]
+            or (
+                "Skipped waiting for external MCP agent. "
+                "Live insights and transcript were kept."
+            ),
+            run_repair=True,
+            skipped=True,
+        )
+        with self._lock:
+            if not self._awaiting_finalization or self._finalization_outcome is not None:
+                return False
+            self._finalization_outcome = outcome
+            self._awaiting_finalization = False
+            self._finalization_event.set()
         return True
 
     def cancel_finalization(self, reason: str = "Final insights were interrupted.") -> None:

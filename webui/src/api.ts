@@ -235,6 +235,13 @@ export const api = {
     return request<unknown>(`/api/meeting/end?${qs({ token })}`, { method: 'POST' });
   },
 
+  skipFinalization(token: string): Promise<{ ok: boolean; skipped?: boolean }> {
+    return request<{ ok: boolean; skipped?: boolean }>(
+      `/api/meeting/finalization/skip?${qs({ token })}`,
+      { method: 'POST' },
+    );
+  },
+
   pauseMeeting(token: string): Promise<unknown> {
     return request<unknown>(`/api/meeting/pause?${qs({ token })}`, { method: 'POST' });
   },

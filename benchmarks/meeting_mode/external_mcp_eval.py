@@ -942,6 +942,7 @@ def run_replay_benchmark() -> Dict[str, Any]:
                 ready_ev.set()
 
         env.engine.add_listener(watch_ready)
+        env.engine.touch_external_agent(agent_name="eval_agent")
         env.engine.store.update_runtime_fields(status="ended")
         end_run = EndRun(
             env.engine.meeting_id,

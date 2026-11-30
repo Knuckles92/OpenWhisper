@@ -183,6 +183,7 @@ export interface FinalizationState {
   steps?: FinalizationStep[];
   summary_stats?: Record<string, unknown>;
   card_deferred?: boolean;
+  can_skip?: boolean;
 }
 
 /** A report a participant asked for in their own words. */

@@ -32,7 +32,10 @@ def _chosen_agent() -> str:
     except Exception:
         logger.warning("Could not read who runs AI insights", exc_info=True)
         return ""
-    if core in MeetingAgentCore.INSTALLED or core == MeetingAgentCore.EXTERNAL_MCP:
+    if core in MeetingAgentCore.INSTALLED or core in (
+        MeetingAgentCore.EXTERNAL_MCP,
+        MeetingAgentCore.NONE,
+    ):
         return core
     return ""
 
@@ -103,6 +106,10 @@ class MeetingConsentDialog(QDialog):
 
         if self.agent_id == MeetingAgentCore.EXTERNAL_MCP:
             self.destination, self.remote = "your external MCP agent", True
+        elif self.agent_id == MeetingAgentCore.NONE:
+            judge = _fast_judgments_elsewhere()
+            self.destination = judge or "this computer"
+            self.remote = bool(judge)
         elif self.agent_id:
             from services.installed_agents import AGENT_SPECS
 
@@ -167,6 +174,19 @@ class MeetingConsentDialog(QDialog):
         """Where transcript text goes, for the chosen engine."""
         from services.settings import MeetingAgentCore
 
+        if self.agent_id == MeetingAgentCore.NONE:
+            judge = _fast_judgments_elsewhere()
+            if judge:
+                return (
+                    f"Built-in AI notes are off, so only short transcript excerpts go "
+                    f"to {judge} for live highlight pulses and fast judgments.\n\n"
+                    "No built-in notes agent runs. You can still invite your own agent "
+                    "over MCP anytime."
+                )
+            return (
+                "Built-in AI notes are off, and no remote fast-judgment route is "
+                "enabled, so transcript text stays on this computer."
+            )
         if self.agent_id == MeetingAgentCore.EXTERNAL_MCP:
             return (
                 "To do this, the meeting transcript text and dashboard state "

@@ -1126,10 +1126,18 @@ class AgentPicker(QWidget):
     #: A scan result was applied (fresh or cached).
     results_changed = pyqtSignal()
 
-    def __init__(self, parent=None, *, purpose="AI insights", framed_models=True):
+    def __init__(
+        self,
+        parent=None,
+        *,
+        purpose="AI insights",
+        framed_models=True,
+        include_builtin=True,
+    ):
         super().__init__(parent)
         self.setObjectName("agentPicker")
         self._purpose = purpose
+        self._include_builtin = include_builtin
         self._agents: Optional[Dict[str, Optional[InstalledAgent]]] = None
         self._scanning = False
         self._generation = 0
@@ -1176,14 +1184,15 @@ class AgentPicker(QWidget):
                 install_url=spec.install_url, install_hint=spec.install_hint,
             )
             self.tiles[agent_id] = tile
-        builtin = AgentTile(BUILTIN, "Pi", "π", "#0a84ff")
-        builtin.show_state(BUILTIN_STATE)
-        if purpose == "AI cleanup":
-            builtin.set_identity("API / local model", "AI")
-            builtin.show_state(TileState(
-                BUILTIN_TONE, "Built in", "The cleanup model below", True, True
-            ))
-        self.tiles[BUILTIN] = builtin
+        if self._include_builtin:
+            builtin = AgentTile(BUILTIN, "Pi", "π", "#0a84ff")
+            builtin.show_state(BUILTIN_STATE)
+            if purpose == "AI cleanup":
+                builtin.set_identity("API / local model", "AI")
+                builtin.show_state(TileState(
+                    BUILTIN_TONE, "Built in", "The cleanup model below", True, True
+                ))
+            self.tiles[BUILTIN] = builtin
         for tile in self.tiles.values():
             tile.purpose = purpose
             tile.clicked.connect(self._on_tile_clicked)
@@ -1354,11 +1363,9 @@ class AgentPicker(QWidget):
     def set_choice(self, core: str) -> None:
         """Show ``core`` (a ``MeetingAgentCore`` value) as the chosen tile."""
         self._choice = core if core in AGENT_ORDER else BUILTIN
-        if self._choice == BUILTIN and self._purpose != "AI cleanup":
+        if self._choice == BUILTIN and self._include_builtin and self._purpose != "AI cleanup":
             if core == MeetingAgentCore.OPENCODE:
                 name, monogram = "OpenCode SDK", "OC"
-            elif core == MeetingAgentCore.EXTERNAL_MCP:
-                name, monogram = "External MCP", "MCP"
             else:
                 name, monogram = "Pi", "π"
             self.tiles[BUILTIN].set_identity(name, monogram)

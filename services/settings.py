@@ -383,11 +383,12 @@ class MeetingAgentCore:
     CODEX: Final[str] = "codex"              # Installed Codex CLI, headless
     OPENCODE: Final[str] = "opencode"      # Packaged OpenCode SDK; preserves saved settings
     OPENCODE_CLI: Final[str] = "opencode_cli"  # Installed OpenCode, over ACP
-    EXTERNAL_MCP: Final[str] = "external_mcp"  # External agent driving intelligence over MCP
+    NONE: Final[str] = "none"                  # No built-in notes agent (pulses & MCP only)
+    EXTERNAL_MCP: Final[str] = "external_mcp"  # Legacy external MCP mode (kept for compat)
     REMOTE_HOST: Final[str] = "remote_host"    # Delegated to paired OpenWhisper host
 
     INSTALLED: Final[Tuple[str, ...]] = (CLAUDE_CODE, CODEX, OPENCODE_CLI)
-    ALL: Final[Tuple[str, ...]] = (PI, OPENCODE, *INSTALLED, EXTERNAL_MCP, REMOTE_HOST)
+    ALL: Final[Tuple[str, ...]] = (PI, OPENCODE, *INSTALLED, NONE, EXTERNAL_MCP, REMOTE_HOST)
 
 
 class TypeSafeProvider:

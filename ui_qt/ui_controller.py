@@ -44,6 +44,7 @@ from ui_qt.dialogs.settings_dialog import (
     DICTIONARY,
     DOWNLOADS,
     HOTKEYS,
+    MEETING_FAST,
     MEETING_INTELLIGENCE,
     OVERVIEW,
     SettingsDialog,
@@ -370,6 +371,7 @@ class UIController(QObject):
         self.on_meeting_retry_speakers: Optional[Callable] = None
         self.on_meeting_retry_step: Optional[Callable] = None  # (step_id: str)
         self.on_meeting_background: Optional[Callable] = None
+        self.on_meeting_skip_finalization: Optional[Callable] = None
         self.on_meeting_defer_insights: Optional[Callable] = None
         self.on_meeting_call_offer_accept: Optional[Callable] = None
         self.on_meeting_call_offer_dismiss: Optional[Callable] = None
@@ -563,6 +565,9 @@ class UIController(QObject):
         meeting_tab.ai_settings_requested.connect(
             lambda: self.open_settings_destination(MEETING_INTELLIGENCE)
         )
+        meeting_tab.fast_judgments_requested.connect(
+            lambda: self.open_settings_destination(MEETING_FAST)
+        )
         meeting_tab.retry_insights_requested.connect(
             self._on_meeting_retry_insights
         )
@@ -572,6 +577,9 @@ class UIController(QObject):
         meeting_tab.retry_step_requested.connect(self._on_meeting_retry_step)
         meeting_tab.background_requested.connect(
             lambda: self.on_meeting_background and self.on_meeting_background()
+        )
+        meeting_tab.skip_finalization_requested.connect(
+            lambda: self.on_meeting_skip_finalization and self.on_meeting_skip_finalization()
         )
         meeting_tab.defer_insights_requested.connect(
             self._on_meeting_defer_insights

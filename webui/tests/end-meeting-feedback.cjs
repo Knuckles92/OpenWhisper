@@ -24,6 +24,7 @@ const HeaderBar = require('../src/components/HeaderBar.tsx').default;
 
 let root, container;
 const originalEnd = api.endMeeting;
+const originalSkip = api.skipFinalization;
 async function mount(props) {
   container = document.createElement('div'); document.body.append(container);
   root = createRoot(container);
@@ -34,6 +35,7 @@ async function rerender(props) {
 }
 afterEach(async () => {
   api.endMeeting = originalEnd;
+  api.skipFinalization = originalSkip;
   if (root) await act(async () => root.unmount());
   root = null; document.body.replaceChildren();
 });
@@ -118,4 +120,36 @@ test('keeping the meeting changes nothing', async () => {
   await click(button('Keep meeting'));
   assert.deepEqual(calls, []);
   assert.equal(statusText(), 'Live');
+});
+
+test('host sees Skip & finish now during skippable external finalization and clicking calls API', async () => {
+  const calls = [];
+  api.skipFinalization = async token => { calls.push(token); return { ok: true, skipped: true }; };
+  const waiting = {
+    ...liveState('ended'),
+    finalization: {
+      status: 'running',
+      message: 'Waiting for external MCP agent to finalize insights…',
+      step_details: 'Waiting for external MCP agent to finalize summary & action items…',
+      current_step: 2,
+      total_steps: 3,
+      can_skip: true,
+    },
+  };
+  await mount(props(waiting, { isHost: true }));
+  const skipBtn = button('Skip & finish now');
+  assert.ok(skipBtn, 'host sees Skip & finish now');
+  await click(skipBtn);
+  assert.deepEqual(calls, ['host']);
+
+  // Guest does not see the skip button.
+  await rerender(props(waiting, { isHost: false }));
+  assert.equal(button('Skip & finish now'), undefined);
+
+  // Non-skippable running step does not show the skip button.
+  await rerender(props({
+    ...waiting,
+    finalization: { ...waiting.finalization, can_skip: false },
+  }, { isHost: true }));
+  assert.equal(button('Skip & finish now'), undefined);
 });

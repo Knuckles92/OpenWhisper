@@ -919,6 +919,9 @@ def get_meeting_intelligence_context(
                     elapsed_s = float(clock.now_s())
             except Exception:
                 elapsed_s = 0.0
+        touch_fn = getattr(engine, "touch_external_agent", None)
+        if callable(touch_fn):
+            touch_fn()
         ext_status = _external_agent_status(engine)
     else:
         meeting = repo.get_meeting(target_id)

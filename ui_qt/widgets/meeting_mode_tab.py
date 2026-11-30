@@ -29,6 +29,7 @@ from PyQt6.QtCore import QEvent, QObject, QPointF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QPainter
 from PyQt6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
@@ -50,6 +51,7 @@ from meeting.time_utils import (
 )
 from services.setting_types import BoolSetting
 from services.settings import SettingsKey, settings_manager
+from ui_qt.utils.icons import design_icon
 from ui_qt.utils.palette import token_color
 from ui_qt.utils.restyle import repolish, set_style_property
 from ui_qt.widgets.buttons import Button, DangerButton, SuccessButton
@@ -91,6 +93,198 @@ def read_recent_meetings(repository=None) -> List[Dict[str, Any]]:
         if str(dict(row).get("status") or "").lower() not in _LIVE_STATUSES
     ]
     return finished[:RECENT_SHOWN]
+
+
+def _compact_notes_label(where: str, core: str) -> str:
+    """Short 1-2 word subtitle for the Built-in Notes capability tile."""
+    from services.settings import MeetingAgentCore
+
+    if core == MeetingAgentCore.NONE:
+        return "Off"
+    if core == MeetingAgentCore.EXTERNAL_MCP:
+        return "MCP"
+    short = (where or "").split(" · ", 1)[0].strip()
+    if short.endswith(" on this PC"):
+        short = short[:-len(" on this PC")].strip()
+    return short or "Not set"
+
+
+def live_pulses_tile_state(
+    settings: Optional[Dict[str, Any]] = None,
+    *,
+    cloud_enabled: bool = True,
+) -> Tuple[str, str, str, str]:
+    """Return ``(subtitle, dot_tone, value_tone, tooltip)`` for the Live Pulses tile."""
+    try:
+        from services.settings import (
+            resolve_typesafe_enabled,
+            resolve_typesafe_feature_enabled,
+        )
+        from services.typesafe import key_present, route_from_settings
+
+        if settings is None:
+            settings = settings_manager.load_all_settings()
+        if not (
+            resolve_typesafe_enabled(settings)
+            and resolve_typesafe_feature_enabled("highlights", settings)
+        ):
+            return (
+                "Off",
+                "muted",
+                "muted",
+                "Live highlight pulses are off. Click to configure in Settings → Fast judgments.",
+            )
+        route = route_from_settings(settings)
+        label = "Jev" if route.profile is None else route.name
+        if route.is_local:
+            return (
+                f"{label} on",
+                "blue",
+                "accent",
+                f"Live highlight pulses run locally via {label}. Click to configure.",
+            )
+        if not key_present(route=route):
+            return (
+                "Add API key",
+                "amber",
+                "muted",
+                f"Live highlight pulses ({label}) need an API key in Settings → Fast judgments.",
+            )
+        if cloud_enabled:
+            return (
+                f"{label} on",
+                "blue",
+                "accent",
+                f"Live highlight pulses are active via {label}. Click to configure.",
+            )
+        return (
+            f"{label} paused",
+            "muted",
+            "muted",
+            f"Live highlight pulses ({label}) wait for the AI switch to be turned on.",
+        )
+    except Exception:
+        logger.debug("Could not resolve live pulses tile state", exc_info=True)
+        return ("Off", "muted", "muted", "Configure live highlight pulses in Fast judgments.")
+
+
+class _CapabilityTile(QPushButton):
+    """Compact Control-Center tile used in the Meeting Mode 2x2 capability grid."""
+
+    def __init__(
+        self,
+        title: str,
+        value: str,
+        icon_name: str,
+        *,
+        accent: str = "neutral",
+        indicator: str = "dot",
+        dot_tone: str = "muted",
+        badge_text: str = "",
+        object_name: str = "meetingCapabilityTile",
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.setObjectName(object_name)
+        self.setProperty("capabilityTile", True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._title_text = title
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(11, 10, 11, 10)
+        layout.setSpacing(8)
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(6)
+
+        self.icon_badge = QLabel(self)
+        self.icon_badge.setObjectName("meetingTileIconBadge")
+        self.icon_badge.setProperty("accent", accent)
+        self.icon_badge.setFixedSize(26, 26)
+        self.icon_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.icon_badge.setPixmap(design_icon(icon_name).pixmap(15, 15))
+        self.icon_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        top.addWidget(self.icon_badge)
+        top.addStretch(1)
+
+        self.status_dot: Optional[QFrame] = None
+        self.badge_label: Optional[QLabel] = None
+        if indicator == "dot":
+            dot = QFrame(self)
+            dot.setObjectName("meetingTileDot")
+            dot.setProperty("tone", dot_tone)
+            dot.setFixedSize(7, 7)
+            dot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            self.status_dot = dot
+            top.addWidget(dot, 0, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            badge = QLabel(badge_text, self)
+            badge.setObjectName("meetingTileBadge")
+            if badge_text == "›":
+                badge.setProperty("chevron", True)
+            badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            self.badge_label = badge
+            top.addWidget(badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(top)
+
+        text_box = QVBoxLayout()
+        text_box.setContentsMargins(0, 0, 0, 0)
+        text_box.setSpacing(1)
+        self.title_label = QLabel(title, self)
+        self.title_label.setObjectName("meetingTileTitle")
+        self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        text_box.addWidget(self.title_label)
+
+        self.value_label = ElidingLabel(value, parent=self)
+        self.value_label.setObjectName("meetingTileValue")
+        self.value_label.setProperty("tone", "default")
+        self.value_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        text_box.addWidget(self.value_label)
+        layout.addLayout(text_box)
+
+        self._sync_accessible_name()
+
+    def sizeHint(self) -> QSize:
+        layout = self.layout()
+        return layout.sizeHint() if layout is not None else super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        layout = self.layout()
+        return layout.minimumSize() if layout is not None else super().minimumSizeHint()
+
+    def set_value(self, text: str, *, tone: str = "default") -> None:
+        self.value_label.setText(text)
+        set_style_property(self.value_label, "tone", tone)
+        self._sync_accessible_name()
+
+    def set_dot_tone(self, tone: str) -> None:
+        if self.status_dot is not None:
+            set_style_property(self.status_dot, "tone", tone)
+
+    def set_accent(self, accent: str) -> None:
+        set_style_property(self.icon_badge, "accent", accent)
+
+    def value_text(self) -> str:
+        return self.value_label.text()
+
+    def _sync_accessible_name(self) -> None:
+        val = self.value_label.text().strip()
+        self.setAccessibleName(f"{self._title_text}: {val}" if val else self._title_text)
+
+
+class _LayoutButton(QPushButton):
+    """QPushButton whose size hint comes from its child layout instead of text()."""
+
+    def sizeHint(self) -> QSize:
+        layout = self.layout()
+        return layout.sizeHint() if layout is not None else super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        layout = self.layout()
+        return layout.minimumSize() if layout is not None else super().minimumSizeHint()
 
 
 class _RecentRelay(QObject):
@@ -294,6 +488,11 @@ def ai_insights_destination(
         if settings is None:
             settings = settings_manager.load_all_settings()
         core = resolve_meeting_agent_core(settings)
+        if core == MeetingAgentCore.NONE:
+            return (
+                "Built-in notes off",
+                "pulses and MCP agents only",
+            )
         if core == MeetingAgentCore.EXTERNAL_MCP:
             return (
                 "External MCP agent",
@@ -361,6 +560,40 @@ def installed_agent_destination(
     return where, "your agent receives transcript text, never audio"
 
 
+def live_pulses_status_text(
+    settings: Optional[Dict[str, Any]] = None,
+    *,
+    cloud_enabled: bool = True,
+) -> str:
+    """Short status line for Fast judgments live highlight pulses, or "" when off."""
+    try:
+        from services.settings import (
+            resolve_typesafe_enabled,
+            resolve_typesafe_feature_enabled,
+        )
+        from services.typesafe import key_present, route_from_settings
+
+        if settings is None:
+            settings = settings_manager.load_all_settings()
+        if not (
+            resolve_typesafe_enabled(settings)
+            and resolve_typesafe_feature_enabled("highlights", settings)
+        ):
+            return ""
+        route = route_from_settings(settings)
+        label = "Jev" if route.profile is None else route.name
+        if route.is_local:
+            return f"Live pulses · {label} on"
+        if not key_present(route=route):
+            return f"Live pulses · {label} (add API key in Fast judgments)"
+        if cloud_enabled:
+            return f"Live pulses · {label} on"
+        return f"Live pulses · {label} ready (turn on AI insights)"
+    except Exception:
+        logger.debug("Could not resolve live pulses status", exc_info=True)
+        return ""
+
+
 def meeting_audio_platform_tone(platform: Optional[str] = None) -> str:
     """``"note"`` for Linux's preview line, ``"warning"`` for unsupported ones."""
     platform = platform or sys.platform
@@ -422,6 +655,7 @@ class _FinalizationView:
     content: Dict[str, Any]
     meeting_failed: bool
     empty_meeting: bool
+    can_skip: bool = False
 
     @classmethod
     def read(cls, finalization: Dict[str, Any]) -> "_FinalizationView":
@@ -442,6 +676,7 @@ class _FinalizationView:
             content=content,
             meeting_failed=str(content.get("meeting_status") or "") == "failed",
             empty_meeting=bool(content.get("is_empty", False)),
+            can_skip=bool(finalization.get("can_skip", False)) and status == "running",
         )
 
 
@@ -537,12 +772,15 @@ class MeetingModeTab(QWidget):
     copy_guest_link_requested = pyqtSignal()
     copy_transcript_requested = pyqtSignal(str)
     cloud_toggled = pyqtSignal(bool)
-    #: "Change…" beside AI insights: open Settings → Meeting Mode → Intelligence.
+    #: Open Settings → Meeting Mode → Intelligence (Built-in Notes tile).
     ai_settings_requested = pyqtSignal()
+    #: Open Settings → Meeting Mode → Fast judgments (Live Pulses tile).
+    fast_judgments_requested = pyqtSignal()
     retry_insights_requested = pyqtSignal()
     retry_speakers_requested = pyqtSignal()
     retry_step_requested = pyqtSignal(str)
     background_requested = pyqtSignal()
+    skip_finalization_requested = pyqtSignal()
     defer_insights_requested = pyqtSignal()
     #: A recent meeting on the empty stage was opened: its id.
     past_meeting_requested = pyqtSignal(str)
@@ -728,8 +966,7 @@ class MeetingModeTab(QWidget):
         body.setContentsMargins(16, 16, 16, 12)
         body.setSpacing(0)
 
-        # The beta mark belongs to the feature, so it sits on the title
-        # rather than beside a note about where speech is sent.
+        # Header: Meeting Mode + Beta on the left, compact AI switch on the right.
         heading = QHBoxLayout()
         heading.setContentsMargins(0, 0, 0, 12)
         heading.setSpacing(8)
@@ -743,10 +980,27 @@ class MeetingModeTab(QWidget):
         self.beta_tag.setToolTip(beta_notice)
         heading.addWidget(self.beta_tag, 0, Qt.AlignmentFlag.AlignVCenter)
         heading.addStretch(1)
+        self.ai_label = self._text("AI", "meetingHeaderAiLabel")
+        self.ai_label.setToolTip(ai_insights_tooltip())
+        heading.addWidget(self.ai_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        # The switch carries the full name for screen readers; it paints no text.
+        self.cloud_checkbox = SettingsSwitch()
+        self.cloud_checkbox.setText("AI insights")
+        self.cloud_checkbox.setAccessibleName("AI insights")
+        self.cloud_checkbox.setChecked(
+            _saved_switch(SettingsKey.MEETING_CLOUD_LAST_ENABLED)
+        )
+        self.cloud_checkbox.setAccessibleDescription(
+            "When on, transcript text goes to the AI model chosen in "
+            "Settings for live insights and a final report. Speech audio routing "
+            "is configured separately in Voice & speakers."
+        )
+        self.cloud_checkbox.setToolTip(ai_insights_tooltip())
+        heading.addWidget(self.cloud_checkbox, 0, Qt.AlignmentFlag.AlignVCenter)
         body.addLayout(heading)
 
         # One slot holds Start, or the dashboard actions while a meeting
-        # runs (Pause and End are on the stage), so the rows below stay put.
+        # runs (Pause and End are on the stage), so the grid below stays put.
         self.top_slot = self._plain()
         slot = QVBoxLayout(self.top_slot)
         slot.setContentsMargins(0, 0, 0, 0)
@@ -766,27 +1020,6 @@ class MeetingModeTab(QWidget):
         )
         self.start_button.clicked.connect(self._on_start_clicked)
         idle_layout.addWidget(self.start_button)
-
-        self.demo_button = Button("Load demo meeting")
-        self.demo_button.setObjectName("meetingDemoButton")
-        self.demo_button.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
-        self.demo_button.setToolTip(
-            "Open the dashboard with a fake transcript so you can test "
-            "end-of-meeting cleanup and the final report without recording."
-        )
-        self.demo_button.setAccessibleDescription(
-            "Load a fake meeting and open its dashboard without recording audio."
-        )
-        self.demo_button.clicked.connect(self._on_demo_clicked)
-        idle_layout.addWidget(self.demo_button)
-        self.demo_hint = WrappedLabel(
-            "Loads a fake transcript and opens the dashboard. Turn on "
-            "AI insights, then End, to test cleanup and the report."
-        )
-        self.demo_hint.setObjectName("meetingDemoHint")
-        idle_layout.addWidget(self.demo_hint)
         slot.addWidget(self.idle_card)
 
         self.live_actions = self._plain()
@@ -824,12 +1057,6 @@ class MeetingModeTab(QWidget):
         slot.addStretch(1)
         body.addWidget(self.top_slot)
 
-        self.speech_destination = WrappedLabel("")
-        self.speech_destination.setObjectName("meetingColumnNote")
-        self.speech_destination.setContentsMargins(0, 10, 0, 0)
-        body.addWidget(self.speech_destination)
-
-        self._section(body, "AI INSIGHTS")
         body.addWidget(self._build_ai_panel())
         body.addWidget(self._build_brief_panel())
 
@@ -839,121 +1066,200 @@ class MeetingModeTab(QWidget):
         self.background_notice.setAccessibleName("Background meeting processing")
         self.background_notice.hide()
         body.addWidget(self.background_notice)
+        foot = QHBoxLayout()
+        foot.setContentsMargins(0, 10, 0, 0)
+        foot.setSpacing(12)
         if meeting_setup_available():
-            foot = QHBoxLayout()
-            foot.setContentsMargins(0, 10, 0, 0)
             self.setup_link = self._link_button(
                 "Meeting setup  →",
                 "meetingSetupLink",
                 "Check the microphone, system audio and speech model",
             )
+            self.setup_link.setProperty("mutedLink", True)
             self.setup_link.clicked.connect(self.setup_requested.emit)
             foot.addWidget(self.setup_link)
-            foot.addStretch(1)
-            body.addLayout(foot)
+        foot.addStretch(1)
+        self.demo_button = self._link_button(
+            "Demo",
+            "meetingDemoButton",
+            "Open the dashboard with a sample transcript to test cleanup and "
+            "the final report without recording.",
+        )
+        self.demo_button.setProperty("mutedLink", True)
+        self.demo_button.setAccessibleDescription(
+            "Load a fake meeting and open its dashboard without recording audio."
+        )
+        self.demo_button.clicked.connect(self._on_demo_clicked)
+        self.demo_button.hide()
+        foot.addWidget(self.demo_button)
+        body.addLayout(foot)
         return column
 
     def _build_ai_panel(self) -> QWidget:
-        """Build the AI insights switch with what it does and where it runs.
-
-        Returns:
-            The panel. It stays visible during a meeting, where the switch
-            turns insights on or off live, but shows its details only while
-            the next meeting is being set up.
-        """
+        """Build the 2x2 capability grid (Speech, Live Pulses, Built-in Notes, Own Agent)."""
         panel = self.ai_panel = self._plain("meetingAiPanel")
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(2)
+        layout.setContentsMargins(0, 12, 0, 0)
+        layout.setSpacing(0)
 
-        title_row = QHBoxLayout()
-        title_row.setContentsMargins(0, 0, 0, 0)
-        title_row.setSpacing(8)
-        self.ai_label = self._text("AI insights", "meetingRowName")
-        self.ai_label.setToolTip(ai_insights_tooltip())
-        title_row.addWidget(self.ai_label)
-        title_row.addStretch(1)
-        # The switch carries the row's name for screen readers; it paints no text.
-        self.cloud_checkbox = SettingsSwitch()
-        self.cloud_checkbox.setText("AI insights")
-        self.cloud_checkbox.setAccessibleName("AI insights")
-        self.cloud_checkbox.setChecked(
-            _saved_switch(SettingsKey.MEETING_CLOUD_LAST_ENABLED)
-        )
-        self.cloud_checkbox.setAccessibleDescription(
-            "When on, transcript text goes to the AI model chosen in "
-            "Settings for live insights and a final report. Speech audio routing "
-            "is configured separately in Voice & speakers."
-        )
-        self.cloud_checkbox.setToolTip(ai_insights_tooltip())
-        title_row.addWidget(self.cloud_checkbox)
-        layout.addLayout(title_row)
+        grid_host = self.capability_grid_widget = self._plain("meetingCapabilityGrid")
+        grid = QGridLayout(grid_host)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(8)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
 
-        self.ai_compact_destination = WrappedLabel("", break_long_words=True)
-        self.ai_compact_destination.setObjectName("meetingAiCompactDestination")
-        self.ai_compact_destination.hide()
-        layout.addWidget(self.ai_compact_destination)
+        self.speech_tile = _CapabilityTile(
+            "Speech",
+            "On this PC",
+            "microphone-blue.svg",
+            accent="green",
+            indicator="dot",
+            dot_tone="green",
+            object_name="meetingSpeechTile",
+        )
+        self.speech_tile.clicked.connect(self.setup_requested.emit)
+        grid.addWidget(self.speech_tile, 0, 0)
 
-        self.ai_details = self._plain("meetingAiDetails")
-        details_layout = QVBoxLayout(self.ai_details)
-        details_layout.setContentsMargins(0, 0, 0, 0)
-        details_layout.setSpacing(4)
-        self.ai_description = WrappedLabel(
-            "Live notes, insights, and a final report."
+        self.pulses_tile = _CapabilityTile(
+            "Live Pulses",
+            "Off",
+            "bolt-green.svg",
+            accent="muted",
+            indicator="dot",
+            dot_tone="muted",
+            object_name="meetingPulsesTile",
         )
-        self.ai_description.setObjectName("meetingAiDescription")
-        details_layout.addWidget(self.ai_description)
-        model_row = QHBoxLayout()
-        model_row.setContentsMargins(0, 0, 0, 0)
-        model_row.setSpacing(10)
-        self.ai_destination = WrappedLabel("", break_long_words=True)
-        self.ai_destination.setObjectName("meetingAiDestination")
-        self.ai_destination.setAccessibleName("AI insights model")
-        model_row.addWidget(self.ai_destination, 1)
-        self.ai_settings_button = self._link_button(
-            "Change…",
-            "meetingAiSettingsButton",
-            "Choose the AI model in Settings → Meeting Mode → Intelligence",
+        self.pulses_tile.clicked.connect(self.fast_judgments_requested.emit)
+        grid.addWidget(self.pulses_tile, 0, 1)
+
+        self.notes_tile = _CapabilityTile(
+            "Built-in Notes",
+            "Off",
+            "wand-purple.svg",
+            accent="purple",
+            indicator="badge",
+            badge_text="›",
+            object_name="meetingNotesTile",
         )
-        self.ai_settings_button.setAccessibleName("Change the AI insights model")
-        self.ai_settings_button.clicked.connect(self.ai_settings_requested)
-        model_row.addWidget(self.ai_settings_button, 0, Qt.AlignmentFlag.AlignTop)
-        details_layout.addLayout(model_row)
-        layout.addWidget(self.ai_details)
+        self.notes_tile.clicked.connect(self.ai_settings_requested.emit)
+        # Keep alias for callers/tests that open Intelligence settings from the tab.
+        self.ai_settings_button = self.notes_tile
+        grid.addWidget(self.notes_tile, 1, 0)
+
+        agent_hint = (
+            "Copy a prompt so your own MCP agent can monitor this meeting "
+            "and push relevant notes to the dashboard."
+        )
+        self.agent_prompt_button = _CapabilityTile(
+            "Own Agent",
+            "Copy prompt",
+            "copy-gray.svg",
+            accent="neutral",
+            indicator="badge",
+            badge_text="MCP",
+            object_name="meetingAgentTile",
+        )
+        self.agent_tile = self.agent_prompt_button
+        self.agent_prompt_button.setToolTip(agent_hint)
+        self.agent_prompt_button.setAccessibleDescription(agent_hint)
+        self.agent_prompt_button.clicked.connect(self._copy_or_setup_agent_prompt)
+        self._agent_prompt_timer = QTimer(self)
+        self._agent_prompt_timer.setSingleShot(True)
+        self._agent_prompt_timer.timeout.connect(
+            lambda: self.agent_prompt_button.set_value("Copy prompt", tone="default")
+        )
+        grid.addWidget(self.agent_prompt_button, 1, 1)
+
+        layout.addWidget(grid_host)
+        self._speech_detail_text = ""
+        self._ai_destination_line = ""
+        self._ai_compact_text = ""
 
         panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         self.refresh_ai_destination()
         return panel
 
-    def _build_brief_panel(self) -> QWidget:
-        """Build the optional brief as a labelled field with its own hint.
+    def _copy_or_setup_agent_prompt(self) -> None:
+        """Copy the short MCP meeting prompt directly, or enable MCP once first."""
+        from PyQt6.QtWidgets import QApplication
 
-        Returns:
-            The panel. It shows only while the next meeting is being set up
-            with AI insights on; the dashboard owns the brief once it starts.
+        from services.agent_mcp.runtime import runtime
+        from services.agent_mcp.setup import meeting_notes_prompt
+        from ui_qt.dialogs.meeting_agent_setup import (
+            MeetingAgentSetupDialog,
+            mcp_meeting_ready,
+        )
+
+        saved = settings_manager.load_all_settings()
+        if mcp_meeting_ready(saved, runtime.status()):
+            QApplication.clipboard().setText(meeting_notes_prompt())
+            self._flash_agent_prompt_copied()
+            return
+
+        dialog = MeetingAgentSetupDialog(self)
+        try:
+            if dialog.exec():
+                self._flash_agent_prompt_copied()
+        finally:
+            dialog.deleteLater()
+
+    def _flash_agent_prompt_copied(self) -> None:
+        self.agent_prompt_button.set_value("Copied ✓", tone="success")
+        self._agent_prompt_timer.start(2000)
+
+    def _build_brief_panel(self) -> QWidget:
+        """Build the collapsible meeting brief drawer.
+
+        Shows while setting up with AI insights on; starts collapsed to keep
+        the control column calm, and auto-expands whenever text is entered.
         """
         panel = self.brief_panel = self._plain("meetingBriefPanel")
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(0, 12, 0, 0)
-        layout.setSpacing(6)
+        outer = QVBoxLayout(panel)
+        outer.setContentsMargins(0, 10, 0, 0)
+        outer.setSpacing(0)
 
-        header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(8)
-        self.brief_label = QLabel("Meeting brief")
-        self.brief_label.setObjectName("meetingRowName")
-        header.addWidget(self.brief_label)
-        header.addStretch()
-        optional = QLabel("Optional")
-        optional.setObjectName("meetingBriefOptional")
-        header.addWidget(optional)
-        self.brief_count = QLabel()
+        drawer = QFrame(panel)
+        drawer.setObjectName("meetingBriefDrawer")
+        drawer_layout = QVBoxLayout(drawer)
+        drawer_layout.setContentsMargins(0, 0, 0, 0)
+        drawer_layout.setSpacing(0)
+
+        self._brief_expanded = False
+        self.brief_toggle = _LayoutButton(drawer)
+        self.brief_toggle.setObjectName("meetingBriefToggle")
+        self.brief_toggle.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.brief_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.brief_toggle.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.brief_toggle.setAccessibleName("Toggle meeting brief")
+        toggle_row = QHBoxLayout(self.brief_toggle)
+        toggle_row.setContentsMargins(11, 8, 11, 8)
+        toggle_row.setSpacing(8)
+        self.brief_label = QLabel("+ Add meeting brief", self.brief_toggle)
+        self.brief_label.setObjectName("meetingBriefToggleLabel")
+        self.brief_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        toggle_row.addWidget(self.brief_label)
+        toggle_row.addStretch(1)
+        self.brief_optional = QLabel("Optional", self.brief_toggle)
+        self.brief_optional.setObjectName("meetingBriefOptional")
+        self.brief_optional.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        toggle_row.addWidget(self.brief_optional)
+        self.brief_count = QLabel("", self.brief_toggle)
         self.brief_count.setObjectName("meetingBriefOptional")
-        header.addWidget(self.brief_count)
-        layout.addLayout(header)
+        self.brief_count.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.brief_count.hide()
+        toggle_row.addWidget(self.brief_count)
+        self.brief_toggle.clicked.connect(self._toggle_brief_drawer)
+        drawer_layout.addWidget(self.brief_toggle)
 
-        # The brief is stated before Start so the agent works to it from the
-        # first checkpoint. It stays editable on the dashboard afterwards.
+        self.brief_body = self._plain("meetingBriefBody")
+        body_layout = QVBoxLayout(self.brief_body)
+        body_layout.setContentsMargins(10, 0, 10, 10)
+        body_layout.setSpacing(6)
+
         self.brief_input = _BriefEdit()
         self.brief_input.setObjectName("meetingBriefInput")
         self.brief_input.setPlaceholderText(
@@ -966,8 +1272,6 @@ class MeetingModeTab(QWidget):
             "anything the AI note taker should watch for. It is read on every "
             "pass and can be changed from the dashboard during the meeting."
         )
-        # Tab leaves the field like any other form control; a brief has no
-        # use for literal tab characters.
         self.brief_input.setTabChangesFocus(True)
         self.brief_input.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
@@ -976,22 +1280,43 @@ class MeetingModeTab(QWidget):
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
         self.brief_label.setBuddy(self.brief_input)
-        layout.addWidget(self.brief_input)
-        self.brief_input.textChanged.connect(self._update_brief_count)
-        self._update_brief_count()
+        body_layout.addWidget(self.brief_input)
 
         self.brief_hint = WrappedLabel(
             "AI insights read this on every pass. You can change it from the "
             "dashboard."
         )
         self.brief_hint.setObjectName("meetingBriefHint")
-        layout.addWidget(self.brief_hint)
+        body_layout.addWidget(self.brief_hint)
+        self.brief_body.hide()
+        drawer_layout.addWidget(self.brief_body)
+        outer.addWidget(drawer)
+
+        self.brief_input.textChanged.connect(self._update_brief_count)
+        self._update_brief_count()
+
         # Show or hide the brief first, so it has already changed by the time
         # turning the switch on opens the consent dialog.
         self.cloud_checkbox.toggled.connect(self._apply_layout_state)
+        self.cloud_checkbox.toggled.connect(self._refresh_pulses_status)
         self.cloud_checkbox.toggled.connect(self.cloud_toggled)
         panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         return panel
+
+    def _toggle_brief_drawer(self) -> None:
+        self._set_brief_expanded(not self._brief_expanded)
+        if self._brief_expanded:
+            self.brief_input.setFocus()
+
+    def _set_brief_expanded(self, expanded: bool) -> None:
+        self._brief_expanded = bool(expanded)
+        self.brief_body.setVisible(self._brief_expanded)
+        has_text = bool(self.brief_input.toPlainText().strip())
+        self.brief_label.setText(
+            "Meeting brief" if (self._brief_expanded or has_text) else "+ Add meeting brief"
+        )
+        self.brief_optional.setVisible(not self._brief_expanded and not has_text)
+        self.brief_count.setVisible(self._brief_expanded or has_text)
 
     # ---- the stage ----
 
@@ -1260,6 +1585,15 @@ class MeetingModeTab(QWidget):
         )
         self.finalization_retry_button.clicked.connect(self.retry_insights_requested)
         fin_header_layout.addWidget(self.finalization_retry_button)
+
+        self.finalization_skip_button = self._decision_button(
+            "Skip & finish now",
+            "meetingFinalizationSkipButton",
+            "Stop waiting for the external MCP agent and keep the current transcript and insights.",
+        )
+        self.finalization_skip_button.clicked.connect(self._on_skip_finalization_clicked)
+        self.finalization_skip_button.hide()
+        fin_header_layout.addWidget(self.finalization_skip_button)
         self.finalization_card.layout.addLayout(fin_header_layout)
 
         # Progress bar
@@ -1383,32 +1717,69 @@ class MeetingModeTab(QWidget):
         """True while the last meeting's post-meeting steps are running."""
         return (self._finalization or {}).get("status") == "running"
 
-    def refresh_ai_destination(self) -> None:
-        """Re-read which model AI insights will use for the next meeting.
+    def _refresh_pulses_status(self, *_args) -> None:
+        """Keep the Live Pulses tile current with Fast judgments."""
+        saved = settings_manager.load_all_settings()
+        subtitle, dot_tone, value_tone, tip = live_pulses_tile_state(
+            saved, cloud_enabled=self.cloud_checkbox.isChecked(),
+        )
+        self.pulses_tile.set_value(subtitle, tone=value_tone)
+        self.pulses_tile.set_dot_tone(dot_tone)
+        self.pulses_tile.set_accent("blue" if dot_tone == "blue" else "muted")
+        self.pulses_tile.setToolTip(tip)
+        self.pulses_tile.setAccessibleDescription(tip)
 
-        A running meeting keeps the endpoint it started with, so the line is
-        left alone until it ends rather than showing a later Settings change.
+    def refresh_ai_destination(self) -> None:
+        """Re-read Speech, Live Pulses, and Built-in Notes tiles from settings.
+
+        A running meeting keeps the endpoint it started with, so the speech
+        and notes tiles stay put until it ends rather than showing a later
+        Settings change.
         """
+        self._refresh_pulses_status()
         if self._active:
             return
-        from services.settings import resolve_meeting_speech
+        from services.settings import MeetingAgentCore, resolve_meeting_speech
         from services.remote_asr.settings import load_client_pairing
         engine = resolve_meeting_speech()
         if engine.source == "remote":
             pairing = load_client_pairing()
-            host = pairing.host_name if pairing else "a host (not paired yet)"
-            speech = f"Remote speech · microphone and system audio sent to {host}. Recordings saved here."
+            host = pairing.host_name if pairing else "Not paired"
+            speech_short = f"Remote · {host}" if pairing else "Remote · unpaired"
+            speech_detail = (
+                f"Remote speech · microphone and system audio sent to "
+                f"{pairing.host_name if pairing else 'a host (not paired yet)'}. "
+                "Recordings saved here."
+            )
+            dot_tone = "green" if pairing else "amber"
         else:
-            # The note says why this isn't the dictation engine.
-            speech = f"{engine.note} Speech recognition runs on this computer.".strip()
-        self.speech_destination.setText(speech)
-        where, privacy = ai_insights_destination()
+            speech_short = "On this PC"
+            speech_detail = f"{engine.note} Speech recognition runs on this computer.".strip()
+            dot_tone = "green"
+        self._speech_detail_text = speech_detail
+        self.speech_tile.set_value(speech_short, tone="default")
+        self.speech_tile.set_dot_tone(dot_tone)
+        self.speech_tile.setToolTip(speech_detail)
+        self.speech_tile.setAccessibleDescription(speech_detail)
+
+        saved = settings_manager.load_all_settings()
+        where, privacy = ai_insights_destination(saved)
         line = f"{where} — {privacy}."
-        if line == self.ai_destination.text():
+        if line == self._ai_destination_line and not self._starting:
             return
-        self.ai_destination.setText(line)
-        self.ai_compact_destination.setText(where)
-        self.ai_compact_destination.setToolTip(line)
+        self._ai_destination_line = line
+        self._ai_compact_text = where
+        core = SettingsKey.MEETING_AGENT_CORE.read(saved)
+        compact = _compact_notes_label(where, core)
+        self.notes_tile.set_value(
+            compact,
+            tone="muted" if core == MeetingAgentCore.NONE else "default",
+        )
+        self.notes_tile.set_accent(
+            "muted" if core == MeetingAgentCore.NONE else "purple"
+        )
+        self.notes_tile.setToolTip(f"{line}\nClick to configure in Settings → Meeting Mode → Intelligence.")
+        self.notes_tile.setAccessibleDescription(line)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -1431,13 +1802,22 @@ class MeetingModeTab(QWidget):
         count = len(self.brief_input.toPlainText().strip())
         self._brief_overflow = max(0, count - MAX_INTENT_LEN)
         self.brief_count.setText(f"{count:,} / {MAX_INTENT_LEN:,}")
+        if count and not self._brief_expanded:
+            self._set_brief_expanded(True)
+        else:
+            self.brief_label.setText(
+                "Meeting brief" if (self._brief_expanded or count) else "+ Add meeting brief"
+            )
+            self.brief_optional.setVisible(not self._brief_expanded and not count)
+            self.brief_count.setVisible(self._brief_expanded or bool(count))
         if hasattr(self, "brief_hint"):
             self.brief_hint.setText(
                 f"Remove {self._brief_overflow:,} characters to start."
                 if self._brief_overflow else
                 "AI insights read this on every pass. You can change it from the dashboard."
             )
-            self._apply_layout_state()
+            if self._built:
+                self._apply_layout_state()
 
     def meeting_brief(self) -> str:
         """The host's pre-meeting brief, trimmed and capped for the engine.
@@ -1549,21 +1929,30 @@ class MeetingModeTab(QWidget):
         self.cloud_checkbox.blockSignals(True)
         self.cloud_checkbox.setChecked(bool(payload["cloud_enabled"]))
         self.cloud_checkbox.blockSignals(False)
-        # Blocked signals skip the toggled slots, so the brief (for
-        # instance after a declined consent dialog) syncs here instead.
+        # Blocked signals skip the toggled slots, so the brief and pulses tile
+        # (for instance after a declined consent dialog) sync here instead.
         self._sync_brief_availability()
+        self._refresh_pulses_status()
 
     def _apply_speech_destination(self, speech) -> None:
         """Say where remote meeting speech goes; local speech keeps the default copy."""
         if not (isinstance(speech, dict) and speech.get("source") == "remote"):
             return
+        host = str(speech.get("host") or "")
         if speech.get("connected"):
             state = "Audio sent to this host; recordings saved here."
+            short = f"Remote · {host}" if host else "Remote host"
+            dot_tone = "green"
         else:
             state = str(speech.get("message") or "Reconnecting…")
-        self.speech_destination.setText(
-            f"Remote speech · {speech.get('host', '')} · {speech.get('model', '')}. " + state
-        )
+            short = "Reconnecting…"
+            dot_tone = "amber"
+        detail = f"Remote speech · {host} · {speech.get('model', '')}. " + state
+        self._speech_detail_text = detail
+        self.speech_tile.set_value(short, tone="default" if dot_tone == "green" else "muted")
+        self.speech_tile.set_dot_tone(dot_tone)
+        self.speech_tile.setToolTip(detail)
+        self.speech_tile.setAccessibleDescription(detail)
 
     def _restart_elapsed(self, elapsed_s, elapsed_at=None) -> None:
         """Set the clock to the runtime's meeting time.
@@ -1709,6 +2098,7 @@ class MeetingModeTab(QWidget):
             "steps": list(value.get("steps") or []),
             "summary_stats": dict(value.get("summary_stats") or {}),
             "content_summary": dict(value.get("content_summary") or {}),
+            "can_skip": bool(value.get("can_skip", False)) and status == "running",
         }
 
     def _set_active(self, active: bool) -> None:
@@ -1799,23 +2189,21 @@ class MeetingModeTab(QWidget):
             "live" if showing_session else "result" if show_finalization else "empty"
         )
         self._sync_live_tone()
-        # The switch always stays (it acts on a live meeting), but what it
-        # does and "Change…" only matter while the next meeting is being
-        # set up.
-        self.ai_details.setVisible(setting_up)
-        self.ai_settings_button.setVisible(setting_up)
-        self.ai_compact_destination.setVisible(not setting_up)
+        # Speech and Built-in Notes lock in while a meeting runs; Live Pulses
+        # and Own Agent (MCP prompt) stay active and reachable mid-meeting.
+        self.speech_tile.setEnabled(setting_up)
+        self.notes_tile.setEnabled(setting_up)
         ai_name = "AI insights for next meeting" if show_finalization else "AI insights"
         self.cloud_checkbox.setText(ai_name)
         self.cloud_checkbox.setAccessibleName(ai_name)
-        self.ai_label.setText(ai_name)
+        self.ai_label.setText("AI")
+        self.ai_label.setToolTip(ai_insights_tooltip())
         show_demo = (
             self._developer_mode
             and not self._active
             and not running_finalization
         )
         self.demo_button.setVisible(show_demo)
-        self.demo_hint.setVisible(show_demo)
         self.finalization_card.setVisible(show_finalization)
         self.finalization_background_button.setVisible(
             show_finalization and running_finalization and self._background_available
@@ -1869,7 +2257,7 @@ class MeetingModeTab(QWidget):
             return
         self.split.set_column_width(scaled(COLUMN_WIDTH))
         self.top_slot.setMinimumHeight(scaled(TOP_SLOT_HEIGHT))
-        for button in (self.dashboard_button, self.guest_link_button):
+        for button in (self.start_button, self.dashboard_button, self.guest_link_button):
             button.setMinimumHeight(scaled(TOP_SLOT_HEIGHT))
         self.session_card.setMaximumWidth(scaled(ON_AIR_WIDTH))
         self._sync_live_tone()
@@ -1991,6 +2379,7 @@ class MeetingModeTab(QWidget):
             tone = "neutral"
             self._show_running_finalization(view)
         else:
+            self.finalization_skip_button.hide()
             self.finalization_step_badge.hide()
             self.finalization_progress.hide()
             self.finalization_progress.setRange(0, 1)
@@ -2022,9 +2411,15 @@ class MeetingModeTab(QWidget):
             report_tip = "Open the final report in the web dashboard"
         self.finalization_report_button.setToolTip(report_tip)
 
+    def _on_skip_finalization_clicked(self) -> None:
+        self.finalization_skip_button.setEnabled(False)
+        self.skip_finalization_requested.emit()
+
     def _show_running_finalization(self, view: _FinalizationView) -> None:
         self.finalization_progress.show()
         self.finalization_retry_button.hide()
+        self.finalization_skip_button.setVisible(view.can_skip)
+        self.finalization_skip_button.setEnabled(view.can_skip)
         self.finalization_retry_speakers_button.hide()
         self._set_incomplete_actions_visible(False)
         self._set_done_visible(False)

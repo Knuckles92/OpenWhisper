@@ -112,7 +112,7 @@ class EndRun:
         self.speaker_error = ""
 
     def update_step(self, step_id: str, step_status: str, detail_msg: str = "", *,
-                    message: str = "", emit: bool = True) -> None:
+                    message: str = "", emit: bool = True, can_skip: bool = False) -> None:
         logger.log(
             logging.WARNING if step_status == "failed" else logging.INFO,
             "Meeting finalization meeting_id=%s stage=%s status=%s detail=%s",
@@ -136,6 +136,7 @@ class EndRun:
             step_details=detail_msg,
             steps=self.steps,
             emit=emit,
+            can_skip=can_skip,
         )
 
     def progress(self, step_id: str, template: str) -> ProgressCallback:
@@ -293,46 +294,67 @@ class EndRun:
 
     def _run_external_passes(self) -> None:
         """Wait for an external MCP agent to polish/consolidate and finish."""
+        skipped = False
         try:
             self._allow_agent_writes()
             waiting_msg = "Waiting for external MCP agent to finalize insights…"
-            if self.want_polish:
-                self.update_step(
-                    "polish",
-                    "running",
-                    "Waiting for external MCP agent to clean transcript…",
-                    message=waiting_msg,
-                )
-            if self.want_report:
-                self.update_step(
-                    "consolidation",
-                    "running",
-                    "Waiting for external MCP agent to finalize summary & action items…",
-                    message=waiting_msg,
-                )
+
+            def _announce_waiting() -> None:
+                if self.want_polish:
+                    self.update_step(
+                        "polish",
+                        "running",
+                        "Waiting for external MCP agent to clean transcript…",
+                        message=waiting_msg,
+                        can_skip=True,
+                    )
+                if self.want_report:
+                    self.update_step(
+                        "consolidation",
+                        "running",
+                        "Waiting for external MCP agent to finalize summary & action items…",
+                        message=waiting_msg,
+                        can_skip=True,
+                    )
+
             outcome = self._external_finalize(
                 want_polish=self.want_polish,
                 want_report=self.want_report,
                 redecoded=self.offline_ok,
+                on_wait=_announce_waiting,
             )
             status = getattr(outcome, "status", "failed")
             message = str(getattr(outcome, "message", "") or "")
-            step_status = "completed" if status == "completed" else "failed"
+            skipped = bool(getattr(outcome, "skipped", False))
+            if skipped:
+                step_status = "skipped"
+            elif status == "completed":
+                step_status = "completed"
+            else:
+                step_status = "failed"
             if self.want_polish:
                 self.update_step(
                     "polish",
                     step_status,
-                    "External MCP transcript cleanup finished"
-                    if step_status == "completed"
-                    else (message or "External MCP transcript cleanup failed"),
+                    (
+                        message or "Skipped external MCP transcript cleanup"
+                        if step_status == "skipped"
+                        else "External MCP transcript cleanup finished"
+                        if step_status == "completed"
+                        else (message or "External MCP transcript cleanup failed")
+                    ),
                 )
             if self.want_report:
                 self.update_step(
                     "consolidation",
                     step_status,
-                    "External MCP summary & action items ready"
-                    if step_status == "completed"
-                    else (message or "External MCP finalization failed"),
+                    (
+                        message or "Skipped external MCP summary & action items"
+                        if step_status == "skipped"
+                        else "External MCP summary & action items ready"
+                        if step_status == "completed"
+                        else (message or "External MCP finalization failed")
+                    ),
                 )
         except Exception as exc:
             logger.exception("External MCP post-end finalization failed")
@@ -348,7 +370,7 @@ class EndRun:
             )
         else:
             self._revoke_agent_writes()
-            self._complete(status, message)
+            self._complete(status, message, skipped=skipped)
 
     def _polish(self) -> None:
         self.update_step(
@@ -417,7 +439,7 @@ class EndRun:
             self.update_step("consolidation", "failed", message)
         return status, message
 
-    def _complete(self, status: str, message: str) -> None:
+    def _complete(self, status: str, message: str, *, skipped: bool = False) -> None:
         self.update_step(
             "finalize",
             "running",
@@ -435,7 +457,7 @@ class EndRun:
         if any(s.get("status") == "failed" for s in self.steps):
             status = "failed"
             final_msg = failed_steps_message(self.steps)
-        elif status == "completed" and self.want_report:
+        elif status == "completed" and self.want_report and not skipped:
             final_msg = insights_ready_message(summary_stats)
         else:
             final_msg = message

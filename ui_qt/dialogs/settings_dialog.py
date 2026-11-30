@@ -961,8 +961,9 @@ class SettingsDialog(QDialog):
         self._add_page(
             MEETING_INTELLIGENCE,
             "Intelligence",
-            "Pi or a coding agent you already use runs every Meeting Mode "
-            "pass. Nothing is sent until you turn on "
+            "Optional built-in notes agent for Meeting Mode. Leave off for "
+            "live highlight pulses and MCP agents, or choose an API model or "
+            "coding agent. Nothing is sent until you turn on "
             "AI insights for a meeting.",
             self._build_meeting_intelligence_page,
         )

@@ -1,5 +1,12 @@
 # Connect an agent to OpenWhisper
 
+For live meeting notes, open **Meeting Mode** and click **Copy agent prompt** (available
+before or during a meeting). If MCP isn't enabled yet, OpenWhisper enables MCP with the
+meeting permissions and copies the setup + meeting prompt; once MCP is running, clicking
+**Copy agent prompt** copies a short, customizable monitoring prompt directly. To avoid
+running a second built-in notes agent alongside your MCP agent, set **Settings → Meeting
+Mode → Intelligence** to **Off (Pulses & MCP)** (live highlight pulses still run).
+
 Open **Advanced Settings → Automate → API & MCP**
 and turn on **Enable MCP**. When the status changes to **Running**, copy the setup
 prompt into your agent, or choose a manual setup option. OpenWhisper includes the

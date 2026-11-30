@@ -580,6 +580,7 @@ def test_external_finalization_timeout_and_shutdown_cancel(tmp_path):
     db, repo, engine = _make_live_engine(tmp_path, timeout_s=0.12)
     try:
         _seed_segments(repo, engine.meeting_id, [("sg_01", 1.0, "Quick check.")])
+        engine.touch_external_agent(agent_name="slow_agent")
         engine.store.update_runtime_fields(status="ended")
         end_run = EndRun(
             engine.meeting_id,
@@ -607,6 +608,7 @@ def test_external_finalization_timeout_and_shutdown_cancel(tmp_path):
         assert elapsed < 3.0
         fin = engine.store.snapshot()["finalization"]
         assert fin["status"] == "failed"
+        assert fin["can_skip"] is False
         assert "timed out" in fin["message"].lower() or "external" in fin["message"].lower()
     finally:
         engine._stop_intelligence()
@@ -627,6 +629,168 @@ def test_external_finalization_timeout_and_shutdown_cancel(tmp_path):
     assert time.monotonic() - t0 < 1.5
     assert outcome_box and outcome_box[0].status == "failed"
     assert fut.result(timeout=1.0).ok is False
+
+
+def test_external_finalization_short_circuits_on_empty_transcript(tmp_path):
+    db, repo, engine = _make_live_engine(tmp_path, timeout_s=30.0)
+    try:
+        # Even when an agent connected, 0 transcript segments must not block waiting.
+        engine.touch_external_agent(agent_name="connected_agent")
+        ready_events: List[Dict[str, Any]] = []
+        engine.add_listener(
+            lambda kind, payload: ready_events.append(payload)
+            if kind == "external_finalization_ready"
+            else None
+        )
+        engine.store.update_runtime_fields(status="ended")
+        end_run = EndRun(
+            engine.meeting_id,
+            complete=True,
+            unfinished=0,
+            scheduler=None,
+            will_offline=False,
+            will_speaker_id=False,
+            set_finalization=engine._set_finalization,
+            redecode=lambda _cb: False,
+            redecode_failure=lambda: "",
+            identify_speakers=lambda **_kw: {"status": "skipped", "detail": ""},
+            allow_agent_writes=engine.allow_agent_writes,
+            revoke_agent_writes=engine.revoke_agent_writes,
+            core_is_healthy=engine._core_is_healthy,
+            offline_message=engine._intelligence_offline_message,
+            summary_stats=engine._finalization_summary_stats,
+            external_finalize=engine._run_external_finalization,
+        )
+        end_run.plan(cloud_enabled=True, want_polish=True, want_report=True)
+        end_run.announce()
+        t0 = time.monotonic()
+        end_run.insights()
+        assert time.monotonic() - t0 < 1.0
+        assert ready_events == []
+        fin = engine.store.snapshot()["finalization"]
+        assert fin["status"] == "completed"
+        assert fin["can_skip"] is False
+        assert "no speech" in fin["message"].lower()
+        by_id = {s["id"]: s for s in fin["steps"]}
+        assert by_id["polish"]["status"] == "skipped"
+        assert by_id["consolidation"]["status"] == "skipped"
+        assert by_id["finalize"]["status"] == "completed"
+    finally:
+        engine._stop_intelligence()
+
+
+def test_external_finalization_short_circuits_when_no_agent_connected(tmp_path):
+    db, repo, engine = _make_live_engine(tmp_path, timeout_s=30.0)
+    try:
+        _seed_segments(repo, engine.meeting_id, [("sg_01", 1.0, "Hello everyone.")])
+        ready_events: List[Dict[str, Any]] = []
+        engine.add_listener(
+            lambda kind, payload: ready_events.append(payload)
+            if kind == "external_finalization_ready"
+            else None
+        )
+        engine.store.update_runtime_fields(status="ended")
+        end_run = EndRun(
+            engine.meeting_id,
+            complete=True,
+            unfinished=0,
+            scheduler=None,
+            will_offline=False,
+            will_speaker_id=False,
+            set_finalization=engine._set_finalization,
+            redecode=lambda _cb: False,
+            redecode_failure=lambda: "",
+            identify_speakers=lambda **_kw: {"status": "skipped", "detail": ""},
+            allow_agent_writes=engine.allow_agent_writes,
+            revoke_agent_writes=engine.revoke_agent_writes,
+            core_is_healthy=engine._core_is_healthy,
+            offline_message=engine._intelligence_offline_message,
+            summary_stats=engine._finalization_summary_stats,
+            external_finalize=engine._run_external_finalization,
+        )
+        end_run.plan(cloud_enabled=True, want_polish=True, want_report=True)
+        end_run.announce()
+        t0 = time.monotonic()
+        end_run.insights()
+        assert time.monotonic() - t0 < 1.0
+        assert ready_events == []
+        fin = engine.store.snapshot()["finalization"]
+        assert fin["status"] == "completed"
+        assert fin["can_skip"] is False
+        assert "no external mcp agent connected" in fin["message"].lower()
+        by_id = {s["id"]: s for s in fin["steps"]}
+        assert by_id["polish"]["status"] == "skipped"
+        assert by_id["consolidation"]["status"] == "skipped"
+        assert by_id["finalize"]["status"] == "completed"
+    finally:
+        engine._stop_intelligence()
+
+
+def test_external_finalization_user_skip_and_context_touch(tmp_path):
+    db, repo, engine = _make_live_engine(tmp_path, timeout_s=30.0)
+    try:
+        _seed_segments(repo, engine.meeting_id, [("sg_01", 1.0, "Ship on Tuesday.")])
+        runtime = _FakeRuntime(engine, repo)
+        controller = _FakeController(runtime, db)
+
+        # Reading intelligence context marks the external MCP bridge as connected.
+        assert engine.external_agent_status()["connected"] is False
+        ctx = app_control_ext.get_meeting_intelligence_context(controller)
+        assert ctx["external_agent"]["connected"] is True
+
+        ready_ev = threading.Event()
+        engine.add_listener(
+            lambda kind, _payload: ready_ev.set()
+            if kind == "external_finalization_ready"
+            else None
+        )
+        engine.store.update_runtime_fields(status="ended")
+        end_run = EndRun(
+            engine.meeting_id,
+            complete=True,
+            unfinished=0,
+            scheduler=None,
+            will_offline=False,
+            will_speaker_id=False,
+            set_finalization=engine._set_finalization,
+            redecode=lambda _cb: False,
+            redecode_failure=lambda: "",
+            identify_speakers=lambda **_kw: {"status": "skipped", "detail": ""},
+            allow_agent_writes=engine.allow_agent_writes,
+            revoke_agent_writes=engine.revoke_agent_writes,
+            core_is_healthy=engine._core_is_healthy,
+            offline_message=engine._intelligence_offline_message,
+            summary_stats=engine._finalization_summary_stats,
+            external_finalize=engine._run_external_finalization,
+        )
+        end_run.plan(cloud_enabled=True, want_polish=True, want_report=True)
+        end_run.announce()
+        t = threading.Thread(target=end_run.insights, daemon=True)
+        t.start()
+        assert ready_ev.wait(timeout=3.0)
+
+        waiting_fin = engine.store.snapshot()["finalization"]
+        assert waiting_fin["status"] == "running"
+        assert waiting_fin["can_skip"] is True
+
+        t0 = time.monotonic()
+        assert engine.skip_external_finalization() is True
+        assert engine.skip_external_finalization() is False
+        t.join(timeout=3.0)
+        assert not t.is_alive()
+        assert time.monotonic() - t0 < 1.5
+        assert engine.agent_writes_allowed() is False
+
+        fin = engine.store.snapshot()["finalization"]
+        assert fin["status"] == "completed"
+        assert fin["can_skip"] is False
+        assert "skipped" in fin["message"].lower()
+        by_id = {s["id"]: s for s in fin["steps"]}
+        assert by_id["polish"]["status"] == "skipped"
+        assert by_id["consolidation"]["status"] == "skipped"
+        assert by_id["finalize"]["status"] == "completed"
+    finally:
+        engine._stop_intelligence()
 
 
 # ---------------------------------------------------------------------------
@@ -788,6 +952,198 @@ def test_qt_settings_and_consent_copy_for_external_mcp(monkeypatch):
     finally:
         dlg.close()
         dlg.deleteLater()
+
+
+def test_live_notes_setup_from_meeting_start_screen(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from unittest.mock import Mock
+
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QApplication
+
+    from services.agent_mcp.runtime import ServerStatus
+    from ui_qt.dialogs import meeting_agent_setup as setup
+    from ui_qt.widgets import meeting_mode_tab
+
+    app = QApplication.instance() or QApplication([])
+    saved = InMemorySettings({
+        SettingsKey.API_LIVE_EVENTS: False,
+        SettingsKey.MEETING_AGENT_CORE: MeetingAgentCore.PI,
+    })
+    server = Mock()
+    server.status.return_value = ServerStatus("stopped", "", 8767)
+
+    def start_server(port, *, tailscale):
+        server.status.return_value = ServerStatus("starting", "", port)
+
+    server.start.side_effect = start_server
+    server.token.return_value = TOKEN
+    clipboard = Mock()
+    monkeypatch.setattr(setup, "runtime", server)
+    monkeypatch.setattr(setup, "settings_manager", saved)
+    monkeypatch.setattr("services.agent_mcp.runtime.runtime", server)
+    monkeypatch.setattr(meeting_mode_tab, "settings_manager", saved)
+    monkeypatch.setattr(QApplication, "clipboard", lambda: clipboard)
+    tab = meeting_mode_tab.MeetingModeTab()
+    toggled = Mock()
+    started = Mock()
+    tab.cloud_toggled.connect(toggled)
+    tab.start_requested.connect(started)
+
+    def enable():
+        dialog = app.activeModalWidget()
+        assert dialog is not None
+        QTimer.singleShot(3000, dialog.reject)
+        assert dialog.include_connection.isChecked()
+        dialog.copy_button.click()
+        server.status.return_value = ServerStatus("running", "", 8767)
+
+    try:
+        # First-time click: enables MCP + meeting permissions and includes connection details,
+        # without hijacking MEETING_AGENT_CORE or toggling built-in AI notes on.
+        QTimer.singleShot(0, enable)
+        tab.agent_prompt_button.click()
+        assert saved.values[SettingsKey.MEETING_AGENT_CORE] == MeetingAgentCore.PI
+        for key in (
+            SettingsKey.MCP_ENABLED,
+            SettingsKey.API_LIVE_EVENTS,
+            SettingsKey.API_MEETING_INTELLIGENCE,
+        ):
+            assert saved.values[key] is True
+        assert SettingsKey.API_CONTROL_MEETINGS not in saved.values
+        server.start.assert_called_once()
+        server.stop.assert_not_called()
+        (prompt,), _ = clipboard.setText.call_args
+        assert TOKEN in prompt
+        assert "patch_meeting_state" in prompt
+        assert "recent_events" in prompt
+        assert tab.agent_prompt_button.value_text() == "Copied ✓"
+        toggled.assert_not_called()
+        started.assert_not_called()
+
+        # Second click when MCP is already running + ready: instant direct copy,
+        # no modal dialog and no bearer token pasted into chat.
+        clipboard.reset_mock()
+        tab.agent_prompt_button.click()
+        (short_prompt,), _ = clipboard.setText.call_args
+        assert TOKEN not in short_prompt
+        assert "patch_meeting_state" in short_prompt
+        assert "meeting-intelligence.md" in short_prompt
+    finally:
+        tab.close()
+        tab.deleteLater()
+
+
+@pytest.mark.parametrize("enabled_before", [False, True])
+def test_cancel_live_notes_setup_preserves_settings_and_existing_server(monkeypatch, enabled_before):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from unittest.mock import Mock
+
+    from PyQt6.QtWidgets import QApplication
+
+    from services.agent_mcp.runtime import ServerStatus
+    from ui_qt.dialogs import meeting_agent_setup as setup
+
+    app = QApplication.instance() or QApplication([])
+    assert app is not None
+    saved = InMemorySettings({SettingsKey.MCP_ENABLED: enabled_before})
+    server = Mock()
+    server.status.side_effect = [
+        ServerStatus("starting" if enabled_before else "stopped", "", 8767),
+        ServerStatus("starting" if enabled_before else "stopped", "", 8767),
+        ServerStatus("starting", "", 8767),
+    ]
+    monkeypatch.setattr(setup, "runtime", server)
+    monkeypatch.setattr(setup, "settings_manager", saved)
+    dialog = setup.MeetingAgentSetupDialog()
+    dialog.copy_button.click()
+    dialog.reject()
+    assert saved.values == {SettingsKey.MCP_ENABLED: enabled_before}
+    assert server.stop.call_count == (0 if enabled_before else 1)
+    server.token.assert_not_called()
+    dialog.deleteLater()
+
+
+def test_live_notes_start_failure_can_retry_without_switching_agents(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from unittest.mock import Mock
+
+    from PyQt6.QtWidgets import QApplication
+
+    from services.agent_mcp.runtime import ServerStatus
+    from ui_qt.dialogs import meeting_agent_setup as setup
+
+    app = QApplication.instance() or QApplication([])
+    assert app is not None
+    saved = InMemorySettings({SettingsKey.MEETING_AGENT_CORE: MeetingAgentCore.PI})
+    server = Mock()
+    error = ServerStatus("error", "Port in use", 8767)
+    server.status.side_effect = [
+        ServerStatus("stopped", "", 8767),
+        ServerStatus("stopped", "", 8767),
+        error,
+        error,
+        ServerStatus("running", "", 8767),
+    ]
+    server.token.return_value = TOKEN
+    clipboard = Mock()
+    monkeypatch.setattr(QApplication, "clipboard", lambda: clipboard)
+    monkeypatch.setattr(setup, "runtime", server)
+    monkeypatch.setattr(setup, "settings_manager", saved)
+    dialog = setup.MeetingAgentSetupDialog()
+    dialog.copy_button.click()
+    assert saved.values == {SettingsKey.MEETING_AGENT_CORE: MeetingAgentCore.PI}
+    assert dialog.status.text() == error.message
+    clipboard.setText.assert_not_called()
+    dialog.copy_button.click()
+    assert saved.values[SettingsKey.MEETING_AGENT_CORE] == MeetingAgentCore.PI
+    assert saved.values[SettingsKey.API_MEETING_INTELLIGENCE] is True
+    clipboard.setText.assert_called_once()
+    dialog.deleteLater()
+
+
+def test_external_mcp_infers_start_s_for_live_notes_and_timeline(tmp_path):
+    db, repo, engine = _make_live_engine(tmp_path)
+    try:
+        _seed_segments(repo, engine.meeting_id, [
+            ("sg_01", 1.0, "Team agreed on SQLite caching."),
+            ("sg_02", 5.0, "Switched to comparing AI APIs."),
+        ])
+        results = engine.apply_external_agent_ops(
+            [
+                {
+                    "op": "add_item",
+                    "card": "live_notes",
+                    "text": "Team agreed on SQLite caching.",
+                    "data": {"heading": "Storage"},
+                    "evidence": ["sg_01"],
+                }
+            ],
+            pass_kind="notes",
+            agent_name="casual-agent",
+        )
+        assert len(results) == 1 and results[0].ok
+        note = engine.store.snapshot()["cards"]["live_notes"][0]
+        assert note["data"]["start_s"] == 1.0
+
+        tl_results = engine.apply_external_agent_ops(
+            [
+                {
+                    "op": "add_item",
+                    "card": "timeline",
+                    "text": "Switched to comparing AI APIs.",
+                    "evidence": ["sg_02"],
+                }
+            ],
+            pass_kind="cards",
+            agent_name="casual-agent",
+        )
+        assert len(tl_results) == 1 and tl_results[0].ok
+        beat = engine.store.snapshot()["cards"]["timeline"][0]
+        assert beat["data"]["start_s"] == 5.0
+    finally:
+        engine._stop_intelligence()
+        db.close()
 
 
 # ---------------------------------------------------------------------------

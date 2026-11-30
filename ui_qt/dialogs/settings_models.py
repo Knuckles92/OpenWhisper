@@ -24,6 +24,8 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QSizePolicy,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -108,6 +110,7 @@ from ui_qt.widgets.engine_field import DEVICE_LABELS, set_device_choices
 from ui_qt.widgets.agent_picker import BUILTIN, AgentPicker
 from ui_qt.widgets.local_model_picker import LocalModelPicker
 from ui_qt.widgets.nav_rail import NavRail
+from ui_qt.widgets.segmented_bar import SegmentedBar
 from ui_qt.widgets.text_model_picker import TextModelPicker
 from ui_qt.widgets.wrapped_label import WrappedLabel
 from ui_qt.widgets.speech_backend_picker import (
@@ -176,6 +179,9 @@ def _display_name_for_backend(model_value: str) -> str:
     return backend_display_name(model_value)
 
 
+_MEETING_NOTES_MODES = ("none", "builtin", "installed")
+
+
 def agent_core_label(core: str) -> str:
     """Short display name for a ``MeetingAgentCore`` value."""
     if core == remote_invite.REMOTE_HOST_PROVIDER:
@@ -184,6 +190,8 @@ def agent_core_label(core: str) -> str:
         return "Pi (sidecar)"
     if core == MeetingAgentCore.OPENCODE:
         return "OpenCode SDK"
+    if core == MeetingAgentCore.NONE:
+        return "Off (Pulses & MCP)"
     if core == MeetingAgentCore.EXTERNAL_MCP:
         return "External MCP agent"
     if core in installed_agents.AGENT_SPECS:
@@ -679,7 +687,39 @@ class ModelAssignments(QObject):
         (Pi by default) its endpoint, model and agent core; then the thinking
         levels, which every runner shows.
         """
-        self.meeting_agent_picker = AgentPicker(framed_models=False)
+        self._last_installed_meeting_agent = MeetingAgentCore.CLAUDE_CODE
+
+        self.meeting_notes_mode_bar = SegmentedBar(
+            [
+                ("Off (Pulses & MCP)", "No built-in notes agent"),
+                ("API / Local model", "Your API key or local server"),
+                ("Installed CLI agent", "Claude Code, Codex, OpenCode"),
+            ]
+        )
+        self.meeting_notes_mode_bar.activated.connect(self._on_meeting_notes_mode_activated)
+        self.meeting_notes_mode_tile = InfoTile(
+            "Built-in meeting notes",
+            "Choose whether OpenWhisper runs its own notes agent during meetings, "
+            "or leave it off to use live highlight pulses and your own MCP agent.",
+            _design_icon("stack-purple.svg"),
+        )
+        self.meeting_notes_mode_tile.add_body(self.meeting_notes_mode_bar)
+        layout.addWidget(self.meeting_notes_mode_tile)
+
+        self.meeting_no_agent_tile = InfoTile(
+            "Pulses & MCP only",
+            "No built-in notes agent runs during meetings. Recording, transcription, "
+            "and Live highlight pulses (Jev) continue to work when enabled in Fast judgments.",
+            _design_icon("notes-blue.svg"),
+        )
+        self.meeting_no_agent_tile.add_body(self._caption(
+            "Want an AI assistant to take notes? Use Copy agent prompt in Meeting Mode "
+            "to let your own MCP agent listen in and push notes to the dashboard."
+        ))
+        self.meeting_no_agent_tile.hide()
+        layout.addWidget(self.meeting_no_agent_tile)
+
+        self.meeting_agent_picker = AgentPicker(framed_models=False, include_builtin=False)
         self.meeting_agent_picker.choice_requested.connect(self._on_meeting_agent_choice)
         self.meeting_agent_picker.model_chosen.connect(self._on_meeting_agent_model_chosen)
         self.meeting_agent_picker.results_changed.connect(self._refresh_rail_values)
@@ -718,9 +758,6 @@ class ModelAssignments(QObject):
         oc_item = model.item(1) if hasattr(model, "item") else None
         if oc_item is not None:
             oc_item.setEnabled(self._opencode_payload_available)
-        self.meeting_agent_core_combo.addItem(
-            "External MCP agent (connect via MCP)", MeetingAgentCore.EXTERNAL_MCP
-        )
         self.meeting_agent_core_combo.currentIndexChanged.connect(
             self._on_meeting_agent_core_changed
         )
@@ -739,17 +776,44 @@ class ModelAssignments(QObject):
         )
         self.meeting_model_tile.add_body(self.meeting_agent_picker.model_card)
         self.meeting_model_tile.add_body(self.meeting_model_picker)
-        self.meeting_agent_core_field = self._field("Agent core", self.meeting_agent_core_combo)
-        self.meeting_model_tile.add_body(self.meeting_agent_core_field)
         self.meeting_agent_core_notice = self._caption("")
         self.meeting_model_tile.add_body(self.meeting_agent_core_notice)
+
+        self.meeting_advanced_toggle = QToolButton()
+        self.meeting_advanced_toggle.setObjectName("mcpDisclosureToggle")
+        self.meeting_advanced_toggle.setText("Advanced")
+        self.meeting_advanced_toggle.setAccessibleName("Advanced meeting notes options")
+        self.meeting_advanced_toggle.setCheckable(True)
+        self.meeting_advanced_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.meeting_advanced_toggle.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        )
+        self.meeting_advanced_toggle.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
+        )
+        self.meeting_advanced_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.meeting_advanced_body = QWidget()
+        self.meeting_advanced_body.setObjectName("mcpDisclosureBody")
+        adv_layout = QVBoxLayout(self.meeting_advanced_body)
+        adv_layout.setContentsMargins(0, 4, 0, 0)
+        adv_layout.setSpacing(10)
+
+        self.meeting_agent_core_field = self._field("Agent core", self.meeting_agent_core_combo)
+        adv_layout.addWidget(self.meeting_agent_core_field)
+
+        self.meeting_thinking_section = QWidget()
+        thinking_wrap = QVBoxLayout(self.meeting_thinking_section)
+        thinking_wrap.setContentsMargins(0, 0, 0, 0)
+        thinking_wrap.setSpacing(6)
         thinking = QHBoxLayout()
         thinking.setSpacing(12)
         thinking.addWidget(self._field("Thinking during the meeting", self.meeting_live_thinking_combo))
         thinking.addWidget(self._field("Thinking for the final report", self.meeting_final_thinking_combo))
-        self.meeting_model_tile.add_body_layout(thinking)
+        thinking_wrap.addLayout(thinking)
         self.meeting_thinking_note = self._caption("")
-        self.meeting_model_tile.add_body(self.meeting_thinking_note)
+        thinking_wrap.addWidget(self.meeting_thinking_note)
+        adv_layout.addWidget(self.meeting_thinking_section)
+
         self.meeting_backup_agent_combo = ElidingComboBox()
         self.meeting_backup_agent_combo.setMinimumHeight(40)
         self.meeting_backup_agent_combo.addItem("No backup", "")
@@ -758,11 +822,16 @@ class ModelAssignments(QObject):
         self.meeting_backup_agent_combo.currentIndexChanged.connect(
             self._on_meeting_backup_agent_changed
         )
-        self.meeting_model_tile.add_body(self._field("Backup agent", self.meeting_backup_agent_combo))
-        self.meeting_model_tile.add_body(self._caption(
+        adv_layout.addWidget(self._field("Backup agent", self.meeting_backup_agent_combo))
+        adv_layout.addWidget(self._caption(
             "If AI insights stop working during a meeting, this agent takes over "
             "and receives the transcript through its own sign-in."
         ))
+
+        self.meeting_advanced_body.hide()
+        self.meeting_advanced_toggle.toggled.connect(self._on_meeting_advanced_toggled)
+        self.meeting_model_tile.add_body(self.meeting_advanced_toggle)
+        self.meeting_model_tile.add_body(self.meeting_advanced_body)
         layout.addWidget(self.meeting_model_tile)
         self._built.add(MEETING_INTELLIGENCE)
         return self.meeting_model_tile
@@ -868,9 +937,11 @@ class ModelAssignments(QObject):
                 self.text_model_picker.provider, picker=self.text_model_picker
             )
         elif key == MEETING_INTELLIGENCE:
-            self._detect_local_servers()
-            self.meeting_agent_picker.ensure_scanned()
-            if not self.meeting_agent_is_installed():
+            core = self.meeting_agent_core()
+            if core in MeetingAgentCore.INSTALLED:
+                self.meeting_agent_picker.ensure_scanned()
+            elif core not in (MeetingAgentCore.NONE, MeetingAgentCore.EXTERNAL_MCP):
+                self._detect_local_servers()
                 self._fetch_catalog_models(
                     self.meeting_model_picker.provider,
                     picker=self.meeting_model_picker,
@@ -1107,10 +1178,62 @@ class ModelAssignments(QObject):
             return
         self._refresh_rail_values()
 
+    def _on_meeting_advanced_toggled(self, expanded: bool) -> None:
+        self.meeting_advanced_toggle.setArrowType(
+            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+        )
+        self.meeting_advanced_body.setVisible(expanded)
+
+    def _on_meeting_notes_mode_activated(self, index: int) -> None:
+        """Switch between Off (Pulses & MCP), API/Local model, and Installed CLI agent."""
+        if not (0 <= index < len(_MEETING_NOTES_MODES)):
+            return
+        mode = _MEETING_NOTES_MODES[index]
+        if mode == "none":
+            core = MeetingAgentCore.NONE
+        elif mode == "builtin":
+            core = self.meeting_agent_core_combo.currentData() or MeetingAgentCore.PI
+        else:
+            self.meeting_agent_picker.ensure_scanned()
+            scanned = self.meeting_agent_picker.agents() or {}
+            preferred = self._last_installed_meeting_agent
+            if preferred in MeetingAgentCore.INSTALLED and (
+                not scanned or (scanned.get(preferred) is not None and scanned[preferred].usable)
+            ):
+                core = preferred
+            else:
+                usable = next(
+                    (
+                        aid for aid in MeetingAgentCore.INSTALLED
+                        if scanned.get(aid) is not None and scanned[aid].usable
+                    ),
+                    preferred,
+                )
+                core = usable
+        if not self._save_meeting_agent_core(core):
+            return
+        self._apply_meeting_agent_choice(core)
+        if core == MeetingAgentCore.NONE:
+            self._say("Built-in meeting notes are off; pulses and MCP agents remain available")
+        elif core in MeetingAgentCore.INSTALLED:
+            self._say(f"AI insights will run through {self.meeting_text_summary()}")
+        else:
+            self._say(f"AI insights will run through {agent_core_label(core)}")
+            if self.rail.current_key() == MEETING_INTELLIGENCE:
+                self._detect_local_servers()
+                self._fetch_catalog_models(
+                    self.meeting_model_picker.provider,
+                    picker=self.meeting_model_picker,
+                )
+
     def _on_meeting_agent_core_changed(self, _index: int) -> None:
         """The packaged SDK inside OpenWhisper's insights model tile."""
         core = self.meeting_agent_core_combo.currentData()
-        if core is None or self.meeting_agent_is_installed():
+        current = self.meeting_agent_core()
+        if core is None or current in MeetingAgentCore.INSTALLED or current in (
+            MeetingAgentCore.NONE,
+            MeetingAgentCore.EXTERNAL_MCP,
+        ):
             return
         if self._save_meeting_agent_core(core):
             self._apply_meeting_agent_choice(core)
@@ -1136,12 +1259,7 @@ class ModelAssignments(QObject):
             self._say(f"Couldn't save the backup agent: {exc}")
 
     def _on_meeting_agent_choice(self, choice: str) -> None:
-        """A tile was chosen: an installed agent, or OpenWhisper's own engine.
-
-        OpenWhisper restores the packaged SDK the Agent core combo keeps,
-        even when that SDK needs installing or updating. It never falls back
-        to direct API calls.
-        """
+        """A tile was chosen: an installed agent, or OpenWhisper's own engine."""
         if choice == BUILTIN:
             core = self.meeting_agent_core_combo.currentData() or MeetingAgentCore.PI
         elif choice in MeetingAgentCore.INSTALLED:
@@ -1153,10 +1271,8 @@ class ModelAssignments(QObject):
         self._apply_meeting_agent_choice(core)
         if core in MeetingAgentCore.INSTALLED:
             self._say(f"AI insights will run through {self.meeting_text_summary()}")
-        elif core == MeetingAgentCore.EXTERNAL_MCP:
-            self._say("AI insights will run through a connected external MCP agent")
         else:
-            self._say(f"AI insights will run through {self.meeting_agent_picker.tiles[BUILTIN].name}")
+            self._say(f"AI insights will run through {agent_core_label(core)}")
             if self.rail.current_key() == MEETING_INTELLIGENCE:
                 self._fetch_catalog_models(
                     self.meeting_model_picker.provider,
@@ -1186,19 +1302,30 @@ class ModelAssignments(QObject):
         self._refresh_rail_values()
 
     def _apply_meeting_agent_choice(self, core: str) -> None:
-        """Show the chosen agent, and chat settings only for packaged SDKs."""
-        self.meeting_agent_picker.set_choice(core)
+        """Show only the controls relevant to the selected notes mode."""
         agent = AGENT_SPECS.get(core) if core in MeetingAgentCore.INSTALLED else None
-        external_mcp = core == MeetingAgentCore.EXTERNAL_MCP
-        self.meeting_model_picker.setVisible(agent is None and not external_mcp)
-        self.meeting_agent_core_field.setVisible(agent is None)
+        no_agent = core in (MeetingAgentCore.NONE, MeetingAgentCore.EXTERNAL_MCP)
+        if agent is not None:
+            self._last_installed_meeting_agent = core
+            mode_index = _MEETING_NOTES_MODES.index("installed")
+        elif no_agent:
+            mode_index = _MEETING_NOTES_MODES.index("none")
+        else:
+            mode_index = _MEETING_NOTES_MODES.index("builtin")
+
+        self.meeting_notes_mode_bar.setCurrentIndex(mode_index)
+        self.meeting_agent_picker.set_choice(core)
+        self.meeting_no_agent_tile.setVisible(no_agent)
+        self.meeting_agent_picker.setVisible(agent is not None)
+        self.meeting_model_tile.setVisible(not no_agent)
+        self.meeting_model_picker.setVisible(agent is None and not no_agent)
+        self.meeting_agent_core_field.setVisible(agent is None and not no_agent)
+        self.meeting_thinking_section.setVisible(agent is not None)
         if agent is not None:
             description = (
                 f"{agent.name} runs live cards, the note taker, polish, summaries, "
                 "and the final report."
             )
-        elif external_mcp:
-            description = _MEETING_EXTERNAL_MCP_DESCRIPTION
         else:
             description = _MEETING_SDK_DESCRIPTION
         self.meeting_model_tile.set_description(description)
@@ -1206,22 +1333,15 @@ class ModelAssignments(QObject):
         self._refresh_meeting_thinking(core)
 
     def _refresh_meeting_thinking(self, core: str) -> None:
-        """Offer the levels the chosen agent takes; the SDKs think at Medium."""
+        """Offer the levels the chosen installed agent supports."""
         from services.thinking_levels import LABELS, agent_levels
         settings = self._settings_snapshot()
         combos = (self.meeting_live_thinking_combo, self.meeting_final_thinking_combo)
-        if core == MeetingAgentCore.EXTERNAL_MCP:
-            for combo in combos:
-                _fill_thinking_combo(combo, (), "")
-                combo.setEnabled(False)
-            note = "Your external MCP agent controls its own model and thinking settings."
-        elif core not in MeetingAgentCore.INSTALLED:
-            # The packaged sidecars set Medium themselves.
-            name = self.meeting_agent_picker.tiles[BUILTIN].name
+        if core not in MeetingAgentCore.INSTALLED:
             for combo in combos:
                 _fill_thinking_combo(combo, ("medium",), "medium")
                 combo.setEnabled(False)
-            note = f"{name} thinks at Medium on every pass when the model can think."
+            note = f"{agent_core_label(core)} thinks at Medium on every pass when the model can think."
         else:
             name = AGENT_SPECS[core].name
             offered = agent_levels(core, resolve_meeting_agent_model(core, settings))
@@ -1250,14 +1370,9 @@ class ModelAssignments(QObject):
 
     def _refresh_meeting_agent_core_notice(self, core: str) -> None:
         """A missing SDK blocks AI insights, not recording or agent selection."""
-        if core == MeetingAgentCore.EXTERNAL_MCP:
-            notice = (
-                "Open Settings → Automate → API & MCP to enable the MCP server, "
-                "Follow live events (or MCP Events), and Act as Meeting Intelligence. "
-                "OpenWhisper will publish meeting events and accept validated updates over MCP."
-            )
-            self.meeting_agent_core_notice.setText(notice)
-            self.meeting_agent_core_notice.setVisible(True)
+        if core in (MeetingAgentCore.NONE, MeetingAgentCore.EXTERNAL_MCP):
+            self.meeting_agent_core_notice.setText("")
+            self.meeting_agent_core_notice.setVisible(False)
             return
         notice = ""
         if core == MeetingAgentCore.PI and not self._pi_payload_available:
@@ -2198,7 +2313,10 @@ class ModelAssignments(QObject):
         snapshot = settings if settings is not None else self._settings_snapshot()
         core = resolve_meeting_agent_core(snapshot)
         builtin = core
-        if core in MeetingAgentCore.INSTALLED:
+        if core in MeetingAgentCore.INSTALLED or core in (
+            MeetingAgentCore.NONE,
+            MeetingAgentCore.EXTERNAL_MCP,
+        ):
             builtin = combo.currentData() or MeetingAgentCore.PI
         core_index = combo.findData(builtin)
         blocker = combo.blockSignals(True)
@@ -2415,6 +2533,8 @@ class ModelAssignments(QObject):
         """Who runs AI insights, as the rail shows it."""
         settings = self._settings_snapshot()
         core = resolve_meeting_agent_core(settings)
+        if core == MeetingAgentCore.NONE:
+            return "Off · pulses & MCP"
         if core == MeetingAgentCore.EXTERNAL_MCP:
             return "External MCP agent"
         if core in MeetingAgentCore.INSTALLED:
@@ -2438,6 +2558,8 @@ class ModelAssignments(QObject):
         """``(value, detail)`` for the Overview's Meeting intelligence card."""
         settings = self._settings_snapshot()
         core = resolve_meeting_agent_core(settings)
+        if core == MeetingAgentCore.NONE:
+            return "Off", "Pulses & MCP agents only"
         if core == MeetingAgentCore.EXTERNAL_MCP:
             return "External MCP agent", "Connected over OpenWhisper MCP"
         if core in MeetingAgentCore.INSTALLED:
@@ -2459,17 +2581,19 @@ class ModelAssignments(QObject):
         An installed or external MCP agent sends it to whichever provider it
         signs in to, which OpenWhisper cannot see, so it counts as leaving.
         """
-        if self.meeting_agent_is_installed() or self.meeting_agent_core() == MeetingAgentCore.EXTERNAL_MCP:
+        core = self.meeting_agent_core()
+        if core == MeetingAgentCore.NONE:
+            return False
+        if self.meeting_agent_is_installed() or core == MeetingAgentCore.EXTERNAL_MCP:
             return True
         return provider_is_remote(self._active_meeting_provider)
 
     def meeting_agent_core_label(self) -> str:
-        if self.meeting_agent_is_installed():
-            return agent_core_label(self.meeting_agent_core())
+        core = self.meeting_agent_core()
+        if core in (MeetingAgentCore.NONE, MeetingAgentCore.EXTERNAL_MCP) or self.meeting_agent_is_installed():
+            return agent_core_label(core)
         if MEETING_INTELLIGENCE in self._built:
             core = self.meeting_agent_core_combo.currentData()
-        else:
-            core = resolve_meeting_agent_core(self._settings_snapshot())
         return agent_core_label(core)
 
     def runtime_summary(self) -> str:

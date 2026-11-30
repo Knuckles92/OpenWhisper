@@ -46,6 +46,10 @@ class MeetingAgentRoute:
     def external_mcp(self) -> bool:
         return self.kind == MeetingAgentCore.EXTERNAL_MCP
 
+    @property
+    def disabled(self) -> bool:
+        return self.kind == MeetingAgentCore.NONE
+
 
 def resolve_meeting_agent_route(
     settings: Optional[Mapping[str, Any]] = None,
@@ -63,13 +67,13 @@ def resolve_meeting_agent_route(
         settings = settings_manager.load_all_settings()
     meeting = meeting or {}
     recorded = str(meeting.get("agent_provider") or "")
-    if recorded == MeetingAgentCore.EXTERNAL_MCP:
+    if recorded in (MeetingAgentCore.EXTERNAL_MCP, MeetingAgentCore.NONE):
         return MeetingAgentRoute(recorded, recorded, "", None, None)
     if recorded in MeetingAgentCore.INSTALLED:
         return MeetingAgentRoute(recorded, recorded, str(meeting.get("agent_model") or ""), None)
 
     kind = resolve_meeting_agent_core(settings)
-    if kind == MeetingAgentCore.EXTERNAL_MCP:
+    if kind in (MeetingAgentCore.EXTERNAL_MCP, MeetingAgentCore.NONE):
         return MeetingAgentRoute(kind, kind, "", None, None)
     if kind in MeetingAgentCore.INSTALLED:
         return MeetingAgentRoute(kind, kind, resolve_meeting_agent_model(kind, settings), None)

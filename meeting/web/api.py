@@ -1146,6 +1146,13 @@ def _register_meeting_control_routes(app: FastAPI, ctx: _AppContext) -> None:
         await asyncio.to_thread(_remember_cloud_choice, enabled)
         return {"ok": True, "enabled": enabled}
 
+    @app.post("/api/meeting/finalization/skip")
+    async def api_meeting_skip_finalization(token: str = "") -> Dict[str, Any]:
+        await ctx.require(token, host_only=True)
+        skip_fn = getattr(engine, "skip_external_finalization", None)
+        skipped = bool(await asyncio.to_thread(skip_fn)) if callable(skip_fn) else False
+        return {"ok": True, "skipped": skipped}
+
     @app.post("/api/meeting/tokens/regenerate")
     async def api_regenerate_tokens(token: str = "") -> Dict[str, Any]:
         await ctx.require(token, host_only=True)

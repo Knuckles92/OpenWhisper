@@ -328,6 +328,8 @@ class FinalizationState:
     #: Desktop-card visibility only. Does not change pipeline outcome: an
     #: incomplete meeting stays incomplete, and Past Meetings still lists it.
     card_deferred: bool = False
+    #: True only while waiting on a user-skippable external finalization step.
+    can_skip: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -340,6 +342,7 @@ class FinalizationState:
             "steps": [dict(s) for s in self.steps],
             "summary_stats": dict(self.summary_stats),
             "card_deferred": bool(self.card_deferred),
+            "can_skip": bool(self.can_skip and self.status == "running"),
         }
 
     def history_pill(self, *, meeting_status: str = "") -> Optional[tuple[str, str]]:
@@ -453,6 +456,10 @@ class FinalizationState:
                     card_deferred=_coerce_card_deferred(
                         getattr(value, "card_deferred", False)
                     ),
+                    can_skip=(
+                        value.status == "running"
+                        and _coerce_card_deferred(getattr(value, "can_skip", False))
+                    ),
                 )
             return cls.infer_legacy(
                 cloud_enabled=cloud_enabled, meeting_status=meeting_status,
@@ -487,6 +494,10 @@ class FinalizationState:
             steps=steps_list,
             summary_stats=stats_dict,
             card_deferred=_coerce_card_deferred(value.get("card_deferred", False)),
+            can_skip=(
+                str(status) == "running"
+                and _coerce_card_deferred(value.get("can_skip", False))
+            ),
         )
 
     @classmethod

@@ -659,3 +659,21 @@ class TestExportTokenStripping:
         tc, _, _ = client
         r = tc.get("/api/export/pdf", params={"token": HOST_TOKEN})
         assert r.status_code == 404
+
+
+class TestSkipFinalizationRoute:
+    def test_guest_and_anonymous_cannot_skip_finalization(self, client):
+        tc, _, _ = client
+        assert tc.post("/api/meeting/finalization/skip").status_code == 401
+        assert tc.post(
+            "/api/meeting/finalization/skip", params={"token": GUEST_TOKEN}
+        ).status_code == 403
+
+    def test_host_can_skip_external_finalization(self, client):
+        tc, engine, _ = client
+        calls = []
+        engine.skip_external_finalization = lambda: (calls.append(True), True)[1]
+        r = tc.post("/api/meeting/finalization/skip", params={"token": HOST_TOKEN})
+        assert r.status_code == 200
+        assert r.json() == {"ok": True, "skipped": True}
+        assert calls == [True]

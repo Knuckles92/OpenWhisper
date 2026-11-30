@@ -589,7 +589,15 @@ export default function HeaderBar({
       )}
 
       {!showHistory && finalizationStatus === 'running' && (
-        <div className="banner info" role="status">
+        <div
+          className="banner info"
+          role="status"
+          style={
+            isHost && finalization?.can_skip
+              ? { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }
+              : undefined
+          }
+        >
           {finalization?.total_steps && finalization?.current_step ? (
             <span>
               <strong>Step {finalization.current_step}/{finalization.total_steps}:</strong>{' '}
@@ -601,7 +609,18 @@ export default function HeaderBar({
               )}
             </span>
           ) : (
-            finalizationMessage || 'Preparing final insights…'
+            <span>{finalizationMessage || 'Preparing final insights…'}</span>
+          )}
+          {isHost && finalization?.can_skip && (
+            <button
+              type="button"
+              className="ghost"
+              style={{ flexShrink: 0 }}
+              disabled={busy}
+              onClick={() => void hostAction(() => api.skipFinalization(token))}
+            >
+              Skip &amp; finish now
+            </button>
           )}
         </div>
       )}

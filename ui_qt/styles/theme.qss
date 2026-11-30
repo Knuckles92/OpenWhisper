@@ -3232,8 +3232,7 @@ QLabel#meetingElapsedLabel {
 
 /* On the column, whose own colour is the default button fill. */
 QPushButton#meetingDashboardButton,
-QPushButton#meetingGuestLinkButton,
-QPushButton#meetingDemoButton {
+QPushButton#meetingGuestLinkButton {
     background-color: @bg;
     border: 1px solid @border;
     padding: 8px 10px;
@@ -3242,8 +3241,7 @@ QPushButton#meetingDemoButton {
 }
 
 QPushButton#meetingDashboardButton:hover,
-QPushButton#meetingGuestLinkButton:hover,
-QPushButton#meetingDemoButton:hover {
+QPushButton#meetingGuestLinkButton:hover {
     background-color: @surface-hover;
 }
 
@@ -3294,17 +3292,169 @@ QPushButton#meetingEndButton:disabled {
     color: @text-muted;
 }
 
-/* The AI insights switch and the optional brief are rows of the column. */
+/* Control-Center 2x2 capability grid and collapsible brief drawer (V10). */
 QWidget#meetingAiPanel,
+QWidget#meetingCapabilityGrid,
 QWidget#meetingBriefPanel,
-QWidget#meetingAiDetails {
+QWidget#meetingBriefBody {
     background-color: transparent;
     border: none;
 }
 
-QLabel#meetingAiDescription,
-QLabel#meetingAiDestination,
-QLabel#meetingAiCompactDestination,
+QLabel#meetingHeaderAiLabel {
+    color: @text-secondary;
+    font-size: 12px;
+    font-weight: 500;
+    background-color: transparent;
+}
+
+QPushButton[capabilityTile="true"] {
+    background-color: @surface;
+    border: 1px solid @border;
+    border-radius: 11px;
+    padding: 0px;
+    text-align: left;
+}
+
+QPushButton[capabilityTile="true"]:hover {
+    background-color: @surface-hover;
+    border-color: @border-strong;
+}
+
+QPushButton[capabilityTile="true"]:pressed {
+    background-color: @surface-active;
+}
+
+QPushButton[capabilityTile="true"]:disabled {
+    background-color: @surface-sunken;
+    border-color: @border-subtle;
+}
+
+QPushButton[capabilityTile="true"]:focus {
+    border-color: @accent-soft;
+    text-decoration: none;
+}
+
+QLabel#meetingTileIconBadge {
+    border-radius: 7px;
+    background-color: rgba(@overlay-rgb, 0.07);
+}
+
+QLabel#meetingTileIconBadge[accent="green"] {
+    background-color: rgba(@success-rgb, 0.14);
+}
+
+QLabel#meetingTileIconBadge[accent="blue"] {
+    background-color: rgba(@accent-rgb, 0.16);
+}
+
+QLabel#meetingTileIconBadge[accent="purple"] {
+    background-color: rgba(@purple-rgb, 0.16);
+}
+
+QLabel#meetingTileIconBadge[accent="muted"] {
+    background-color: rgba(@overlay-rgb, 0.04);
+}
+
+QFrame#meetingTileDot {
+    border-radius: 3px;
+    border: none;
+    background-color: @text-muted;
+}
+
+QFrame#meetingTileDot[tone="green"] {
+    background-color: @success;
+}
+
+QFrame#meetingTileDot[tone="blue"] {
+    background-color: @accent-soft;
+}
+
+QFrame#meetingTileDot[tone="amber"] {
+    background-color: @warning;
+}
+
+QFrame#meetingTileDot[tone="muted"] {
+    background-color: @text-muted;
+}
+
+QLabel#meetingTileBadge {
+    color: @text-muted;
+    font-size: 10px;
+    font-weight: 600;
+    background-color: transparent;
+}
+
+QLabel#meetingTileBadge[chevron="true"] {
+    color: @text-secondary;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+QLabel#meetingTileTitle {
+    color: @text-heading;
+    font-size: 12px;
+    font-weight: 600;
+    background-color: transparent;
+}
+
+QLabel#meetingTileValue {
+    color: @text-secondary;
+    font-size: 11px;
+    background-color: transparent;
+}
+
+QLabel#meetingTileValue[tone="accent"] {
+    color: @accent-soft;
+    font-weight: 500;
+}
+
+QLabel#meetingTileValue[tone="muted"] {
+    color: @text-muted;
+}
+
+QLabel#meetingTileValue[tone="success"] {
+    color: @success-text;
+    font-weight: 600;
+}
+
+QFrame#meetingBriefDrawer {
+    background-color: @bg;
+    border: 1px solid @border;
+    border-radius: 10px;
+}
+
+QPushButton#meetingBriefToggle {
+    background-color: transparent;
+    border: none;
+    border-radius: 9px;
+    padding: 0px;
+    text-align: left;
+}
+
+QPushButton#meetingBriefToggle:hover {
+    background-color: rgba(@overlay-rgb, 0.04);
+}
+
+QPushButton#meetingBriefToggle:focus {
+    text-decoration: none;
+}
+
+QLabel#meetingBriefToggleLabel {
+    color: @text-secondary;
+    font-size: 12px;
+    font-weight: 500;
+    background-color: transparent;
+}
+
+QPushButton[meetingLink="true"][mutedLink="true"] {
+    color: @text-secondary;
+}
+
+QPushButton[meetingLink="true"][mutedLink="true"]:hover {
+    color: @text;
+}
+
 QLabel#meetingBriefHint {
     color: @text-secondary;
     font-size: 12px;
@@ -3352,6 +3502,15 @@ QCheckBox#engineEchoCancelCheck::indicator:focus {
 QWidget#meetingModeTab QPushButton:focus,
 QWidget#meetingModeTab QToolButton:focus {
     text-decoration: underline;
+}
+
+QWidget#meetingModeTab QPushButton[capabilityTile="true"]:focus {
+    border-color: @accent-soft;
+    text-decoration: none;
+}
+
+QWidget#meetingModeTab QPushButton#meetingBriefToggle:focus {
+    text-decoration: none;
 }
 
 /* Dialog footers: focus recolours the button's own one-pixel edge, so the

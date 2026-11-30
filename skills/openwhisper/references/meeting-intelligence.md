@@ -12,8 +12,17 @@ revision checks, deduplication, and `sg_...` evidence verification).
 
 ## Prerequisites
 
-1. In **OpenWhisper Settings → Meeting Mode → Intelligence**, choose
-   **Agent core → External MCP agent (connect via MCP)**.
+From the desktop **Meeting Mode** screen, click **Copy agent prompt** (works both before
+and during a meeting) and paste it into your agent. If MCP isn't enabled yet, OpenWhisper
+turns on MCP with **Follow live events** and **Act as Meeting Intelligence** first. To use
+only live highlight pulses + your own MCP agent without OpenWhisper's built-in notes agent,
+choose **Off (Pulses & MCP)** in **Settings → Meeting Mode → Intelligence**.
+
+For manual setup:
+
+1. *(Optional)* In **OpenWhisper Settings → Meeting Mode → Intelligence**, choose
+   **Off (Pulses & MCP)** so OpenWhisper's built-in notes agent does not duplicate your
+   agent's notes (live highlight pulses remain available).
 2. In **OpenWhisper Settings → Automate → API & MCP**, enable:
    - **Enable MCP**
    - **Follow live events** (on by default; or **MCP Events** for push webhooks)
@@ -40,7 +49,7 @@ remote speakers, shared videos, or pasted notes.
 ## Reactive Event Loop
 
 Subscribe to live events via **MCP Events** (`events/subscribe`), SSE
-(`GET /v1/events`), or poll `recent_events(since=...)` and react to these
+(`GET /v1/events`), or poll `recent_events(since_seq=...)` and react to these
 meeting lifecycle events:
 
 | Event | When it fires | Recommended action |

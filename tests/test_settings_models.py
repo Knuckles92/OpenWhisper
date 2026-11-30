@@ -836,7 +836,7 @@ class TestMeetingDestinations(_DialogTestCase):
 
         assert values[SettingsKey.MEETING_LANGUAGE] == "en"
         assert values[SettingsKey.MEETING_AGENT_CORE] == MeetingAgentCore.OPENCODE
-        assert dialog.meeting_agent_picker.tiles[agent_picker.BUILTIN].name_label.text() == "OpenCode SDK"
+        assert dialog.meeting_notes_mode_bar.currentIndex() == 1
         assert dialog.rail.value(MEETING_VOICE).endswith("· English")
 
     def test_speaker_id_combo_includes_off_and_persists(self):
@@ -1036,12 +1036,12 @@ class TestMeetingDestinations(_DialogTestCase):
         assert cores == [
             MeetingAgentCore.PI,
             MeetingAgentCore.OPENCODE,
-            MeetingAgentCore.EXTERNAL_MCP,
         ]
         assert all("Standard API" not in combo.itemText(i) for i in range(combo.count()))
         assert "Downloads" not in dialog.meeting_model_tile.description_label.text()
         assert dialog_module.agent_core_label(MeetingAgentCore.CLAUDE_CODE) == "Claude Code"
         assert dialog_module.agent_core_label(MeetingAgentCore.OPENCODE_CLI) == "OpenCode"
+        assert dialog_module.agent_core_label(MeetingAgentCore.NONE) == "Off (Pulses & MCP)"
         assert dialog_module.agent_core_label(MeetingAgentCore.EXTERNAL_MCP) == "External MCP agent"
 
 
@@ -1111,18 +1111,30 @@ class TestMeetingAgentChoice(_DialogTestCase):
         combo.setCurrentIndex(combo.findData(MeetingAgentCore.CODEX))
         assert values[SettingsKey.MEETING_BACKUP_AGENT] == MeetingAgentCore.CODEX
 
-    def test_packaged_sdk_thinks_at_medium(self):
+    def test_packaged_sdk_hides_thinking_controls(self):
         dialog, _values = self._make_agent_dialog(MeetingAgentCore.PI)
+        assert dialog.meeting_thinking_section.isHidden()
         for combo in (dialog.meeting_live_thinking_combo, dialog.meeting_final_thinking_combo):
             assert not combo.isEnabled() and combo.currentData() == "medium"
-        assert dialog.meeting_thinking_note.text().startswith("Pi thinks at Medium")
+        assert dialog.meeting_thinking_note.text().startswith("Pi (sidecar) thinks at Medium")
 
     def test_built_in_core_shows_the_insights_model_tile(self):
         dialog, _values = self._make_agent_dialog(MeetingAgentCore.PI)
-        assert dialog.meeting_agent_picker.choice() == agent_picker.BUILTIN
-        assert dialog.meeting_agent_picker.tiles[agent_picker.BUILTIN].name_label.text() == "Pi"
+        assert dialog.meeting_notes_mode_bar.currentIndex() == 1
+        assert dialog.meeting_agent_picker.isHidden()
         assert dialog.meeting_model_picker.isVisibleTo(dialog.meeting_model_tile)
+        assert dialog.meeting_advanced_body.isHidden()
         assert dialog.rail.value(MEETING_TEXT) == "OpenRouter · deepseek/test-model"
+
+    def test_off_mode_hides_agent_and_model_pickers(self):
+        dialog, values = self._make_agent_dialog(MeetingAgentCore.PI)
+        dialog.meeting_notes_mode_bar.activated.emit(0)
+        assert values[SettingsKey.MEETING_AGENT_CORE] == MeetingAgentCore.NONE
+        assert dialog.meeting_notes_mode_bar.currentIndex() == 0
+        assert not dialog.meeting_no_agent_tile.isHidden()
+        assert dialog.meeting_agent_picker.isHidden()
+        assert dialog.meeting_model_tile.isHidden()
+        assert dialog.rail.value(MEETING_TEXT) == "Off · pulses & MCP"
 
     def test_choosing_an_agent_saves_it_and_openwhisper_restores_pi_even_if_missing(self):
         dialog, values = self._make_agent_dialog(MeetingAgentCore.PI)
@@ -1133,7 +1145,7 @@ class TestMeetingAgentChoice(_DialogTestCase):
         assert not dialog.meeting_model_picker.isVisibleTo(dialog.meeting_model_tile)
         assert dialog.rail.value(MEETING_TEXT) == "Codex · default model"
 
-        picker.tiles[agent_picker.BUILTIN].clicked.emit(agent_picker.BUILTIN)
+        dialog.meeting_notes_mode_bar.activated.emit(1)
         assert values[SettingsKey.MEETING_AGENT_CORE] == MeetingAgentCore.PI
         assert dialog.meeting_agent_core_combo.currentData() == MeetingAgentCore.PI
         assert not dialog.meeting_agent_core_notice.isHidden()
@@ -1147,15 +1159,13 @@ class TestMeetingAgentChoice(_DialogTestCase):
                 MeetingAgentCore.CLAUDE_CODE
             )
             assert values[SettingsKey.MEETING_AGENT_CORE] == MeetingAgentCore.CLAUDE_CODE
-            picker.tiles[agent_picker.BUILTIN].clicked.emit(agent_picker.BUILTIN)
+            dialog.meeting_notes_mode_bar.activated.emit(1)
         assert values[SettingsKey.MEETING_AGENT_CORE] == MeetingAgentCore.PI
 
     def test_saved_agent_starts_from_pi_when_the_payload_is_there(self):
         with patch.object(dialog_module, "meeting_agent_payload_dir", return_value="C:/pi"):
             dialog, values = self._make_agent_dialog(MeetingAgentCore.CODEX, pi=True)
-            dialog.meeting_agent_picker.tiles[agent_picker.BUILTIN].clicked.emit(
-                agent_picker.BUILTIN
-            )
+            dialog.meeting_notes_mode_bar.activated.emit(1)
         assert values[SettingsKey.MEETING_AGENT_CORE] == MeetingAgentCore.PI
 
     def test_agent_core_combo_does_not_save_while_an_agent_is_chosen(self):
@@ -1175,7 +1185,7 @@ class TestMeetingAgentChoice(_DialogTestCase):
             picker.tiles[MeetingAgentCore.CODEX].clicked.emit(MeetingAgentCore.CODEX)
             assert not dialog.meeting_model_picker.isVisibleTo(dialog.meeting_model_tile)
             dialog.refresh_component_state()
-            picker.tiles[agent_picker.BUILTIN].clicked.emit(agent_picker.BUILTIN)
+            dialog.meeting_notes_mode_bar.activated.emit(1)
             assert values[SettingsKey.MEETING_AGENT_CORE] == MeetingAgentCore.OPENCODE
             assert dialog.meeting_model_picker.isVisibleTo(dialog.meeting_model_tile)
 
@@ -1226,7 +1236,7 @@ class TestMeetingAgentChoice(_DialogTestCase):
         assert not dialog.meeting_agent_core_notice.isHidden()
         assert values[SettingsKey.MEETING_AGENT_CORE] == MeetingAgentCore.DIRECT
         dialog.meeting_agent_picker.tiles[MeetingAgentCore.CODEX].clicked.emit(MeetingAgentCore.CODEX)
-        dialog.meeting_agent_picker.tiles[agent_picker.BUILTIN].clicked.emit(agent_picker.BUILTIN)
+        dialog.meeting_notes_mode_bar.activated.emit(1)
         assert values[SettingsKey.MEETING_AGENT_CORE] == MeetingAgentCore.PI
 
     def test_opening_intelligence_uses_the_cached_scan(self):
@@ -1501,7 +1511,7 @@ class TestCleanupSettingsOwnership(_DialogTestCase):
                 assert "claude code" in entries[0].keywords
                 assert "pi" in entries[0].keywords.split()
                 heading, subtitle = dialog._headings[MEETING_INTELLIGENCE]
-                assert "coding agent" in subtitle and "Pi" in subtitle
+                assert "coding agent" in subtitle and "MCP" in subtitle
                 assert "OpenWhisper's built-in engine" not in subtitle
 
 
