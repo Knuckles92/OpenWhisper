@@ -672,6 +672,11 @@ class HotkeyRuntime(QObject):
                 "Re-registering keyboard hook."
             )
             self.rehook_keyboard()
+            return
+        hook_active = getattr(self.controller.hotkey_manager, "hook_active", None)
+        if hook_active is not None and not hook_active():
+            logger.warning("Keyboard hook is not running; attempting to reinstall.")
+            self.rehook_keyboard()
         elif self._refresh_pending:
             self.on_periodic_hook_refresh()
 

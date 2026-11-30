@@ -61,7 +61,9 @@ ON_DEMAND_MODULES = (
 )
 _PLATFORM_MODULES = {
     "win32": (
+        "services._keyboard_hook_win",
         "services._mouse_hook_win",
+        "services._win_hook_api",
         "services.focus_context._win",
         "services.focus_context._win_uia",
     ),

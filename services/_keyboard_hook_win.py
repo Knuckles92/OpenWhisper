@@ -3,6 +3,7 @@
 import ctypes
 import logging
 import threading
+import time
 from ctypes import wintypes
 
 from services._win_hook_api import PM_NOREMOVE, load_hook_libraries
@@ -37,9 +38,9 @@ def _make_callback(on_event, user32):
         modifiers = tuple(name for name, active in (
             ("shift", user32.GetAsyncKeyState(0x10) & 0x8000),
             ("alt gr", altgr),
-            ("num lock", keys.user32.GetKeyState(0x90) & 1),
-            ("caps lock", keys.user32.GetKeyState(0x14) & 1),
-            ("scroll lock", keys.user32.GetKeyState(0x91) & 1),
+            ("num lock", user32.GetKeyState(0x90) & 1),
+            ("caps lock", user32.GetKeyState(0x14) & 1),
+            ("scroll lock", user32.GetKeyState(0x91) & 1),
         ) if active)
         entry = scan, vk, extended, modifiers
         names = keys.to_name.get(entry)
@@ -56,8 +57,11 @@ def _make_callback(on_event, user32):
             is_keypad=(scan, vk, extended) in keys.keypad_keys,
         )
 
+    timer = time.perf_counter
+
     def callback(code, message, address):
         if code == 0 and message in keys.keyboard_event_types:
+            started = timer()
             try:
                 if not getattr(keyboard._listener, "is_replaying", False):
                     event = decode(message, keys.KBDLLHOOKSTRUCT.from_address(address))
@@ -65,8 +69,13 @@ def _make_callback(on_event, user32):
                         return 1
             except Exception:
                 logger.exception("Windows keyboard event dispatch failed")
+            finally:
+                elapsed_ms = (timer() - started) * 1000
+                if elapsed_ms > callback.worst_ms:
+                    callback.worst_ms = elapsed_ms
         return user32.CallNextHookEx(None, code, message, address)
 
+    callback.worst_ms = 0.0
     return callback
 
 
@@ -80,6 +89,20 @@ class KeyboardHook:
         self._stopping = threading.Event()
         self._error = None
         self._user32 = None
+        self._callback = None
+        self.worst_callback_ms = 0.0
+        self._reported_ms = 0.0
+
+    @property
+    def running(self) -> bool:
+        thread = self._thread
+        return (
+            thread is not None
+            and thread.is_alive()
+            and self._ready.is_set()
+            and not self._stopping.is_set()
+            and self._error is None
+        )
 
     def start(self):
         if self._thread is not None:
@@ -107,8 +130,20 @@ class KeyboardHook:
         if thread.is_alive():
             # Retain the owner so a later retry cannot install a second live hook.
             raise TimeoutError("Windows keyboard hook did not stop")
+        self._report_latency()
+        self._callback = None
         self._thread = None
         self._user32 = None
+
+    def _report_latency(self) -> None:
+        worst = max(self.worst_callback_ms, getattr(self._callback, "worst_ms", 0.0))
+        self.worst_callback_ms = worst
+        if worst <= self._reported_ms:
+            return
+        self._reported_ms = worst
+        from services.diagnostics import record_metrics
+
+        record_metrics(keyboard_hook_callback_ms=round(worst, 3))
 
     def _listen(self):
         try:
@@ -117,7 +152,9 @@ class KeyboardHook:
             message = wintypes.MSG()
             user32.PeekMessageW(ctypes.byref(message), None, 0, 0, PM_NOREMOVE)
             # Keep the ctypes trampoline alive through unhook and thread exit.
-            proc = hookproc(_make_callback(self._on_event, user32))
+            callback = _make_callback(self._on_event, user32)
+            self._callback = callback
+            proc = hookproc(callback)
             if self._stopping.is_set():
                 return
             handle = user32.SetWindowsHookExW(

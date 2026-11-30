@@ -520,6 +520,10 @@ class HotkeyManager:
             "win" if name == "windows" else name for name in modifiers
         ) == required
 
+    def hook_active(self) -> bool:
+        """Whether the native keyboard hook thread is currently installed and running."""
+        return bool(getattr(self._keyboard_hook, "running", True))
+
     def rehook(self):
         """Replace the native keyboard hook. Installation failures reach the watchdog."""
         with self._hook_lock:

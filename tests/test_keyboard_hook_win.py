@@ -4,6 +4,7 @@ import ctypes
 import queue
 import sys
 import threading
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -145,7 +146,7 @@ def test_keyboard_callback_decodes_keypad_and_forwarded_events(monkeypatch):
     api.GetKeyState.return_value = 0
     api.CallNextHookEx.return_value = 123
     keys = SimpleNamespace(
-        user32=api, init=Mock(), VK_PACKET=0xE7, KBDLLHOOKSTRUCT=KeyInfo,
+        init=Mock(), VK_PACKET=0xE7, KBDLLHOOKSTRUCT=KeyInfo,
         keyboard_event_types={0x100: "down", 0x101: "up"},
         keypad_keys={(55, 106, 0)}, to_name={(55, 106, 0, ()): ["*"]},
         tables_lock=threading.Lock(), get_event_names=lambda *_args: ["f9"],
@@ -174,6 +175,78 @@ def test_keyboard_callback_decodes_keypad_and_forwarded_events(monkeypatch):
     listener.is_replaying = True
     assert proc(0, 0x100, ctypes.addressof(keypad)) == 123
     assert handler.call_count == 2
+    assert proc.worst_ms > 0
+
+
+def test_watchdog_tick_retries_stopped_or_failed_hook_immediately(windows):
+    manager, api = windows
+    now = time.monotonic()
+    controller = Mock(
+        hotkey_manager=manager,
+        _last_rehook_time=now,
+        _watchdog_interval_ms=10_000,
+        _sleep_gap_threshold_sec=30.0,
+        _expected_watchdog_time=now,
+    )
+    runtime = HotkeyRuntime(controller)
+    try:
+        assert manager.hook_active() is True
+
+        # Install failure leaves the hook inactive; the next 10s tick recovers
+        # immediately without waiting for the 5-minute periodic refresh or 60s debounce.
+        api.fail_install = True
+        runtime.rehook_keyboard()
+        assert manager.hook_active() is False
+        assert not api.active
+
+        api.fail_install = False
+        runtime.on_watchdog_tick()
+        assert manager.hook_active() is True
+        assert len(api.active) == 1
+
+        # An unexpected hook-thread exit (e.g. GetMessageW returning 0) is also
+        # detected and reinstalled on the next watchdog tick.
+        first_handle, = api.active
+        api.messages.put(0)
+        deadline = time.monotonic() + 2
+        while manager.hook_active() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert manager.hook_active() is False
+
+        runtime.on_watchdog_tick()
+        assert manager.hook_active() is True
+        second_handle, = api.active
+        assert second_handle != first_handle
+    finally:
+        runtime.cleanup()
+
+
+def test_keyboard_hook_reports_worst_callback_latency_on_stop(monkeypatch):
+    recorded = []
+    monkeypatch.setattr(
+        "services.diagnostics.record_metrics", lambda **values: recorded.append(values)
+    )
+    api = User32()
+    kernel = Mock()
+
+    def make_callback(handler, _user32):
+        def proc(*args):
+            proc.worst_ms = 1.25
+            return handler(*args)
+
+        proc.worst_ms = 0.0
+        return proc
+
+    monkeypatch.setattr(native, "load_hook_libraries", lambda: (api, kernel, lambda proc: proc))
+    monkeypatch.setattr(native, "_make_callback", make_callback)
+    hook = native.KeyboardHook(lambda _event: True)
+    hook.start()
+    try:
+        handle, = api.active
+        assert api.active[handle](None) is True
+    finally:
+        hook.stop()
+    assert recorded == [{"keyboard_hook_callback_ms": 1.25}]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires a real Windows hook handle")
