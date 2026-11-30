@@ -22,6 +22,14 @@ logger = logging.getLogger(__name__)
 MIN_AUDIO_SECONDS = 0.8
 
 
+def has_local_speaker_runtime() -> bool:
+    try:
+        import onnxruntime  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 class EmbedderUnavailable(Exception):
     """Raised when the ONNX runtime or model cannot produce embeddings."""
 
