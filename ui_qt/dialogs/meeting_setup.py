@@ -13,6 +13,7 @@ from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QDialog, QLabel, QProgressBar, QVBoxLayout, QWidget
 
+from meeting.interfaces import CHANNEL_MIC
 from meeting.platform import (
     SCREEN_RECORDING_SETTINGS_URL,
     request_system_audio_permission,
@@ -68,7 +69,8 @@ class MeetingSetupDialog(QDialog):
 
         self.audio_status = self._label(
             "Microphone · Not checked\nSystem audio · Not checked\n"
-            "During the check, speak and play sound through your call output. Test audio is discarded."
+            "Speak into your microphone when prompted. OpenWhisper then plays a short tone "
+            "to check system audio. Test audio is discarded."
         )
         layout.addWidget(self.audio_status)
         self.audio_levels = QWidget()
@@ -209,7 +211,7 @@ class MeetingSetupDialog(QDialog):
             allowed = request_system_audio_permission()
         self._permission_missing = not allowed
         self.audio_settings.setVisible(self._permission_missing)
-        self.audio_status.setText("Opening audio devices…")
+        self.audio_status.setText("Checking microphone… Say a few words.")
         for meter in self.audio_meters:
             meter.setValue(0)
         self.audio_levels.show()
@@ -232,10 +234,10 @@ class MeetingSetupDialog(QDialog):
             pass
         if sample is None:
             return
-        remaining, *levels = sample
-        self.audio_status.setText(
-            f"Listening… {math.ceil(remaining)} s left. Speak and play audio through your call output."
-        )
+        channel, remaining, *levels = sample
+        instruction = ("Say a few words into your microphone." if channel == CHANNEL_MIC
+                       else "Checking system audio with a short test tone.")
+        self.audio_status.setText(f"{instruction} {math.ceil(remaining)} s left.")
         for meter, rms in zip(self.audio_meters, levels, strict=True):
             dbfs = 20 * math.log10(max(1.0, rms) / 32768.0)
             meter.setValue(round(max(0, min(100, 100 * (1 + dbfs / 65)))))
@@ -250,8 +252,8 @@ class MeetingSetupDialog(QDialog):
         self.audio_button.setText("Check audio again")
         if self._permission_missing:
             message += "\nGrant access in System Settings. You may need to relaunch OpenWhisper before retrying."
-        elif audio.system_audio == "No signal detected":
-            message += "\nPlay sound through the output used for calls, then check again."
+        elif audio.system_audio in ("No signal detected", "Could not play the test sound"):
+            message += "\nSelect the speakers or headphones you use for calls as the default output, check the volume, then try again."
         elif sys.platform.startswith("linux") and not self._system_audio_verified:
             message += "\nCheck the default output in Sound settings and make sure PulseAudio or PipeWire-Pulse is running."
         elif not self._system_audio_verified:

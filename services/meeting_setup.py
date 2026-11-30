@@ -204,9 +204,42 @@ class AudioCheck:
         return self.system_audio == "Signal detected"
 
 
+def _open_test_tone(streams):
+    """Keep the default output clock running through loopback startup, then play once on cue."""
+    import numpy as np
+    import sounddevice as sd
+
+    output = sd.query_devices(kind="output")
+    rate = int(output["default_samplerate"])
+    channels = min(2, int(output["max_output_channels"]))
+    # More than two 250 ms signal windows, with soft edges to avoid clicks.
+    t = np.arange(rate, dtype=np.float64) / rate
+    envelope = np.clip(np.minimum(t, 1.0 - t) / 0.04, 0.0, 1.0)
+    tone = (0.15 * envelope * np.sin(2 * np.pi * 523.25 * t)).astype(np.float32)
+    cue = threading.Event()
+    finished = threading.Event()
+    position = 0
+
+    def fill(outdata, frames, _time, _status):
+        nonlocal position
+        outdata.fill(0)
+        if cue.is_set():
+            chunk = tone[position:position + frames]
+            outdata[:len(chunk)] = chunk[:, None]
+            position += len(chunk)
+            if position == len(tone):
+                raise sd.CallbackStop
+
+    stream = sd.OutputStream(samplerate=rate, channels=channels, dtype="float32",
+                             callback=fill, finished_callback=finished.set)
+    streams.callback(stream.close)
+    stream.start()
+    return cue, finished
+
+
 def check_audio(
     cancel: threading.Event, *, system_audio_allowed: bool = True, seconds: float = 6.0,
-    progress: Callable[[float, float, float], None] | None = None,
+    progress: Callable[[str, float, float, float], None] | None = None,
 ) -> AudioCheck:
     """Check for real signal without saving any samples or starting a meeting."""
     from contextlib import ExitStack
@@ -248,7 +281,7 @@ def check_audio(
 
             def mac_loopback():
                 if ScreenCaptureKitLoopbackSource.available():
-                    return ScreenCaptureKitLoopbackSource()
+                    return ScreenCaptureKitLoopbackSource(include_app_audio=True)
                 return None
 
             mic_name = ""
@@ -260,48 +293,58 @@ def check_audio(
                     mic_name = device.get("name") or ""
                 return portaudio_source(CHANNEL_MIC, device)
 
-            mic = open_source(CHANNEL_MIC, microphone_source, signal_rms=_SETUP_MIC_SIGNAL_RMS)
-            loopback = None
-            if not cancel.is_set() and system_audio_allowed:
-                if sys.platform == "darwin":
-                    loopback = open_source(CHANNEL_LOOPBACK, mac_loopback)
-                elif sys.platform.startswith("linux"):
-                    # Its bounded start opens the validated default sink monitor.
-                    loopback = open_source(CHANNEL_LOOPBACK, SoundcardLoopbackSource)
-                elif sys.platform == "win32":
-                    loopback = open_source(
-                        CHANNEL_LOOPBACK,
-                        lambda: portaudio_source(CHANNEL_LOOPBACK, find_loopback_device()),
-                    )
-                    if loopback is None and not cancel.is_set():
-                        loopback = open_source(CHANNEL_LOOPBACK, SoundcardLoopbackSource)
-            monitors = (mic, loopback)
-            deadline = time.monotonic() + seconds
-            while not cancel.is_set():
-                remaining = max(0.0, deadline - time.monotonic())
-                snapshots = [
-                    monitor.snapshot(include_level=progress is not None) if monitor is not None else None
-                    for monitor in monitors
-                ]
-                if progress is not None:
-                    levels = [snapshot.get("rms", 0.0) if snapshot else 0.0 for snapshot in snapshots]
-                    progress(remaining, *levels)
-                if not remaining or all(snapshot is None or snapshot["signal_windows"]
-                                        for snapshot in snapshots):
-                    break
-                cancel.wait(min(remaining, 0.1))
-
-            def result(monitor):
+            def listen(monitor, channel, finished=None):
                 if monitor is None:
                     return "Could not open"
-                snapshot = monitor.snapshot()
-                if snapshot["signal_windows"]:
-                    return "Signal detected"
-                return "No signal detected" if snapshot["receiving"] else "No audio received"
+                deadline = time.monotonic() + seconds
+                while True:
+                    snapshot = monitor.snapshot(include_level=progress is not None)
+                    remaining = max(0.0, deadline - time.monotonic())
+                    if progress is not None:
+                        level = snapshot["rms"]
+                        progress(channel, remaining, level if channel == CHANNEL_MIC else 0.0,
+                                 level if channel == CHANNEL_LOOPBACK else 0.0)
+                    heard = bool(snapshot["signal_windows"])
+                    if (heard and (finished is None or finished.is_set())) or not remaining or cancel.is_set():
+                        if heard:
+                            return "Signal detected"
+                        return "No signal detected" if snapshot["receiving"] else "No audio received"
+                    cancel.wait(min(remaining, 0.1))
 
-            system_result = (
-                result(loopback) if system_audio_allowed else "Screen & System Audio Recording permission needed"
-            )
-            return AudioCheck(result(mic), system_result, mic_name)
+            # Freeze the mic result before the tone. Keeping its stream open preserves
+            # the duplex output route a Bluetooth headset will use during the meeting.
+            mic = open_source(CHANNEL_MIC, microphone_source, signal_rms=_SETUP_MIC_SIGNAL_RMS)
+            mic_result = listen(mic, CHANNEL_MIC)
+            if not system_audio_allowed:
+                return AudioCheck(mic_result, "Screen & System Audio Recording permission needed", mic_name)
+            if cancel.is_set():
+                return AudioCheck(mic_result, "Not checked", mic_name)
+
+            if progress is not None:
+                progress(CHANNEL_LOOPBACK, seconds, 0.0, 0.0)
+            try:
+                cue, finished = _open_test_tone(streams)
+            except Exception:
+                logger.warning("Could not open the output for the meeting test sound", exc_info=True)
+                cue = finished = None
+
+            loopback = None
+            if sys.platform == "darwin":
+                loopback = open_source(CHANNEL_LOOPBACK, mac_loopback)
+            elif sys.platform.startswith("linux"):
+                loopback = open_source(CHANNEL_LOOPBACK, SoundcardLoopbackSource)
+            elif sys.platform == "win32":
+                loopback = open_source(
+                    CHANNEL_LOOPBACK,
+                    lambda: portaudio_source(CHANNEL_LOOPBACK, find_loopback_device()),
+                )
+                if loopback is None:
+                    loopback = open_source(CHANNEL_LOOPBACK, SoundcardLoopbackSource)
+            if loopback is not None and cue is not None and not cancel.is_set():
+                cue.set()
+            system_result = listen(loopback, CHANNEL_LOOPBACK, finished)
+            if cue is None and loopback is not None and system_result != "Signal detected":
+                system_result = "Could not play the test sound"
+            return AudioCheck(mic_result, system_result, mic_name)
     finally:
         _audio_check_lock.release()

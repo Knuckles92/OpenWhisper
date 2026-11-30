@@ -178,7 +178,8 @@ def _decode_mono_int16(sample_buffer) -> Optional[Tuple[np.ndarray, int]]:
 class ScreenCaptureKitLoopbackSource:
     """Loopback ``CaptureSource`` backed by ScreenCaptureKit on macOS."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, include_app_audio: bool = False) -> None:
+        self._include_app_audio = include_app_audio
         self.channel = CHANNEL_LOOPBACK
         self.device_id = "screencapturekit-system-mix"
         self._on_block: Optional[Callable[[CaptureBlock], None]] = None
@@ -265,7 +266,7 @@ class ScreenCaptureKitLoopbackSource:
         config.setChannelCount_(CHANNELS)
         # Without this the stream records OpenWhisper's own meeting playback
         # and UI sounds back into the "Others" channel.
-        config.setExcludesCurrentProcessAudio_(True)
+        config.setExcludesCurrentProcessAudio_(not self._include_app_audio)
 
         content_filter = (
             SCK.SCContentFilter.alloc().initWithDisplay_excludingWindows_(
