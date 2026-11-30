@@ -26,7 +26,7 @@ METRIC_NAMES = frozenset({"startup_to_window_s", "stop_to_result_s", "cancel_s",
                           "captured_frames", "dropped_frames", "device_switches",
                           "input_overflows", "peak_rss_mb",
                           "context_capture_ms", "context_capture_timeouts",
-                          "mouse_hook_callback_ms"})
+                          "mouse_hook_callback_ms", "keyboard_hook_callback_ms"})
 _metrics = None
 _COMPONENTS = (
     "recorder", "audio_processor", "application_controller", "database",

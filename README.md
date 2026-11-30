@@ -157,6 +157,8 @@ Change shortcuts and choose **Toggle** or **Push and hold** in **Settings → Ap
 
 In push-and-hold mode, double-tap the record shortcut to keep recording hands-free, then press it again to stop. Command Mode, the Scratchpad, switching dictation language, and pasting the original of your last dictation have optional shortcuts with no default. On Windows and X11, mouse side buttons (Mouse 4 and Mouse 5) can be shortcuts too.
 
+On Windows, OpenWhisper reinstalls the global keyboard hook after sleep and every five minutes to recover lost shortcuts.
+
 On X11 Linux, hotkeys also reach the focused app. Omarchy supports desktop shortcuts and auto-paste; other native Wayland desktops use focused-window shortcuts and manual paste. macOS auto-paste requires Accessibility permission; global hotkeys do not.
 
 ### Omarchy / Hyprland

@@ -22,16 +22,16 @@ from collections.abc import Callable
 from ctypes import wintypes
 from typing import NamedTuple, Optional
 
+from services._win_hook_api import PM_NOREMOVE, WM_QUIT, load_hook_libraries
+
 logger = logging.getLogger(__name__)
 
 WH_MOUSE_LL = 14
-WM_QUIT = 0x0012
 WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0201, 0x0202
 WM_RBUTTONDOWN, WM_RBUTTONUP = 0x0204, 0x0205
 WM_XBUTTONDOWN = 0x020B
 WM_XBUTTONUP = 0x020C
 LLMHF_INJECTED = 0x01
-PM_NOREMOVE = 0x0000
 
 _BUTTONS = {1: "mouse4", 2: "mouse5"}
 _CLICK_PRESSES = {WM_LBUTTONUP: WM_LBUTTONDOWN, WM_RBUTTONUP: WM_RBUTTONDOWN}
@@ -44,9 +44,6 @@ _MODIFIER_KEYS = (
 
 _KEY_DOWN_BIT = 0x8000
 
-LRESULT = wintypes.LPARAM
-
-
 class MSLLHOOKSTRUCT(ctypes.Structure):
     _fields_ = [
         ("pt", wintypes.POINT),
@@ -55,47 +52,6 @@ class MSLLHOOKSTRUCT(ctypes.Structure):
         ("time", wintypes.DWORD),
         ("dwExtraInfo", ctypes.c_size_t),
     ]
-
-
-def _load_libraries():
-    """Private WinDLL instances, so these argtypes never clash with ``keyboard``'s."""
-    user32 = ctypes.WinDLL("user32", use_last_error=True)
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    hookproc = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
-    user32.SetWindowsHookExW.argtypes = [
-        ctypes.c_int, hookproc, wintypes.HINSTANCE, wintypes.DWORD,
-    ]
-    user32.SetWindowsHookExW.restype = wintypes.HHOOK
-    user32.CallNextHookEx.argtypes = [
-        wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM,
-    ]
-    user32.CallNextHookEx.restype = LRESULT
-    user32.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
-    user32.UnhookWindowsHookEx.restype = wintypes.BOOL
-    user32.GetMessageW.argtypes = [
-        ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT,
-    ]
-    user32.GetMessageW.restype = wintypes.BOOL
-    user32.PeekMessageW.argtypes = [
-        ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT,
-        wintypes.UINT,
-    ]
-    user32.PeekMessageW.restype = wintypes.BOOL
-    user32.PostThreadMessageW.argtypes = [
-        wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
-    ]
-    user32.PostThreadMessageW.restype = wintypes.BOOL
-    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
-    user32.GetAsyncKeyState.restype = ctypes.c_short
-    user32.WindowFromPoint.argtypes = [wintypes.POINT]
-    user32.WindowFromPoint.restype = wintypes.HWND
-    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    user32.GetWindowThreadProcessId.restype = wintypes.DWORD
-    kernel32.GetCurrentThreadId.argtypes = []
-    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
-    kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
-    kernel32.GetModuleHandleW.restype = wintypes.HMODULE
-    return user32, kernel32, hookproc
 
 
 def _held_modifiers(key_state) -> frozenset:
@@ -176,7 +132,7 @@ class MouseButtonHook:
             if self._run is not None:
                 return
             if self._libraries is None:
-                self._libraries = _load_libraries()
+                self._libraries = load_hook_libraries()
             run = _Run()
             self._run = run
             threading.Thread(

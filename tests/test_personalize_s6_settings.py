@@ -440,29 +440,27 @@ def test_pynput_capture_still_binds_a_normal_key(_session_qt_application):
 @pytest.mark.skipif(hotkey_capture.USE_PYNPUT_BACKEND, reason="Windows capture thread")
 def test_windows_capture_removes_only_its_own_hook(_session_qt_application):
     hooked = threading.Event()
-    calls = {"hook": [], "unhook": [], "unhook_all": 0}
+    hooks = []
+    stopped = []
 
-    def hook(callback, suppress):
-        calls["hook"].append((callback, suppress))
-        hooked.set()
-        return "capture-hook"
+    class Hook:
+        def __init__(self, callback):
+            self.callback = callback
+            hooks.append(self)
 
-    def unhook_all():
-        calls["unhook_all"] += 1
+        def start(self):
+            hooked.set()
 
-    stub = types.SimpleNamespace(
-        KEY_UP="up", hook=hook, unhook=calls["unhook"].append, unhook_all=unhook_all,
-        get_hotkey_name=lambda names: "windows+f9",
-    )
-    with patch.object(hotkey_capture, "keyboard", stub):
+        def stop(self):
+            stopped.append(self)
+
+    with patch.object(hotkey_capture, "KeyboardHook", Hook):
         thread = hotkey_capture.HotkeyCaptureThread()
         thread.start()
         assert hooked.wait(2)
         thread.stop()
         assert thread.wait(2000)
-        assert calls["unhook"] == ["capture-hook"]
-        assert calls["unhook_all"] == 0
-        assert calls["hook"][0][1] is False
+        assert stopped == hooks
 
         captured = []
         hooked.clear()
@@ -470,39 +468,31 @@ def test_windows_capture_removes_only_its_own_hook(_session_qt_application):
         thread.captured.connect(captured.append, Qt.ConnectionType.DirectConnection)
         thread.start()
         assert hooked.wait(2)
-        callback = calls["hook"][-1][0]
+        callback = hooks[-1].callback
         callback(types.SimpleNamespace(event_type="down", name="windows", is_keypad=False))
         callback(types.SimpleNamespace(event_type="down", name="f9", is_keypad=False))
         callback(types.SimpleNamespace(event_type="up", name="f9", is_keypad=False))
         assert thread.wait(2000)
     assert captured == ["win+f9"]
-    assert calls["unhook_all"] == 0
+    assert stopped == hooks
 
 
 @pytest.mark.skipif(hotkey_capture.USE_PYNPUT_BACKEND, reason="Windows capture thread")
 def test_windows_capture_treats_escape_as_cancel(_session_qt_application):
-    hooked = threading.Event()
-    hooks = []
+    def make_hook(callback):
+        def start():
+            callback(types.SimpleNamespace(event_type="down", name="esc", is_keypad=False))
+            callback(types.SimpleNamespace(event_type="up", name="esc", is_keypad=False))
 
-    def hook(callback, suppress):
-        hooks.append(callback)
-        hooked.set()
-        return "capture-hook"
+        return types.SimpleNamespace(start=start, stop=lambda: None)
 
-    stub = types.SimpleNamespace(
-        KEY_UP="up", hook=hook, unhook=lambda _hook: None, unhook_all=lambda: None,
-        get_hotkey_name=lambda names: "esc",
-    )
     captured, cancelled, failed = [], [], []
-    with patch.object(hotkey_capture, "keyboard", stub):
+    with patch.object(hotkey_capture, "KeyboardHook", make_hook):
         thread = hotkey_capture.HotkeyCaptureThread()
         thread.captured.connect(captured.append, Qt.ConnectionType.DirectConnection)
         thread.cancelled.connect(lambda: cancelled.append(True), Qt.ConnectionType.DirectConnection)
         thread.failed.connect(failed.append, Qt.ConnectionType.DirectConnection)
         thread.start()
-        assert hooked.wait(2)
-        hooks[-1](types.SimpleNamespace(event_type="down", name="esc", is_keypad=False))
-        hooks[-1](types.SimpleNamespace(event_type="up", name="esc", is_keypad=False))
         assert thread.wait(2000)
     assert captured == []
     assert cancelled == [True]
