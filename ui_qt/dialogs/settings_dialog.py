@@ -969,7 +969,8 @@ class SettingsDialog(QDialog):
         self._add_page(
             MEETING_FAST,
             "Fast judgments",
-            "Optional checks by Jev or your own text model. Each feature describes the text it shares.",
+            "Optional checks by Jev, OpenAI Decisions, or your own text model. "
+            "Each feature describes the text it shares.",
             self._build_meeting_fast_page,
         )
         self._add_page(
