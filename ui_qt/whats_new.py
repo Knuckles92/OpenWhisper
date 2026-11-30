@@ -31,12 +31,11 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-11-28",
+    updated="2026-11-30",
     text=(
-        "Meeting Mode now supports automatic call detection and auto-stop, "
-        "system-audio echo cancellation, and Parakeet Unified EN 0.6B, "
-        "while MCP gains live meeting controls and opt-in learned cleanup "
-        "rule management."
+        "Add a lightweight Client-Only edition for paired computers, let an "
+        "external MCP agent run Meeting Mode insights, use OpenAI Decisions "
+        "for Fast judgments, and reference meetings with M-001."
     ),
 )
 
