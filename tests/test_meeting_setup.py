@@ -84,7 +84,7 @@ def test_local_speaker_setup_follows_runtime_fallback(monkeypatch, available):
 
     monkeypatch.setattr(meeting_setup.settings_manager, "load_all_settings", lambda: {
         SettingsKey.MEETING_SPEECH_SEPARATE: True,
-        SettingsKey.MEETING_ASR_MODEL: "base",
+        SettingsKey.MEETING_WHISPER_MODEL: "base",
         SettingsKey.MEETING_SPEAKER_ID_BACKEND: "local",
     })
     monkeypatch.setattr("meeting.diarize.embedder.has_local_speaker_runtime", lambda: False)
