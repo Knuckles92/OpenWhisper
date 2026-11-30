@@ -26,6 +26,7 @@ if USE_PYNPUT_BACKEND:
     )
 else:
     import keyboard
+    from services._keyboard_hook_win import KeyboardHook
 
 logger = logging.getLogger(__name__)
 
@@ -259,12 +260,10 @@ else:
             self._stopped = False
 
         def run(self) -> None:
-            hooked = None
+            hook = KeyboardHook(self._events.put)
             try:
                 events = []
-                # Non-suppressing, and only this hook: the app's own
-                # suppressing shortcut hook must survive a canceled capture.
-                hooked = keyboard.hook(self._events.put, suppress=False)
+                hook.start()
                 while not self._stopped:
                     event = self._events.get()
                     if event is None:
@@ -288,11 +287,10 @@ else:
                     logger.error("Error capturing hotkey: %s", exc, exc_info=True)
                     self.failed.emit(HOTKEY_CAPTURE_FAILURE_MESSAGE)
             finally:
-                if hooked is not None:
-                    try:
-                        keyboard.unhook(hooked)
-                    except Exception:
-                        pass  # Hook already removed; nothing to release.
+                try:
+                    hook.stop()
+                except (OSError, RuntimeError):
+                    logger.exception("Could not stop Windows shortcut capture")
 
         def stop(self) -> None:
             self._stopped = True

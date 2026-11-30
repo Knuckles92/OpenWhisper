@@ -527,10 +527,15 @@ class HotkeyRuntime(QObject):
     def update_hotkeys(self, hotkeys: Dict[str, str]) -> None:
         logger.info(f"Updating hotkeys: {hotkeys}")
         if self.controller.hotkey_manager:
-            self.controller.hotkey_manager.update_hotkeys(hotkeys)
+            status = "Hotkeys updated"
+            try:
+                self.controller.hotkey_manager.update_hotkeys(hotkeys)
+            except (OSError, RuntimeError):
+                logger.exception("Could not activate the updated hotkeys")
+                status = "Hotkeys saved. Global shortcuts are waiting for the next hook refresh."
             settings_manager.save_hotkey_settings(hotkeys)
             self.controller.ui_controller.update_hotkey_display(hotkeys)
-            self.controller.ui_controller.set_status("Hotkeys updated")
+            self.controller.ui_controller.set_status(status)
             self.refresh_profile_hotkeys()
 
     def refresh_profile_hotkeys(self) -> None:
@@ -666,6 +671,11 @@ class HotkeyRuntime(QObject):
                 f"Sleep/resume detected: time gap of {gap:.1f}s. "
                 "Re-registering keyboard hook."
             )
+            self.rehook_keyboard()
+            return
+        hook_active = getattr(self.controller.hotkey_manager, "hook_active", None)
+        if hook_active is not None and not hook_active():
+            logger.warning("Keyboard hook is not running; attempting to reinstall.")
             self.rehook_keyboard()
         elif self._refresh_pending:
             self.on_periodic_hook_refresh()

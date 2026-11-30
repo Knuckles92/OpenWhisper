@@ -12,7 +12,7 @@ import time
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -54,9 +54,6 @@ def _load_windows_backend(held_modifiers=None):
     keyboard_stub = types.SimpleNamespace(
         KEY_DOWN="down",
         KEY_UP="up",
-        hook=lambda *args, **kwargs: None,
-        is_pressed=lambda name: name in held,
-        unhook_all=lambda: None,
     )
     config_stub = types.SimpleNamespace(
         config=types.SimpleNamespace(
@@ -78,6 +75,8 @@ def _load_windows_backend(held_modifiers=None):
     with patch.dict(sys.modules, {"keyboard": keyboard_stub, "config": config_stub}):
         assert spec.loader is not None
         spec.loader.exec_module(module)
+    module.KeyboardHook = lambda callback: Mock(spec=["start", "stop"])
+    module.native_windows_modifiers = lambda: frozenset(held)
     return module
 
 
