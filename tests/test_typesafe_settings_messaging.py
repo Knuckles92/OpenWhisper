@@ -20,7 +20,7 @@ from ui_qt.dialogs import settings_api_keys
 from ui_qt.dialogs import settings_dialog as settings_dialog_module
 from ui_qt.dialogs import settings_fast_judgments
 from services.typesafe import CREDENTIAL_ENV as TYPESAFE_CREDENTIAL_ENV
-from services.typesafe import OPENROUTER_ROUTE
+from services.typesafe import OPENAI_ROUTE, OPENROUTER_ROUTE
 from ui_qt.dialogs.settings_dialog import (
     MEETING_FAST,
     SettingsDialog,
@@ -29,8 +29,10 @@ from ui_qt.dialogs.settings_dialog import (
 TYPESAFE_KEY = "ts-live-0123456789abcdefghij"
 OPENROUTER_ENV = OPENROUTER_ROUTE.credential_env
 OPENROUTER_KEY = "sk-or-v1-0123456789abcdefghij"
+OPENAI_ENV = OPENAI_ROUTE.credential_env
+OPENAI_KEY = "sk-proj-0123456789abcdefghij"
 #: Cleared so a real key on the developer's machine cannot decide the outcome.
-SHADOWING_ENV = {TYPESAFE_CREDENTIAL_ENV: "", OPENROUTER_ENV: ""}
+SHADOWING_ENV = {TYPESAFE_CREDENTIAL_ENV: "", OPENROUTER_ENV: "", OPENAI_ENV: ""}
 
 
 class TypeSafeMessagingTestCase(unittest.TestCase):
@@ -55,6 +57,7 @@ class TypeSafeMessagingTestCase(unittest.TestCase):
             patcher.start()
         os.environ.pop(TYPESAFE_CREDENTIAL_ENV, None)
         os.environ.pop(OPENROUTER_ENV, None)
+        os.environ.pop(OPENAI_ENV, None)
         self.dialog = None
 
     def tearDown(self):
@@ -305,7 +308,10 @@ class TestJevConnection(TypeSafeMessagingTestCase):
         dialog = self._open(**{SettingsKey.TYPESAFE_PROVIDER: "openrouter"})
         details = [button._detail.text() for button in dialog.typesafe_route_bar.buttons]
         # The text-model route names the AI insights model's provider.
-        self.assertEqual(details, ["Direct · no key", "Same model · key set", "OpenRouter · key set"])
+        self.assertEqual(
+            details,
+            ["Direct · no key", "Same model · key set", "Decisions · no key", "OpenRouter · key set"],
+        )
         self.assertIn("No TypeSafe account needed",
                       dialog.typesafe_route_tile.description_label.text())
 
@@ -362,10 +368,96 @@ class TestJevConnection(TypeSafeMessagingTestCase):
         dialog = self._open()
         dialog.focus_api_keys(OPENROUTER_ENV)
         self.assertIn("Fast judgments", dialog.api_key_uses_caption.text())
+        dialog.focus_api_keys(OPENAI_ENV)
+        openai_uses = dialog.api_key_uses_caption.text()
+        self.assertIn("OpenAI Decisions", openai_uses)
+        self.assertIn("Fast judgments", openai_uses)
         dialog.focus_api_keys(TYPESAFE_CREDENTIAL_ENV)
         uses = dialog.api_key_uses_caption.text()
         self.assertIn("OpenRouter key", uses)
+        self.assertIn("OpenAI Decisions", uses)
         self.assertNotIn("sensitive-dictation", uses)
+
+
+class TestOpenAIDecisionsRoute(TypeSafeMessagingTestCase):
+    """Fast judgments can run on OpenAI's Decisions API (gpt-6-luna)."""
+
+    def _provider(self):
+        return self.manager.load_all_settings().get(SettingsKey.TYPESAFE_PROVIDER)
+
+    def test_an_openai_key_alone_offers_a_one_click_switch(self):
+        self.store.set(OPENAI_ENV, OPENAI_KEY)
+        dialog = self._open(**{SettingsKey.TYPESAFE_ENABLED: True})
+        self.assertFalse(dialog.typesafe_key_notice.isHidden())
+        self.assertFalse(dialog.typesafe_switch_route_btn.isHidden())
+        self.assertEqual(dialog.typesafe_switch_route_btn.text(), "Use OpenAI")
+        notice = dialog.typesafe_key_notice.description_label.text()
+        self.assertIn("OpenAI API key can run fast judgments on OpenAI instead", notice)
+        self.assertNotIn("same model", notice)
+
+        dialog.typesafe_switch_route_btn.click()
+
+        self.assertEqual(self._provider(), "openai")
+        self.assertEqual(dialog.typesafe_route_bar.currentIndex(), 2)
+        self.assertTrue(dialog.typesafe_key_notice.isHidden())
+        self.assertTrue(dialog.typesafe_text_model_bar.isHidden())
+        destination = dialog.typesafe_destination_label.text()
+        self.assertIn("api.openai.com", destination)
+        self.assertNotIn("passes them to TypeSafe", destination)
+        description = dialog.typesafe_route_tile.description_label.text()
+        self.assertIn("gpt-6-luna", description)
+        self.assertIn("input tokens only", description)
+        self.assertEqual(dialog.rail.value(MEETING_FAST), "On · 1 · OpenAI")
+
+    def test_choosing_openai_without_its_key_names_that_key_and_offers_typesafe(self):
+        self.store.set(TYPESAFE_CREDENTIAL_ENV, TYPESAFE_KEY)
+        dialog = self._open(**{SettingsKey.TYPESAFE_ENABLED: True})
+        dialog.typesafe_route_bar.buttons[2].click()
+        self.assertEqual(self._provider(), "openai")
+        self.assertFalse(dialog.typesafe_key_notice.isHidden())
+        self.assertEqual(dialog.typesafe_key_notice.title_label.text(), "No OpenAI API key")
+        self.assertEqual(dialog.typesafe_switch_route_btn.text(), "Use TypeSafe")
+        self.assertEqual(dialog.rail.value(MEETING_FAST), "No key")
+        dialog.open_typesafe_key_btn.click()
+        self.assertEqual(dialog.api_key_combo.currentData(), OPENAI_ENV)
+
+    def test_saving_an_openai_key_updates_the_route_live(self):
+        dialog = self._open(**{SettingsKey.TYPESAFE_ENABLED: True,
+                               SettingsKey.TYPESAFE_PROVIDER: "openai"})
+        self.assertFalse(dialog.typesafe_key_notice.isHidden())
+        dialog.focus_api_keys(OPENAI_ENV)
+        dialog.api_key_edit.setText(OPENAI_KEY)
+        dialog.api_keys.save_key()
+        self.assertTrue(dialog.typesafe_key_notice.isHidden())
+        self.assertEqual(dialog.typesafe_route_bar.buttons[2]._detail.text(),
+                         "Decisions · key set")
+
+    def test_test_button_verifies_the_openai_decisions_route(self):
+        self.store.set(OPENAI_ENV, OPENAI_KEY)
+        dialog = self._open(**{SettingsKey.TYPESAFE_PROVIDER: "openai"})
+        with patch.object(
+            settings_fast_judgments, "typesafe_verify_key",
+            return_value=(True, "api.openai.com accepted the key and gpt-6-luna answered in 0.14 s."),
+        ) as verify, patch.object(settings_dialog_module.threading, "Thread") as thread:
+            dialog.typesafe_route_test_btn.click()
+            self.assertFalse(dialog.typesafe_route_test_btn.isEnabled())
+            thread.call_args.kwargs["target"]()
+        verify.assert_called_once_with(OPENAI_KEY, route=OPENAI_ROUTE)
+        self.app.processEvents()
+        self.assertTrue(dialog.typesafe_route_test_btn.isEnabled())
+        self.assertIn("gpt-6-luna answered", dialog.typesafe_route_status.text())
+        self.assertEqual(dialog.typesafe_route_status.property("tone"), "success")
+
+    def test_insight_review_consent_names_openai_decisions_not_typesafe(self):
+        self.store.set(OPENAI_ENV, OPENAI_KEY)
+        dialog = self._open(**{SettingsKey.TYPESAFE_ENABLED: True,
+                               SettingsKey.TYPESAFE_PROVIDER: "openai"})
+        with patch("ui_qt.dialogs.settings_meeting_after.QMessageBox.question",
+                   return_value=settings_dialog_module.QMessageBox.StandardButton.No) as ask:
+            dialog.meeting_review_check.setChecked(True)
+        prompt = ask.call_args.args[2]
+        self.assertIn("OpenAI Decisions (api.openai.com)", prompt)
+        self.assertNotIn("TypeSafe through", prompt)
 
 
 class TestTextModelJudge(TypeSafeMessagingTestCase):
@@ -376,9 +468,9 @@ class TestTextModelJudge(TypeSafeMessagingTestCase):
 
     def test_a_local_model_needs_no_key_and_keeps_excerpts_here(self):
         dialog = self._open(**self.LOCAL)
-        self.assertEqual(dialog.typesafe_route_bar.currentIndex(), 2)
+        self.assertEqual(dialog.typesafe_route_bar.currentIndex(), 3)
         self.assertTrue(dialog.typesafe_key_notice.isHidden())
-        self.assertEqual(dialog.typesafe_route_bar.buttons[2]._detail.text(), "Ollama · on this PC")
+        self.assertEqual(dialog.typesafe_route_bar.buttons[3]._detail.text(), "Ollama · on this PC")
         self.assertFalse(dialog.typesafe_text_model_bar.isHidden())
         self.assertEqual(dialog.typesafe_text_model_bar.currentIndex(), 0)
         self.assertEqual(dialog.typesafe_text_model_bar.buttons[0]._detail.text(), "Ollama · qwen3:4b")
@@ -386,10 +478,10 @@ class TestTextModelJudge(TypeSafeMessagingTestCase):
         self.assertIn("answers on this computer", dialog.typesafe_route_tile.description_label.text())
         self.assertEqual(dialog.rail.value(MEETING_FAST), "On · 1 · Ollama")
 
-    def test_jev_routes_hide_the_text_model_choice(self):
+    def test_decision_routes_hide_the_text_model_choice(self):
         dialog = self._open(**{SettingsKey.TYPESAFE_ENABLED: True})
         self.assertTrue(dialog.typesafe_text_model_bar.isHidden())
-        dialog.typesafe_route_bar.buttons[2].click()
+        dialog.typesafe_route_bar.buttons[3].click()
         self.assertEqual(self.manager.load_all_settings()[SettingsKey.TYPESAFE_PROVIDER], "text_model")
         self.assertFalse(dialog.typesafe_text_model_bar.isHidden())
 
@@ -399,7 +491,7 @@ class TestTextModelJudge(TypeSafeMessagingTestCase):
         self.assertEqual(self.manager.load_all_settings()[SettingsKey.TYPESAFE_TEXT_MODEL], "cleanup")
         self.assertFalse(dialog.typesafe_key_notice.isHidden())
         self.assertEqual(dialog.typesafe_key_notice.title_label.text(), "No OpenRouter API key")
-        # There is no other Jev route to offer for a text model.
+        # There is no hosted decision route offered for a text model.
         self.assertTrue(dialog.typesafe_switch_route_btn.isHidden())
         self.assertIn("only while AI insights are on", dialog.typesafe_destination_label.text())
 

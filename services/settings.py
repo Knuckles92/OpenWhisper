@@ -395,19 +395,24 @@ class TypeSafeProvider:
 
     The first two run the same pinned Jev model; they differ in which key
     pays for it and in whether OpenRouter sits between this computer and
-    TypeSafe. The third asks the same questions of a text model the user
-    already set up (``SettingsKey.TYPESAFE_TEXT_MODEL`` says which), which
-    may run on this computer. ``REMOTE_HOST`` delegates to a paired host.
+    TypeSafe. ``OPENAI`` uses OpenAI's Decisions API (``gpt-6-luna`` at
+    ``api.openai.com/v1/decisions``) with ``OPENAI_API_KEY``. ``TEXT_MODEL``
+    asks the same questions of a text model the user already set up
+    (``SettingsKey.TYPESAFE_TEXT_MODEL`` says which), which may run on this
+    computer. ``REMOTE_HOST`` delegates to a paired host.
     """
     TYPESAFE: Final[str] = "typesafe"      # api.typesafe.ai with TYPESAFE_API_KEY
     OPENROUTER: Final[str] = "openrouter"  # openrouter.ai with OPENROUTER_API_KEY
+    OPENAI: Final[str] = "openai"          # api.openai.com/v1/decisions with OPENAI_API_KEY
     TEXT_MODEL: Final[str] = "text_model"  # a services.text_llm profile and model
     REMOTE_HOST: Final[str] = "remote_host"  # paired OpenWhisper host
 
     #: Routes shown in the local Fast judgments segmented bar.
-    ALL: Final[Tuple[str, ...]] = (TYPESAFE, OPENROUTER, TEXT_MODEL)
+    ALL: Final[Tuple[str, ...]] = (TYPESAFE, OPENROUTER, OPENAI, TEXT_MODEL)
     #: Every valid saved value for ``SettingsKey.TYPESAFE_PROVIDER``.
-    ALL_WITH_REMOTE: Final[Tuple[str, ...]] = (TYPESAFE, OPENROUTER, TEXT_MODEL, REMOTE_HOST)
+    ALL_WITH_REMOTE: Final[Tuple[str, ...]] = (
+        TYPESAFE, OPENROUTER, OPENAI, TEXT_MODEL, REMOTE_HOST,
+    )
 
 
 class TypeSafeTextModel:

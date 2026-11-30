@@ -2,7 +2,7 @@
 
 **Experimental:** semantic topic changes and spoken instructions are available for testing. Their behavior and thresholds may change.
 
-Added September 18, 2026. Optional features share one small client for TypeSafe's System One model (`jev-1.13.0`): a decision service that answers narrow typed questions about short text in about 0.2 s and never generates prose. Since October 15, 2026 the same questions can instead go to [your own text model](#your-text-model), which can run on this computer. Everything here is off by default, needs what the chosen [judge](#judge-typesafe-openrouter-or-your-text-model) needs (a `TYPESAFE_API_KEY`, the `OPENROUTER_API_KEY` when connecting through OpenRouter, or a configured text model), and degrades to the previous deterministic behaviour whenever a judgment is disabled, unkeyed, or unanswered.
+Added September 18, 2026. Optional features share one small client for TypeSafe's System One model (`jev-1.13.0`): a decision service that answers narrow typed questions about short text in about 0.2 s and never generates prose. Since October 15, 2026 the same questions can instead go to [your own text model](#your-text-model), which can run on this computer, and OpenAI's Decisions API (`gpt-6-luna` at `POST /v1/decisions`) is also supported as a native decision route. Everything here is off by default, needs what the chosen [judge](#judge-typesafe-openrouter-openai-or-your-text-model) needs (a `TYPESAFE_API_KEY`, the `OPENROUTER_API_KEY` when connecting through OpenRouter, `OPENAI_API_KEY` for OpenAI Decisions, or a configured text model), and degrades to the previous deterministic behaviour whenever a judgment is disabled, unkeyed, or unanswered.
 
 Evidence for the thresholds is in [the human-label benchmark](typesafe-human-label-benchmark.md); the earlier synthetic and LLM-judged work is in [typesafe-experiments.md](typesafe-experiments.md) and [typesafe-api-benchmark.md](typesafe-api-benchmark.md). The live ledger, insight verification and end-of-meeting review described in [typesafe-live-state.md](typesafe-live-state.md) are separate work and can reuse the client below.
 
@@ -16,23 +16,35 @@ Evidence for the thresholds is in [the human-label benchmark](typesafe-human-lab
 
 Meeting-side judgments on a judge that sends text off this computer additionally require the meeting's AI insights to be on. The engine decides on the judge that will answer (`MeetingEngine._consented_judge`), per question, so turning AI insights off mid-meeting, or switching to a hosted judge, stops them at the next judgment. A judge on this computer needs no such consent; see [The consent gate](#the-consent-gate).
 
-## Judge: TypeSafe, OpenRouter, or your text model
+## Judge: TypeSafe, OpenRouter, OpenAI, or your text model
 
-Added October 6, 2026; the third route October 15, 2026. OpenRouter serves the same model through a System One API that implements TypeSafe's request and response shapes (`POST https://openrouter.ai/api/v1/systemone`; responses add `id`, `provider` and `usage.cost`). **Meeting Mode → Fast judgments → Judge** chooses the route, saved as `typesafe_provider`:
+Added October 6, 2026; the text-model route October 15, 2026; OpenAI Decisions November 2026. OpenRouter serves Jev through a System One API that implements TypeSafe's request and response shapes (`POST https://openrouter.ai/api/v1/systemone`; responses add `id`, `provider` and `usage.cost`). OpenAI serves its Decisions API at `POST https://api.openai.com/v1/decisions` using `gpt-6-luna`, billed on input tokens only. **Meeting Mode → Fast judgments → Judge** chooses the route, saved as `typesafe_provider`:
 
 | Route | Endpoint | Key | Model id | Billed to |
 |---|---|---|---|---|
 | TypeSafe (default) | `api.typesafe.ai/v1/systemone` | `TYPESAFE_API_KEY` | `jev-1.13.0` | TypeSafe account |
 | OpenRouter | `openrouter.ai/api/v1/systemone` | `OPENROUTER_API_KEY` | `typesafe/jev-1.13` | OpenRouter credits |
+| OpenAI (`openai`) | `api.openai.com/v1/decisions` | `OPENAI_API_KEY` | `gpt-6-luna` | OpenAI account (input tokens only) |
 | Your text model (`text_model`) | the chosen text model's endpoint | that endpoint's key, none for a local server | the model chosen on the Models page | that provider, nothing for a local server |
 
 - The OpenRouter id is OpenRouter's name for the same 1.13 release; its responses name the dated snapshot (`typesafe/jev-1.13-20260917`). `typesafe/jev-1.13.0` does not exist there and returns HTTP 400, so the id is spelled out rather than derived from `MODEL`.
-- The route's base URL, key variable and `X-Title` header come from the built-in OpenRouter text profile, so they cannot drift from cleanup and AI insights.
-- The route never changes by itself. Choosing it changes who receives excerpts, so TypeSafe stays selected until the user picks another, even when only an OpenRouter key exists. The missing-key notice offers the one-click switch between the two Jev routes instead.
+- The OpenRouter and OpenAI routes inherit their key variables (and OpenRouter's `X-Title` header) from the built-in text profiles, so they cannot drift from cleanup and AI insights.
+- The route never changes by itself. Choosing it changes who receives excerpts, so TypeSafe stays selected until the user picks another, even when only an OpenRouter or OpenAI key exists. The missing-key notice offers a one-click switch to a keyed alternative decision route instead.
 - Every caller resolves the route when it asks. Meeting workers that outlive a Settings change (`LiveSignals`, `CitationVerifier`) hold a `FollowingJudge`, the voice-command listener asks the engine for its judge per segment, and the engine rebuilds its cached judge when the route, model or key changes, so a switch mid-meeting applies to the next judgment.
-- **Test** on the Judge card sends the same one-word verification judgment as API keys → Test, over the chosen route, and reports the latency. OpenRouter's 402 (no credits) and 404 (no allowed provider for the model) get their own messages. On the text-model route it waits up to 30 s, since a local server may first load the model, and reports a reply that is not a usable judgment separately from a network or HTTP failure.
+- **Test** on the Judge card sends the same one-word verification judgment as API keys → Test, over the chosen route, and reports the latency. OpenRouter's 402 (no credits) and 404 (no allowed provider for the model), as well as OpenAI's 404 (no Decisions access for the org), get their own messages. On the text-model route it waits up to 30 s, since a local server may first load the model, and reports a reply that is not a usable judgment separately from a network or HTTP failure.
 
 Measured October 6, 2026 from the development machine, three verification judgments per route over a reused connection: 0.08–0.11 s direct to TypeSafe, 0.12–0.16 s through OpenRouter (first request 0.53 s and 0.25 s respectively).
+
+## OpenAI Decisions
+
+`services/openai_decisions.py` translates OpenWhisper's internal System One question contract onto OpenAI's `POST /v1/decisions` endpoint (`gpt-6-luna`) and maps answers back into the exact shapes validated by `services.typesafe.validate_answers`:
+
+- `state` → `input`: strings are sent directly; JSON objects and arrays of objects are sent as `input_json` content parts in a user message; other JSON values are serialized to text.
+- `noul` → `predicate` (any optional `criteria` map is folded into `instructions`); `probability` maps back to `noul`.
+- `choice` → `choice` with `choices: [{value, description?}]` (2–255 unique options; structured criteria are serialized to JSON and `None` descriptions are omitted); OpenAI's `probabilities` array of `{value, probability}` objects maps back to a `{value: probability}` dictionary.
+- `score` → `score` with `levels: [{label, description?}]` (2–10 ordered levels, lowest first).
+- Any `refusal` answer raises `TypeSafeError`, degrading to "no judgment" at runtime and reported by **Test**.
+- Uses the same keep-alive HTTP pool, 24,000-character request bound, 4 s per-judgment timeout, and 1.5 s Route by voice budget as Jev. Because thresholds were measured on Jev, they are product policy on `gpt-6-luna` until separately benchmarked (for example via `python -m benchmarks.voice_routing.run --live --provider openai`).
 
 ## Your text model
 
@@ -82,20 +94,20 @@ The thresholds above are Jev's. Before relying on a text model, score it on the 
 - Drop Score questions (E1 `note_worthy`, E3 `note_worthiness`); the text route refuses them. Code that reads Choice `probabilities` gets an empty mapping; `confidence` is filled.
 - Run a local server's jobs one at a time; the harness's concurrency was set for TypeSafe.
 - The experiments closest to shipped features are E2 (citation support), E3 (topic boundary), E4 (voice commands on real ASR segments, including the false-positive count) and E8 (which later utterance answers a question). Compare each metric, at the shipped threshold, with Jev's in `benchmarks/typesafe_human_labels/results/summary.json` and [the human-label benchmark](typesafe-human-label-benchmark.md), and record latency, since the budgets above cut off slow answers.
-- `benchmarks/voice_routing/run.py --live` measures Route by voice through `judge_from_settings`, but its `--provider` accepts only `typesafe` and `openrouter` so far.
+- `benchmarks/voice_routing/run.py --live` measures Route by voice through `judge_from_settings` for `--provider typesafe`, `openrouter`, or `openai`.
 
 ## When there is no key
 
 Quiet degradation is the right runtime policy — a dead network must not interrupt capture — but it makes "you never set a key" indistinguishable from "nobody said anything checkable." Settings therefore reports the configuration case, which runtime deliberately will not:
 
-- **Meeting Mode → Fast judgments** shows a notice while the chosen route's key does not resolve, with a button that opens API keys on that credential, and a **Use OpenRouter** / **Use TypeSafe** button when the other Jev route has a key. The nav rail reads `No key` instead of a feature count, and appends `· OpenRouter` to the count on that route. A text model whose endpoint takes no key (a local server) always counts as keyed (`route_key` returns the placeholder key the OpenAI client needs).
+- **Meeting Mode → Fast judgments** shows a notice while the chosen route's key does not resolve, with a button that opens API keys on that credential, and a one-click **Use OpenRouter** / **Use TypeSafe** / **Use OpenAI** button when another hosted decision route has a key. The nav rail reads `No key` instead of a feature count, and appends `· OpenRouter` or `· OpenAI` to the count on those routes. A text model whose endpoint takes no key (a local server) always counts as keyed (`route_key` returns the placeholder key the OpenAI client needs).
 - **API keys → Test** verifies a TypeSafe key with one minimal judgment (`services.typesafe.verify_key`) and reports the status class. TypeSafe is not an OpenAI-compatible endpoint, so it cannot use the shared `verify_api_key` probe.
 
 `services.typesafe.key_present()` answers "is the chosen route's key resolvable" on its own, separate from `is_configured()`, which also requires the master switch — the two cases need different copy and a different next step.
 
 ## Privacy
 
-Each judgment sends a short excerpt to the judge: about two minutes of transcript for a topic check, and one segment plus three predecessors for a voice command. On the TypeSafe route it goes to `api.typesafe.ai`; on the OpenRouter route to `openrouter.ai`, which passes it to TypeSafe; on the text-model route to that model's endpoint, which for a local server means it stays on this computer. The response is a probability or a label, not text. Dictation is never judged, except the words Route by voice is asked to route. See [Network and privacy](network-and-privacy.md) for every destination.
+Each judgment sends a short excerpt to the judge: about two minutes of transcript for a topic check, and one segment plus three predecessors for a voice command. On the TypeSafe route it goes to `api.typesafe.ai`; on the OpenRouter route to `openrouter.ai`, which passes it to TypeSafe; on the OpenAI route to `api.openai.com` (`/v1/decisions`); on the text-model route to that model's endpoint, which for a local server means it stays on this computer. The response is a probability or a label, not text. Dictation is never judged, except the words Route by voice is asked to route. See [Network and privacy](network-and-privacy.md) for every destination.
 
 ## Semantic topic changes
 
@@ -106,7 +118,7 @@ The shipped trigger fires an early agent checkpoint when the two most recent min
 Two gates, in this order:
 
 1. **Code**: the segment must contain a wake name. Defaults are `note taker`, `notetaker`, `assistant`, `openwhisper`, `open whisper` (matched as whole words, hyphen or space). The bare word `whisper` is deliberately absent. The list is the `typesafe_voice_command_names` setting.
-2. **The judge** (Jev, or your text model): a Choice over `none`, `mark_decision`, `mark_action`, `note_this`, `recap`, `fix_transcript`, `set_topic`, applied at confidence ≥ 0.6.
+2. **The judge** (Jev, OpenAI Decisions, or your text model): a Choice over `none`, `mark_decision`, `mark_action`, `note_this`, `recap`, `fix_transcript`, `set_topic`, applied at confidence ≥ 0.6.
 
 The first gate exists because the judge alone, while producing zero false positives on 884 real segments, does fire on person-directed requests such as "can you write that down for me in your notebook" (0.98). With the wake name required, 18 of the 24 benchmarked command phrasings still trigger and none of the person-directed ones do.
 
@@ -116,14 +128,15 @@ Judgment and application run on one background thread so a slow answer never del
 
 ## Code map
 
-- `services/typesafe.py`: pinned model, the `JudgeRoute`s (TypeSafe, OpenRouter, and `text_model_route` built from Settings), `route_is_local`, `route_key`, credential, `urllib` transport with the app's verified TLS context, response validation, failure policy, usage counters, per-route budgets, and `FollowingJudge`.
+- `services/typesafe.py`: pinned model, the `JudgeRoute`s (TypeSafe, OpenRouter, OpenAI Decisions, and `text_model_route` built from Settings), `build_judge`, `route_is_local`, `route_key`, credential, `urllib` transport with the app's verified TLS context, response validation, failure policy, usage counters, per-route budgets, and `FollowingJudge`.
+- `services/openai_decisions.py`: `OpenAIDecisionsJudge` (request/response translation for `POST /v1/decisions` with `gpt-6-luna`, refusal handling) and `verify_openai_decisions`.
 - `services/text_judge.py`: `TextModelJudge` (prompt, numbered options, JSON schema with fallback, parsing into Jev's answer shapes) and `verify_text_model`.
 - `meeting/agent/typesafe_signals.py`: meeting-side questions worded exactly as benchmarked, with thresholds.
 - `meeting/agent/scheduler.py`: optional `topic_judge` and `_semantic_topic_shift`.
 - `meeting/voice_commands.py`: wake pattern, referent selection, op construction, background listener.
 - `meeting/engine.py`: `_typesafe_judge`, `_consented_judge`, `_judgments_consented`, `_typesafe_topic_judge`, `_voice_command_listener`, shutdown in `_stop_asr`.
-- `services/settings.py`: `typesafe_*` keys and resolvers, including `TypeSafeProvider.TEXT_MODEL` and `TypeSafeTextModel`; `ui_qt/dialogs/settings_dialog.py`: tiles, the Judge bars, and the API-key row.
-- Tests: `tests/test_typesafe_service.py`, `tests/test_text_judge.py`, `tests/test_voice_commands.py`, `tests/test_scheduler_semantic_topic_shift.py`, plus updated layout and API-key page tests.
+- `services/settings.py`: `typesafe_*` keys and resolvers, including `TypeSafeProvider.OPENAI`, `TypeSafeProvider.TEXT_MODEL`, and `TypeSafeTextModel`; `ui_qt/dialogs/settings_fast_judgments.py`: tiles and Judge bars.
+- Tests: `tests/test_typesafe_service.py`, `tests/test_openai_decisions.py`, `tests/test_text_judge.py`, `tests/test_typesafe_settings_messaging.py`, `tests/test_voice_commands.py`, `tests/test_scheduler_semantic_topic_shift.py`, plus updated layout and API-key page tests.
 
 ## Not done, on purpose
 

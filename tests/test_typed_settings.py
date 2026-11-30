@@ -222,15 +222,26 @@ def test_the_on_off_resolvers_were_all_found():
 
 #: Choices deliberately added after the 77b63c1 snapshot, tested directly rather
 #: than against the pre-feature oracle: remote_host in tests/test_remote_ai_services.py,
-#: external_mcp in tests/test_external_mcp_meeting_intelligence.py.
+#: external_mcp in tests/test_external_mcp_meeting_intelligence.py, and openai on
+#: typesafe_provider in tests/test_openai_decisions.py.
 NEW_CHOICES_SINCE_SNAPSHOT: frozenset[str] = frozenset({"remote_host", "external_mcp"})
+NEW_KEY_CHOICES_SINCE_SNAPSHOT: frozenset[tuple[str, str]] = frozenset({
+    (str(SettingsKey.TYPESAFE_PROVIDER), "openai"),
+})
+
+
+def _added_since_snapshot(key: Setting[Any], value: Any) -> bool:
+    return isinstance(value, str) and (
+        value in NEW_CHOICES_SINCE_SNAPSHOT
+        or (str(key), value) in NEW_KEY_CHOICES_SINCE_SNAPSHOT
+    )
 
 
 @pytest.mark.parametrize("name", sorted(SINGLE_KEY_RESOLVERS))
 def test_single_key_resolver_matches_the_old_one(name):
     key = SINGLE_KEY_RESOLVERS[name]
     for value in _battery(key):
-        if isinstance(value, str) and value in NEW_CHOICES_SINCE_SNAPSHOT:
+        if _added_since_snapshot(key, value):
             continue
         _same(getattr(new, name), getattr(old, name), _mapping(key, value))
 
@@ -247,7 +258,7 @@ def test_the_declaration_reads_what_its_resolver_returns(name):
     }:
         pytest.skip("derived value")
     for value in _battery(key):
-        if isinstance(value, str) and value in NEW_CHOICES_SINCE_SNAPSHOT:
+        if _added_since_snapshot(key, value):
             continue
         _same(key.read, getattr(old, name), _mapping(key, value))
 

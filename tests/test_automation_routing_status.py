@@ -12,7 +12,11 @@ ACTION = {"id": "c1", "name": "Ask Claude", "kind": "clipboard", "spoken_names":
 
 @pytest.fixture(autouse=True)
 def no_env_keys(monkeypatch):
-    for name in (typesafe.CREDENTIAL_ENV, typesafe.OPENROUTER_ROUTE.credential_env):
+    for name in (
+        typesafe.CREDENTIAL_ENV,
+        typesafe.OPENROUTER_ROUTE.credential_env,
+        typesafe.OPENAI_ROUTE.credential_env,
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -44,9 +48,10 @@ def test_on_but_fast_judgments_are_off():
 @pytest.mark.parametrize("provider, phrase", [
     ("typesafe", "a TypeSafe API key"),
     ("openrouter", "an OpenRouter API key"),
+    ("openai", "an OpenAI API key"),
 ])
 def test_on_but_the_chosen_routes_key_is_missing(provider, phrase):
-    # The other route's key doesn't count: routing goes where Fast judgments says.
+    # Another route's key doesn't count: routing goes where Fast judgments says.
     other = typesafe.OPENROUTER_ROUTE if provider == "typesafe" else typesafe.TYPESAFE_ROUTE
     with_key(other)
     assert routing.status(settings(typesafe_provider=provider)) == routing.RoutingStatus(
@@ -80,6 +85,11 @@ def test_ready_says_what_is_sent_and_where():
         True, True, "Route by voice is on. Everything you record with the Route by voice "
                     "shortcut, and dictations that start with an action's name, are sent to "
                     "OpenRouter to choose the action.")
+    with_key(typesafe.OPENAI_ROUTE)
+    openai_status = routing.status(settings(typesafe_provider="openai"))
+    assert openai_status == routing.RoutingStatus(
+        True, True, "Route by voice is on. Everything you record with the Route by voice "
+                    "shortcut is sent to OpenAI to choose the action.")
 
 
 def test_status_never_raises(monkeypatch):

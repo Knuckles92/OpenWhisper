@@ -310,11 +310,15 @@ def test_the_request_passes_the_real_clients_validation(bus):
 
 @pytest.fixture
 def no_env_keys(monkeypatch):
-    for name in (typesafe.CREDENTIAL_ENV, typesafe.OPENROUTER_ROUTE.credential_env):
+    for name in (
+        typesafe.CREDENTIAL_ENV,
+        typesafe.OPENROUTER_ROUTE.credential_env,
+        typesafe.OPENAI_ROUTE.credential_env,
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
-@pytest.mark.parametrize("provider", ["typesafe", "openrouter"])
+@pytest.mark.parametrize("provider", ["typesafe", "openrouter", "openai"])
 def test_the_judge_follows_the_fast_judgments_route(bus, monkeypatch, no_env_keys, provider):
     route = typesafe.ROUTES[provider]
     credentials.store().set(route.credential_env, "test-key")
@@ -322,6 +326,34 @@ def test_the_judge_follows_the_fast_judgments_route(bus, monkeypatch, no_env_key
 
     def fake_post(payload, timeout_s, *, api_key, endpoint, extra_headers=None):
         posted.append((endpoint, payload["model"], timeout_s))
+        if provider == "openai":
+            answers = []
+            for q in payload["questions"]:
+                if q["name"] == "route":
+                    choices = [c["value"] for c in q["choices"]]
+                    answers.append({
+                        "type": "choice",
+                        "name": "route",
+                        "choice": "c1",
+                        "confidence": 0.9,
+                        "probabilities": [
+                            {"value": v, "probability": 0.9 if v == "c1" else 0.1 / (len(choices) - 1)}
+                            for v in choices
+                        ],
+                    })
+                else:
+                    first = q["choices"][0]["value"]
+                    answers.append({
+                        "type": "choice",
+                        "name": q["name"],
+                        "choice": first,
+                        "confidence": 0.9,
+                        "probabilities": [
+                            {"value": c["value"], "probability": 0.9 if c["value"] == first else 0.0}
+                            for c in q["choices"]
+                        ],
+                    })
+            return 200, json.dumps({"model": route.model, "answers": answers})
         return 200, json.dumps({"answers": answering("c1", 0.9)(
             payload["state"], payload["questions"])})
 

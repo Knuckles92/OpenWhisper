@@ -361,8 +361,9 @@ class ApiKeysSection(QObject):
         if env_name == "OPENAI_API_KEY":
             text = (
                 "Used for API transcription with OpenAI, OpenAI transcript "
-                "cleanup and meeting intelligence, and cloud speaker "
-                "identification."
+                "cleanup and meeting intelligence, cloud speaker "
+                "identification, and fast judgments with OpenAI Decisions "
+                "(choose OpenAI under Meeting Mode → Fast judgments)."
             )
         elif env_name == JEV_OPENROUTER_ROUTE.credential_env:
             text = (
@@ -375,8 +376,8 @@ class ApiKeysSection(QObject):
                 "Used for TypeSafe fast judgments: topic changes, spoken "
                 "instructions, live highlights, the questions radar, citation "
                 "checks, semantic search, and insight review. Enable them under "
-                "Meeting Mode → Fast judgments, where an OpenRouter key can "
-                "run the same model instead."
+                "Meeting Mode → Fast judgments, where an OpenRouter key or "
+                "OpenAI Decisions can be used instead."
             )
         elif env_name:
             from services import speech_endpoints

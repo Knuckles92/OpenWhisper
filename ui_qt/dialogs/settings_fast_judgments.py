@@ -1,10 +1,10 @@
 """Settings → Meeting Mode → Fast judgments: the judge, its key, and the checks.
 
-Picks who answers fast judgments (TypeSafe, OpenRouter, or one of the user's
-own text models), says plainly when the key that powers them is missing, and
-holds the master and per-feature switches. Testing a route runs on a worker
-thread whose result comes back through a session-lived relay, so the worker
-never holds or emits on the window.
+Picks who answers fast judgments (TypeSafe, OpenRouter, OpenAI Decisions, or
+one of the user's own text models), says plainly when the key that powers them
+is missing, and holds the master and per-feature switches. Testing a route runs
+on a worker thread whose result comes back through a session-lived relay, so
+the worker never holds or emits on the window.
 """
 
 from __future__ import annotations
@@ -24,7 +24,9 @@ from services.settings import (
     resolve_typesafe_enabled,
     resolve_typesafe_text_model,
 )
+from services.typesafe import OPENAI_ROUTE as OPENAI_DECISIONS_ROUTE
 from services.typesafe import OPENROUTER_ROUTE as JEV_OPENROUTER_ROUTE
+from services.typesafe import ROUTES as HOSTED_DECISION_ROUTES
 from services.typesafe import TEXT_MODEL_TIMEOUT_S
 from services.typesafe import TYPESAFE_ROUTE as JEV_TYPESAFE_ROUTE
 from services.typesafe import key_present as typesafe_key_present
@@ -65,6 +67,7 @@ CONTROLS = (
 _JUDGE_TITLES = {
     TypeSafeProvider.TYPESAFE: "TypeSafe",
     TypeSafeProvider.OPENROUTER: "OpenRouter",
+    TypeSafeProvider.OPENAI: "OpenAI",
     TypeSafeProvider.TEXT_MODEL: "Your text model",
 }
 #: Which text model answers on the text-model route, in the bar's order.
@@ -210,7 +213,7 @@ class FastJudgmentsSection(QObject):
         self.typesafe_enabled_tile = SettingTile(
             "Live checks",
             "Answers narrow yes/no questions about a minute of transcript: "
-            "about 0.2 s with Jev, seconds with a text model. It never writes text.",
+            "fast with Jev or OpenAI Decisions, seconds with a text model. It never writes text.",
             design_icon("bolt-green.svg"),
         )
         self.typesafe_enabled_tile.add_title_badge("Experimental")
@@ -304,12 +307,19 @@ class FastJudgmentsSection(QObject):
             logger.exception("TypeSafe key lookup failed")
             return False
 
-    @staticmethod
-    def _other_route(route):
-        """The other way to Jev, whose key can stand in; None for a text model."""
+    def _alternative_route(self, route):
+        """Another hosted decision route whose key is already set, or None."""
         if route.profile is not None:
             return None
-        return JEV_OPENROUTER_ROUTE if route is JEV_TYPESAFE_ROUTE else JEV_TYPESAFE_ROUTE
+        if route is JEV_TYPESAFE_ROUTE:
+            candidates = (JEV_OPENROUTER_ROUTE, OPENAI_DECISIONS_ROUTE)
+        elif route is JEV_OPENROUTER_ROUTE:
+            candidates = (JEV_TYPESAFE_ROUTE, OPENAI_DECISIONS_ROUTE)
+        elif route is OPENAI_DECISIONS_ROUTE:
+            candidates = (JEV_TYPESAFE_ROUTE, JEV_OPENROUTER_ROUTE)
+        else:
+            return None
+        return next((candidate for candidate in candidates if self._key_present(candidate)), None)
 
     @staticmethod
     def _destination_copy(route) -> str:
@@ -327,6 +337,11 @@ class FastJudgmentsSection(QObject):
         if route is JEV_TYPESAFE_ROUTE:
             return (
                 f"Transcript excerpts go to TypeSafe ({route.host}) only "
+                "while AI insights are on for the meeting."
+            )
+        if route is OPENAI_DECISIONS_ROUTE:
+            return (
+                f"Transcript excerpts go to OpenAI ({route.host}) only "
                 "while AI insights are on for the meeting."
             )
         return (
@@ -353,7 +368,7 @@ class FastJudgmentsSection(QObject):
         self.update_feature_tiles()
 
     def _switch_route(self) -> None:
-        other = self._other_route(self.selected_route())
+        other = self._alternative_route(self.selected_route())
         if other is None:
             return
         self.typesafe_route_bar.setCurrentIndex(TypeSafeProvider.ALL.index(other.id))
@@ -374,14 +389,15 @@ class FastJudgmentsSection(QObject):
         settings = self._settings_snapshot()
         route = self.selected_route()
         text_route = typesafe_text_model_route(settings)
-        self.typesafe_route_bar.setCurrentIndex(TypeSafeProvider.ALL.index(route.id))
-        routes = {**{r.id: r for r in (JEV_TYPESAFE_ROUTE, JEV_OPENROUTER_ROUTE)},
-                  TypeSafeProvider.TEXT_MODEL: text_route}
+        if route.id in TypeSafeProvider.ALL:
+            self.typesafe_route_bar.setCurrentIndex(TypeSafeProvider.ALL.index(route.id))
+        routes = {**HOSTED_DECISION_ROUTES, TypeSafeProvider.TEXT_MODEL: text_route}
         for index, candidate in enumerate(routes[route_id] for route_id in TypeSafeProvider.ALL):
             state = "key set" if self._key_present(candidate) else "no key"
             detail = (
                 f"Direct · {state}" if candidate is JEV_TYPESAFE_ROUTE else
                 f"Same model · {state}" if candidate is JEV_OPENROUTER_ROUTE else
+                f"Decisions · {state}" if candidate is OPENAI_DECISIONS_ROUTE else
                 f"{candidate.name} · on this PC" if candidate.is_local else
                 f"{candidate.name} · {state}"
             )
@@ -401,6 +417,13 @@ class FastJudgmentsSection(QObject):
             description = (
                 f"The same Jev model, reached through {route.name} ({route.host}) "
                 f"and billed to your {route.name} credits. No TypeSafe account needed."
+            )
+        elif route is OPENAI_DECISIONS_ROUTE:
+            description = (
+                f"OpenAI's Decisions API ({route.model} at {route.host}), "
+                "billed to your OpenAI account on input tokens only. No TypeSafe "
+                "account needed. Thresholds were measured on Jev and have not "
+                "been benchmarked separately on this model."
             )
         else:
             where = "on this computer" if route.is_local else f"at {route.host}"
@@ -466,9 +489,9 @@ class FastJudgmentsSection(QObject):
             return
         self._render_route()
         route = self.selected_route()
-        other = self._other_route(route)
         present = self._key_present(route)
-        other_present = other is not None and not present and self._key_present(other)
+        other = None if present else self._alternative_route(route)
+        other_present = other is not None
         master_on = self.typesafe_enabled_check.isChecked()
         self.typesafe_key_notice.setVisible(not present)
         self.typesafe_switch_route_btn.setVisible(other_present)
@@ -491,13 +514,22 @@ class FastJudgmentsSection(QObject):
             "Fast judgments are off and no key is set. Turning anything on "
             "below has no effect until there is one."
         )
-        remedy = (
-            f"Your {other.key_label} can run the same model instead, or add a "
-            f"key under API keys → {route.name}."
-            if other_present else
-            f"Add a key under API keys → {route.name}, or set "
-            f"{route.credential_env}."
-        )
+        if other_present:
+            same_model = {route.id, other.id} == {JEV_TYPESAFE_ROUTE.id, JEV_OPENROUTER_ROUTE.id}
+            capability = (
+                "run the same model instead"
+                if same_model else
+                f"run fast judgments on {other.name} instead"
+            )
+            remedy = (
+                f"Your {other.key_label} can {capability}, or add a "
+                f"key under API keys → {route.name}."
+            )
+        else:
+            remedy = (
+                f"Add a key under API keys → {route.name}, or set "
+                f"{route.credential_env}."
+            )
         self.typesafe_key_notice.set_description(f"{situation} {remedy}")
 
     def update_feature_tiles(self) -> None:

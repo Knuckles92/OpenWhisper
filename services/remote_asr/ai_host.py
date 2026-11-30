@@ -503,11 +503,7 @@ class HostAIServices:
                 f"Fast judgments aren't configured on {self._host_name}.",
                 code="unavailable",
             )
-        if route.profile is None:
-            return typesafe.TypeSafeJudge(key, route=route), route.id
-        from services.text_judge import TextModelJudge
-
-        return TextModelJudge(key, route=route), route.id
+        return typesafe.build_judge(route, key), route.id
 
     def _handle_fast_judge(self, header: dict, payload: bytes) -> dict:
         settings = self._settings()

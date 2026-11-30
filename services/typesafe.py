@@ -13,13 +13,15 @@ meeting, by that meeting's AI insights consent unless the judge runs on this
 computer (:attr:`JudgeRoute.is_local`). Nothing in this module reads settings
 implicitly except the ``*_from_settings`` helpers and :func:`key_present`.
 
-The same pinned model is reachable two ways (:class:`JudgeRoute`): directly
+The same pinned Jev model is reachable two ways (:class:`JudgeRoute`): directly
 at TypeSafe with a TypeSafe key, or through OpenRouter's System One API with
 the OpenRouter key the text features already use. OpenRouter implements
 TypeSafe's request and response shapes, so only the endpoint, key, model id
-and an attribution header differ. A third route asks the same questions of
-one of the user's own text models instead (:mod:`services.text_judge`),
-which can keep every judgment on this computer.
+and an attribution header differ. A third route uses OpenAI's Decisions API
+(``gpt-6-luna`` at ``api.openai.com/v1/decisions``; :mod:`services.openai_decisions`)
+with ``OPENAI_API_KEY``. A fourth route asks the same questions of one of the
+user's own text models instead (:mod:`services.text_judge`), which can keep
+every judgment on this computer.
 
 Measured on September 18, 2026 against AMI human labels: median request
 latency 0.14 to 0.17 s, p95 under 0.3 s, roughly 1,300 input tokens per
@@ -57,6 +59,7 @@ from services.settings import (
 )
 from services.text_llm import (
     AUTH_FREE_API_KEY,
+    OPENAI_PROFILE_ID,
     OPENROUTER_PROFILE_ID,
     TextLLMProfile,
     builtin_profile,
@@ -74,6 +77,11 @@ MODEL = "jev-1.13.0"
 #: Prefixing ``MODEL`` would ask for ``typesafe/jev-1.13.0``, which it lacks.
 OPENROUTER_MODEL = "typesafe/jev-1.13"
 CREDENTIAL_ENV = "TYPESAFE_API_KEY"
+#: Where a profile without a base URL (OpenAI's) sends requests.
+_OPENAI_BASE_URL = "https://api.openai.com/v1"
+OPENAI_DECISIONS_ENDPOINT = _OPENAI_BASE_URL + "/decisions"
+#: The model served by OpenAI's Decisions API.
+OPENAI_DECISIONS_MODEL = "gpt-6-luna"
 
 #: Long enough for the p95 plus a slow network, short enough that a stalled
 #: judgment cannot hold a worker thread for a noticeable stretch.
@@ -99,7 +107,7 @@ class JudgeRoute:
     headers: Mapping[str, str] = field(default_factory=dict)
     #: Budget for one judgment unless the caller allows less.
     timeout_s: float = DEFAULT_TIMEOUT_S
-    #: The text model profile that answers on the text-model route; None for Jev.
+    #: The text model profile that answers on the text-model route; None for decision APIs.
     profile: Optional[TextLLMProfile] = None
 
     @property
@@ -145,7 +153,21 @@ def _openrouter_route() -> JudgeRoute:
     )
 
 
+def _openai_decisions_route() -> JudgeRoute:
+    # Built from the OpenAI text profile so the key variable cannot drift from
+    # the one OpenAI transcription, cleanup and AI insights already use.
+    profile = builtin_profile(OPENAI_PROFILE_ID)
+    return JudgeRoute(
+        id=TypeSafeProvider.OPENAI,
+        name="OpenAI",
+        endpoint=OPENAI_DECISIONS_ENDPOINT,
+        model=OPENAI_DECISIONS_MODEL,
+        credential_env=profile.api_key_env,
+    )
+
+
 OPENROUTER_ROUTE = _openrouter_route()
+OPENAI_ROUTE = _openai_decisions_route()
 REMOTE_HOST_ROUTE = JudgeRoute(
     id=TypeSafeProvider.REMOTE_HOST,
     name="Paired host",
@@ -154,10 +176,10 @@ REMOTE_HOST_ROUTE = JudgeRoute(
     credential_env="",
     timeout_s=TEXT_MODEL_TIMEOUT_S,
 )
-#: The two routes to Jev itself; the text-model and remote-host routes depend on Settings.
-ROUTES: Dict[str, JudgeRoute] = {route.id: route for route in (TYPESAFE_ROUTE, OPENROUTER_ROUTE)}
-#: Where a profile without a base URL (OpenAI's) sends requests.
-_OPENAI_BASE_URL = "https://api.openai.com/v1"
+#: Fixed hosted decision routes; the text-model and remote-host routes depend on Settings.
+ROUTES: Dict[str, JudgeRoute] = {
+    route.id: route for route in (TYPESAFE_ROUTE, OPENROUTER_ROUTE, OPENAI_ROUTE)
+}
 
 #: Bound on the JSON body so a runaway caller cannot exceed the documented
 #: 32k-token state budget or ship a whole transcript by accident.
@@ -766,6 +788,19 @@ def is_configured(settings: Optional[Dict[str, Any]] = None) -> bool:
     return resolve_typesafe_enabled(settings) and key_present(settings)
 
 
+def build_judge(route: JudgeRoute, api_key: str, **kwargs: Any) -> _RouteJudge:
+    """Build the concrete judge for ``route`` using ``api_key``."""
+    if route.id == TypeSafeProvider.OPENAI:
+        from services.openai_decisions import OpenAIDecisionsJudge
+
+        return OpenAIDecisionsJudge(api_key, route=route, **kwargs)
+    if route.profile is None:
+        return TypeSafeJudge(api_key, route=route, **kwargs)
+    from services.text_judge import TextModelJudge
+
+    return TextModelJudge(api_key, route=route, **kwargs)
+
+
 def judge_from_settings(settings: Optional[Dict[str, Any]] = None,
                         **kwargs: Any) -> Optional[_RouteJudge]:
     """Build a judge on the chosen route when Fast judgments are on and its key exists, else ``None``."""
@@ -781,11 +816,7 @@ def judge_from_settings(settings: Optional[Dict[str, Any]] = None,
     if not key:
         logger.debug("Fast judgments enabled but %s is not set", route.credential_env)
         return None
-    if route.profile is None:
-        return TypeSafeJudge(key, route=route, **kwargs)
-    from services.text_judge import TextModelJudge
-
-    return TextModelJudge(key, route=route, **kwargs)
+    return build_judge(route, key, **kwargs)
 
 
 #: Host shown in verification copy, so the user knows who answered.
@@ -828,6 +859,12 @@ def verify_key(api_key: str, *, route: JudgeRoute = TYPESAFE_ROUTE,
     key = (api_key or "").strip()
     if not key:
         return False, "Paste a key first."
+    if route.id == TypeSafeProvider.OPENAI:
+        from services.openai_decisions import verify_openai_decisions
+
+        return verify_openai_decisions(
+            key, route=route, timeout_s=timeout_s, endpoint=endpoint, transport=transport,
+        )
     if route.profile is not None:
         from services.text_judge import verify_text_model
 
@@ -869,6 +906,9 @@ def _status_outcome(status: int, host: str, route: JudgeRoute) -> Optional[Tuple
         # settings exclude every provider of the model; assume the same here.
         return False, (f"{host} has no route to {route.model} for this key (HTTP 404). "
                        "Check the provider and privacy settings on your OpenRouter account.")
+    if status == HTTPStatus.NOT_FOUND and route is OPENAI_ROUTE:
+        return False, (f"{host} has no Decisions route for {route.model} for this key (HTTP 404). "
+                       "Check that your OpenAI organization has access to the Decisions API.")
     if status == HTTPStatus.TOO_MANY_REQUESTS:
         # Throttling only happens after authentication, so the key is good.
         return True, f"{host} accepted the key but is rate limiting it (HTTP 429)."

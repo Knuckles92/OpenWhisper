@@ -334,14 +334,14 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_history_tile',
                   ('typesafe_key_notice', 'No TypeSafe API key', ''),
                   ('typesafe_route_tile',
                    'Judge',
-                   'Run fast judgments on Jev with a TypeSafe key or through OpenRouter, or on '
-                   'your own text model (the AI insights or AI cleanup one), which can run on '
-                   'this computer with Ollama, LM Studio, vLLM, llama.cpp or LocalAI. Test sends one tiny '
-                   'judgment.'),
+                   'Run fast judgments on Jev with a TypeSafe key or through OpenRouter, on '
+                   'OpenAI Decisions (gpt-6-luna), or on your own text model (the AI insights '
+                   'or AI cleanup one), which can run on this computer with Ollama, LM Studio, '
+                   'vLLM, llama.cpp or LocalAI. Test sends one tiny judgment.'),
                   ('typesafe_enabled_tile',
                    'Live checks',
                    'Experimental, off by default. Answers narrow yes/no questions about a minute of transcript '
-                   'in about 0.2 s with Jev, seconds with a text model; never writes text.'),
+                   'fast with Jev or OpenAI Decisions, seconds with a text model; never writes text.'),
                   ('typesafe_topic_shift_tile',
                    'Semantic topic changes',
                    'Fire early checkpoints on a judged topic change instead of word overlap. '

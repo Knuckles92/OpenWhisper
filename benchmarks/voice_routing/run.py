@@ -1,8 +1,8 @@
 """Measure Route by voice (services.actions.routing) against labelled utterances.
 
     python -m benchmarks.voice_routing.run                 # offline: the gate only
-    python -m benchmarks.voice_routing.run --live          # ask Jev
-        [--provider typesafe|openrouter] [--variant default --variant none_first]
+    python -m benchmarks.voice_routing.run --live          # ask the chosen judge
+        [--provider typesafe|openrouter|openai] [--variant default --variant none_first]
 
 A live run sends only the synthetic utterances in ``cases.py``, through the
 judge ``judge_from_settings()`` builds for the chosen provider, so it uses the
@@ -48,8 +48,13 @@ THRESHOLDS = (0.0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
 #: Long enough to see the real latency distribution; the app gives up at
 #: routing.ROUTE_TIMEOUT_S, and the report counts answers slower than that.
 BENCH_TIMEOUT_S = 10.0
-#: TypeSafe's list price for input tokens; output tokens are free.
+#: List prices per million input tokens; output tokens are free on decision APIs.
 INPUT_USD_PER_MILLION = 0.042
+PROVIDER_INPUT_USD_PER_MILLION = {
+    "typesafe": 0.042,
+    "openrouter": 0.042,
+    "openai": 0.10,
+}
 
 
 def _none_first(questions: dict) -> dict:
@@ -224,12 +229,13 @@ def gate_summary(records: list[dict]) -> dict:
     }
 
 
-def summarize(records: list[dict]) -> dict:
+def summarize(records: list[dict], *, provider: str = "typesafe") -> dict:
     asked = [r for r in records if "latency_s" in r]
     latencies = [r["latency_s"] for r in asked]
     tokens = sum(int(r.get("usage", {}).get("input_tokens") or 0) for r in asked)
     costs = [r["usage"]["cost"] for r in asked
              if isinstance(r.get("usage", {}).get("cost"), (int, float))]
+    price = PROVIDER_INPUT_USD_PER_MILLION.get(provider, INPUT_USD_PER_MILLION)
     by_threshold = {
         metric: [evaluate(records, t, metric) for t in THRESHOLDS]
         for metric in ("confidence", "probability")
@@ -253,7 +259,7 @@ def summarize(records: list[dict]) -> dict:
         "input_tokens": tokens,
         "input_tokens_per_request": round(tokens / len(asked)) if asked else None,
         "cost_usd": round(sum(costs), 6) if costs else None,
-        "list_price_usd": round(tokens * INPUT_USD_PER_MILLION / 1e6, 6),
+        "list_price_usd": round(tokens * price / 1e6, 6),
         "at_chosen_threshold": evaluate(records, routing.ROUTE_CONFIDENCE),
         "at_chosen_threshold_by_route": by_route,
         "hardest_paste_cases": hardest_paste_cases(records),
@@ -309,8 +315,9 @@ def _print_errors(records: list[dict]) -> None:
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--live", action="store_true", help="ask Jev (costs a few cents)")
-    parser.add_argument("--provider", default="typesafe", choices=("typesafe", "openrouter"))
+    parser.add_argument("--live", action="store_true", help="ask the chosen judge (costs a few cents)")
+    parser.add_argument("--provider", default="typesafe",
+                        choices=("typesafe", "openrouter", "openai"))
     parser.add_argument("--variant", action="append", choices=sorted(VARIANTS))
     parser.add_argument("--only", help="comma-separated case ids")
     args = parser.parse_args(argv)
@@ -347,7 +354,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 records = [run_case(c, judge, VARIANTS[name], tap) for c in cases]
         else:
             records = [run_case(c, None, VARIANTS[name], None) for c in cases]
-        summary = summarize(records)
+        summary = summarize(records, provider=args.provider)
         report["variants"][name] = {"summary": summary, "records": records}
         _print_summary(name, summary)
         if judge is not None:

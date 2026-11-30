@@ -22,6 +22,8 @@ from services.settings import (
     resolve_meeting_report_ribbon,
     resolve_meeting_report_signal,
 )
+from services.typesafe import OPENAI_ROUTE as OPENAI_DECISIONS_ROUTE
+from services.typesafe import OPENROUTER_ROUTE as JEV_OPENROUTER_ROUTE
 from services.typesafe import TYPESAFE_ROUTE as JEV_TYPESAFE_ROUTE
 from ui_qt.dialogs.settings_fields import settings_caption, settings_field
 from ui_qt.utils.icons import design_icon
@@ -242,8 +244,12 @@ class MeetingAfterSection(QObject):
                 destination = f"{route.name} ({route.host})"
             elif route is JEV_TYPESAFE_ROUTE:
                 destination = "TypeSafe"
-            else:
+            elif route is JEV_OPENROUTER_ROUTE:
                 destination = f"TypeSafe through {route.name}"
+            elif route is OPENAI_DECISIONS_ROUTE:
+                destination = f"OpenAI Decisions ({route.host})"
+            else:
+                destination = f"{route.name} ({route.host})"
             separate = ("" if route.profile is not None
                         else "This is a separate service from your meeting LLM. ")
             reply = QMessageBox.question(
