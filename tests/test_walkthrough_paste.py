@@ -162,7 +162,7 @@ def test_shortcut_dispatch_leaves_normal_ctrl_v_untouched(monkeypatch):
 
 def test_virtual_key_shortcut_uses_os_modifiers(monkeypatch):
     module, manager = _windows_manager(held=set(), paste_walkthrough="ctrl+shift+f12")
-    monkeypatch.setattr("services.synthetic_keys.native_windows_modifiers",
+    monkeypatch.setattr(module, "native_windows_modifiers",
                         lambda: frozenset({"ctrl", "shift"}))
     callback = Mock()
     manager.set_callbacks(on_paste_walkthrough=callback)

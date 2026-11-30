@@ -527,10 +527,15 @@ class HotkeyRuntime(QObject):
     def update_hotkeys(self, hotkeys: Dict[str, str]) -> None:
         logger.info(f"Updating hotkeys: {hotkeys}")
         if self.controller.hotkey_manager:
-            self.controller.hotkey_manager.update_hotkeys(hotkeys)
+            status = "Hotkeys updated"
+            try:
+                self.controller.hotkey_manager.update_hotkeys(hotkeys)
+            except (OSError, RuntimeError):
+                logger.exception("Could not activate the updated hotkeys")
+                status = "Hotkeys saved. Global shortcuts are waiting for the next hook refresh."
             settings_manager.save_hotkey_settings(hotkeys)
             self.controller.ui_controller.update_hotkey_display(hotkeys)
-            self.controller.ui_controller.set_status("Hotkeys updated")
+            self.controller.ui_controller.set_status(status)
             self.refresh_profile_hotkeys()
 
     def refresh_profile_hotkeys(self) -> None:

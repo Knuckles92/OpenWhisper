@@ -15,8 +15,10 @@ from services._hotkey_common import (
     notify_stt_toggle,
     parse_hotkey_string,
 )
+from services._keyboard_hook_win import KeyboardHook
 from services._mouse_hook_win import MouseButtonHook
 from services.settings import RecordingTriggerMode
+from services.synthetic_keys import native_windows_modifiers
 
 logger = logging.getLogger(__name__)
 
@@ -176,15 +178,22 @@ class HotkeyManager:
         self.on_status_update: Optional[Callable] = None
         self.on_status_update_auto_hide: Optional[Callable] = None
 
-        self._setup_keyboard_hook()
+        self._hook_lock = threading.RLock()
+        self._keyboard_hook = KeyboardHook(self._handle_keyboard_event)
+        try:
+            self._setup_keyboard_hook()
+        except (OSError, RuntimeError):
+            # Keep the app and watchdog available if Windows refuses the first hook.
+            logger.exception("Windows keyboard shortcuts unavailable at startup")
 
     def _setup_keyboard_hook(self):
         # A rehook may miss a KEY_UP while unhooked, so forget keyboard holds.
         # The mouse hook still swallows and reports the release of a button
         # it swallowed before the restart, so side-button holds carry over.
-        self._forget_held_keys(keep_mouse=True)
-        keyboard.hook(self._handle_keyboard_event, suppress=True)
+        with self._dispatch_lock:
+            self._forget_held_keys(keep_mouse=True)
         self._sync_mouse_hook()
+        self._keyboard_hook.start()
 
     def _forget_held_keys(self, keep_mouse: bool = False) -> None:
         def forget(hotkey: Optional[str]) -> bool:
@@ -505,62 +514,34 @@ class HotkeyManager:
         if not self._matches_main_key(event, hotkey_string):
             return False
         required, _ = parse_hotkey(hotkey_string)
-        if (getattr(event, "scan_code", None) or 0) < 0:
-            # keyboard represents virtual-key SendInput events as -VK. Their
-            # modifier scan codes do not match is_pressed's hardware map.
-            from services.synthetic_keys import native_windows_modifiers
-
-            native = native_windows_modifiers()
-            if native is not None:
-                return frozenset("win" if key == "windows" else key for key in native) == required
-        return all(
-            keyboard.is_pressed(modifier) == (modifier in required)
-            for modifier in _ALL_MODIFIERS
-        )
+        # Read the OS state so modifiers held across a native refresh still match.
+        modifiers = native_windows_modifiers()
+        return modifiers is not None and frozenset(
+            "win" if name == "windows" else name for name in modifiers
+        ) == required
 
     def rehook(self):
-        """Re-register the keyboard hook after sleep/resume or degradation.
-
-        Preserves all state (hotkeys, callbacks, enabled status).
-        Must be called from the main thread.
-        """
-        logger.info("Re-registering keyboard hook...")
-        try:
+        """Replace the native keyboard hook. Installation failures reach the watchdog."""
+        with self._hook_lock:
             self.cleanup()
-        except Exception as e:
-            logger.warning("Error during rehook cleanup: %s", e, exc_info=True)
-        try:
             self._setup_keyboard_hook()
-            logger.info("Keyboard hook re-registered successfully")
-        except Exception as e:
-            logger.error("Failed to re-register keyboard hook: %s", e, exc_info=True)
+        logger.info("Windows keyboard hook reinstalled")
 
     def update_hotkeys(self, new_hotkeys: Dict[str, str]):
         """Replace the configured hotkey mappings."""
-        self.hotkeys.update(new_hotkeys)
-        self.cleanup()
-        self._setup_keyboard_hook()
-        logger.info("Hotkeys updated successfully")
+        with self._dispatch_lock:
+            self.hotkeys.update(new_hotkeys)
+        self.rehook()
 
     def cleanup(self):
-        """Remove the keyboard and mouse hooks."""
-        try:
-            self._mouse_hook.stop()
-        except Exception as e:
-            logger.error("Error removing the mouse hook: %s", e, exc_info=True)
-        try:
-            # Use a timeout to avoid blocking if cleanup is called from wrong thread
-            if threading.current_thread() is threading.main_thread():
-                keyboard.unhook_all()
-            else:
-                # If called from non-main thread, just log a warning
-                logger.warning("Hotkey cleanup called from non-main thread, skipping unhook")
-        except RuntimeError as e:
-            # Joining the current hook thread is harmless during shutdown.
-            if "cannot join" not in str(e).lower():
-                logger.error(f"Error cleaning up keyboard hooks: {e}")
-        except Exception as e:
-            logger.error("Error cleaning up keyboard hooks: %s", e, exc_info=True)
+        with self._hook_lock:
+            try:
+                self._keyboard_hook.stop()
+            finally:
+                try:
+                    self._mouse_hook.stop()
+                except Exception:
+                    logger.exception("Error removing the mouse hook")
 
     def set_callbacks(self,
                      on_record_toggle: Callable = None,
