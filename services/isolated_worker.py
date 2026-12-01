@@ -67,14 +67,13 @@ def _extract_assemblyai_error(response) -> tuple[str, str | None]:
 
 
 def _openai_client(request: dict):
-    import httpx
-    from openai import OpenAI
+    from openai import OpenAI, Timeout
 
     # The parent enforces an absolute deadline as well. Disabling
     # automatic retries avoids duplicate paid requests on cancel.
     # No base_url means OpenAI (or the SDK's OPENAI_BASE_URL).
     return OpenAI(api_key=request["api_key"], base_url=request.get("base_url"), max_retries=0,
-                  timeout=httpx.Timeout(request["read_timeout"], connect=10.))
+                  timeout=Timeout(request["read_timeout"], connect=10.))
 
 
 def _connection(request: dict) -> tuple:

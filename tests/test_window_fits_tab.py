@@ -1,12 +1,13 @@
 """The main window fits its height to whichever tab is open."""
 import os
+import time
 from unittest.mock import patch
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPoint, QRect
+from PyQt6.QtCore import QPoint, QPropertyAnimation, QRect
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -36,22 +37,54 @@ def window(_session_qt_application):
         window._available_screen_rect = lambda: QRect(0, 0, 1920, 1080)
         window._max_usable_height = lambda: 1080
         window.show()
-        _settle()
+        _settle(window)
         yield window
         window._force_quit = True
         window.close()
         QApplication.processEvents()
 
 
-def _settle():
-    # Two window animations and the transcript card's own can run back to back.
-    QTest.qWait(800)
+def _animations_pending(window) -> bool:
+    if window._resize_animation_running():
+        return True
+    if window._page_fit_timer.isActive() or window._stats_reveal_timer.isActive():
+        return True
+    if window.history_sidebar.animation.state() == QPropertyAnimation.State.Running:
+        return True
+    if any(
+        anim.state() == QPropertyAnimation.State.Running
+        for anim in window.findChildren(QPropertyAnimation)
+    ):
+        return True
+    page = window._current_page()
+    if hasattr(page, "_bottom_stretch_index") and hasattr(page, "is_transcription_collapsed"):
+        expected_bottom_stretch = 1 if page.is_transcription_collapsed() else 0
+        if page.content_layout.stretch(page._bottom_stretch_index) != expected_bottom_stretch:
+            return True
+    return False
+
+
+def _settle(window, timeout_ms: int = 5000):
+    # Two window animations and the transcript card's own can run back to back,
+    # with zero-ms timers chaining follow-up fits once an animation finishes.
+    deadline = time.monotonic() + timeout_ms / 1000.0
+    quiet_passes = 0
+    while time.monotonic() < deadline:
+        QApplication.processEvents()
+        if _animations_pending(window):
+            quiet_passes = 0
+            QTest.qWait(20)
+            continue
+        quiet_passes += 1
+        if quiet_passes >= 3:
+            break
+        QTest.qWait(20)
     QApplication.processEvents()
 
 
 def _open(window, tab):
     window.tabbed_content.set_current_index(tab)
-    _settle()
+    _settle(window)
     return window.tabbed_content.stack.currentWidget()
 
 
@@ -91,17 +124,17 @@ def test_showing_the_window_again_fits_it_at_once(window):
 def test_the_walkthrough_tab_keeps_its_size_as_its_settings_change(window):
     page = _open(window, TabbedContentWidget.TAB_WALKTHROUGH)
     page.write_up_switch.setChecked(False)
-    _settle()
+    _settle(window)
     size = window.size()
 
     page.write_up_switch.setChecked(True)
     page.auto_switch.setChecked(True)
-    _settle()
+    _settle(window)
     assert window.size() == size
     assert page.scroll_area.verticalScrollBar().maximum() == 0
 
     page.write_up_switch.setChecked(False)
-    _settle()
+    _settle(window)
     assert window.size() == size
 
 
@@ -111,9 +144,9 @@ def test_a_dragged_walkthrough_height_stays(window):
     fitted = window.height()
 
     window.resize(window.width(), fitted + 120)
-    _settle()
+    _settle(window)
     page.write_up_switch.setChecked(not page.write_up_switch.isChecked())
-    _settle()
+    _settle(window)
     assert window.height() == fitted + 120
     assert page.stage.height() > 0
 
@@ -123,13 +156,13 @@ def test_an_open_transcript_keeps_the_height_the_user_gives_it(window):
     collapsed = window.height()
 
     page.expand_transcription()
-    _settle()
+    _settle(window)
     assert window.height() > collapsed
     start = window.geometry().bottomLeft()
     window._begin_resize((0, 1), start)
     window._apply_resize_delta(start + QPoint(0, 900 - window.height()))
     window._finish_resize()
-    _settle()
+    _settle(window)
     assert window.height() == 900
 
     _open(window, TabbedContentWidget.TAB_UPLOAD_FILE)
@@ -138,19 +171,19 @@ def test_an_open_transcript_keeps_the_height_the_user_gives_it(window):
     assert window.height() == 900
 
     page.transcription_card.set_collapsed(True)
-    _settle()
+    _settle(window)
     assert window.height() == collapsed
     assert _blank_below(page) < 48
 
     page.expand_transcription()
-    _settle()
+    _settle(window)
     assert window.height() == 900
 
 
 def test_dragging_an_edge_of_a_maximized_window_leaves_maximized(window):
     """The platform places a maximized window, so a drag there fought it."""
     window.title_bar._toggle_maximize()
-    _settle()
+    _settle(window)
     assert window.isMaximized()
 
     geometry = window.geometry()
@@ -170,9 +203,9 @@ def test_dragging_an_edge_of_a_maximized_window_leaves_maximized(window):
 def test_restoring_from_maximized_leaves_the_maximized_state(window):
     normal = window.geometry()
     window.title_bar._toggle_maximize()
-    _settle()
+    _settle(window)
     window.title_bar._toggle_maximize()
-    _settle()
+    _settle(window)
 
     assert not window.isMaximized()
     assert window.geometry().topLeft() == normal.topLeft()
@@ -200,7 +233,7 @@ def test_quick_record_fits_wrapped_text_and_shrinks_after_a_long_result(
     page.set_transcript(short)
     page.expand_transcription()
     page.set_transcription_stats(0.3, 3, 100_000)
-    _settle()
+    _settle(window)
     short_height = window.height()
     short_editor_height = editor.height()
 
@@ -209,19 +242,19 @@ def test_quick_record_fits_wrapped_text_and_shrinks_after_a_long_result(
     assert page.scroll_area.verticalScrollBar().maximum() == 0
 
     page.set_transcript("A longer result with enough text to wrap. " * 11)
-    _settle()
+    _settle(window)
     assert editor.height() > short_editor_height
     assert editor.verticalScrollBar().maximum() == 0
     assert editor.viewport().height() <= editor.document().size().height() + 1
 
     page.set_transcript("A much longer transcript. " * 250)
-    _settle()
+    _settle(window)
     assert window.height() > short_height
     assert editor.verticalScrollBar().maximum() > 0
     assert page.scroll_area.verticalScrollBar().maximum() == 0
 
     page.set_transcript(short)
-    _settle()
+    _settle(window)
     assert window.height() == short_height
     assert editor.height() == short_editor_height
     assert editor.verticalScrollBar().maximum() == 0
