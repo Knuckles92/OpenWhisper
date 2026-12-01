@@ -13,7 +13,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Changed
 
-- **The detected-call card is easier to read and to act on.** It slides in with a soft shadow that lifts it off dark call apps, and a thin bar shows how long it will stay; hovering an offer holds it open. "Recording <app> call" now has a **Stop recording** button for calls that started automatically, and its subtitle no longer wraps onto a second line. The action rows no longer show a dark strip behind the buttons.
+- **The detected-call card is easier to read and to act on.** It slides in with a soft shadow that lifts it off dark call apps, and a thin bar shows how long it will stay; hovering an offer holds it open. "Recording <app> call" now has a **Stop recording** button for calls that started automatically, and its subtitle no longer wraps onto a second line. The action rows no longer show a dark strip behind the buttons. ([#161](https://github.com/Knuckles92/OpenWhisper/pull/161))
 - **Edit saved meeting speaker labels through MCP.** With **Control Meeting Mode** enabled, pass a finished local meeting's ID or ref to `update_meeting_transcript_or_speaker` to rename a speaker or reassign a transcript segment.
 
 ## [2.9.03] - 2026-11-30
