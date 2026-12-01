@@ -350,7 +350,9 @@ def test_worker_sends_to_the_chosen_server(monkeypatch, tmp_path):
     isolated_worker.openai_transcribe({**request, "base_url": "http://127.0.0.1:8000/v1"})
     isolated_worker.openai_transcribe({**request, "base_url": None})
     assert [c["base_url"] for c in clients] == ["http://127.0.0.1:8000/v1", None]
+    assert isinstance(clients[0]["timeout"], openai.Timeout)
     assert clients[0]["timeout"].read == 600.
+    assert clients[0]["timeout"].connect == 10.
 
 
 def test_isolated_upload_reaches_a_local_server(tmp_path):

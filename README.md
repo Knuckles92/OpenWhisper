@@ -143,7 +143,7 @@ Before the first meeting, setup checks speech transcription and live speaker lab
 
 Choose **Check audio** and say a few words. OpenWhisper then plays a short tone through your default speakers or headphones to check system audio. Setup reports the microphone and system audio results separately and discards the test audio. A host recheck keeps your audio results. If you start with a warning, the start button describes the limitation. On macOS, denied system-audio permission offers a microphone-only start. Reopen these checks with **Meeting setup…**. Linux preview hosts include the same setup. Unless you save a meeting-specific model, compatible computers reuse your selected native Parakeet model.
 
-Optional [insight review](docs/meeting-insight-review.md) helps clarify uncertain decisions and commitments. [Fast judgments](docs/typesafe-fast-judgments.md) add citation checks, meaning-based history search, and live meeting cues; enable them under **Meeting Mode → Fast judgments**, with a TypeSafe key, the OpenRouter key you already use, or your own text model. With a model on this computer they send nothing, and live cues and history search work even with AI insights off.
+Optional [insight review](docs/meeting-insight-review.md) helps clarify uncertain decisions and commitments. [Fast judgments](docs/typesafe-fast-judgments.md) add citation checks, meaning-based history search, and live meeting cues; enable them under **Meeting Mode → Fast judgments**, with a TypeSafe key, the OpenRouter key you already use, an OpenAI key for OpenAI Decisions, or your own text model. With a model on this computer they send nothing, and live cues and history search work even with AI insights off.
 
 ### Hotkeys
 
@@ -221,6 +221,8 @@ Use another computer's OpenWhisper engine for dictation, uploads, or meetings:
 
 The host's selected engine handles transcription. Traffic is encrypted and limited to paired computers; remove access under **Paired computers**.
 
+A computer that always works through a host can install the lighter **Client** edition (`OpenWhisper-Client-*`), which downloads no local speech models. On the host, **Generate invite link** under **Share Client Invite Link** creates a 15-minute link that downloads the Client and pairs it. A host can also share its AI cleanup, Fast judgments, walkthrough write-ups, and meeting AI with paired computers; each is off until you turn it on under **Share this computer**.
+
 While the host is loading its speech engine, it tells paired clients to retry audio requests that have yet to start. Quick Record keeps the recording on the client through a brief restart and makes it available in History if the connection stays down.
 
 Remote Quick Record reserves the host from the start of capture through saving, even with live preview off. On Omarchy, an unattended updater can [reserve the idle host for a restart](docs/host-updates.md) without using a fixed maintenance window.
@@ -246,6 +248,7 @@ Use AI cleanup to polish dictation and meeting intelligence to generate notes an
 | Pi (default) | Uses your selected text endpoint and API key. Install from **Models & storage → Models & engines → Components** where available. |
 | Claude Code, Codex, or OpenCode | Select an installed agent's tile to use its sign-in, providers, and models. Install, update, and sign in to the agent yourself. |
 | OpenCode SDK | Install from **Models & storage → Models & engines → Components** where available, then select it under **Agent core**. |
+| External MCP agent | Use **Copy agent prompt** in Meeting Mode to let an agent connected over [MCP](docs/mcp.md) write the insights. Needs **Act as Meeting Intelligence** (off by default) in **Settings → Automate → API & MCP**. |
 
 Meeting passes count toward the installed agent's account or API usage. These agents refresh live insights less often. If an engine is unavailable, select another or continue recording without AI insights.
 
