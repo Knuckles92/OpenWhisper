@@ -7,16 +7,18 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.04] - 2026-12-01
+
 ### Added
 
-- **Resume an interrupted walkthrough.** In Saved Walkthroughs, continue recording from the recovered audio or finish the draft with the material already captured. Choose the matching WAV if it was saved separately.
-- **Export logs for a single day.** Run `OpenWhisper --export-log yesterday yesterday.txt` to collect retained application log entries across restarts and rotations.
-- **Edit saved meetings from the desktop.** Open **Edit meeting** from Past Meetings to rename the meeting, add or edit notes, name speakers, and reassign selected transcript segments.
+- **Resume an interrupted walkthrough.** In Saved Walkthroughs, continue recording from the recovered audio or finish the draft with the material already captured. Choose the matching WAV if it was saved separately. ([#162](https://github.com/Knuckles92/OpenWhisper/pull/162))
+- **Export logs for a single day.** Run `OpenWhisper --export-log yesterday yesterday.txt` to collect retained application log entries across restarts and rotations. ([#162](https://github.com/Knuckles92/OpenWhisper/pull/162))
+- **Edit saved meetings from the desktop.** Open **Edit meeting** from Past Meetings to rename the meeting, add or edit notes, name speakers, and reassign selected transcript segments. ([#159](https://github.com/Knuckles92/OpenWhisper/pull/159))
 
 ### Changed
 
 - **The detected-call card is easier to read and to act on.** It slides in with a soft shadow that lifts it off dark call apps, and a thin bar shows how long it will stay; hovering an offer holds it open. "Recording <app> call" now has a **Stop recording** button for calls that started automatically, and its subtitle no longer wraps onto a second line. The action rows no longer show a dark strip behind the buttons. ([#161](https://github.com/Knuckles92/OpenWhisper/pull/161))
-- **Edit saved meeting speaker labels through MCP.** With **Control Meeting Mode** enabled, pass a finished local meeting's ID or ref to `update_meeting_transcript_or_speaker` to rename a speaker or reassign a transcript segment.
+- **Edit saved meeting speaker labels through MCP.** With **Control Meeting Mode** enabled, pass a finished local meeting's ID or ref to `update_meeting_transcript_or_speaker` to rename a speaker or reassign a transcript segment. ([#158](https://github.com/Knuckles92/OpenWhisper/pull/158))
 
 ## [2.9.03] - 2026-11-30
 

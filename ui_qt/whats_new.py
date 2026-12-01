@@ -31,11 +31,11 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-11-30",
+    updated="2026-12-01",
     text=(
-        "Add a lightweight Client-Only edition for paired computers, let an "
-        "external MCP agent run Meeting Mode insights, use OpenAI Decisions "
-        "for Fast judgments, and reference meetings with M-001."
+        "Resume an interrupted walkthrough or recover what it captured, edit "
+        "saved meetings and their speakers, export a single day of logs, and "
+        "act on detected calls from a clearer card with a Stop recording button."
     ),
 )
 
