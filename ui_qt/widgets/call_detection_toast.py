@@ -6,9 +6,14 @@ design language of ``WalkthroughReadyCard``. Supports three modes:
 
 1. **Offer**: "<App> call detected" with Start Meeting Mode, Not now, and
    per-app Always record / Don't offer choices (auto-times out after 20 s).
-2. **Auto-started notice**: "Recording <App> call" brief confirmation.
+2. **Auto-started notice**: "Recording <App> call" brief confirmation with a
+   Stop recording escape hatch.
 3. **Call-ended grace countdown**: "<App> call ended — Stopping in 30 s" with
    Keep recording and Stop now actions.
+
+Every mode is timed, so a thin bar along the bottom drains over the time the
+card has left; hovering an offer or notice holds it full until the pointer
+leaves.
 """
 
 from __future__ import annotations
@@ -16,8 +21,19 @@ from __future__ import annotations
 import sys
 from typing import Optional
 
-from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QCursor
+from PyQt6.QtCore import (
+    QEasingCurve,
+    QParallelAnimationGroup,
+    QPoint,
+    QPropertyAnimation,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    pyqtSignal,
+)
+from PyQt6.QtGui import QColor, QCursor, QPainter
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
@@ -28,13 +44,91 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ui_qt.utils.desktop import compositor_managed
 from ui_qt.utils.icons import design_icon
+from ui_qt.utils.palette import current_palette, token_color
 from ui_qt.widgets.context_menu import context_menu
 
+#: Gap between the visible card and the screen's work-area edge.
 SCREEN_MARGIN = 18
 OFFER_TIMEOUT_MS = 20_000
-OFFER_LINGER_MS = 5_000
+#: Time left after the pointer leaves an offer or notice it was holding open.
+LINGER_MS = 5_000
 AUTO_STARTED_NOTICE_MS = 6_000
+
+#: Transparent room around the surface for its painted shadow.
+SHADOW = 12
+#: How far the shadow sits below the surface; the bottom margin grows by it.
+SHADOW_DROP = 4
+#: Matches ``QFrame#callDetectionSurface`` border-radius in theme.qss.
+SURFACE_RADIUS = 14
+SUBTITLE_MAX_WIDTH = 310
+
+ENTER_MS = 200
+ENTER_RISE_PX = 10
+EXIT_MS = 140
+
+
+class _TimeoutBar(QWidget):
+    """A thin track whose fill drains as the card's time runs out."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("callDetectionTimeoutBar")
+        self.setFixedHeight(3)
+        self._remaining = 1.0
+        self._held = False
+        self._anim = QVariantAnimation(self)
+        self._anim.setEasingCurve(QEasingCurve.Type.Linear)
+        self._anim.valueChanged.connect(self._on_value)
+
+    @property
+    def remaining(self) -> float:
+        return self._remaining
+
+    @property
+    def held(self) -> bool:
+        return self._held
+
+    def run(self, duration_ms: int) -> None:
+        """Drain from full to empty over ``duration_ms``."""
+        self._anim.stop()
+        self._held = False
+        self._remaining = 1.0
+        self._anim.setStartValue(1.0)
+        self._anim.setEndValue(0.0)
+        self._anim.setDuration(max(1, int(duration_ms)))
+        self._anim.start()
+        self.update()
+
+    def hold(self) -> None:
+        """Refill and freeze while the pointer keeps the card open."""
+        self._anim.stop()
+        self._held = True
+        self._remaining = 1.0
+        self.update()
+
+    def stop(self) -> None:
+        self._anim.stop()
+
+    def _on_value(self, value) -> None:
+        self._remaining = float(value)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        rect = QRectF(self.rect())
+        radius = rect.height() / 2.0
+        painter.setBrush(token_color("border"))
+        painter.drawRoundedRect(rect, radius, radius)
+        if self._remaining > 0.0:
+            fill = QRectF(rect.left(), rect.top(), rect.width() * self._remaining, rect.height())
+            # Held reads as "paused": the same fill, quieter.
+            painter.setBrush(token_color("accent", 110 if self._held else 200))
+            painter.drawRoundedRect(fill, radius, radius)
+        painter.end()
 
 
 class CallDetectionCard(QWidget):
@@ -81,6 +175,24 @@ class CallDetectionCard(QWidget):
 
         self._build()
 
+        self._enter_pos = QPropertyAnimation(self, b"pos", self)
+        self._enter_pos.setDuration(ENTER_MS)
+        self._enter_pos.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._enter_fade = QPropertyAnimation(self, b"windowOpacity", self)
+        self._enter_fade.setDuration(ENTER_MS)
+        self._enter_fade.setStartValue(0.0)
+        self._enter_fade.setEndValue(1.0)
+        self._enter_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._enter = QParallelAnimationGroup(self)
+        self._enter.addAnimation(self._enter_pos)
+        self._enter.addAnimation(self._enter_fade)
+
+        self._exit = QPropertyAnimation(self, b"windowOpacity", self)
+        self._exit.setDuration(EXIT_MS)
+        self._exit.setEndValue(0.0)
+        self._exit.setEasingCurve(QEasingCurve.Type.InCubic)
+        self._exit.finished.connect(self._finish_exit)
+
     @property
     def mode(self) -> str:
         return self._mode
@@ -91,13 +203,17 @@ class CallDetectionCard(QWidget):
 
     def _build(self) -> None:
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setContentsMargins(
+            SHADOW, SHADOW - SHADOW_DROP, SHADOW, SHADOW + SHADOW_DROP
+        )
 
         surface = QFrame()
         surface.setObjectName("callDetectionSurface")
+        self._surface = surface
         outer.addWidget(surface)
 
         root = QHBoxLayout(surface)
+        self._surface_layout = root
         root.setContentsMargins(14, 12, 10, 12)
         root.setSpacing(10)
 
@@ -116,11 +232,12 @@ class CallDetectionCard(QWidget):
         self.subtitle_label = QLabel("")
         self.subtitle_label.setObjectName("callDetectionSubtitle")
         self.subtitle_label.setWordWrap(True)
-        self.subtitle_label.setMaximumWidth(310)
+        self.subtitle_label.setMaximumWidth(SUBTITLE_MAX_WIDTH)
         col.addWidget(self.subtitle_label)
 
         # Action row for Offer mode
         self._offer_row_widget = QWidget()
+        self._offer_row_widget.setObjectName("callDetectionActions")
         offer_row = QHBoxLayout(self._offer_row_widget)
         offer_row.setContentsMargins(0, 8, 0, 0)
         offer_row.setSpacing(6)
@@ -148,8 +265,8 @@ class CallDetectionCard(QWidget):
         self.always_record_action.triggered.connect(self._on_always_record_clicked)
         self.dont_offer_action = self.more_menu.addAction("Don't offer")
         self.dont_offer_action.triggered.connect(self._on_dont_offer_clicked)
-        self.more_menu.aboutToShow.connect(self._dismiss_timer.stop)
-        self.more_menu.aboutToHide.connect(self._resume_offer_linger)
+        self.more_menu.aboutToShow.connect(self._hold_dismiss)
+        self.more_menu.aboutToHide.connect(self._resume_linger)
 
         self.more_btn = QToolButton()
         self.more_btn.setObjectName("callDetectionMoreBtn")
@@ -165,6 +282,7 @@ class CallDetectionCard(QWidget):
 
         # Action row for Call-Ended grace countdown mode
         self._ended_row_widget = QWidget()
+        self._ended_row_widget.setObjectName("callDetectionActions")
         ended_row = QHBoxLayout(self._ended_row_widget)
         ended_row.setContentsMargins(0, 8, 0, 0)
         ended_row.setSpacing(6)
@@ -187,6 +305,28 @@ class CallDetectionCard(QWidget):
 
         ended_row.addStretch(1)
         col.addWidget(self._ended_row_widget)
+
+        # Action row for the auto-started notice: a way out if this call
+        # should not have been recorded.
+        self._auto_row_widget = QWidget()
+        self._auto_row_widget.setObjectName("callDetectionActions")
+        auto_row = QHBoxLayout(self._auto_row_widget)
+        auto_row.setContentsMargins(0, 8, 0, 0)
+        auto_row.setSpacing(6)
+
+        self.stop_recording_btn = QToolButton()
+        self.stop_recording_btn.setObjectName("callDetectionSecondaryBtn")
+        self.stop_recording_btn.setText("Stop recording")
+        self.stop_recording_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.stop_recording_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.stop_recording_btn.clicked.connect(self._on_stop_now_clicked)
+        auto_row.addWidget(self.stop_recording_btn)
+        auto_row.addStretch(1)
+        col.addWidget(self._auto_row_widget)
+
+        col.addSpacing(9)
+        self.timeout_bar = _TimeoutBar()
+        col.addWidget(self.timeout_bar)
 
         root.addLayout(col, 1)
 
@@ -214,7 +354,7 @@ class CallDetectionCard(QWidget):
         self._offer_id = offer_id
 
         self.title_label.setText(candidate.offer_title())
-        self.subtitle_label.setText(candidate.offer_subtitle())
+        self._set_subtitle(candidate.offer_subtitle())
 
         provider = candidate.provider()
         provider_label = provider.label if provider is not None else candidate.app_label()
@@ -224,10 +364,9 @@ class CallDetectionCard(QWidget):
         self.dont_offer_action.setVisible(provider is not None)
         self.more_btn.setVisible(provider is not None)
 
-        self._offer_row_widget.setVisible(True)
-        self._ended_row_widget.setVisible(False)
+        self._show_row(self._offer_row_widget)
         self._show_in_corner()
-        self._dismiss_timer.start(max(1000, int(timeout_ms)))
+        self._start_dismiss(max(1000, int(timeout_ms)))
 
     def withdraw_offer(self, offer_id: int) -> None:
         """Close the card if it is currently showing ``offer_id``."""
@@ -244,11 +383,10 @@ class CallDetectionCard(QWidget):
         self._offer_id = None
 
         self.title_label.setText(f"Recording {candidate.app_label()} call")
-        self.subtitle_label.setText("Meeting Mode started automatically")
-        self._offer_row_widget.setVisible(False)
-        self._ended_row_widget.setVisible(False)
+        self._set_subtitle("Meeting Mode started automatically")
+        self._show_row(self._auto_row_widget)
         self._show_in_corner()
-        self._dismiss_timer.start(max(1000, int(duration_ms)))
+        self._start_dismiss(max(1000, int(duration_ms)))
 
     def present_call_ended(self, app_label: str, grace_s: int = 30) -> None:
         """Show the auto-stop grace countdown for ``app_label``."""
@@ -260,11 +398,15 @@ class CallDetectionCard(QWidget):
         self._grace_remaining_s = max(1, int(grace_s))
 
         self.title_label.setText(f"{app_label} call ended")
+        # Size for the longest line the countdown will show, so the card
+        # never re-wraps mid-countdown.
+        self._set_subtitle("Stopping Meeting Mode…")
         self.subtitle_label.setText(f"Stopping in {self._grace_remaining_s} s")
-        self._offer_row_widget.setVisible(False)
-        self._ended_row_widget.setVisible(True)
+        self._show_row(self._ended_row_widget)
         self._show_in_corner()
         self._countdown_timer.start()
+        # The runtime owns the grace period, so hovering never pauses it.
+        self.timeout_bar.run(self._grace_remaining_s * 1000)
 
     def cancel_call_ended(self) -> None:
         """Hide the call-ended countdown (e.g. call resumed or user stopped)."""
@@ -278,44 +420,144 @@ class CallDetectionCard(QWidget):
     def _stop_timers(self) -> None:
         self._dismiss_timer.stop()
         self._countdown_timer.stop()
+        self.timeout_bar.stop()
+
+    def _start_dismiss(self, ms: int) -> None:
+        self._dismiss_timer.start(ms)
+        self.timeout_bar.run(ms)
+
+    def _hold_dismiss(self) -> None:
+        self._dismiss_timer.stop()
+        self.timeout_bar.hold()
+
+    def _show_row(self, row: Optional[QWidget]) -> None:
+        for widget in (self._offer_row_widget, self._ended_row_widget, self._auto_row_widget):
+            widget.setVisible(widget is row)
+
+    def _set_subtitle(self, text: str) -> None:
+        """Set the subtitle and let it run to its natural width before wrapping.
+
+        A word-wrapped QLabel's size hint guesses a narrow width, so short
+        lines like "Meeting Mode started automatically" wrapped in a card
+        with room to spare. Reserving the text's own width (up to the cap)
+        keeps single lines whole and still wraps long ones at the cap.
+        """
+        self.subtitle_label.setText(text)
+        self.subtitle_label.ensurePolished()
+        natural = self.subtitle_label.fontMetrics().horizontalAdvance(text) + 2
+        self.subtitle_label.setMinimumWidth(min(natural, SUBTITLE_MAX_WIDTH))
 
     def _reset_and_hide(self) -> None:
         self._stop_timers()
         self._mode = "idle"
         self._candidate = None
         self._offer_id = None
-        self.hide()
+        self._animate_out()
+
+    def _animates(self) -> bool:
+        # Compositor-managed desktops place and fade windows themselves.
+        return not compositor_managed()
 
     def _show_in_corner(self) -> None:
+        # Hidden cards can still have the previous mode's surface size hint.
+        self._surface_layout.activate()
         self.adjustSize()
-        self._place()
+        target = self._corner_pos()
+        exiting = self._exit.state() == QPropertyAnimation.State.Running
+        self._exit.stop()
+        if self.isVisible() and not exiting:
+            # Switching modes on a card already on screen: just re-seat it.
+            self._enter.stop()
+            self.setWindowOpacity(1.0)
+            if target is not None:
+                self.move(target)
+            self.raise_()
+            return
+        if target is None:
+            self.setWindowOpacity(1.0)
+            self.show()
+            self.raise_()
+            return
+        if not self._animates():
+            self.setWindowOpacity(1.0)
+            self.move(target)
+            self.show()
+            self.raise_()
+            return
+        start = target + QPoint(0, ENTER_RISE_PX)
+        self.setWindowOpacity(0.0)
+        self.move(start)
         self.show()
         self.raise_()
+        self._enter_pos.setStartValue(start)
+        self._enter_pos.setEndValue(target)
+        self._enter.start()
 
-    def _place(self) -> None:
+    def _animate_out(self) -> None:
+        self._enter.stop()
+        if not self.isVisible():
+            return
+        if not self._animates():
+            self.hide()
+            return
+        if self._exit.state() == QPropertyAnimation.State.Running:
+            return
+        self._exit.setStartValue(self.windowOpacity())
+        self._exit.start()
+
+    def _finish_exit(self) -> None:
+        # A new presentation during the fade stops it before this runs.
+        if self._mode == "idle":
+            self.hide()
+        self.setWindowOpacity(1.0)
+
+    def _corner_pos(self) -> Optional[QPoint]:
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         if screen is None:
-            return
+            return None
         area = screen.availableGeometry()
         size = self.sizeHint()
-        self.move(
-            area.right() - size.width() - SCREEN_MARGIN + 1,
-            area.bottom() - size.height() - SCREEN_MARGIN + 1,
+        # The window carries transparent shadow room; the surface itself sits
+        # SCREEN_MARGIN from the work-area edge.
+        return QPoint(
+            area.right() - size.width() - SCREEN_MARGIN + SHADOW + 1,
+            area.bottom() - size.height() - SCREEN_MARGIN + SHADOW + SHADOW_DROP + 1,
         )
 
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        card = QRectF(self._surface.geometry())
+        # Stepped soft shadow, lifted off dark call apps by a stronger base in
+        # the dark theme. Same recipe as the walkthrough panel.
+        strength = 12 if current_palette().is_dark else 7
+        for i in range(SHADOW, 0, -2):
+            painter.setBrush(QColor(0, 0, 0, int(strength * (1 - i / SHADOW) + 2)))
+            painter.drawRoundedRect(
+                card.adjusted(-i, -i + SHADOW_DROP, i, i + SHADOW_DROP),
+                SURFACE_RADIUS + i,
+                SURFACE_RADIUS + i,
+            )
+        painter.end()
+
     def enterEvent(self, event) -> None:
-        if self._mode == "offer":
-            self._dismiss_timer.stop()
+        if self._mode in ("offer", "auto_started"):
+            self._hold_dismiss()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
-        if self._mode == "offer" and not self.more_menu.isVisible():
-            self._resume_offer_linger()
+        if self._mode in ("offer", "auto_started") and not self.more_menu.isVisible():
+            self._resume_linger()
         super().leaveEvent(event)
 
-    def _resume_offer_linger(self) -> None:
-        if self._mode == "offer" and self.isVisible() and not self.underMouse():
-            self._dismiss_timer.start(OFFER_LINGER_MS)
+    def _resume_linger(self) -> None:
+        if (
+            self._mode in ("offer", "auto_started")
+            and self.isVisible()
+            and not self.underMouse()
+        ):
+            self._start_dismiss(LINGER_MS)
 
     def _on_dismiss_timeout(self) -> None:
         if self._mode == "offer" and self._offer_id is not None:

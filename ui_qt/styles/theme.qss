@@ -5836,6 +5836,7 @@ QFrame#callDetectionSurface {
     border-radius: 14px;
 }
 
+QWidget#callDetectionActions,
 QLabel#callDetectionIcon,
 QLabel#callDetectionTitle,
 QLabel#callDetectionSubtitle {
