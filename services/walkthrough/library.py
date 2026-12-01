@@ -12,6 +12,7 @@ import re
 import shutil
 import tempfile
 import time
+import wave
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -29,6 +30,7 @@ PREFERENCES_NAME = "retention.json"
 COUNTER_NAME = "counter.json"
 _FOLDER = re.compile(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d+)?\Z")
 _SHOT = re.compile(r"shot-[1-9]\d*\.png\Z")
+_RESUMED_AUDIO = re.compile(r"audio-[0-9a-f]{32}\.wav\Z")
 _REF_NUMBER = re.compile(r"^(?:#|wt[-_]?|walkthrough[-_\s]*)?0*([1-9]\d*)$", re.IGNORECASE)
 #: An earlier write-up, kept when a newer one took its place: write-up-1.md is the first.
 _EARLIER = re.compile(r"write-up-([1-9]\d*)\.(?:md|pdf|docx)\Z")
@@ -473,36 +475,97 @@ def retry_write_up(folder: Path, *, instructions: str | None = None,
                     notes=held_notes(walkthrough), cancel_event=cancel_event)
 
 
+def draft_audio_name(draft: dict) -> str:
+    if draft.get("version") == 1:
+        return AUDIO_NAME
+    journal = draft.get("journal_id")
+    if draft.get("version") == 2 and isinstance(journal, str) and re.fullmatch(r"[0-9a-f]{32}", journal):
+        return f"audio-{journal}.wav"
+    raise ValueError("Unsupported or invalid walkthrough draft")
+
+
+def draft_has_audio(folder: Path) -> bool:
+    try:
+        audio = local_file(folder, draft_audio_name(read_json(folder / DRAFT_NAME)))
+        _check_wav(audio)
+        return True
+    except (EOFError, OSError, ValueError, wave.Error):
+        return False
+
+
+def _check_wav(path: Path) -> None:
+    with wave.open(str(path), "rb") as wav:
+        frames = wav.getnframes()
+        if not frames:
+            raise ValueError("The recording is empty")
+        wav.setpos(frames - 1)
+        if len(wav.readframes(1)) != wav.getnchannels() * wav.getsampwidth():
+            raise ValueError("The WAV is incomplete")
+
+
+def consolidate_resumed_audio(folder: Path, name: str) -> None:
+    """Keep the completed narration in audio.wav once the draft has been committed."""
+    if _RESUMED_AUDIO.fullmatch(name):
+        os.replace(local_file(folder, name), folder / AUDIO_NAME)
+        for path in folder.glob("audio-*.wav"):
+            if _RESUMED_AUDIO.fullmatch(path.name) and not path.is_symlink():
+                path.unlink()
+
+
+def attach_draft_audio(folder: Path, source: Path) -> None:
+    """Attach a complete, readable PCM WAV to an interrupted draft."""
+    destination = folder / draft_audio_name(read_json(local_file(folder, DRAFT_NAME)))
+    if draft_has_audio(folder):
+        return
+    with tempfile.NamedTemporaryFile(dir=folder, suffix=".tmp", delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        shutil.copyfile(source, temporary)
+        _check_wav(temporary)
+        os.replace(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def find_draft_audio(folder: Path, recordings: Path, *, recording_file: str | None = None) -> None:
+    """Retry this draft's journal and attach only a WAV carrying its exact ID."""
+    if draft_has_audio(folder):
+        return
+    journal = read_json(local_file(folder, DRAFT_NAME)).get("journal_id")
+    if isinstance(journal, str) and re.fullmatch(r"[0-9a-f]{32}", journal):
+        if recording_file is not None:
+            from services.recording_journal import recover_recordings
+
+            recover_recordings(recording_file, str(recordings), journal_id=journal)
+        matches = list(recordings.glob(f"recording_*-recovered-{journal}.wav"))
+        if len(matches) == 1:
+            attach_draft_audio(folder, local_file(recordings, matches[0].name))
+            return
+    raise FileNotFoundError("No matching audio is available yet. Retry recovery or choose the saved WAV.")
+
+
 def attach_recovered_audio(root: Path, recordings: Path) -> int:
     """Join a draft to its journal's idempotently recovered WAV, even on a later restart."""
     count = 0
     for folder in entries(root):
-        if (folder / MANIFEST_NAME).exists() or (folder / AUDIO_NAME).exists():
+        if (folder / MANIFEST_NAME).exists() or draft_has_audio(folder):
             continue
         try:
-            draft = read_json(folder / DRAFT_NAME)
-            journal = draft.get("journal_id", "")
-            if not re.fullmatch(r"[0-9a-f]{32}", journal):
-                continue
-            matches = list(recordings.glob(f"recording_*-recovered-{journal}.wav"))
-            if len(matches) == 1:
-                source = local_file(recordings, matches[0].name)
-                temporary = folder / ".audio.tmp"
-                shutil.copyfile(source, temporary)
-                os.replace(temporary, folder / AUDIO_NAME)
-                count += 1
-        except (OSError, ValueError, KeyError, TypeError):
+            find_draft_audio(folder, recordings)
+            count += 1
+        except (EOFError, OSError, ValueError, KeyError, TypeError, wave.Error):
             continue
     return count
 
 
-def recovery_session(folder: Path) -> WalkthroughSession:
+def recovery_session(folder: Path, *, resume: bool = False) -> WalkthroughSession:
     draft = read_json(folder / DRAFT_NAME)
-    if draft.get("version") != 1:
-        raise ValueError("Unsupported draft version")
-    local_file(folder, AUDIO_NAME)
+    audio_name = draft_audio_name(draft)
+    audio = local_file(folder, audio_name)
     session = WalkthroughSession(started_at=datetime.fromisoformat(draft["started_at"]),
                                   make_folder=lambda _: folder)
+    session.recovering = not resume
+    session.audio_name = audio_name
     # Reconstitute only successfully written screenshots. No writer is needed.
     from concurrent.futures import Future
     last = 0.0
@@ -535,7 +598,18 @@ def recovery_session(folder: Path) -> WalkthroughSession:
         end = stop
         session._notes.append((start, stop))
     session._folder = folder
-    session.close()
+    removed = draft.get("pending_removals", [])
+    kept = {shot.path.name for shot in session._shots}
+    if not isinstance(removed, list) or any(not isinstance(name, str) or not _SHOT.fullmatch(name)
+                                            or name in kept for name in removed):
+        raise ValueError("Invalid removed screenshot names")
+    session.pending_removals = set(removed)
+    if resume:
+        with wave.open(str(audio), "rb") as wav:
+            duration = wav.getnframes() / wav.getframerate()
+        session.prepare_continuation(draft, duration)
+    else:
+        session.close()
     return session
 
 
@@ -571,7 +645,7 @@ def delete_entry(folder: Path) -> None:
         raise ValueError("Not a walkthrough folder")
     files = list(folder.iterdir())
     if any(p.is_symlink() or not p.is_file()
-           or (p.name not in _FIXED and not _SHOT.fullmatch(p.name)
+           or (p.name not in _FIXED and not _SHOT.fullmatch(p.name) and not _RESUMED_AUDIO.fullmatch(p.name)
                and not _EARLIER.fullmatch(p.name)) for p in files):
         raise ValueError("Folder contains extra files; remove it in your file manager")
     for path in files:

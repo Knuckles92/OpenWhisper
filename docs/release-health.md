@@ -127,6 +127,22 @@ history persistence and component filesystem operations can still await disk
 I/O. Automated lifecycle checks do not establish a shutdown bound for stalled
 drivers or filesystems.
 
+## Retrieving logs after a crash
+
+To retrieve the previous day's **raw application log** on the computer where
+the failure occurred, run `OpenWhisper --export-log yesterday yesterday.txt`
+or pass a local date such as `2026-11-30`. Source runs use
+`python main.py --export-log yesterday yesterday.txt`. This reads the
+current log and its numbered backups in order and includes multiline
+tracebacks. Restarting the app appends to the log. Size-based rotation keeps
+three 5 MiB backups, so the time covered depends on log volume.
+
+For a hard crash, also look for `openwhisper.crash.log` beside
+`openwhisper.log` in the app's data folder (on installed Windows builds,
+`%LOCALAPPDATA%\OpenWhisper` by default). The crash file can contain
+undated native stack dumps from several sessions. Raw logs can contain
+private information. Review them before sharing.
+
 ## Safe support reports
 
 Users can create a local report without starting the GUI:

@@ -11,6 +11,7 @@ import logging
 import os
 from pathlib import Path
 import queue
+import re
 import threading
 import time
 import uuid
@@ -69,7 +70,7 @@ class _Lease:
 
 class RecordingJournal:
     def __init__(self, output_file, rate, channels, sample_width, on_error, *,
-                 queue_blocks=QUEUE_BLOCKS):
+                 queue_blocks=QUEUE_BLOCKS, initial_wav=None):
         self.directory = recovery_directory(output_file) / uuid.uuid4().hex
         self.directory.mkdir(parents=True, mode=0o700)
         self._lease = _Lease(self.directory / 'active.lock')
@@ -93,11 +94,35 @@ class RecordingJournal:
                 handle.flush()
                 os.fsync(handle.fileno())
             self._file = open(self.path, 'x+b', buffering=0)
+            if initial_wav is not None:
+                try:
+                    self._seed_from_wav(initial_wav, rate, channels, sample_width)
+                except Exception:
+                    self._file.close()
+                    raise
         except Exception:
             self._lease.close()
+            _remove_session(self.directory)
             raise
         self._thread = threading.Thread(target=self._run, name='dictation-writer', daemon=True)
         self._thread.start()
+
+    def _seed_from_wav(self, path, rate, channels, sample_width):
+        with wave.open(str(path), "rb") as wav:
+            if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (rate, channels, sample_width):
+                raise ValueError(f"Resume requires a {rate} Hz, {channels}-channel, "
+                                 f"{8 * sample_width}-bit PCM WAV")
+            while block := wav.readframes(COPY_BYTES // self.frame_bytes):
+                if self._file.write(block) != len(block):
+                    raise OSError("Incomplete write while preparing the recording")
+                self.written_bytes += len(block)
+            if self.written_bytes != wav.getnframes() * self.frame_bytes:
+                raise ValueError("The saved recording is incomplete")
+        os.fsync(self._file.fileno())
+
+    def set_error_callback(self, callback):
+        """Bind a prepared journal to the recorder that is taking it over."""
+        self._on_error = callback
 
     def append(self, payload: bytes) -> bool:
         if self._stop.is_set() or self.error:
@@ -278,6 +303,21 @@ def _write_recovered_wav(temporary: Path, source_path: Path, size: int, audio_fo
         os.fsync(destination.fileno())
 
 
+def _recovered_wav_complete(path: Path, size: int, audio_format) -> bool:
+    rate, channels, width = audio_format
+    try:
+        with wave.open(str(path), "rb") as wav:
+            if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != audio_format:
+                return False
+            frames = size // (channels * width)
+            if wav.getnframes() != frames:
+                return False
+            wav.setpos(frames - 1)
+            return len(wav.readframes(1)) == channels * width
+    except (EOFError, FileNotFoundError, wave.Error):
+        return False
+
+
 def _recover_session(directory: Path, recordings_folder: str, recovered: list[str]) -> None:
     """Recover one abandoned session into ``recovered``; a live or broken one is left alone."""
     lease = None
@@ -296,7 +336,7 @@ def _recover_session(directory: Path, recordings_folder: str, recovered: list[st
         if size:
             target = _recovered_wav_path(meta, recordings_folder, directory)
             temporary = target.with_suffix('.wav.tmp')
-            if not target.exists():
+            if not _recovered_wav_complete(target, size, audio_format):
                 _write_recovered_wav(temporary, source_path, size, audio_format)
                 os.replace(temporary, target)
             recovered.append(str(target))
@@ -311,10 +351,13 @@ def _recover_session(directory: Path, recordings_folder: str, recovered: list[st
         if lease is not None:
             lease.close()
             lease = None
-        try:
-            _remove_session(directory)
-        except OSError:
-            logger.debug('Could not remove an empty dictation journal', exc_info=True)
+            # Never discard surviving PCM because metadata or a destination
+            # disappeared. Only an empty, abandoned journal can be cleaned up.
+            if not (directory / 'audio.pcm').exists():
+                try:
+                    _remove_session(directory)
+                except OSError:
+                    logger.debug('Could not remove an empty dictation journal', exc_info=True)
     except Exception:
         logger.warning('Could not recover interrupted dictation', exc_info=True)
     finally:
@@ -324,17 +367,20 @@ def _recover_session(directory: Path, recordings_folder: str, recovered: list[st
             temporary.unlink(missing_ok=True)
 
 
-def recover_recordings(output_file: str, recordings_folder: str) -> list[str]:
+def recover_recordings(output_file: str, recordings_folder: str, *, journal_id: str | None = None) -> list[str]:
     """Convert abandoned journals to ordinary retained WAVs; live ones are skipped.
 
     Idempotent destination names allow retry after a crash between WAV rename
     and journal deletion. Failures leave all source PCM for a later retry.
     """
     root = recovery_directory(output_file)
-    if not root.is_dir():
+    if not root.is_dir() or root.is_symlink():
         return []
+    if journal_id is not None and not re.fullmatch(r"[0-9a-f]{32}", journal_id):
+        raise ValueError("Invalid recording journal ID")
     recovered = []
-    for directory in root.iterdir():
+    directories = (root / journal_id,) if journal_id is not None else root.iterdir()
+    for directory in directories:
         if directory.is_symlink() or not directory.is_dir():
             continue
         _recover_session(directory, recordings_folder, recovered)

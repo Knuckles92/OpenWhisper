@@ -176,7 +176,7 @@ class WalkthroughLibraryDialog(QDialog):
     #: A walkthrough was saved, written up again, recovered or deleted.
     changed = pyqtSignal()
 
-    def __init__(self, parent=None, *, root=None, copy_files=None, recover=None,
+    def __init__(self, parent=None, *, root=None, copy_files=None, recover=None, prepare_resume=None, resume=None,
                  acquire=None, release=None, submit=None, today=date.today):
         super().__init__(parent)
         self.setObjectName("walkthroughLibraryDialog")
@@ -192,7 +192,7 @@ class WalkthroughLibraryDialog(QDialog):
         self._loading = False
         walkthrough_list_relay().loaded.connect(self._on_loaded)
         self.review = WalkthroughReview(copy_files=copy_files, recover=recover, acquire=acquire,
-                                        release=release, submit=submit)
+                                        release=release, submit=submit, prepare_resume=prepare_resume, resume=resume)
         self.review.changed.connect(self._review_changed)
         self.review.busy_changed.connect(self._review_busy)
         layout = QHBoxLayout(self)

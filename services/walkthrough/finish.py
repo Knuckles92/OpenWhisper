@@ -120,7 +120,15 @@ def build_documents(
     pdf = write_pdf(walkthrough, folder, page_size=page_size, document_format=document_format)
     write_docx(walkthrough, folder, page_size=page_size, document_format=document_format)
     write_manifest(walkthrough, folder)
+    # A resumed recording held the original images for Cancel. Once committed,
+    # removed images must stay out of both the capture folder and record sync.
+    for name in session.pending_removals:
+        (folder / name).unlink(missing_ok=True)
     (folder / "draft.json").unlink(missing_ok=True)
+    try:
+        library.consolidate_resumed_audio(folder, session.audio_name)
+    except (OSError, ValueError):
+        logger.warning("Could not consolidate the finished walkthrough's audio", exc_info=True)
     text = marked_text(texts, len(shots))
     raw = marked_text(raw_texts, len(shots))
     return WalkthroughResult(
@@ -172,6 +180,10 @@ def document_settings(settings=None):
 
 def kept_note(session: Optional[WalkthroughSession]) -> str:
     """Where a failed walkthrough's screenshots are, for its error status, or ""."""
-    if session is None or session.shot_count == 0:
+    if session is None:
+        return ""
+    if session.has_recovery_audio():
+        return " — open Saved Walkthroughs and choose Recover draft"
+    if session.shot_count == 0:
         return ""
     return f" — screenshots kept in {session.folder()}"

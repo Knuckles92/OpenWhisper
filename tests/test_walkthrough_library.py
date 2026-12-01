@@ -416,6 +416,88 @@ def test_recovery_joins_journal_identity_and_is_idempotent(tmp_path):
     assert library.recovery_session(folder).saved_shots() == []
 
 
+def test_resumed_walkthrough_survives_a_second_process_crash(tmp_path):
+    folder = tmp_path / "2026-10-21_14-32-05"
+    folder.mkdir()
+    _audio(folder / library.AUDIO_NAME)
+    image = QImage(16, 16, QImage.Format.Format_RGB32)
+    image.fill(QColor("red"))
+    assert image.save(str(folder / "shot-3.png"))
+    draft = dict(version=1, started_at="2026-10-21T14:32:05", journal_id="a" * 32,
+                 shots=[dict(shot="shot-3.png", kept_at_s=1.0)], notes_s=[[2.0, None]])
+    library.atomic_json(folder / library.DRAFT_NAME, draft)
+    # Kill the process before Done, with a new screenshot and new microphone audio.
+    code = """
+import os, sys
+from pathlib import Path
+from unittest.mock import patch
+import numpy as np
+from PyQt6.QtGui import QImage
+from services.recorder import AudioRecorder
+from services.walkthrough.library import recovery_session
+folder = Path(sys.argv[1])
+recorder = AudioRecorder(output_file=sys.argv[2])
+recorder.rate = 16000
+session = recovery_session(folder, resume=True)
+journal = recorder.prepare_resume(folder / session.audio_name)
+with patch('services.recorder.sd.InputStream'):
+    assert recorder.start_recording(prepared_journal=journal)
+    session.checkpoint_recording(journal.directory.name)
+    assert recorder.get_recording_duration() == 3.0
+    recorder._audio_callback(np.ones((16000, 1), dtype=np.int16), 16000, None, None)
+    journal._queue.join()
+    session.add_shot(QImage(str(folder / 'shot-3.png')), recorder.get_recording_duration())
+    session.saved_shots()
+    os._exit(7)
+"""
+    output = str(tmp_path / "recorded.wav")
+    child = subprocess.run([sys.executable, "-c", code, str(folder), output],
+                           capture_output=True, timeout=20, cwd=Path(__file__).resolve().parents[1],
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    assert child.returncode == 7, child.stderr.decode(errors="replace")
+    assert not library.draft_has_audio(folder)  # the older WAV is still there
+    for attempt in range(30):
+        try:
+            library.find_draft_audio(folder, tmp_path / "recordings", recording_file=output)
+            break
+        except FileNotFoundError:
+            if attempt == 29:
+                raise
+            time.sleep(0.05)
+    recovered = library.recovery_session(folder)
+    shots = recovered.saved_shots()
+    assert [(s.path.name, s.kept_at_s) for s in shots] == [("shot-3.png", 1.0), ("shot-4.png", 4.0)]
+    assert recovered.storyboard().notes_s == ((2.0, 3.0),)
+    with wave.open(str(folder / recovered.audio_name), "rb") as wav:
+        assert wav.getnframes() == 64000
+        assert wav.readframes(48000) == bytes(96000)
+        assert wav.readframes(16000) == b"\x01\x00" * 16000
+    finish.build_documents(recovered, shots, ["a", "b", "c"], ["a", "b", "c"], duration_s=4)
+    assert not (folder / library.DRAFT_NAME).exists()
+    with wave.open(str(folder / library.AUDIO_NAME), "rb") as wav:
+        assert wav.getnframes() == 64000
+
+
+def test_cancel_resume_restores_old_shots_notes_and_audio(tmp_path):
+    folder = tmp_path / "draft"
+    folder.mkdir()
+    _audio(folder / library.AUDIO_NAME)
+    image = QImage(16, 16, QImage.Format.Format_RGB32)
+    image.fill(QColor("blue"))
+    assert image.save(str(folder / "shot-2.png"))
+    library.atomic_json(folder / library.DRAFT_NAME, dict(
+        version=1, started_at="2026-11-30T14:32:05", journal_id="a" * 32,
+        shots=[dict(shot="shot-2.png", kept_at_s=1.0)], notes_s=[[1.25, None]]))
+    before = {p.name: p.read_bytes() for p in folder.iterdir()}
+    session = library.recovery_session(folder, resume=True)
+    session.checkpoint_recording("b" * 32)
+    assert session.remove_shot(1)
+    session.add_shot(image, 4.0)
+    session.preserve_audio(str(folder / library.AUDIO_NAME))
+    session.discard()
+    assert before == {p.name: p.read_bytes() for p in folder.iterdir()}
+
+
 def test_draft_ignores_a_truncated_png(tmp_path):
     folder = tmp_path / "2026-10-21_14-32-05"
     folder.mkdir()

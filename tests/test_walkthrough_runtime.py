@@ -285,6 +285,95 @@ def test_recovery_does_not_replace_a_busy_job(h, monkeypatch):
     assert (h.session.folder() / library.AUDIO_NAME).exists()
 
 
+def test_capture_error_keeps_partial_audio_with_the_draft_before_decode(h, monkeypatch):
+    from services.walkthrough import library
+
+    _write_recording(h.audio, [_tone(2.0)])
+    _record(h, [1.0], length_s=2.0)
+    monkeypatch.setattr(transcription.config, "RECORDED_AUDIO_FILE", str(h.audio))
+    recorder = h.controller.recorder
+    recorder.wait_for_stop_completion = lambda: True
+    recorder.has_recording_data = lambda: True
+    recorder.save_recording = lambda **kwargs: True
+    recorder.last_capture_error = "Microphone disconnected"
+    h.history.preserve_recording = lambda path: "retained.wav"
+    h.runtime.finish_recording_job()
+
+    assert h.backend.paths == []
+    assert not h.runtime.has_active_job
+    folder = h.session.folder()
+    assert (folder / library.AUDIO_NAME).read_bytes() == h.audio.read_bytes()
+    assert any("Recover draft" in status for status in h.ui.statuses)
+    retry = library.recovery_session(folder)
+    assert [(s.path.name, s.kept_at_s) for s in retry.saved_shots()] == [("shot-1.png", 1.0)]
+
+
+def test_canceling_recovery_keeps_the_original_draft_for_another_try(h, monkeypatch):
+    _write_recording(h.audio, [_tone(2.0)])
+    h.session.checkpoint_recording("b" * 32)
+    h.session.add_shot(_image(), 1.0)
+    h.session.preserve_audio(str(h.audio))
+    h.session.end()
+    folder = h.session.folder()
+    before = {p.name: p.read_bytes() for p in folder.iterdir()}
+    monkeypatch.setattr(h.runtime, "_submit_transcription_job", lambda path: None)
+    assert h.runtime.recover_walkthrough(folder) is None
+    h.runtime.cancel()
+    h.runtime.transcribe_audio_file(str(folder / "audio.wav"))
+    assert not h.runtime.has_active_job
+    assert before == {p.name: p.read_bytes() for p in folder.iterdir()}
+
+
+def test_resume_button_reopens_the_same_board_and_appends_microphone_audio(h, monkeypatch):
+    from PyQt6.QtWidgets import QPushButton
+    from services.recorder import AudioRecorder
+    from services.runtime.walkthrough import WalkthroughRuntime
+    from ui_qt.widgets.walkthrough_review import WalkthroughReview
+
+    _write_recording(h.audio, [_tone(2.0)])
+    h.session.checkpoint_recording("b" * 32)
+    h.session.add_shot(_image(), 1.0)
+    h.session.preserve_audio(str(h.audio))
+    h.session.end()
+    folder = h.session.folder()
+    recorder = AudioRecorder(output_file=str(h.audio))
+    recorder.rate = RATE
+    h.controller.recorder = recorder
+    h.controller.transcription_runtime = h.runtime
+    h.controller._refuse_dictation_during_meeting = lambda: False
+    h.controller.transcription_readiness_message = lambda: None
+    h.ui.set_walkthrough_active = Mock()
+    h.ui.keep_overlay_out_of_screenshots = Mock(return_value=True)
+    h.ui.walkthrough_panel = None
+    runtime = WalkthroughRuntime(h.controller)
+    monkeypatch.setattr(runtime, "_start_manual_drawing", Mock())
+    monkeypatch.setattr(runtime, "_start_auto", Mock())
+    monkeypatch.setattr("services.recorder.sd.InputStream", Mock())
+    monkeypatch.setattr(transcription.config, "RECORDED_AUDIO_FILE", str(h.audio))
+    review = WalkthroughReview(prepare_resume=runtime.prepare_resume, resume=runtime.resume,
+                               recover=h.runtime.recover_walkthrough, submit=lambda work: work())
+    try:
+        review.show_folder(folder)
+        assert review.recover_button.isEnabled()
+        resume = next(b for b in review.findChildren(QPushButton) if b.text() == "Resume recording")
+        resume.click()
+        assert review.notice.text() == "Recording resumed."
+        assert recorder.is_recording and recorder.get_recording_duration() == 2.0
+        session = h.runtime.recording_walkthrough
+        assert session.folder() == folder
+        recorder._audio_callback(_tone(1.0), RATE, None, None)
+        session.add_shot(_image(), recorder.get_recording_duration())
+        recorder._audio_callback(_tone(1.0), RATE, None, None)
+        h.runtime.stop_recording()
+        h.runtime.finish_recording_job()
+        assert h.built[0].duration_s == 4.0
+        assert [s.kept_at_s for s in h.built[0].shots] == [1.0, 3.0]
+        assert h.built[0].texts == ["first part", "second part", "last part"]
+    finally:
+        recorder.cleanup()
+        review.close()
+
+
 def test_a_walkthrough_records_like_a_dictation_without_early_decoding(h):
     assert h.runtime.start_walkthrough(h.session)
 

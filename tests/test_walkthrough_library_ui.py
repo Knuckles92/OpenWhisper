@@ -6,7 +6,7 @@ from PyQt6.QtTest import QSignalSpy, QTest
 
 from services.settings import WalkthroughCopyFormat
 from services.walkthrough import library
-from tests.test_walkthrough_library import capture as capture_fixture
+from tests.test_walkthrough_library import _audio, capture as capture_fixture
 from ui_qt.dialogs.walkthrough_library import WalkthroughLibraryDialog
 from ui_qt.widgets.walkthrough_ready import WalkthroughReadyCard
 
@@ -183,7 +183,7 @@ def test_review_write_up_retry_is_off_thread_and_cancelable(dialog, monkeypatch,
 def test_recovery_requests_the_selected_draft(capture):
     library.atomic_json(capture.folder / library.DRAFT_NAME,
                         {"version": 1, "started_at": "2026-10-21T14:32:05", "shots": []})
-    (capture.folder / library.AUDIO_NAME).write_bytes(b"audio")
+    _audio(capture.folder / library.AUDIO_NAME)
     recover = Mock()
     widget = WalkthroughLibraryDialog(root=capture.root, recover=recover)
     _wait_for_list(widget)
@@ -257,8 +257,8 @@ def test_delete_does_not_say_saved(dialog, monkeypatch):
 
 
 def test_a_draft_shows_that_it_is_recovering(capture):
-    (capture.folder / library.DRAFT_NAME).write_text("{}", encoding="utf-8")
-    (capture.folder / library.AUDIO_NAME).write_bytes(b"RIFF")
+    library.atomic_json(capture.folder / library.DRAFT_NAME, {"version": 1, "shots": []})
+    _audio(capture.folder / library.AUDIO_NAME)
     (capture.folder / "walkthrough.json").unlink()
     recover = Mock()
     widget = WalkthroughLibraryDialog(root=capture.root, recover=recover)
@@ -270,6 +270,71 @@ def test_a_draft_shows_that_it_is_recovering(capture):
         review.recover_button.click()
         recover.assert_called_once()
         assert review.notice.isVisible() and "Recovering" in review.notice.text()
-        assert not review.recover_button.isEnabled()
+        # A later engine failure can be retried without reopening the library.
+        assert review.recover_button.isEnabled()
+    finally:
+        widget.close()
+
+
+def test_missing_audio_can_be_retried_in_place_after_a_locked_startup(capture, monkeypatch):
+    from config import config
+    from services.recording_journal import RecordingJournal, recover_recordings
+
+    output = str(capture.root.parent / "recorded.wav")
+    recordings = str(capture.root.parent / "recordings")
+    monkeypatch.setattr(config, "RECORDED_AUDIO_FILE", output)
+    monkeypatch.setattr(config, "RECORDINGS_FOLDER", recordings)
+    journal = RecordingJournal(output, 16000, 1, 2, lambda msg: None)
+    journal.append(b"\0\0" * 16000)
+    assert journal.finish()
+    (capture.folder / "walkthrough.json").unlink()
+    library.atomic_json(capture.folder / library.DRAFT_NAME, dict(
+        version=1, journal_id=journal.directory.name, shots=[],
+        started_at="2026-10-21T14:32:05"))
+    assert recover_recordings(output, recordings) == []
+    recover = Mock(return_value="Speech engine unavailable")
+    widget = WalkthroughLibraryDialog(root=capture.root, recover=recover)
+    try:
+        _wait_for_list(widget)
+        widget.review.recover_button.click()
+        _wait(widget)
+        recover.assert_not_called()
+        assert "No matching audio" in widget.review.notice.text()
+        assert widget.review.recover_button.isEnabled()
+        assert journal.close()
+        widget.review.recover_button.click()
+        _wait(widget)
+        recover.assert_called_once_with(str(capture.folder))
+        assert widget.review.notice.text() == "Speech engine unavailable"
+        assert widget.review.recover_button.isEnabled()
+        assert (capture.folder / library.AUDIO_NAME).is_file()
+    finally:
+        journal.close()
+        widget.close()
+
+
+def test_choose_wav_repairs_a_truncated_copy_and_leaves_both_choices_available(capture, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog, QPushButton
+
+    folder = capture.folder
+    (folder / "walkthrough.json").unlink()
+    library.atomic_json(folder / library.DRAFT_NAME, dict(
+        version=1, started_at="2026-10-21T14:32:05", shots=[]))
+    (folder / library.AUDIO_NAME).write_bytes(b"RIFF")
+    saved = capture.root.parent / "retained.wav"
+    _audio(saved)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(saved), ""))
+    resume, recover = Mock(), Mock()
+    widget = WalkthroughLibraryDialog(root=capture.root, recover=recover, prepare_resume=Mock(), resume=resume)
+    try:
+        _wait_for_list(widget)
+        review = widget.review
+        next(b for b in review.findChildren(QPushButton) if b.text() == "Choose WAV…").click()
+        _wait(widget)
+        assert (folder / library.AUDIO_NAME).read_bytes() == saved.read_bytes()
+        assert review.recover_button.isEnabled()
+        assert any(b.text() == "Resume recording" and b.isEnabled() for b in review.board.findChildren(QPushButton))
+        resume.assert_not_called()
+        recover.assert_not_called()
     finally:
         widget.close()

@@ -323,6 +323,8 @@ class UIController(QObject):
         self.on_walkthrough: Optional[Callable[[str], None]] = None
         self.on_screenshot: Optional[Callable[[str], None]] = None
         self.on_recover_walkthrough = None
+        self.prepare_walkthrough_resume = None
+        self.on_resume_walkthrough = None
         # Whether a finished walkthrough's AI write-up is running; set by the app.
         self.walkthrough_writing_up = None
         self.acquire_walkthrough_library = None
@@ -535,6 +537,8 @@ class UIController(QObject):
         walkthrough_tab.review.bind(
             copy_files=self.copy_files_to_clipboard,
             recover=lambda folder: self.on_recover_walkthrough and self.on_recover_walkthrough(folder),
+            prepare_resume=lambda folder, cancel: self.prepare_walkthrough_resume(folder, cancel),
+            resume=lambda prepared: self.on_resume_walkthrough(prepared),
             acquire=lambda: self.acquire_walkthrough_library and self.acquire_walkthrough_library(),
             release=lambda: self.release_walkthrough_library and self.release_walkthrough_library(),
             submit=self._submit_walkthrough_work)
@@ -1385,6 +1389,7 @@ class UIController(QObject):
             self._walkthrough_library = WalkthroughLibraryDialog(
                 self.main_window, copy_files=self.copy_files_to_clipboard,
                 recover=self.on_recover_walkthrough,
+                prepare_resume=self.prepare_walkthrough_resume, resume=self.on_resume_walkthrough,
                 acquire=self.acquire_walkthrough_library,
                 release=self.release_walkthrough_library,
                 submit=self.submit_walkthrough_library)

@@ -320,7 +320,12 @@ class AudioRecorder:
         """Set the callback receiving audio chunks for streaming transcription."""
         self.streaming_callback = callback
 
-    def start_recording(self) -> bool:
+    def prepare_resume(self, audio_path) -> RecordingJournal:
+        """Seed a fresh crash-safe journal with the old narration on a worker."""
+        return RecordingJournal(self.output_file, self.rate, self.channels,
+                                np.dtype(self.dtype).itemsize, logger.error, initial_wav=audio_path)
+
+    def start_recording(self, *, prepared_journal: Optional[RecordingJournal] = None) -> bool:
         """Open the input stream before marking the session as recording."""
         if self.is_recording or (self.recording_thread and self.recording_thread.is_alive()):
             logger.warning("Recording already in progress")
@@ -356,11 +361,18 @@ class AudioRecorder:
             self._pause_started_mono = None
             self.pause_spans = []
             token = self._session_token
-            self._audio_spool = RecordingJournal(
+            def on_error(message):
+                if token is self._session_token:
+                    self._fail_capture(message)
+
+            self._audio_spool = prepared_journal or RecordingJournal(
                 self.output_file, self.rate, self.channels,
-                np.dtype(self.dtype).itemsize,
-                lambda message: self._fail_capture(message) if token is self._session_token else None,
+                np.dtype(self.dtype).itemsize, on_error,
             )
+            if prepared_journal is not None:
+                prepared_journal.set_error_callback(on_error)
+                self._recorded_bytes = prepared_journal.written_bytes
+                self._recorded_sample_frames = self._recorded_bytes // prepared_journal.frame_bytes
 
             self.stream, self.active_device = self._open_first(generation)
             self._stream_started_at = time.monotonic()
@@ -389,7 +401,7 @@ class AudioRecorder:
             logger.error("Failed to start recording: %s", e, exc_info=True)
             self._unwind_failed_stream()
             self.is_recording = False
-            self.clear_recording_data()
+            self.clear_recording_data(discard=prepared_journal is not None)
             return False
 
     @staticmethod

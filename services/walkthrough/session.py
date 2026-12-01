@@ -252,6 +252,12 @@ class WalkthroughSession:
         self._writer: Optional[ThreadPoolExecutor] = None
         self._open = True
         self._journal_id = ""
+        self.recovering = False
+        self.audio_name = "audio.wav"
+        self._previous_draft: dict | None = None
+        self._previous_count = 0
+        self.pending_removals: set[str] = set()
+        self._file_number = 0
         #: The built document; set by the job worker before it delivers.
         self.result: Optional[WalkthroughResult] = None
         #: What an AI write-up of ``result`` reads once the job is done:
@@ -341,6 +347,8 @@ class WalkthroughSession:
             if place is None:
                 return False
             _remove(self._board_locked(), place)
+            if number <= self._previous_count:
+                self.pending_removals.add(self._shots[number - 1].path.name)
             # After its own write: the writer runs one task at a time, in order.
             self._deletes.append(self._writer.submit(self._delete_shot, self._shots[number - 1]))
         return True
@@ -369,7 +377,8 @@ class WalkthroughSession:
         return True
 
     def _delete_shot(self, shot: Shot) -> None:
-        shot.path.unlink(missing_ok=True)
+        if shot.number > self._previous_count:
+            shot.path.unlink(missing_ok=True)
         self._checkpoint()
 
     def add_shot(self, image: "QImage", kept_at_s: float) -> Optional[Shot]:
@@ -389,7 +398,8 @@ class WalkthroughSession:
                 logger.error("Could not create the walkthrough folder: %s", exc)
                 raise ScreenshotNotSaved(exc.errno, exc.strerror or str(exc)) from exc
             index = len(self._shots)
-            shot = Shot(index + 1, folder / f"shot-{index + 1}.png", max(0.0, float(kept_at_s)))
+            self._file_number += 1
+            shot = Shot(index + 1, folder / f"shot-{self._file_number}.png", max(0.0, float(kept_at_s)))
             self._shots.append(shot)
             if self._board is not None:
                 self._board[-1].shot = index
@@ -399,16 +409,31 @@ class WalkthroughSession:
             self._saves.append(self._writer.submit(self._write_shot, image.copy(), shot))
         return shot
 
+    def prepare_continuation(self, draft: dict, duration: float) -> None:
+        """Extend this draft's board while keeping the pre-resume state for Cancel."""
+        self._previous_draft = draft
+        self._previous_count = len(self._shots)
+        # A removed or missing image can leave holes in the filename sequence.
+        self._file_number = max((int(p.stem[5:]) for p in self.folder().glob("shot-*.png")
+                                 if p.stem[5:].isascii() and p.stem[5:].isdigit()), default=0)
+        self._shots = [Shot(s.number, s.path, min(s.kept_at_s, duration)) for s in self._shots]
+        self._notes = [(start, min(end, duration)) for start, end in self._notes if start < duration]
+
     def checkpoint_recording(self, journal_id: str) -> None:
         """Link this draft to the recorder's crash-safe journal, off the Qt thread."""
         with self._lock:
             self._journal_id = journal_id
+            if self._previous_draft is not None:
+                self.audio_name = f"audio-{journal_id}.wav"
             self._folder_locked()
             if self._writer is None:
                 self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="walkthrough-shots")
-            self._writer.submit(self._checkpoint)
+            resumed = self._previous_draft is not None
+            checkpoint = self._writer.submit(self._checkpoint, required=resumed)
+        if resumed:
+            checkpoint.result()  # Publish the new journal identity before showing Resume as successful.
 
-    def _checkpoint(self) -> None:
+    def _checkpoint(self, *, required: bool = False) -> None:
         from services.walkthrough.library import DRAFT_NAME, atomic_json
 
         with self._lock:
@@ -418,15 +443,19 @@ class WalkthroughSession:
             on_board = sorted(s.shot for s in self._board_locked() if s.shot is not None)
             # A note still held when the app stops runs to the end (null).
             held = [*self._notes, *([(self._note_from, None)] if self._note_from is not None else [])]
-            value = dict(version=1, started_at=self.started_at.isoformat(),
+            value = dict(version=2 if self._previous_draft is not None else 1, started_at=self.started_at.isoformat(),
                          journal_id=self._journal_id,
                          shots=[dict(shot=self._shots[i].path.name, kept_at_s=self._shots[i].kept_at_s)
                                 for i in on_board],
                          notes_s=[[start, None if end == math.inf else end] for start, end in held])
+            if self.pending_removals:
+                value["pending_removals"] = sorted(self.pending_removals)
         if folder is not None:
             try:
                 atomic_json(folder / DRAFT_NAME, value)
             except OSError:
+                if required:
+                    raise
                 logger.exception("Could not checkpoint walkthrough recovery metadata")
 
     def preserve_audio(self, source: str) -> None:
@@ -434,10 +463,8 @@ class WalkthroughSession:
         import os
         import shutil
 
-        from services.walkthrough.library import AUDIO_NAME
-
         folder = self.folder()
-        destination = folder / AUDIO_NAME
+        destination = folder / self.audio_name
         if Path(source).resolve() != destination.resolve():
             temporary = folder / ".audio.tmp"
             try:
@@ -445,7 +472,21 @@ class WalkthroughSession:
                 os.replace(temporary, destination)
             finally:
                 temporary.unlink(missing_ok=True)
-        self._checkpoint()
+        # Serialize the final checkpoint behind pending shots and notes. An
+        # older writer must not replace it after the document is completed.
+        with self._lock:
+            saved = self._writer.submit(self._checkpoint) if self._writer is not None else None
+        if saved is not None:
+            saved.result()
+        else:
+            self._checkpoint()
+
+    def has_recovery_audio(self) -> bool:
+        from services.walkthrough.library import DRAFT_NAME
+
+        with self._lock:
+            folder = self._folder
+        return bool(folder and (folder / self.audio_name).is_file() and (folder / DRAFT_NAME).is_file())
 
     def _write_shot(self, image: "QImage", shot: Shot) -> bool:
         written = _write_png(image, shot.path)
@@ -515,6 +556,18 @@ class WalkthroughSession:
         if writer is not None:
             writer.shutdown(wait=True)
         if folder is None:
+            return
+        if self._previous_draft is not None:
+            from services.walkthrough.library import DRAFT_NAME, atomic_json, read_json
+
+            if (folder / document.MANIFEST_NAME).is_file() and not (folder / DRAFT_NAME).exists():
+                return  # The resumed document was already committed.
+            if read_json(folder / DRAFT_NAME) != self._previous_draft:
+                atomic_json(folder / DRAFT_NAME, self._previous_draft)
+            for shot in shots[self._previous_count:]:
+                shot.path.unlink(missing_ok=True)
+            if self.audio_name == f"audio-{self._journal_id}.wav":
+                (folder / self.audio_name).unlink(missing_ok=True)
             return
         names = (document.MARKDOWN_NAME, document.PDF_NAME, document.MANIFEST_NAME,
                  write_up.MARKDOWN_NAME, write_up.PDF_NAME, write_up.DOCX_NAME,
