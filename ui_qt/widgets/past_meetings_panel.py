@@ -286,7 +286,9 @@ class PastMeetingItem(QFrame):
             )
 
     def _can_edit(self) -> bool:
-        return self.meeting.get("status") in {"ended", "failed", "canceled"}
+        # A paired computer's copy is replaced by its next upload.
+        return (self.meeting.get("status") in {"ended", "failed", "canceled"}
+                and not self.meeting.get("origin_device_id"))
 
     def _show_context_menu(self, pos) -> None:
         menu = context_menu(self)

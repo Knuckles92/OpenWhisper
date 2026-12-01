@@ -2168,8 +2168,12 @@ def test_saved_meeting_editor_reuses_retained_store(runtime, repo, monkeypatch):
     rt.meeting_state_changed.connect(received.append)
     from services.remote_records.sync import record_sync
 
-    monkeypatch.setattr(record_sync, "record_edited", lambda *_: None)
-    monkeypatch.setattr(record_sync, "wake", lambda: None)
+    # Swap the proxy's target: an attribute set on the proxy itself would
+    # shadow __getattr__ for every later test once monkeypatch "restores" it.
+    edited = []
+    monkeypatch.setattr(record_sync, "_instance", SimpleNamespace(
+        record_edited=lambda *args: edited.append(args), wake=lambda: None,
+    ))
     with rt.meeting_editor(meeting_id) as (load, save):
         assert rt.meeting_in_use(meeting_id)
         page = load(None)
@@ -2182,3 +2186,4 @@ def test_saved_meeting_editor_reuses_retained_store(runtime, repo, monkeypatch):
         save(page.revision, [{"op": "set_title", "text": "Review"}])
     assert store.snapshot()["title"] == "Review"
     assert received[-1]["display_title"] == "Review"
+    assert edited == [("meeting", meeting_id)]

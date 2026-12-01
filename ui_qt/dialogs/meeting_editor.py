@@ -133,16 +133,22 @@ class MeetingEditorDialog(QDialog):
         self.transcript.setColumnWidth(0, 85)
         self.transcript.setColumnWidth(1, 125)
         self.transcript.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        # Whole lines, so a speaker can be judged by what was said.
+        self.transcript.setWordWrap(True)
+        self.transcript.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.transcript.verticalHeader().hide()
         self.transcript.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.transcript.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.transcript.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.transcript.itemSelectionChanged.connect(self._update_assignment_action)
+        self.transcript.itemDoubleClicked.connect(self._assign_speaker)
         layout.addWidget(self.transcript)
+        actions = QHBoxLayout()
         self.assign_button = QPushButton("Assign speaker…")
+        self.assign_button.setToolTip("Select one or more rows, then choose who spoke them")
         self.assign_button.clicked.connect(self._assign_speaker)
-        layout.addWidget(self.assign_button, alignment=Qt.AlignmentFlag.AlignLeft)
-        pager = QHBoxLayout()
+        actions.addWidget(self.assign_button)
+        actions.addStretch()
         self.previous = QPushButton("Previous")
         self.previous.clicked.connect(lambda: self._request_page(self._cursors[:-1]))
         self.next = QPushButton("Next")
@@ -150,11 +156,10 @@ class MeetingEditorDialog(QDialog):
             lambda: self._request_page([*self._cursors, self._page.next_cursor])
         )
         self.page_number = QLabel()
-        pager.addWidget(self.previous)
-        pager.addWidget(self.page_number)
-        pager.addWidget(self.next)
-        pager.addStretch()
-        layout.addLayout(pager)
+        actions.addWidget(self.previous)
+        actions.addWidget(self.page_number)
+        actions.addWidget(self.next)
+        layout.addLayout(actions)
         self.tabs.addTab(tab, "&Transcript")
 
     def _request_page(self, cursors, *, reset=False, saved=False):
@@ -197,9 +202,13 @@ class MeetingEditorDialog(QDialog):
             category = "Meeting minutes" if note["card"] == "live_notes" else "Personal note"
             heading = (note.get("data") or {}).get("heading") or ""
             first_line = (note["text"].splitlines() or [""])[0]
-            item = QListWidgetItem(f"{category}  ·  {heading or first_line[:100]}")
+            label = f"{category}  ·  {heading or first_line[:100]}"
+            if key in self._note_changes:
+                label += "  ·  unsaved"
+            item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, key)
-            item.setToolTip(escape(note["text"]))
+            # Rich text so long notes wrap and markup in them stays literal.
+            item.setToolTip("<p>" + escape(note["text"]).replace("\n", "<br>") + "</p>")
             self.notes.addItem(item)
             if key == select:
                 self.notes.setCurrentItem(item)
@@ -208,7 +217,14 @@ class MeetingEditorDialog(QDialog):
     def _render_speakers(self, select=None):
         self.speakers.clear()
         for key, speaker in self._participants().items():
-            item = QListWidgetItem(speaker["display_name"])
+            label = speaker["display_name"]
+            if key in self._speaker_changes:
+                label += "  ·  unsaved"
+            elif speaker.get("is_provisional"):
+                label += "  ·  suggested"
+            item = QListWidgetItem(label)
+            if speaker.get("is_provisional") and key not in self._speaker_changes:
+                item.setToolTip("Rename this speaker, or keep the name, to confirm it")
             item.setData(Qt.ItemDataRole.UserRole, key)
             self.speakers.addItem(item)
             if key == select:
@@ -230,7 +246,11 @@ class MeetingEditorDialog(QDialog):
                 segment["text"],
             )):
                 item = QTableWidgetItem(value)
-                item.setToolTip(escape(value))
+                if column == 1 and segment["id"] in self._assignments:
+                    font = item.font()
+                    font.setItalic(True)
+                    item.setFont(font)
+                    item.setToolTip("Unsaved speaker change")
                 self.transcript.setItem(row, column, item)
         self.transcript.clearSelection()
         self._update_assignment_action()
@@ -305,8 +325,8 @@ class MeetingEditorDialog(QDialog):
         self._edit_speaker(object(), "")
 
     def _rename_speaker(self):
-        item = self.speakers.currentItem()
-        self._edit_speaker(item.data(Qt.ItemDataRole.UserRole), item.text())
+        key = self.speakers.currentItem().data(Qt.ItemDataRole.UserRole)
+        self._edit_speaker(key, self._participants()[key]["display_name"])
 
     def _edit_speaker(self, key, original):
         name, ok = QInputDialog.getText(
@@ -393,13 +413,22 @@ class MeetingEditorDialog(QDialog):
         return ops
 
     def _dirty(self):
-        return self._page is not None and bool(
-            self.title_field.text() != self._page.title
-            or self._note_changes or self._speaker_changes or self._assignments
+        return bool(self._pending_count())
+
+    def _pending_count(self):
+        if self._page is None:
+            return 0
+        return (
+            (self.title_field.text() != self._page.title)
+            + len(self._note_changes) + len(self._speaker_changes) + len(self._assignments)
         )
 
     def _update_save_button(self):
-        self.save_button.setEnabled(self._dirty() and self._future is None)
+        count = self._pending_count()
+        self.save_button.setText(
+            f"Save {count} change{'s' if count != 1 else ''}" if count else "Save changes"
+        )
+        self.save_button.setEnabled(bool(count) and self._future is None)
 
     def _save_changes(self):
         try:

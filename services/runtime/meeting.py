@@ -1778,13 +1778,24 @@ class MeetingRuntime(QObject):
             self._wake_record_sync()
 
     def _editable_meeting(self, meeting_id: str) -> dict:
+        from meeting.editor import SavedMeetingEditError
+
         if self._archive_starting or self.meeting_busy(meeting_id):
-            raise ValueError("Wait for the meeting's current work to finish.")
+            raise SavedMeetingEditError("busy", "Wait for the meeting's current work to finish.")
         meeting = self._repository().get_meeting(meeting_id)
         if meeting is None:
-            raise ValueError("This meeting is no longer available on this computer.")
+            raise SavedMeetingEditError(
+                "not_found", "This meeting is no longer available on this computer."
+            )
+        if meeting.get("origin_device_id") is not None:
+            # A paired computer's copy is replaced by its next upload.
+            raise SavedMeetingEditError(
+                "not_found", "This meeting belongs to a paired computer. Edit it there."
+            )
         if meeting["status"] not in {"ended", "failed", "canceled"}:
-            raise ValueError("Finish or recover this meeting before editing it.")
+            raise SavedMeetingEditError(
+                "busy", "Finish or recover this meeting before editing it."
+            )
         return meeting
 
     def load_meeting_editor(self, meeting_id: str, cursor: tuple | None = None):
@@ -1795,7 +1806,19 @@ class MeetingRuntime(QObject):
         )
 
     def save_meeting_editor(self, meeting_id: str, revision, ops: list[dict]) -> None:
-        from meeting.editor import save_editor_changes
+        from meeting.editor import raise_for_rejected
+
+        raise_for_rejected(self.apply_saved_meeting_ops(meeting_id, ops, revision))
+
+    def apply_saved_meeting_ops(self, meeting_id: str, ops: list[dict], revision=None) -> list:
+        """Apply one all-or-nothing host batch to a finished local meeting.
+
+        ``revision`` is the saved state the caller based its edits on; None
+        applies to the current state. Raises ``SavedMeetingEditError`` when
+        the meeting cannot take edits; returns one ``OpResult`` per op.
+        """
+        from meeting.editor import SavedMeetingEditError, apply_saved_ops
+        from meeting.interfaces import SavedMeetingRevision
         from meeting.refinalize import FinalizationBusyError, guard_saved_meeting_edit
 
         repository = self._repository()
@@ -1808,11 +1831,16 @@ class MeetingRuntime(QObject):
                     None,
                 )
                 with guard_saved_meeting_edit(meeting_id):
-                    save_editor_changes(
-                        repository, meeting, revision, ops, getattr(owner, "store", None),
+                    results = apply_saved_ops(
+                        repository, meeting, revision or SavedMeetingRevision.from_row(meeting),
+                        ops, getattr(owner, "store", None),
                     )
         except FinalizationBusyError as exc:
-            raise ValueError("Wait for the meeting's current work to finish.") from exc
+            raise SavedMeetingEditError(
+                "busy", "Wait for the meeting's current work to finish."
+            ) from exc
+        if not any(result.ok for result in results):
+            return results
 
         from services.remote_records.sync import record_sync
 
@@ -1826,6 +1854,7 @@ class MeetingRuntime(QObject):
                         self.meeting_state_changed.emit(self._meeting_identity_fields(row))
         except Exception:
             logger.exception("Could not refresh the saved meeting card")
+        return results
 
     def show_past_meeting(self, meeting_id: str) -> None:
         """Load one persisted meeting onto the Meeting Mode leftover card.

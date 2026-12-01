@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from meeting.interfaces import SavedMeetingRevision
+from meeting.interfaces import OpResult, SavedMeetingRevision
 from meeting.state.patches import MAX_NAME_LEN, MAX_TEXT_LEN
 from meeting.stored import load_state, open_store
 from services.titles import TITLE_ERROR_MESSAGE
@@ -52,19 +52,42 @@ def load_editor_page(
     )
 
 
-def save_editor_changes(
+class SavedMeetingEditError(ValueError):
+    """A saved meeting that cannot take edits right now.
+
+    ``code`` uses the automation vocabulary (``busy``, ``not_found``) so MCP
+    callers can report it without parsing the user-facing message.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def apply_saved_ops(
     repository: Any, meeting: dict, revision: SavedMeetingRevision, ops: list[dict],
     store=None,
-) -> None:
+) -> list[OpResult]:
+    """Apply one all-or-nothing host batch on top of ``revision``."""
     if store is None:
         store = open_store(
             repository, meeting["id"], meeting, historical=True,
             normalize_interrupted=False,
         )
-    results = store.apply("host", None, ops, require_all=True, expected=revision)
+    return store.apply("host", None, ops, require_all=True, expected=revision)
+
+
+def raise_for_rejected(results: list[OpResult]) -> None:
     for result in results:
         if not result.ok and result.reason != "batch_rejected":
             raise ValueError(_edit_error(result.reason, result.op["op"]))
+
+
+def save_editor_changes(
+    repository: Any, meeting: dict, revision: SavedMeetingRevision, ops: list[dict],
+    store=None,
+) -> None:
+    raise_for_rejected(apply_saved_ops(repository, meeting, revision, ops, store))
 
 
 def _edit_error(reason: str | None, operation: str) -> str:
