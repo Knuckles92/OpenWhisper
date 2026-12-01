@@ -76,6 +76,7 @@ class MeetingEditorDialog(QDialog):
         layout.addWidget(self.status)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         self.save_button = buttons.addButton("Save changes", QDialogButtonBox.ButtonRole.ApplyRole)
+        self.save_button.setDefault(True)
         self.save_button.clicked.connect(self._save_changes)
         self.reload_button = buttons.addButton("Reload", QDialogButtonBox.ButtonRole.ResetRole)
         self.reload_button.clicked.connect(self._reload)
@@ -356,7 +357,8 @@ class MeetingEditorDialog(QDialog):
         if dialog.exec() == QDialog.DialogCode.Accepted:
             for index in selected:
                 segment = self._page.segments[index.row()]
-                if segment.get("speaker_participant_id") == combo.currentData():
+                if (segment.get("speaker_participant_id") == combo.currentData()
+                        and segment["speaker_pinned"]):
                     self._assignments.pop(segment["id"], None)
                 else:
                     self._assignments[segment["id"]] = combo.currentData()
