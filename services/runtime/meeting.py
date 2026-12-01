@@ -463,7 +463,9 @@ class MeetingRuntime(QObject):
             watcher.keep_recording()
 
     def stop_now_after_call_end(self) -> None:
-        """User clicked 'Stop now' during the call-ended grace countdown."""
+        """User clicked 'Stop now' on the call-ended countdown or 'Stop recording'
+        on the auto-started notice; the detector keeps that call snoozed, so it
+        does not auto-start again while the call continues."""
         self.end_meeting()
 
     def _startup_recovery_worker(self) -> None:

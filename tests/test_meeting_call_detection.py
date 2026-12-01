@@ -708,6 +708,127 @@ class TestCallDetectionUIAndSettings:
         finally:
             card.close()
 
+    def test_reused_card_sizes_to_auto_started_notice_before_placement(self):
+        from ui_qt.widgets.call_detection_toast import CallDetectionCard
+
+        zoom = candidate_from_microphone(
+            ActiveAudioProcess(pid=1, bundle_id="zoom.exe", name="Zoom")
+        )
+        card = CallDetectionCard()
+        try:
+            card.present_offer(zoom, offer_id=1)
+            offer_width = card.width()
+            card.withdraw_offer(1)
+            card.present_auto_started(zoom)
+            assert card.size() == card.sizeHint()
+            assert card.width() < offer_width
+        finally:
+            card.close()
+
+    def test_auto_started_notice_offers_stop_and_keeps_subtitle_on_one_line(self):
+        from ui_qt.widgets.call_detection_toast import CallDetectionCard
+
+        zoom = candidate_from_microphone(
+            ActiveAudioProcess(pid=1, bundle_id="zoom.exe", name="Zoom")
+        )
+        card = CallDetectionCard()
+        try:
+            stopped = []
+            card.stop_now_requested.connect(lambda: stopped.append(True))
+            card.present_auto_started(zoom)
+
+            assert card.stop_recording_btn.isVisibleTo(card)
+            assert not card.start_btn.isVisibleTo(card)
+            assert not card.keep_recording_btn.isVisibleTo(card)
+            label = card.subtitle_label
+            metrics = label.fontMetrics()
+            assert label.width() >= metrics.horizontalAdvance(label.text())
+            assert label.heightForWidth(label.width()) < 2 * metrics.lineSpacing()
+
+            card.stop_recording_btn.click()
+            assert stopped == [True]
+            assert card.mode == "idle"
+        finally:
+            card.close()
+
+    def test_hover_holds_timed_cards_and_leaving_restarts_the_linger(self):
+        from PyQt6.QtCore import QEvent, QPointF
+        from PyQt6.QtGui import QEnterEvent
+        from PyQt6.QtWidgets import QApplication
+
+        from ui_qt.widgets.call_detection_toast import (
+            LINGER_MS,
+            OFFER_TIMEOUT_MS,
+            CallDetectionCard,
+        )
+
+        zoom = candidate_from_microphone(
+            ActiveAudioProcess(pid=1, bundle_id="zoom.exe", name="Zoom")
+        )
+        card = CallDetectionCard()
+        try:
+            for present in (
+                lambda: card.present_offer(zoom, offer_id=7),
+                lambda: card.present_auto_started(zoom),
+            ):
+                present()
+                assert card._dismiss_timer.isActive()
+                assert not card.timeout_bar.held
+
+                point = QPointF(5, 5)
+                QApplication.sendEvent(card, QEnterEvent(point, point, point))
+                assert not card._dismiss_timer.isActive()
+                assert card.timeout_bar.held
+                assert card.timeout_bar.remaining == 1.0
+
+                QApplication.sendEvent(card, QEvent(QEvent.Type.Leave))
+                assert card._dismiss_timer.isActive()
+                assert card._dismiss_timer.interval() == LINGER_MS
+                assert not card.timeout_bar.held
+            assert LINGER_MS < OFFER_TIMEOUT_MS
+
+            # The runtime owns the call-ended grace period: hovering never holds it.
+            card.present_call_ended("Zoom", grace_s=30)
+            point = QPointF(5, 5)
+            QApplication.sendEvent(card, QEnterEvent(point, point, point))
+            assert not card.timeout_bar.held
+            assert card._countdown_timer.isActive()
+        finally:
+            card.close()
+
+    def test_dismissed_card_resets_at_once_and_fades_out(self):
+        from PyQt6.QtCore import QEventLoop, QTimer
+
+        from ui_qt.widgets.call_detection_toast import EXIT_MS, CallDetectionCard
+
+        zoom = candidate_from_microphone(
+            ActiveAudioProcess(pid=1, bundle_id="zoom.exe", name="Zoom")
+        )
+        card = CallDetectionCard()
+        try:
+            card.present_offer(zoom, offer_id=9)
+            assert card.isVisible()
+            card.not_now_btn.click()
+            assert card.mode == "idle"
+
+            loop = QEventLoop()
+            QTimer.singleShot(EXIT_MS + 150, loop.quit)
+            loop.exec()
+            assert not card.isVisible()
+            assert card.windowOpacity() == 1.0
+
+            # A new call during the fade-out brings the card straight back.
+            card.present_offer(zoom, offer_id=10)
+            card.withdraw_offer(10)
+            card.present_auto_started(zoom)
+            loop = QEventLoop()
+            QTimer.singleShot(EXIT_MS + 150, loop.quit)
+            loop.exec()
+            assert card.isVisible()
+            assert card.mode == "auto_started"
+        finally:
+            card.close()
+
     def test_settings_meeting_calls_page_persists_and_reloads(self):
         from services.settings import (
             MeetingCallDetectionPolicy,
