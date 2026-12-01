@@ -78,6 +78,23 @@ time.sleep(60)
         child.communicate(timeout=5)
 
 
+def test_incomplete_retained_wav_is_rebuilt_before_journal_is_removed(tmp_path):
+    from services.recording_journal import _recovered_wav_path, _session_format
+
+    output = str(tmp_path / "capture.wav")
+    saved = str(tmp_path / "recordings")
+    journal = RecordingJournal(output, 16000, 1, 2, lambda msg: None)
+    pcm = np.arange(4096, dtype=np.int16).tobytes()
+    journal.append(pcm)
+    assert journal.close()
+    meta, _ = _session_format(journal.directory)
+    target = _recovered_wav_path(meta, saved, journal.directory)
+    target.write_bytes(b"RIFF")
+    assert recover_recordings(output, saved) == [str(target)]
+    with wave.open(str(target), "rb") as wav:
+        assert wav.readframes(4096) == pcm
+
+
 def test_disk_full_stops_recording_and_reports_once(tmp_path, monkeypatch):
     monkeypatch.setattr('services.recorder.sd.InputStream', MagicMock())
     recorder = AudioRecorder(output_file=str(tmp_path / 'capture.wav'))

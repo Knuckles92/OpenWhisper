@@ -143,6 +143,9 @@ OpenWhisper window when open).
 Options:
   -h, --help              Show this help and exit.
   --version               Print the version and exit.
+  --export-log DAY OUTPUT.txt
+                          Copy retained application log entries for a local
+                          date (YYYY-MM-DD or yesterday) to a new text file.
   --diagnostics OUTPUT.json
                           Write a sanitized support report to a new JSON file
                           and exit. Nothing is uploaded.
@@ -183,6 +186,10 @@ def _handle_early_cli() -> None:
         from services.diagnostics import main as diagnostics_main
 
         raise SystemExit(diagnostics_main(sys.argv[2:]))
+    if sys.argv[1:2] == ["--export-log"]:
+        from services.log_export import main as export_log
+
+        raise SystemExit(export_log(sys.argv[2:]))
     if sys.argv[1:2] == ["--api"]:
         from services.agent_api.cli import main
 

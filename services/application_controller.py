@@ -344,6 +344,8 @@ class ApplicationController(QObject):
         )
         self.ui_controller.on_retranscribe = self.retranscribe_audio
         self.ui_controller.on_recover_walkthrough = self.transcription_runtime.recover_walkthrough
+        self.ui_controller.prepare_walkthrough_resume = self.walkthrough_runtime.prepare_resume
+        self.ui_controller.on_resume_walkthrough = self.walkthrough_runtime.resume
         self.ui_controller.walkthrough_writing_up = lambda: self.transcription_runtime.writing_up
         self.ui_controller.acquire_walkthrough_library = self._acquire_walkthrough_library
         self.ui_controller.release_walkthrough_library = self._release_walkthrough_library
@@ -837,6 +839,8 @@ class ApplicationController(QObject):
                 return "Wait for the backup or restore to finish."
             if self._walkthrough_library_busy:
                 return "Wait for the other walkthrough change to finish."
+            if runtime._walkthrough is not None and self.recorder.is_recording:
+                return "Finish recording the walkthrough first."
             if runtime.writing_up:
                 return "Wait for the AI write-up to finish."
             job = runtime._active_job

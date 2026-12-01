@@ -473,15 +473,24 @@ retry leaves existing documents available. It runs in the background;
 While recording, `draft.json` checkpoints screenshot order, timing, when you
 held **Hold for note**, and the identity of the recorder's crash-safe audio
 journal. Once stopped, `audio.wav`
-keeps an independent recording beside the screenshots. After an interruption,
-restart OpenWhisper so startup recovery can join the recovered audio to its
-draft, then choose **Recover draft**. It transcribes the saved sections using
-your current voice model. A screenshot you removed while recording stays out,
-and a note you held is cut out of the document and goes to the write-up; the
-order you moved screenshots into is not kept, so a recovered draft has them
-in the order taken. Screenshots whose writes never completed are left
-out; a draft without recoverable audio keeps its screenshots and explains
-why it cannot yet be finished. **Refresh** updates an already-open list.
+keeps an independent recording beside the screenshots. Open the interrupted
+draft in **Saved Walkthroughs** to choose how to continue.
+
+- **Resume recording** continues the same walkthrough. The column shows your
+  saved screenshots. New narration starts where the recovered audio ends, and
+  **Done** transcribes the whole recording. Canceling a resumed recording
+  restores the draft you reopened. Resumed recordings use microphone audio
+  directly because the earlier audio has no matching echo-cancellation reference.
+- **Recover draft** transcribes the material already saved using your current
+  voice model. Canceling recovery keeps the draft available for another try.
+
+Both choices can retry the recorder's journal if startup missed it. If you
+have the matching WAV in Recordings, **Choose WAV…** attaches it to this draft.
+Use the same recording so the screenshot timings match. If the audio is
+unavailable, **Open capture folder** gives you the screenshots directly.
+Recovery keeps the surviving screenshots in capture order and leaves out
+screenshots you removed. Held notes go to the write-up. **Refresh** updates
+an already-open list.
 
 Retention defaults to **Forever**. In Saved Walkthroughs, set a number of days
 and confirm **Apply retention…** to delete expired completed walkthroughs now

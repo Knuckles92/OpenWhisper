@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import sys
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
@@ -38,7 +39,10 @@ from services.settings import (
 from services.walkthrough.session import ScreenshotNotSaved, WalkthroughSession
 
 if TYPE_CHECKING:
+    from PyQt6.QtGui import QImage
     from services.application_controller import ApplicationController
+    from services.recording_journal import RecordingJournal
+    from services.walkthrough.session import Shot
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +67,16 @@ def shots_label(count: int) -> str:
     if count == 0:
         return WALKTHROUGH_LABEL
     return f"{WALKTHROUGH_LABEL} · {count} shot{'' if count == 1 else 's'}"
+
+
+@dataclass
+class PreparedResume:
+    session: WalkthroughSession
+    journal: RecordingJournal
+    previews: list[tuple[Shot, QImage]]
+
+    def discard(self):
+        self.journal.close(discard=True)
 
 
 class WalkthroughRuntime(QObject):
@@ -141,24 +155,58 @@ class WalkthroughRuntime(QObject):
         else:
             self._begin(source)
 
-    def _begin(self, source: str) -> None:
+    def prepare_resume(self, folder, cancel):
+        """Restore the board and seed the next capture's journal off the Qt thread."""
+        from PyQt6.QtGui import QImageReader
+        from services.walkthrough.library import recovery_session
+        from ui_qt.widgets.walkthrough_panel import THUMB_PX
+
+        session = recovery_session(folder, resume=True)
+        previews = []
+        for shot in session.saved_shots():
+            if cancel.is_set():
+                raise RuntimeError("Canceled")
+            reader = QImageReader(str(shot.path))
+            size = reader.size()
+            if size.isValid():
+                reader.setScaledSize(size.scaled(THUMB_PX, THUMB_PX, Qt.AspectRatioMode.KeepAspectRatio))
+            previews.append((shot, reader.read()))
+        journal = self.controller.recorder.prepare_resume(folder / session.audio_name)
+        if cancel.is_set():
+            journal.close(discard=True)
+            raise RuntimeError("Canceled")
+        return PreparedResume(session, journal, previews)
+
+    def resume(self, prepared: PreparedResume) -> bool:
+        if not self._begin("ui", session=prepared.session, prepared_journal=prepared.journal):
+            prepared.discard()
+            return False
+        if self._panel is not None:
+            for shot, image in prepared.previews:
+                self._panel.add_shot(shot.number, image, shot.kept_at_s)
+        self.controller.recording_destination_changed.emit(shots_label(prepared.session.shot_count))
+        return True
+
+    def _begin(self, source: str, *, session=None, prepared_journal=None) -> bool:
         if self.controller._refuse_dictation_during_meeting():
-            return
+            return False
         if self.controller.transcription_runtime.writing_up:
             # The column is still showing the last one being written up.
             self._tell(WAIT_FOR_WRITE_UP)
-            return
+            return False
         unavailable = self.controller.transcription_readiness_message()
         if unavailable:
             self._tell(unavailable)
-            return
-        session = WalkthroughSession(started_at=datetime.now())
+            return False
+        if session is None:
+            session = WalkthroughSession(started_at=datetime.now())
         # The writer thread can only reach the status line, a Qt signal.
         session.on_save_failed = lambda number: self.controller.status_update.emit(
             f"Screenshot {number} couldn't be saved — the walkthrough keeps recording"
         )
-        if not self.controller.transcription_runtime.start_walkthrough(session, source=source):
-            return
+        options = {"prepared_journal": prepared_journal} if prepared_journal is not None else {}
+        if not self.controller.transcription_runtime.start_walkthrough(session, source=source, **options):
+            return False
         self._active = True
         self._ui.set_walkthrough_active(True)
         self._attach(self._ui.walkthrough_panel)
@@ -187,6 +235,7 @@ class WalkthroughRuntime(QObject):
             ),
         )
         logger.info("Walkthrough started")
+        return True
 
     def _attach(self, panel) -> None:
         """Answer the column's buttons; it is made once and kept for every walkthrough."""

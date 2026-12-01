@@ -432,7 +432,7 @@ class TranscriptionRuntime:
             session, self._walkthrough = self._walkthrough, None
         if session is None:
             return
-        if keep:
+        if keep or session.recovering:
             session.end()
         else:
             session.discard()
@@ -527,7 +527,7 @@ class TranscriptionRuntime:
         prune(root)
         if walkthroughs:
             self.controller.status_update.emit(
-                f"Recovered {walkthroughs} walkthrough(s) — open Saved Walkthroughs to finish them")
+                f"Recovered audio for {walkthroughs} walkthrough(s). Open Saved Walkthroughs to resume or finish.")
         elif recovered:
             self.controller.status_update.emit(
                 f'Recovered {len(recovered)} interrupted recording(s) in Recordings'
@@ -540,6 +540,9 @@ class TranscriptionRuntime:
                 or getattr(recorder, 'capture_canceled', False) is True):
             return  # queued notification from a canceled/replaced capture
         self._end_preview()
+        session = self.recording_walkthrough
+        if session is not None:
+            session.close()
         self.controller.recording_state_changed.emit(False)
         self.controller.status_update.emit(message + ' — preserving captured audio')
         self.controller.streaming_runtime.cancel_streaming_session()
@@ -580,14 +583,18 @@ class TranscriptionRuntime:
                 action_id=action_id, source=source, route=route,
             )
 
-    def start_walkthrough(self, session, *, source: str = "hotkey") -> bool:
+    def start_walkthrough(self, session, *, source: str = "hotkey", prepared_journal=None) -> bool:
         """Record a walkthrough whose screenshots ``session`` keeps; False when refused.
 
         The session belongs to the job from here: a Cancel deletes its
         screenshots, and any other end keeps them.
         """
         with self._capture_lock:
-            if not self._start_recording("", JobMode.WALKTHROUGH, source=source):
+            if getattr(self.controller, "_walkthrough_library_busy", False) is True:
+                self.controller.status_update.emit("Wait for the walkthrough library operation to finish")
+                return False
+            if not self._start_recording("", JobMode.WALKTHROUGH, source=source,
+                                         prepared_journal=prepared_journal):
                 return False
             with self._job_lock:
                 self._walkthrough = session
@@ -597,6 +604,10 @@ class TranscriptionRuntime:
                     session.checkpoint_recording(journal.directory.name)
                 except OSError:
                     logger.exception("Could not create walkthrough recovery folder")
+                    if prepared_journal is not None:
+                        self.cancel()
+                        self.controller.status_update.emit("Could not save the resumed draft. Recording stopped.")
+                        return False
             return True
 
     def _begin_job(self, mode: str, settings, selection, **context) -> dictation_pipeline.DictationJob:
@@ -640,7 +651,7 @@ class TranscriptionRuntime:
 
     def _start_recording(self, profile_id: str, mode: str = JobMode.DICTATION,
                          selection=None, *, action_id: str = "", source: str = "hotkey",
-                         route: str = "") -> bool:
+                         route: str = "", prepared_journal=None) -> bool:
         if not self._can_start_recording():
             return False
         # Before the preview and early decoding look at the engine.
@@ -666,7 +677,8 @@ class TranscriptionRuntime:
             if recording_id:
                 self._remote_recording = (backend, recording_id)
         try:
-            started = self.controller.recorder.start_recording()
+            started = (self.controller.recorder.start_recording(prepared_journal=prepared_journal)
+                       if prepared_journal is not None else self.controller.recorder.start_recording())
         except Exception:
             self._release_remote_recording()
             raise
@@ -695,7 +707,8 @@ class TranscriptionRuntime:
         logger.info("Recording started")
         self.controller.ui_controller.clear_transcription_stats()
         self.controller.ui_controller.main_window.clear_partial_transcription()
-        echo_capture_active = self._start_echo_capture(settings)
+        # The reference begins at the live microphone, after any saved prefix.
+        echo_capture_active = prepared_journal is None and self._start_echo_capture(settings)
         self.controller.streaming_runtime.start_streaming_session(show_overlay=mode != JobMode.WALKTHROUGH)
         if mode != JobMode.WALKTHROUGH and not echo_capture_active:
             # A walkthrough is decoded section by section once it stops,
@@ -946,6 +959,15 @@ class TranscriptionRuntime:
                     file_size = os.path.getsize(config.RECORDED_AUDIO_FILE)
 
             self.controller._pending_audio_path = config.RECORDED_AUDIO_FILE
+            # A partial capture or an unavailable engine can end this job before
+            # decoding starts. Keep the WAV with the screenshots first.
+            with self._job_lock:
+                walkthrough = self._walkthrough
+            if walkthrough is not None:
+                try:
+                    walkthrough.preserve_audio(config.RECORDED_AUDIO_FILE)
+                except OSError:
+                    logger.exception("Could not keep the walkthrough's recovery audio")
             self.controller._pending_audio_duration = (
                 self.controller.recorder.get_recording_duration()
             )
@@ -1219,39 +1241,39 @@ class TranscriptionRuntime:
             logger.error(f"Failed to start re-transcription: {exc}", exc_info=True)
             self.on_transcription_error(_start_failure_message(exc))
 
-    def recover_walkthrough(self, folder) -> None:
+    def recover_walkthrough(self, folder) -> str | None:
         """Finish an interrupted walkthrough through the usual job and cancellation path."""
         import wave
         from pathlib import Path
-        from services.walkthrough.library import AUDIO_NAME, recovery_session
+        from services.walkthrough.library import recovery_session
 
-        if self.controller.is_meeting_active() or self.controller.recorder.is_recording:
-            self._report_busy("recovering a walkthrough")
-            return
+        if self.has_active_job or self.controller.is_meeting_active() or self.controller.recorder.is_recording:
+            return self._report_busy("recovering a walkthrough")
         if self.writing_up or getattr(self.controller, "_walkthrough_library_busy", False) is True:
-            self.controller.status_update.emit(
-                "Wait for the walkthrough being saved to finish before recovering one")
-            return
+            message = "Wait for the walkthrough being saved to finish before recovering one"
+            self.controller.status_update.emit(message)
+            return message
         try:
             folder = Path(folder)
             session = recovery_session(folder)
-            audio = folder / AUDIO_NAME
+            audio = folder / session.audio_name
             with wave.open(str(audio), "rb") as wav:
                 duration = wav.getnframes() / wav.getframerate()
-        except (OSError, ValueError, KeyError, TypeError, wave.Error) as exc:
-            self.controller.status_update.emit(f"Couldn't recover the walkthrough: {exc}")
-            return
+            file_size = audio.stat().st_size
+        except (EOFError, OSError, ValueError, KeyError, TypeError, wave.Error) as exc:
+            message = f"Couldn't recover the walkthrough: {exc}"
+            self.controller.status_update.emit(message)
+            return message
         job = self._begin_job(JobMode.WALKTHROUGH, None, "")
         if not self._claim_job(job, require_idle_recorder=True):
-            self._report_busy("recovering a walkthrough")
-            return
+            return self._report_busy("recovering a walkthrough")
         self._forget_recording()
         with self._job_lock:
             self._walkthrough = session
         self._deliver_to_clipboard = True
         self.controller._pending_audio_path = None
         self.controller._pending_audio_duration = duration
-        self.controller._pending_file_size = audio.stat().st_size
+        self.controller._pending_file_size = file_size
         self.controller._pending_streaming_text = ""
         self.controller._pending_source_name = WALKTHROUGH_LABEL
         self.controller.status_update.emit("Recovering walkthrough...")
@@ -1259,7 +1281,10 @@ class TranscriptionRuntime:
             self._submit_transcription_job(str(audio))
         except Exception as exc:
             logger.error("Failed to start walkthrough recovery: %s", exc, exc_info=True)
-            self.on_transcription_error(_start_failure_message(exc))
+            message = _start_failure_message(exc)
+            self.on_transcription_error(message)
+            return message
+        return None
 
     def upload_audio_file(
         self, audio_path: str, duration_seconds: Optional[float] = None
@@ -1832,10 +1857,6 @@ class TranscriptionRuntime:
             session = self._walkthrough
         if session is None:
             raise RuntimeError("The walkthrough's screenshots are missing")
-        try:
-            session.preserve_audio(audio_path)
-        except OSError:
-            logger.exception("Could not keep the walkthrough's recovery audio")
         board = session.storyboard()
         shots = list(board.shots)
         texts, notes = self._timed_decode(backend, lambda: finish.transcribe_sections(
@@ -3138,7 +3159,10 @@ class TranscriptionRuntime:
             name = history_manager.preserve_recording(path)
             if name:
                 status += f' — audio saved in Recordings as {name}'
-                if os.path.abspath(path) == os.path.abspath(config.RECORDED_AUDIO_FILE):
+                with self._job_lock:
+                    session = self._walkthrough
+                if (os.path.abspath(path) == os.path.abspath(config.RECORDED_AUDIO_FILE)
+                        and (session is None or session.has_recovery_audio())):
                     acknowledge = getattr(self.controller.recorder, 'acknowledge_recording', None)
                     if acknowledge:
                         acknowledge()

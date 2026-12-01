@@ -9,6 +9,8 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Added
 
+- **Resume an interrupted walkthrough.** In Saved Walkthroughs, continue recording from the recovered audio or finish the draft with the material already captured. Choose the matching WAV if it was saved separately.
+- **Export logs for a single day.** Run `OpenWhisper --export-log yesterday yesterday.txt` to collect retained application log entries across restarts and rotations.
 - **Edit saved meetings from the desktop.** Open **Edit meeting** from Past Meetings to rename the meeting, add or edit notes, name speakers, and reassign selected transcript segments.
 
 ### Changed

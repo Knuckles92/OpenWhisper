@@ -47,6 +47,7 @@ from PyQt6.QtGui import (
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -74,7 +75,7 @@ from services.settings import (
 from services.walkthrough import library
 from services.walkthrough.document import clock
 from services.walkthrough.write_up import DEFAULT_INSTRUCTIONS
-from ui_qt.utils.file_reveal import reveal_in_file_manager
+from ui_qt.utils.file_reveal import open_folder_in_file_manager, reveal_in_file_manager
 from ui_qt.utils.icons import design_icon, tabler_icon
 from ui_qt.utils.palette import current_palette, token_color
 from ui_qt.utils.restyle import set_style_property
@@ -1195,12 +1196,12 @@ class WalkthroughReview(QWidget):
     #: The default was saved through the star beside a copy format.
     default_copy_format_changed = pyqtSignal(str)
 
-    def __init__(self, parent=None, *, copy_files=None, recover=None,
+    def __init__(self, parent=None, *, copy_files=None, recover=None, prepare_resume=None, resume=None,
                  acquire=None, release=None, submit=None, closable: bool = False):
         super().__init__(parent)
         self.setObjectName("walkthroughReview")
         self.setStyleSheet(_STYLE)
-        self.bind(copy_files=copy_files, recover=recover, acquire=acquire,
+        self.bind(copy_files=copy_files, recover=recover, prepare_resume=prepare_resume, resume=resume, acquire=acquire,
                   release=release, submit=submit)
         self._busy = False
         self._dirty = False
@@ -1265,10 +1266,13 @@ class WalkthroughReview(QWidget):
         self._update_copy_controls()
         self.show_folder(None)
 
-    def bind(self, *, copy_files=None, recover=None, acquire=None, release=None, submit=None):
+    def bind(self, *, copy_files=None, recover=None, prepare_resume=None, resume=None,
+             acquire=None, release=None, submit=None):
         """What copying, recovery and the app's one-operation-at-a-time gate go through."""
         self._copy_files = copy_files
         self._recover = recover
+        self._prepare_resume = prepare_resume
+        self._resume = resume
         self._acquire = acquire or (lambda: None)
         self._release = release or (lambda: None)
         self._submit = submit
@@ -1763,8 +1767,7 @@ class WalkthroughReview(QWidget):
         word = ready and self._result_docx().is_file()
         self.copy_word_action.setEnabled(word)
         self.open_word_button.setEnabled(word)
-        self.recover_button.setEnabled(bool(draft and self._recover and folder
-                                            and (folder / library.AUDIO_NAME).is_file()))
+        self.recover_button.setEnabled(bool(draft and self._recover and folder))
         self.folder_button.setEnabled(folder is not None)
         self.delete_button.setEnabled(folder is not None)
         self.more_button.setVisible(folder is not None)
@@ -1789,16 +1792,26 @@ class WalkthroughReview(QWidget):
         title = QLabel("This walkthrough was interrupted")
         title.setObjectName("wlBannerTitle")
         text.addWidget(title)
-        has_audio = (self._folder / library.AUDIO_NAME).is_file()
-        body = QLabel("Its audio and screenshots were saved. Recover it to transcribe them into a document."
+        has_audio = library.draft_has_audio(self._folder)
+        body = QLabel("Continue adding steps, or recover a document from the audio and screenshots already saved."
                       if has_audio else
-                      "Its screenshots are kept. The audio hasn't been recovered yet; "
-                      "restarting OpenWhisper finishes that.")
+                      "Recover draft looks for this recording again. If you already have "
+                      "its WAV file, choose it to reconnect it to these screenshots.")
         body.setObjectName("wlBannerBody")
         body.setWordWrap(True)
         text.addWidget(body)
         row.addLayout(text, 1)
-        row.addWidget(self.recover_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        actions = QVBoxLayout()
+        row.addLayout(actions)
+        if self._prepare_resume and self._resume:
+            actions.addWidget(self._button("Resume recording", "wlPrimary", self._resume_draft))
+        if not has_audio and self._recover:
+            choose = self._button("Choose WAV…", "wlSecondary", self._choose_draft_audio)
+            actions.addWidget(choose)
+            folder = self._folder
+            actions.addWidget(self._button("Open capture folder", "wlSecondary",
+                                           lambda: open_folder_in_file_manager(str(folder))))
+        actions.addWidget(self.recover_button)
         self.recover_button.show()
         return banner
 
@@ -1925,7 +1938,7 @@ class WalkthroughReview(QWidget):
             except Exception as exc:
                 if not self._cancel.is_set():
                     logger.warning("Walkthrough review operation failed", exc_info=True)
-                error = str(exc)
+                error = str(exc) or type(exc).__name__
             self._finished.emit(result, error)
         try:
             if self._submit is not None:
@@ -2118,10 +2131,51 @@ class WalkthroughReview(QWidget):
 
     def _recover_draft(self):
         if self._folder and self._recover:
-            self._recover(str(self._folder))
-            # One click starts it; a second would only be refused.
-            self.recover_button.setEnabled(False)
-            self._set_notice("Recovering. It appears here once it's transcribed.")
+            folder = self._folder
+            if library.draft_has_audio(folder):
+                self._start_recovery(folder)
+                return
+            from config import config
+
+            self.run(lambda: library.find_draft_audio(
+                folder, Path(config.RECORDINGS_FOLDER), recording_file=config.RECORDED_AUDIO_FILE),
+                after_save=lambda _: self._start_recovery(folder) if not self._cancel.is_set() else None)
+
+    def _resume_draft(self):
+        from config import config
+
+        folder = self._folder
+        def prepare():
+            library.find_draft_audio(folder, Path(config.RECORDINGS_FOLDER),
+                                     recording_file=config.RECORDED_AUDIO_FILE)
+            return self._prepare_resume(folder, self._cancel)
+
+        def start(prepared):
+            if self._cancel.is_set():
+                prepared.discard()
+                self._set_notice("Resume canceled. Your draft is saved.")
+            elif self._resume(prepared):
+                self._set_notice("Recording resumed.")
+            else:
+                self._set_notice("Recording could not start. Your draft is saved.")
+        self.run(prepare, after_save=start)
+
+    def _choose_draft_audio(self):
+        from config import config
+
+        folder = self._folder
+        path, _ = QFileDialog.getOpenFileName(self, "Choose this walkthrough's recording",
+                                              config.RECORDINGS_FOLDER, "WAV recordings (*.wav)")
+        if path:
+            self.run(lambda: library.attach_draft_audio(folder, Path(path)),
+                     done="Recording attached. Resume recording or recover the draft.")
+
+    def _start_recovery(self, folder):
+        error = self._recover(str(folder))
+        if isinstance(error, str) and error:
+            self._set_notice(error)
+            return
+        self._set_notice("Recovering. It appears here once it's transcribed.")
 
     def _open(self):
         if self._folder:
