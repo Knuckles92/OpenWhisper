@@ -871,7 +871,13 @@ def update_meeting_transcript_or_speaker(
         res = _apply_live_op(engine, op)
         meeting_id = str(getattr(engine, "meeting_id", "") or "")
     else:
-        res = _accepted_meeting_op(runtime.apply_saved_speaker_action(meeting_id, op))
+        from meeting.editor import SavedMeetingEditError
+
+        try:
+            results = runtime.apply_saved_meeting_ops(meeting_id, [op])
+        except SavedMeetingEditError as exc:
+            raise ControlError(exc.code, str(exc)) from exc
+        res = _accepted_meeting_op(results)
     return {
         "ok": True,
         "meeting_id": meeting_id,

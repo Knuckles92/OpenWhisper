@@ -261,15 +261,6 @@ class MeetingWebServer:
         )
         future.result(timeout=15)
 
-    def apply_saved_speaker_action(self, meeting_id: str, op: Dict[str, Any]):
-        """Dispatch a speaker edit on the loop that owns the historical store."""
-        if self._loop is None or not self._loop.is_running():
-            raise RuntimeError("Meeting dashboard is unavailable.")
-        future = asyncio.run_coroutine_threadsafe(
-            self._app.state.apply_saved_speaker_action(meeting_id, op), self._loop
-        )
-        return future.result(timeout=15)
-
     def invalidate_connections(self) -> None:
         """Close sockets authenticated with the previous token pair."""
         self._hub.schedule_invalidate_connections()

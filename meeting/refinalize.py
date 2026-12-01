@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import logging
 import threading
+from contextlib import contextmanager
 from weakref import WeakValueDictionary
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -792,6 +793,20 @@ def is_running(meeting_id: str) -> bool:
         return meeting_id in _running_meetings
 
 
+@contextmanager
+def guard_saved_meeting_edit(meeting_id: str):
+    """Exclude a retry or checkout while a saved meeting edit commits."""
+    with _running_lock:
+        if meeting_id in _running_meetings:
+            raise FinalizationBusyError("Wait for the meeting's current work to finish.")
+        _running_meetings.add(meeting_id)
+    try:
+        yield
+    finally:
+        with _running_lock:
+            _running_meetings.remove(meeting_id)
+
+
 class FinalizationClaim:
     """Keep one retry exclusive through caller-side cleanup and publication.
 
@@ -800,7 +815,7 @@ class FinalizationClaim:
     after release and must not be shared by concurrent pipeline calls.
     """
 
-    def __init__(self, meeting_id: str, *, track_latest: bool = True):
+    def __init__(self, meeting_id: str):
         self.meeting_id = meeting_id
         self._active = False
         with _running_lock:
@@ -809,8 +824,7 @@ class FinalizationClaim:
                     "post-meeting steps are already running for this meeting"
                 )
             _running_meetings.add(meeting_id)
-            if track_latest:
-                _latest_claims[meeting_id] = self
+            _latest_claims[meeting_id] = self
             self._active = True
 
     @property

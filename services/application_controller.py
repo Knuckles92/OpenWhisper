@@ -397,6 +397,7 @@ class ApplicationController(QObject):
         self.ui_controller.on_meeting_open_past = (
             self.meeting_runtime.show_past_meeting
         )
+        self.ui_controller.on_meeting_editor = self.meeting_runtime.meeting_editor
         self.ui_controller.on_meeting_copy_transcript = (
             self.meeting_runtime.copy_past_meeting_transcript
         )
