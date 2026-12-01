@@ -770,6 +770,7 @@ class MeetingModeTab(QWidget):
     end_requested = pyqtSignal()
     open_dashboard_requested = pyqtSignal()
     open_report_requested = pyqtSignal()
+    edit_meeting_requested = pyqtSignal(str)
     copy_guest_link_requested = pyqtSignal()
     copy_transcript_requested = pyqtSignal(str)
     cloud_toggled = pyqtSignal(bool)
@@ -1520,6 +1521,17 @@ class MeetingModeTab(QWidget):
         record_actions = QVBoxLayout()
         record_actions.setSpacing(6)
         record_actions.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.finalization_edit_button = self._link_button(
+            "Edit meeting…",
+            "meetingFinalizationEditButton",
+            "Edit the title, notes, and speakers for this saved meeting",
+        )
+        self.finalization_edit_button.clicked.connect(
+            lambda: self.edit_meeting_requested.emit(self._meeting_id)
+        )
+        record_actions.addWidget(
+            self.finalization_edit_button, 0, Qt.AlignmentFlag.AlignRight
+        )
         self.finalization_report_button = self._link_button(
             "Open report",
             "meetingFinalizationReportButton",
@@ -2341,6 +2353,12 @@ class MeetingModeTab(QWidget):
             content.get("speaker_rerun_reason") or ""
         )
         self._update_report_button(view)
+        self.finalization_edit_button.setVisible(bool(self._meeting_id))
+        self.finalization_edit_button.setEnabled(view.status != "running")
+        self.finalization_edit_button.setToolTip(
+            "Wait for finalization to finish" if view.status == "running"
+            else "Edit the title, notes, and speakers for this saved meeting"
+        )
         self.finalization_copy_button.setVisible(
             bool(self._meeting_id) and not view.empty_meeting
             and content.get("has_transcript", True) and view.status != "running"

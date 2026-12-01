@@ -16,6 +16,23 @@ import numpy as np
 
 # Shared value types
 
+class SavedMeetingChanged(RuntimeError):
+    """A saved snapshot changed before its edits could be committed."""
+
+
+@dataclass(frozen=True)
+class SavedMeetingRevision:
+    status: str
+    title: Optional[str]
+    seq: int
+    state_json: Optional[str]
+
+    @classmethod
+    def from_row(cls, row: dict) -> SavedMeetingRevision:
+        return cls(row["status"], row.get("title"), row.get("state_seq") or 0,
+                   row.get("state_json"))
+
+
 #: Channel identifiers for the two capture streams.
 CHANNEL_MIC = "mic"
 CHANNEL_LOOPBACK = "loopback"

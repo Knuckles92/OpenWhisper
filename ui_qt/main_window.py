@@ -416,6 +416,7 @@ class MainWindow(QMainWindow):
     # (family, model).
     host_model_selected = pyqtSignal(str, str)
     past_meeting_requested = pyqtSignal(str)
+    past_meeting_edit_requested = pyqtSignal(str)
     past_meeting_copy_requested = pyqtSignal(str)
     past_meeting_delete_requested = pyqtSignal(str, bool)
     past_meetings_clear_requested = pyqtSignal(bool)
@@ -649,6 +650,9 @@ class MainWindow(QMainWindow):
         self.history_sidebar.retranscribe_requested.connect(self._on_retranscribe_requested)
         self.history_sidebar.past_meeting_selected.connect(
             self.past_meeting_requested.emit
+        )
+        self.history_sidebar.past_meeting_edit_requested.connect(
+            self.past_meeting_edit_requested.emit
         )
         self.history_sidebar.past_meeting_copy_requested.connect(
             self.past_meeting_copy_requested.emit

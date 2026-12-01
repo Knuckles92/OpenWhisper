@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import logging
 import threading
+from contextlib import contextmanager
 from weakref import WeakValueDictionary
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -790,6 +791,20 @@ def is_running(meeting_id: str) -> bool:
     """Whether post-meeting steps are re-running for ``meeting_id`` now."""
     with _running_lock:
         return meeting_id in _running_meetings
+
+
+@contextmanager
+def guard_saved_meeting_edit(meeting_id: str):
+    """Exclude a retry or checkout while a saved meeting edit commits."""
+    with _running_lock:
+        if meeting_id in _running_meetings:
+            raise FinalizationBusyError("Wait for the meeting's current work to finish.")
+        _running_meetings.add(meeting_id)
+    try:
+        yield
+    finally:
+        with _running_lock:
+            _running_meetings.remove(meeting_id)
 
 
 class FinalizationClaim:

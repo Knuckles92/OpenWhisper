@@ -361,6 +361,7 @@ class UIController(QObject):
         self.on_meeting_resume: Optional[Callable] = None
         self.on_meeting_open_dashboard: Optional[Callable] = None
         self.on_meeting_open_past: Optional[Callable] = None  # (meeting_id: str)
+        self.on_meeting_editor: Optional[Callable] = None
         self.on_meeting_copy_transcript: Optional[Callable] = None  # (id) -> str|None
         self.on_meeting_delete_past: Optional[Callable] = None  # (id, delete_recordings)
         self.on_meeting_clear_past: Optional[Callable] = None  # (delete_recordings: bool)
@@ -466,6 +467,7 @@ class UIController(QObject):
         self.main_window.past_meeting_requested.connect(
             self._on_past_meeting_requested
         )
+        self.main_window.past_meeting_edit_requested.connect(self._on_meeting_edit_requested)
         self.main_window.past_meeting_copy_requested.connect(
             self._on_past_meeting_copy_requested
         )
@@ -557,6 +559,7 @@ class UIController(QObject):
         meeting_tab.end_requested.connect(self._on_meeting_end_requested)
         meeting_tab.open_dashboard_requested.connect(self._on_meeting_open_dashboard)
         meeting_tab.open_report_requested.connect(self._on_meeting_open_report)
+        meeting_tab.edit_meeting_requested.connect(self._on_meeting_edit_requested)
         meeting_tab.copy_transcript_requested.connect(self._on_finalization_copy_requested)
         meeting_tab.copy_guest_link_requested.connect(
             lambda: self.on_meeting_copy_guest_link and self.on_meeting_copy_guest_link()
@@ -2264,6 +2267,16 @@ class UIController(QObject):
     def _on_past_meeting_requested(self, meeting_id: str) -> None:
         if self.on_meeting_open_past:
             self.on_meeting_open_past(meeting_id)
+
+    def _on_meeting_edit_requested(self, meeting_id: str) -> None:
+        if not (meeting_id and self.on_meeting_editor):
+            return
+        from ui_qt.dialogs.meeting_editor import MeetingEditorDialog
+
+        with self.on_meeting_editor(meeting_id) as (load, save):
+            dialog = MeetingEditorDialog(self.main_window, load, save)
+            dialog.exec()
+            dialog.deleteLater()
 
     def _on_past_meeting_copy_requested(self, meeting_id: str) -> None:
         if not self.on_meeting_copy_transcript:

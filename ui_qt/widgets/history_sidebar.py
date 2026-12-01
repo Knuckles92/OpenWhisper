@@ -740,6 +740,7 @@ class HistorySidebar(QWidget):
     entry_deleted = pyqtSignal(str)
     retranscribe_requested = pyqtSignal(str)
     past_meeting_selected = pyqtSignal(str)
+    past_meeting_edit_requested = pyqtSignal(str)
     past_meeting_copy_requested = pyqtSignal(str)
     past_meeting_delete_requested = pyqtSignal(str, bool)
     past_meetings_clear_requested = pyqtSignal(bool)
@@ -893,6 +894,9 @@ class HistorySidebar(QWidget):
         self.meetings_content_widget.setFixedWidth(self.EXPANDED_WIDTH)
         self.meetings_content_widget.meeting_selected.connect(
             self.past_meeting_selected.emit
+        )
+        self.meetings_content_widget.edit_meeting_requested.connect(
+            self.past_meeting_edit_requested.emit
         )
         self.meetings_content_widget.copy_transcript_requested.connect(
             self.past_meeting_copy_requested.emit
