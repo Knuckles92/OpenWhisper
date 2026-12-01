@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import json
 import logging
+from functools import partial
 from typing import Any, Optional
 
+from meeting.interfaces import SavedMeetingRevision
 from meeting.state.schema import FinalizationState, MeetingState, parse_state_json
 from meeting.state.segment_ops import make_segment_handler
 from meeting.state.store import MeetingStateStore, repository_segment_lookup
@@ -95,6 +97,7 @@ def compact_finalization_list_fields(meeting: dict[str, Any]) -> dict[str, Any]:
 
 def _historical_payload(
     meeting: dict[str, Any], meeting_id: str, data: dict[str, Any],
+    *, normalize_interrupted: bool,
 ) -> dict[str, Any]:
     """The saved document as a past meeting should be served after a restart."""
     payload = dict(data)
@@ -103,6 +106,8 @@ def _historical_payload(
     payload["status"] = str(meeting.get("status") or payload.get("status") or "ended")
     payload["cloud_enabled"] = bool(meeting.get("cloud_enabled", False))
     payload.setdefault("seq", int(meeting.get("state_seq") or 0))
+    if not normalize_interrupted:
+        return payload
     return settle_interrupted(
         payload,
         cloud_enabled=payload["cloud_enabled"],
@@ -188,6 +193,7 @@ def load_state(
     meeting_id: Optional[str] = None,
     *,
     historical: bool = False,
+    normalize_interrupted: bool = True,
 ) -> MeetingState:
     """Rebuild a meeting's saved state document.
 
@@ -199,6 +205,8 @@ def load_state(
             and AI insights flag win over the snapshot's, and work a restart
             interrupted (final insights, an insight review, a tailored
             report) reads as stopped rather than still running.
+        normalize_interrupted: Disable when refreshing state from another
+            writer in this process, where work can still be running.
 
     Returns:
         The restored state. A missing or unreadable snapshot yields a fresh
@@ -215,14 +223,19 @@ def load_state(
     if historical:
         try:
             return MeetingState.from_dict(
-                _historical_payload(meeting, meeting_id, data or {})
+                _historical_payload(
+                    meeting, meeting_id, data or {},
+                    normalize_interrupted=normalize_interrupted,
+                )
             )
         except Exception:
             logger.exception(
                 "Corrupt state_json for meeting %s; starting from a fresh state",
                 meeting_id,
             )
-            return MeetingState.from_dict(_historical_payload(meeting, meeting_id, {}))
+            return MeetingState.from_dict(_historical_payload(
+                meeting, meeting_id, {}, normalize_interrupted=normalize_interrupted,
+            ))
     if data is not None:
         try:
             return MeetingState.from_dict(data)
@@ -240,10 +253,18 @@ def open_store(
     meeting: dict[str, Any],
     *,
     historical: bool = False,
+    refresh_on_write: bool = False,
+    normalize_interrupted: bool = True,
 ) -> MeetingStateStore:
     """A write-through store over a persisted meeting (see :func:`load_state`)."""
+    refresh_on_write = (
+        refresh_on_write and getattr(repository, "guarded_state_writes", False) is True
+    )
     return MeetingStateStore(
-        load_state(meeting, meeting_id, historical=historical),
+        load_state(
+            meeting, meeting_id, historical=historical,
+            normalize_interrupted=normalize_interrupted,
+        ),
         repository=repository,
         segment_handler=make_segment_handler(repository, meeting_id),
         segment_exists=lambda segment_id: repository.segment_exists(
@@ -255,4 +276,7 @@ def open_store(
             )
         ),
         segment_lookup=repository_segment_lookup(repository, meeting_id),
+        reload_saved=partial(load_state, historical=True, normalize_interrupted=False)
+        if refresh_on_write else None,
+        saved_revision=SavedMeetingRevision.from_row(meeting) if refresh_on_write else None,
     )

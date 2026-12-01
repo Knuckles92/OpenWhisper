@@ -14,6 +14,8 @@ import threading
 import time
 import traceback
 import webbrowser
+from contextlib import contextmanager
+from functools import partial
 from typing import TYPE_CHECKING, Any, Dict, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -188,6 +190,7 @@ class MeetingRuntime(QObject):
         self._guest_url: Optional[str] = None
         self._archive_dashboard = None
         self._archive_starting = False
+        self._open_meeting_editors: set[str] = set()
         # Claimed by start_meeting for the whole start attempt (including the
         # consent round-trip), before the engine exists to report itself.
         self._starting = False
@@ -549,7 +552,7 @@ class MeetingRuntime(QObject):
             return False
         if reveal and fin.card_deferred:
             fin.card_deferred = False
-        if fin.status in {"pending"} and not fin.steps:
+        if not reveal and fin.status == "pending" and not fin.steps:
             return False
         payload = fin.to_dict()
         payload["content_summary"] = self._meeting_content_summary(
@@ -692,6 +695,8 @@ class MeetingRuntime(QObject):
         a meeting moved to the host keeps its copy here until then.
         """
         with self._lock:
+            if meeting_id in self._open_meeting_editors:
+                return True
             engine = self._engine
             archive = self._archive_dashboard
         if engine is not None and getattr(engine, "meeting_id", None) == meeting_id:
@@ -1756,6 +1761,71 @@ class MeetingRuntime(QObject):
         # host authority over the meeting.
         logger.info(f"Opening meeting dashboard: {redact_meeting_url(url)}")
         webbrowser.open(url)
+
+    @contextmanager
+    def meeting_editor(self, meeting_id: str):
+        # Keep a host-only viewing copy here while the user is editing it.
+        with self._lock:
+            self._open_meeting_editors.add(meeting_id)
+        try:
+            yield (
+                partial(self.load_meeting_editor, meeting_id),
+                partial(self.save_meeting_editor, meeting_id),
+            )
+        finally:
+            with self._lock:
+                self._open_meeting_editors.discard(meeting_id)
+            self._wake_record_sync()
+
+    def _editable_meeting(self, meeting_id: str) -> dict:
+        if self._archive_starting or self.meeting_busy(meeting_id):
+            raise ValueError("Wait for the meeting's current work to finish.")
+        meeting = self._repository().get_meeting(meeting_id)
+        if meeting is None:
+            raise ValueError("This meeting is no longer available on this computer.")
+        if meeting["status"] not in {"ended", "failed", "canceled"}:
+            raise ValueError("Finish or recover this meeting before editing it.")
+        return meeting
+
+    def load_meeting_editor(self, meeting_id: str, cursor: tuple | None = None):
+        from meeting.editor import load_editor_page
+
+        return load_editor_page(
+            self._repository(), self._editable_meeting(meeting_id), cursor,
+        )
+
+    def save_meeting_editor(self, meeting_id: str, revision, ops: list[dict]) -> None:
+        from meeting.editor import save_editor_changes
+        from meeting.refinalize import FinalizationBusyError, guard_saved_meeting_edit
+
+        repository = self._repository()
+        try:
+            with self._lock:
+                meeting = self._editable_meeting(meeting_id)
+                owner = next(
+                    (owner for owner in (self._engine, self._archive_dashboard)
+                     if getattr(owner, "meeting_id", None) == meeting_id),
+                    None,
+                )
+                with guard_saved_meeting_edit(meeting_id):
+                    save_editor_changes(
+                        repository, meeting, revision, ops, getattr(owner, "store", None),
+                    )
+        except FinalizationBusyError as exc:
+            raise ValueError("Wait for the meeting's current work to finish.") from exc
+
+        from services.remote_records.sync import record_sync
+
+        record_sync.record_edited("meeting", meeting_id)
+        self._refresh_past_meetings()
+        try:
+            with self._lock:
+                if self._card_meeting_id == meeting_id:
+                    row = repository.get_meeting(meeting_id)
+                    if row is not None:
+                        self.meeting_state_changed.emit(self._meeting_identity_fields(row))
+        except Exception:
+            logger.exception("Could not refresh the saved meeting card")
 
     def show_past_meeting(self, meeting_id: str) -> None:
         """Load one persisted meeting onto the Meeting Mode leftover card.

@@ -330,7 +330,7 @@ class _AppContext:
             return store
         if meeting_id not in self.review_stores:
             self.review_stores[meeting_id] = open_store(
-                self.repository, meeting_id, meeting, historical=True
+                self.repository, meeting_id, meeting, historical=True, refresh_on_write=True
             )
         return self.review_stores[meeting_id]
 
@@ -392,8 +392,9 @@ class _AppContext:
         store = self.live_store(meeting_id)
         if store is not None:
             return await asyncio.to_thread(store.snapshot)
-        if meeting_id in self.review_stores:
-            return await asyncio.to_thread(self.review_stores[meeting_id].snapshot)
+        cached = self.review_stores.get(meeting_id)
+        if cached is not None:
+            return await asyncio.to_thread(cached.saved_snapshot)
         return await asyncio.to_thread(_stored_state, meeting_id, meeting)
 
     async def retitle_saved_meeting(self, meeting_id: str, title: str) -> Dict[str, Any]:

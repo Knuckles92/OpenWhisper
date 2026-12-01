@@ -2147,3 +2147,38 @@ def test_progress_after_retry_returns_cannot_reopen_finished_run(
     assert p.engine.publish_finalization.call_count == publications_before
     assert not p.rt.is_finalizing
     assert p.states[-1]["finalization"]["status"] == "completed"
+
+
+def test_saved_meeting_editor_reuses_retained_store(runtime, repo, monkeypatch):
+    from meeting.refinalize import FinalizationClaim
+    from meeting.stored import open_store
+    from tests.helpers import make_meeting
+
+    rt, _ = runtime
+    monkeypatch.setattr(rt, "_repo", repo)
+    meeting_id = make_meeting(repo)
+    with pytest.raises(ValueError, match="Finish or recover"):
+        rt.load_meeting_editor(meeting_id)
+    repo.update_meeting(meeting_id, status="ended")
+    row = repo.get_meeting(meeting_id)
+    store = open_store(repo, meeting_id, row, historical=True)
+    rt._archive_dashboard = SimpleNamespace(meeting_id=meeting_id, store=store)
+    rt._card_meeting_id = meeting_id
+    received = []
+    rt.meeting_state_changed.connect(received.append)
+    from services.remote_records.sync import record_sync
+
+    monkeypatch.setattr(record_sync, "record_edited", lambda *_: None)
+    monkeypatch.setattr(record_sync, "wake", lambda: None)
+    with rt.meeting_editor(meeting_id) as (load, save):
+        assert rt.meeting_in_use(meeting_id)
+        page = load(None)
+        pending_retry = FinalizationClaim(meeting_id)
+        try:
+            with pytest.raises(ValueError, match="current work"):
+                save(page.revision, [{"op": "set_title", "text": "Review"}])
+        finally:
+            pending_retry.release()
+        save(page.revision, [{"op": "set_title", "text": "Review"}])
+    assert store.snapshot()["title"] == "Review"
+    assert received[-1]["display_title"] == "Review"

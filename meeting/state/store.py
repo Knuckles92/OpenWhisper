@@ -22,7 +22,7 @@ import threading
 from copy import copy, deepcopy
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
-from meeting.interfaces import OpResult
+from meeting.interfaces import OpResult, SavedMeetingChanged, SavedMeetingRevision
 from meeting.corrections import StaleCorrectionSelection
 from meeting.state.patches import SEGMENT_OPS, OpContext, apply_ops
 from meeting.state.schema import MeetingState
@@ -164,6 +164,8 @@ class MeetingStateStore:
         segment_exists: Optional[Callable[[str], bool]] = None,
         segment_pinned: Optional[Callable[[str], bool]] = None,
         segment_lookup: Optional[SegmentLookup] = None,
+        reload_saved: Optional[Callable[[dict], MeetingState]] = None,
+        saved_revision: Optional[SavedMeetingRevision] = None,
     ) -> None:
         """Args:
             state: The state document this store owns.
@@ -185,6 +187,8 @@ class MeetingStateStore:
         self._segment_exists = segment_exists
         self._segment_pinned = segment_pinned
         self._segment_lookup = segment_lookup
+        self._reload_saved = reload_saved
+        self._saved_revision = saved_revision
         self._lock = threading.RLock()
         self._subscribers: List[Subscriber] = []
 
@@ -202,25 +206,52 @@ class MeetingStateStore:
         with self._lock:
             return self._state.to_dict()
 
+    def saved_snapshot(self) -> Dict[str, Any]:
+        """Read a cached history store after reconciling intervening writes."""
+        with self._lock:
+            if self._reload_saved is not None:
+                row = self._repository.get_meeting(self.meeting_id)
+                if row is not None:
+                    self._refresh_saved(row, SavedMeetingRevision.from_row(row))
+            return self._state.to_dict()
+
+    def _refresh_saved(self, row: dict, revision: SavedMeetingRevision) -> None:
+        if self._reload_saved is not None and revision != self._saved_revision:
+            self._state = self._reload_saved(row)
+            self._saved_revision = revision
+
     def with_state(self, fn: Callable[[MeetingState], Any]) -> Any:
         """Run a read-only function against the live state under the lock."""
         with self._lock:
             return fn(self._state)
 
     def apply(self, actor_type: str, actor_id: Optional[str],
-              ops: List[Dict[str, Any]]) -> List[OpResult]:
+              ops: List[Dict[str, Any]], *, require_all: bool = False,
+              expected: Optional[SavedMeetingRevision] = None) -> List[OpResult]:
         """Validate and apply ops; persist, audit, and broadcast the outcome.
 
         Args:
             actor_type: ``agent`` | ``user`` | ``host`` | ``system``.
             actor_id: Participant id / agent name for attribution.
             ops: Op dicts from the shared vocabulary.
+            require_all: Reject the whole batch if any operation fails.
+            expected: The saved revision on which the caller based its edits.
 
         Returns:
             One ``OpResult`` per op. Rejected ops carry ``reason``; applied
             ops carry their assigned ``seq`` and broadcastable ``effect``.
         """
         with self._lock:
+            if self._reload_saved is not None or expected is not None:
+                row = self._repository.get_meeting(self.meeting_id)
+                revision = SavedMeetingRevision.from_row(row) if row else None
+                if revision is None or (expected is not None and expected != revision):
+                    return [OpResult(ok=False, op=op, reason="meeting_changed") for op in ops]
+                expected = revision
+                if self._reload_saved is not None:
+                    self._refresh_saved(row, revision)
+                elif self._state.seq != revision.seq:
+                    return [OpResult(ok=False, op=op, reason="meeting_changed") for op in ops]
             # The live document remains untouched until persistence succeeds.
             candidate = _copy_for_ops(self._state, ops)
             exists, pinned = self._batch_predicates(ops)
@@ -229,10 +260,13 @@ class MeetingStateStore:
             # Own that small payload, independent of callers retaining it.
             results = apply_ops(candidate, deepcopy(ops), ctx)
             self._sequence_results(candidate, results)
+            if require_all and any(not result.ok for result in results):
+                _fail_results([result for result in results if result.ok], "batch_rejected")
+                return results
 
             applied = [r for r in results if r.ok]
             if applied:
-                candidate = self._persist_batch(candidate, applied, actor_type, actor_id)
+                candidate = self._persist_batch(candidate, applied, actor_type, actor_id, expected)
                 if candidate is None:
                     return results
                 self._state = candidate
@@ -255,18 +289,23 @@ class MeetingStateStore:
             result.seq = candidate.seq
 
     def _persist_batch(self, candidate: MeetingState, applied: List[OpResult],
-                       actor_type: str, actor_id: Optional[str]) -> Optional[MeetingState]:
+                       actor_type: str, actor_id: Optional[str],
+                       expected: Optional[SavedMeetingRevision]) -> Optional[MeetingState]:
         """Persist an applied batch; returns the state to adopt, or None after
         marking every op in it failed."""
         if self._repository is None:
             return candidate
         try:
-            persisted = self._repository.on_ops_applied(
-                self._state.meeting_id, candidate.to_dict(), applied,
-                actor_type, actor_id,
-            )
+            args = (self.meeting_id, candidate.to_dict(), applied, actor_type, actor_id)
+            if expected is None:
+                persisted = self._repository.on_ops_applied(*args)
+            else:
+                persisted = self._repository.on_ops_applied(*args, expected=expected)
             if isinstance(persisted, dict):
                 candidate = self._reconcile_persisted(candidate, persisted)
+        except SavedMeetingChanged:
+            _fail_results(applied, "meeting_changed")
+            return None
         except StaleCorrectionSelection:
             _fail_results(applied, "stale_selection")
             return None

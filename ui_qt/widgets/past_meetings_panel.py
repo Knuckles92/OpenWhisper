@@ -104,6 +104,7 @@ class PastMeetingItem(QFrame):
     """Compact card for one persisted meeting session."""
 
     meeting_selected = pyqtSignal(str)
+    edit_meeting_requested = pyqtSignal(str)
     copy_transcript_requested = pyqtSignal(str)
     delete_requested = pyqtSignal(str)
     notes_requested = pyqtSignal(str)
@@ -129,9 +130,21 @@ class PastMeetingItem(QFrame):
         title = fallback_meeting_title(meeting)
         self.title_label = QLabel(title, self)
         self.title_label.setObjectName("pastMeetingTitle")
+        self.title_label.setTextFormat(Qt.TextFormat.PlainText)
         self.title_label.setWordWrap(True)
         apply_scaled_font(self.title_label, 12, QFont.Weight.DemiBold)
-        layout.addWidget(self.title_label)
+        title_row = QHBoxLayout()
+        title_row.addWidget(self.title_label, 1)
+        self.edit_button = QPushButton("Edit")
+        self.edit_button.setObjectName("pastMeetingEditButton")
+        self.edit_button.setAccessibleName("Edit meeting")
+        self.edit_button.setToolTip("Edit the title, notes, and speakers")
+        self.edit_button.setVisible(self._can_edit())
+        self.edit_button.clicked.connect(
+            lambda: self.edit_meeting_requested.emit(self.meeting_id)
+        )
+        title_row.addWidget(self.edit_button, 0, Qt.AlignmentFlag.AlignTop)
+        layout.addLayout(title_row)
 
         meta_row = QHBoxLayout()
         meta_row.setContentsMargins(0, 0, 0, 0)
@@ -272,8 +285,14 @@ class PastMeetingItem(QFrame):
                 f"Could not show meeting recordings in the file manager: {folder}"
             )
 
+    def _can_edit(self) -> bool:
+        return self.meeting.get("status") in {"ended", "failed", "canceled"}
+
     def _show_context_menu(self, pos) -> None:
         menu = context_menu(self)
+        edit_action = menu.addAction("Edit meeting…")
+        edit_action.setEnabled(self._can_edit())
+        edit_action.triggered.connect(lambda: self.edit_meeting_requested.emit(self.meeting_id))
         if self.stored_on:
             open_action = menu.addAction(f"Open (from {self.stored_on})")
             open_action.triggered.connect(self._emit_selected)
@@ -352,6 +371,7 @@ class PastMeetingsPanel(QWidget):
     """Sidebar page listing completed meetings from the meeting repository."""
 
     meeting_selected = pyqtSignal(str)
+    edit_meeting_requested = pyqtSignal(str)
     copy_transcript_requested = pyqtSignal(str)
     delete_meeting_requested = pyqtSignal(str, bool)
     clear_meetings_requested = pyqtSignal(bool)
@@ -408,6 +428,13 @@ class PastMeetingsPanel(QWidget):
         self._selected_id = meeting_id
         self._apply_selection()
         self.meeting_selected.emit(meeting_id)
+
+    def _on_edit_requested(self, meeting_id: str) -> None:
+        meeting = self._meeting_by_id(meeting_id) or {}
+        if meeting.get("stored_on"):
+            self._fetch_from_host(meeting_id, str(meeting["stored_on"]), then="edit")
+        else:
+            self.edit_meeting_requested.emit(meeting_id)
 
     def _card(self, meeting_id: str) -> Optional["PastMeetingItem"]:
         for card in self.findChildren(PastMeetingItem):
@@ -471,6 +498,8 @@ class PastMeetingsPanel(QWidget):
         if then == "open":
             self._selected_id = meeting_id
             self.meeting_selected.emit(meeting_id)
+        elif then == "edit":
+            self.edit_meeting_requested.emit(meeting_id)
 
     def _setup_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -836,6 +865,7 @@ class PastMeetingsPanel(QWidget):
                 annotation=annotations_by_id.get(mid),
             )
             card.meeting_selected.connect(self._on_card_selected)
+            card.edit_meeting_requested.connect(self._on_edit_requested)
             card.copy_transcript_requested.connect(
                 self.copy_transcript_requested.emit
             )

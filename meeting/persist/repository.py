@@ -20,7 +20,7 @@ from meeting.corrections import (StaleCorrectionSelection, correct_segment_text,
                                  correct_text, occurrence_rules, segment_fingerprint,
                                  term_rules)
 
-from meeting.interfaces import OpResult, TranscriptSegment
+from meeting.interfaces import OpResult, SavedMeetingChanged, SavedMeetingRevision, TranscriptSegment
 from meeting.refs import (
     format_meeting_ref,
     load_local_meeting_numbers,
@@ -670,6 +670,7 @@ class SqlMeetingRepository:
     # Write-through state methods reconcile only the independently edited title.
     # The store can adopt that field without reparsing every card/report object.
     state_metadata_only = True
+    guarded_state_writes = True
 
     def __init__(self, db: Optional[Any] = None) -> None:
         if db is None:
@@ -1509,7 +1510,8 @@ class SqlMeetingRepository:
 
     def on_ops_applied(self, meeting_id: str, state: Dict[str, Any],
                        results: List[OpResult], actor_type: str,
-                       actor_id: Optional[str]) -> Dict[str, Any]:
+                       actor_id: Optional[str], *,
+                       expected: Optional[SavedMeetingRevision] = None) -> Dict[str, Any]:
         """Persist ops and return the snapshot reconciled with canonical metadata."""
         ts = utc_now_iso()
         state = dict(state)
@@ -1517,6 +1519,15 @@ class SqlMeetingRepository:
             # A dashboard snapshot may predate an MCP or another dashboard's
             # rename. Serialize the read/merge/write and only retitle on intent.
             session.execute(sql_text("BEGIN IMMEDIATE"))
+            meeting_row = session.get(MeetingSession, meeting_id)
+            if expected is not None and (
+                meeting_row is None
+                or SavedMeetingRevision(
+                    meeting_row.status, meeting_row.title, meeting_row.state_seq or 0,
+                    meeting_row.state_json,
+                ) != expected
+            ):
+                raise SavedMeetingChanged(meeting_id)
             scoped_adds = [result for result in results
                            if result.op.get("op") == "add_item"
                            and result.op.get("card") == "user_notes"
@@ -1559,7 +1570,7 @@ class SqlMeetingRepository:
                 ))
                 self._mirror_effect(session, meeting_id, result)
 
-            row = session.get(MeetingSession, meeting_id)
+            row = meeting_row
             if row is not None:
                 for result in results:
                     if result.ok and result.op.get("op") == "set_title":

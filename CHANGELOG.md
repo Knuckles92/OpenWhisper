@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Added
+
+- **Edit saved meetings from the desktop.** Open **Edit meeting** from Past Meetings to rename the meeting, add or edit notes, name speakers, and reassign selected transcript segments.
+
 ## [2.9.03] - 2026-11-30
 
 ### Added
