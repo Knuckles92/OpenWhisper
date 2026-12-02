@@ -41,6 +41,7 @@ from services.settings import (
     resolve_meeting_backup_agent,
     resolve_meeting_server_bind,
     resolve_meeting_server_port,
+    resolve_meeting_web_ui_enabled,
     resolve_meeting_call_auto_stop,
     resolve_meeting_call_detection_apps,
     resolve_meeting_call_detection_policy,
@@ -95,8 +96,10 @@ def redact_meeting_url(url: Optional[str]) -> str:
     return f"{parts.scheme}://{parts.netloc}/<redacted>"
 
 
-def _require_dashboard_address(engine, result) -> None:
+def _require_dashboard_address(engine, result, options=None) -> None:
     """Abort a start whose result has no dashboard URL, and raise."""
+    if options is not None and getattr(options, "web_ui_enabled", True) is False:
+        return
     if not (result.get("host_url") or result.get("url")):
         abort = getattr(engine, "_abort_start", None)
         if callable(abort):
@@ -158,6 +161,9 @@ class MeetingRuntime(QObject):
     meeting_status_update = pyqtSignal(str)
     meeting_error = pyqtSignal(str)
     meeting_server_started = pyqtSignal(object)
+    meeting_live_segments = pyqtSignal(object)
+    meeting_speech_preview = pyqtSignal(object)
+    meeting_live_digest = pyqtSignal(object)
     meeting_recovery_found = pyqtSignal(object)
     meeting_recovery_scan_failed = pyqtSignal(str)
     # One-time cloud-intelligence consent; the connected slot shows the
@@ -226,6 +232,8 @@ class MeetingRuntime(QObject):
         #: start between the click and ``_build_options``. Every start
         #: rewrites it, so an abandoned one cannot leak into the next.
         self._pending_intent: str = ""
+        #: Optional per-start override for the browser dashboard server.
+        self._pending_web_ui_enabled: Optional[bool] = None
         # Call detection & auto-stop state.
         self._call_watcher = None
         self._pending_call_app_id: Optional[str] = None
@@ -240,6 +248,12 @@ class MeetingRuntime(QObject):
         self.meeting_status_update.connect(ui.set_meeting_status)
         self.meeting_error.connect(ui.on_meeting_error)
         self.meeting_server_started.connect(ui.on_meeting_server_started)
+        if hasattr(ui, "on_meeting_live_segments"):
+            self.meeting_live_segments.connect(ui.on_meeting_live_segments)
+        if hasattr(ui, "on_meeting_speech_preview"):
+            self.meeting_speech_preview.connect(ui.on_meeting_speech_preview)
+        if hasattr(ui, "on_meeting_live_digest"):
+            self.meeting_live_digest.connect(ui.on_meeting_live_digest)
         self.meeting_recovery_found.connect(self._on_recovery_found)
         self.meeting_recovery_scan_failed.connect(self._on_recovery_scan_failed)
         self.meeting_consent_requested.connect(self._on_consent_requested)
@@ -923,6 +937,7 @@ class MeetingRuntime(QObject):
         system_audio_policy: str = "auto",
         intent: str = "",
         title: str = "",
+        web_ui_enabled: Optional[bool] = None,
     ) -> None:
         """Start a meeting using the explicit or remembered cloud setting."""
         self._begin_start(
@@ -931,12 +946,14 @@ class MeetingRuntime(QObject):
             system_audio_policy=system_audio_policy,
             intent=intent,
             title=title,
+            web_ui_enabled=web_ui_enabled,
         )
 
     def start_demo_meeting(
         self,
         cloud_enabled: Optional[bool] = None,
         system_audio_policy: str = "auto",
+        web_ui_enabled: Optional[bool] = None,
     ) -> None:
         """Start a developer-mode meeting with canned transcript data.
 
@@ -947,11 +964,14 @@ class MeetingRuntime(QObject):
             cloud_enabled: Explicit AI insights choice, or None to use
                 the remembered per-meeting toggle.
             system_audio_policy: Session-only capture policy from readiness.
+            web_ui_enabled: Explicit Web UI dashboard choice, or None to use
+                the saved preference.
         """
         self._begin_start(
             cloud_enabled,
             demo=True,
             system_audio_policy=system_audio_policy,
+            web_ui_enabled=web_ui_enabled,
         )
 
     def _begin_start(
@@ -962,6 +982,7 @@ class MeetingRuntime(QObject):
         system_audio_policy: str = "auto",
         intent: str = "",
         title: str = "",
+        web_ui_enabled: Optional[bool] = None,
     ) -> None:
         # ``is_active`` is engine-derived and stays False for the seconds
         # ``_start_worker`` takes, so the authoritative guard is the
@@ -1030,6 +1051,9 @@ class MeetingRuntime(QObject):
 
         self._pending_system_audio_policy = str(system_audio_policy or "auto")
         self._pending_intent = str(intent or "")
+        self._pending_web_ui_enabled = (
+            None if web_ui_enabled is None else bool(web_ui_enabled)
+        )
         from services.titles import MAX_TITLE_LENGTH
 
         clean_title = "".join(
@@ -1091,6 +1115,7 @@ class MeetingRuntime(QObject):
         *,
         demo: bool = False,
         system_audio_policy: str = "auto",
+        web_ui_enabled: Optional[bool] = None,
     ) -> None:
         """Kick off the meeting start on a dedicated thread.
 
@@ -1114,6 +1139,27 @@ class MeetingRuntime(QObject):
         except Exception as exc:
             logger.warning(f"Could not persist meeting cloud toggle: {exc}", exc_info=True)
 
+        pending_web_ui = getattr(self, "_pending_web_ui_enabled", None)
+        web_ui_override = (
+            pending_web_ui
+            if web_ui_enabled is None
+            else bool(web_ui_enabled)
+        )
+        if web_ui_override is not None:
+            try:
+                settings_manager.save_setting(
+                    SettingsKey.MEETING_WEB_UI_ENABLED, bool(web_ui_override)
+                )
+            except Exception as exc:
+                logger.warning(
+                    f"Could not persist meeting web UI toggle: {exc}", exc_info=True
+                )
+        web_ui = (
+            bool(web_ui_override)
+            if web_ui_override is not None
+            else resolve_meeting_web_ui_enabled()
+        )
+
         self.controller.meeting_active = False
         with self._lock:
             # A new meeting replaces any retained post-meeting finalization.
@@ -1126,11 +1172,13 @@ class MeetingRuntime(QObject):
         )
         self.meeting_state_changed.emit(
             {"active": False, "paused": False, "status": "starting",
-             "cloud_enabled": cloud, "finalization": None}
+             "cloud_enabled": cloud, "web_ui_enabled": web_ui,
+             "finalization": None}
         )
         threading.Thread(
             target=self._start_worker,
             args=(cloud, demo, str(system_audio_policy or "auto")),
+            kwargs={"web_ui_enabled": web_ui_override},
             name="meeting-start", daemon=True,
         ).start()
 
@@ -1139,8 +1187,10 @@ class MeetingRuntime(QObject):
         cloud: bool,
         demo: bool = False,
         system_audio_policy: str = "auto",
+        web_ui_enabled: Optional[bool] = None,
     ) -> None:
         engine = None
+        options = None
         try:
             from meeting.engine import MeetingEngine
 
@@ -1150,6 +1200,7 @@ class MeetingRuntime(QObject):
                 cloud,
                 demo=demo,
                 system_audio_policy=system_audio_policy,
+                web_ui_enabled=web_ui_enabled,
             )
             # Retained background dashboards may still own the configured port.
             with self._lock:
@@ -1178,7 +1229,7 @@ class MeetingRuntime(QObject):
             if getattr(options, "asr_remote", None) is None:
                 self.controller.release_local_engine()
             result = engine.start()
-            _require_dashboard_address(engine, result)
+            _require_dashboard_address(engine, result, options)
         except Exception as exc:
             self._start_failed(engine, exc)
             return
@@ -1186,7 +1237,12 @@ class MeetingRuntime(QObject):
         deferred_errors = self._adopt_started_engine(engine, result)
         if deferred_errors is None:
             return
-        self._announce_started(engine, result, cloud=cloud, demo=demo)
+        effective_web_ui = bool(
+            getattr(options, "web_ui_enabled", bool(self._host_url))
+        )
+        self._announce_started(
+            engine, result, cloud=cloud, demo=demo, web_ui=effective_web_ui
+        )
         for message in deferred_errors:
             self.meeting_error.emit(message)
 
@@ -1261,7 +1317,15 @@ class MeetingRuntime(QObject):
             self._deferred_start_errors = []
         return deferred_errors
 
-    def _announce_started(self, engine, result, *, cloud: bool, demo: bool) -> None:
+    def _announce_started(
+        self,
+        engine,
+        result,
+        *,
+        cloud: bool,
+        demo: bool,
+        web_ui: Optional[bool] = None,
+    ) -> None:
         # No meeting_server_started emit here: the engine's own server_started
         # event already carried the URLs to the UI, and a second emit opens a
         # second dashboard tab.
@@ -1279,16 +1343,39 @@ class MeetingRuntime(QObject):
             self._pending_call_title = ""
             self._pending_call_auto_started = False
             watcher = self._call_watcher
+            has_dashboard = bool(self._host_url)
         if watcher is not None and not demo:
             watcher.notify_meeting_started(
                 app_id=app_id,
                 app_label=app_label,
                 started_automatically=auto_started,
             )
+        effective_web_ui = has_dashboard if web_ui is None else bool(web_ui)
         self.meeting_state_changed.emit(
             {"active": True, "paused": False, "status": "active",
-             "cloud_enabled": cloud, **_clock_fields(engine)}
+             "cloud_enabled": cloud, "web_ui_enabled": effective_web_ui,
+             "dashboard_available": has_dashboard, **_clock_fields(engine)}
         )
+        store = getattr(engine, "store", None)
+        if store is not None:
+            digest_fn = getattr(engine, "live_state_digest", None)
+            if callable(digest_fn):
+                try:
+                    digest = digest_fn()
+                    if isinstance(digest, dict):
+                        self.meeting_live_digest.emit(digest)
+                except Exception:
+                    logger.debug("Could not emit initial live digest", exc_info=True)
+            get_transcript = getattr(engine, "get_transcript", None)
+            if callable(get_transcript):
+                try:
+                    initial_rows = list(get_transcript() or [])
+                    if initial_rows:
+                        self._emit_formatted_segments(
+                            initial_rows, replace=True, engine=engine
+                        )
+                except Exception:
+                    logger.debug("Could not emit initial live segments", exc_info=True)
         logger.info(
             "Demo meeting started: %s" if demo else "Meeting started: %s",
             result.get("meeting_id"),
@@ -1306,6 +1393,7 @@ class MeetingRuntime(QObject):
         *,
         demo: bool = False,
         system_audio_policy: str = "auto",
+        web_ui_enabled: Optional[bool] = None,
     ):
         from meeting.engine import MeetingEngineOptions
         from services.audio_devices import load_priority
@@ -1333,6 +1421,16 @@ class MeetingRuntime(QObject):
             "Demo Planning Sync"
             if demo
             else (self._pending_title or self._pending_call_title or "")
+        )
+        pending_web_ui = getattr(self, "_pending_web_ui_enabled", None)
+        effective_web_ui = (
+            bool(web_ui_enabled)
+            if web_ui_enabled is not None
+            else (
+                bool(pending_web_ui)
+                if pending_web_ui is not None
+                else resolve_meeting_web_ui_enabled(settings)
+            )
         )
         return MeetingEngineOptions(
             title=effective_title,
@@ -1374,6 +1472,7 @@ class MeetingRuntime(QObject):
             demo_mode=demo,
             system_audio_policy=str(system_audio_policy or "auto"),
             echo_cancellation=not demo,
+            web_ui_enabled=effective_web_ui,
         )
 
     def pause_meeting(self) -> None:
@@ -1740,6 +1839,77 @@ class MeetingRuntime(QObject):
             retry_generation=retry_generation,
         )
 
+    def toggle_web_ui(self, enabled: bool) -> None:
+        """Enable or disable the optional browser dashboard (pre-meeting or live)."""
+        enabled = bool(enabled)
+        try:
+            settings_manager.save_setting(
+                SettingsKey.MEETING_WEB_UI_ENABLED, enabled
+            )
+        except Exception as exc:
+            logger.warning(
+                f"Could not persist meeting web UI toggle: {exc}", exc_info=True
+            )
+        self.meeting_state_changed.emit({"web_ui_enabled": enabled})
+        with self._lock:
+            engine = self._engine if self.is_active else None
+        if engine is None:
+            self.meeting_status_update.emit(
+                "Web UI on for next meeting"
+                if enabled
+                else "Web UI off — meetings open in OpenWhisper"
+            )
+            return
+        threading.Thread(
+            target=self._toggle_web_ui_worker,
+            args=(engine, enabled),
+            name="meeting-web-ui-toggle",
+            daemon=True,
+        ).start()
+
+    def _toggle_web_ui_worker(self, engine: Any, enabled: bool) -> None:
+        try:
+            engine.set_web_ui_enabled(enabled)
+        except Exception as exc:
+            logger.error(f"Failed to toggle meeting Web UI: {exc}", exc_info=True)
+            self.meeting_error.emit(f"Could not change Web UI: {exc}")
+            with self._lock:
+                has_server = bool(self._host_url)
+            self.meeting_state_changed.emit({"web_ui_enabled": has_server})
+            return
+        if not enabled:
+            self.meeting_status_update.emit(
+                "Web UI stopped — continuing in OpenWhisper"
+            )
+
+    def set_live_title(self, title: str) -> bool:
+        """Update the active meeting title from the desktop UI."""
+        engine = self._engine
+        if engine is None or not self.is_active:
+            return False
+        setter = getattr(engine, "set_live_title", None)
+        if not callable(setter):
+            return False
+        try:
+            return bool(setter(title))
+        except Exception as exc:
+            logger.error(f"Failed to set live meeting title: {exc}", exc_info=True)
+            return False
+
+    def add_live_note(self, text: str) -> bool:
+        """Add a timestamped user note to the active meeting."""
+        engine = self._engine
+        if engine is None or not self.is_active:
+            return False
+        adder = getattr(engine, "add_live_user_note", None)
+        if not callable(adder):
+            return False
+        try:
+            return bool(adder(text))
+        except Exception as exc:
+            logger.error(f"Failed to add live meeting note: {exc}", exc_info=True)
+            return False
+
     def open_dashboard(self) -> None:
         url = self._host_url
         card_id = self._card_meeting_id
@@ -1750,6 +1920,13 @@ class MeetingRuntime(QObject):
             self.open_past_meeting(card_id)
             return
         if not url:
+            if (
+                self.is_active
+                and self._engine is not None
+                and callable(getattr(self._engine, "set_web_ui_enabled", None))
+            ):
+                self.toggle_web_ui(True)
+                return
             # A retained finalization card may outlive its original server.
             if card_id:
                 self.open_past_meeting(card_id)
@@ -2137,6 +2314,140 @@ class MeetingRuntime(QObject):
             self.controller.restore_local_engine,
         )
 
+    def copy_live_or_past_transcript(
+        self, meeting_id: Optional[str] = None
+    ) -> Optional[str]:
+        """Export the active meeting's transcript, or a saved meeting's transcript."""
+        if not meeting_id and self.is_active and self._engine is not None:
+            try:
+                from meeting.export.transcript_txt import export_transcript_txt
+
+                engine = self._engine
+                segments = list(engine.get_transcript() or [])
+                if not any(str(seg.get("text") or "").strip() for seg in segments):
+                    self.meeting_status_update.emit("No transcript to copy yet")
+                    return None
+                store = getattr(engine, "store", None)
+                state = (
+                    store.snapshot()
+                    if store is not None and callable(getattr(store, "snapshot", None))
+                    else {}
+                )
+                live_id = getattr(engine, "meeting_id", None)
+                meeting = (
+                    self._repository().get_meeting(live_id)
+                    if live_id
+                    else None
+                ) or {"title": str((state or {}).get("title") or "")}
+                return export_transcript_txt(meeting, state or {}, segments)
+            except Exception as exc:
+                logger.exception("Could not copy live meeting transcript")
+                self.meeting_error.emit(f"Could not copy the transcript: {exc}")
+                return None
+        return self.copy_past_meeting_transcript(
+            meeting_id or self._card_meeting_id or ""
+        )
+
+    def read_meeting_document(
+        self, meeting_id: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Build multi-page Markdown/raw document payload for the native Qt reader."""
+        target_id = str(
+            meeting_id
+            or self._card_meeting_id
+            or getattr(self._engine, "meeting_id", "")
+            or ""
+        ).strip()
+        if not target_id:
+            self.meeting_status_update.emit("No meeting selected")
+            return None
+        try:
+            from meeting.content import fallback_meeting_title
+            from meeting.export.markdown import export_markdown
+            from meeting.export.transcript_txt import export_transcript_txt
+            from meeting.stored import stored_state_dict
+
+            repo = self._repository()
+            meeting = repo.get_meeting(target_id)
+            if meeting is None:
+                self.meeting_status_update.emit("That meeting no longer exists")
+                return None
+            engine = self._engine
+            store = (
+                getattr(engine, "store", None)
+                if engine is not None and getattr(engine, "meeting_id", None) == target_id
+                else None
+            )
+            if store is not None and callable(getattr(store, "snapshot", None)):
+                state = store.snapshot()
+            else:
+                state = stored_state_dict(meeting)
+            segments = list(repo.get_segments(target_id) or [])
+            notes_md = export_markdown(
+                meeting, state, segments,
+                include_transcript=False, include_intelligence=True,
+            ).strip()
+            full_md = export_markdown(
+                meeting, state, segments,
+                include_transcript=True, include_intelligence=True,
+            ).strip()
+            transcript_md = export_markdown(
+                meeting, state, segments,
+                include_transcript=True, include_intelligence=False,
+            ).strip()
+            has_notes = "\n## " in notes_md
+            raw_transcript = (
+                export_transcript_txt(meeting, state, segments) if segments else None
+            )
+            if has_notes and segments:
+                pages = [
+                    {
+                        "label": "Summary & Notes",
+                        "text": notes_md,
+                        "raw": None,
+                        "tooltip": "Meeting notes, summary, decisions, and action items",
+                    },
+                    {
+                        "label": "Transcript",
+                        "text": transcript_md,
+                        "raw": raw_transcript,
+                        "tooltip": "Timestamped speaker transcript",
+                    },
+                    {
+                        "label": "Full Document",
+                        "text": full_md,
+                        "raw": None,
+                        "tooltip": "Complete meeting record",
+                    },
+                ]
+            elif has_notes:
+                pages = [
+                    {
+                        "label": "Summary & Notes",
+                        "text": notes_md,
+                        "raw": None,
+                        "tooltip": "Meeting notes and summary",
+                    },
+                ]
+            else:
+                pages = [
+                    {
+                        "label": "Transcript",
+                        "text": transcript_md or "*No transcript captured for this meeting.*",
+                        "raw": raw_transcript,
+                        "tooltip": "Timestamped speaker transcript",
+                    },
+                ]
+            return {
+                "meeting_id": target_id,
+                "title": fallback_meeting_title(meeting),
+                "pages": pages,
+            }
+        except Exception as exc:
+            logger.exception("Could not read meeting document %s", target_id)
+            self.meeting_error.emit(f"Could not open the meeting notes: {exc}")
+            return None
+
     def copy_past_meeting_transcript(self, meeting_id: str) -> Optional[str]:
         """Return the exported transcript for a past meeting, or None."""
         target_id = str(meeting_id or "").strip()
@@ -2392,6 +2703,10 @@ class MeetingRuntime(QObject):
     _ENGINE_EVENT_HANDLERS = {
         "status": "_on_status_event",
         "server_started": "_on_server_started_event",
+        "server_stopped": "_on_server_stopped_event",
+        "segments": "_on_segments_event",
+        "speech_preview": "_on_speech_preview_event",
+        "state_changed": "_on_state_changed_event",
         "error": "_on_error_event",
         "background_ready": "_on_background_ready_event",
         "asr_released": "_on_asr_released_event",
@@ -2400,11 +2715,9 @@ class MeetingRuntime(QObject):
     }
     #: Engine events only the browser dashboard shows. Command acknowledgements
     #: (voice_feedback) reach it over its own socket, so the desktop app shows
-    #: no second bubble of its own; segments stream to it, and the Qt panel
-    #: does not render them.
+    #: no second bubble of its own.
     _DASHBOARD_ONLY_EVENTS = (
         "voice_feedback",
-        "segments",
         "voice_command",
         "human_guidance",
         "note_adjustment_requested",
@@ -2437,6 +2750,8 @@ class MeetingRuntime(QObject):
         state_payload: Dict[str, Any] = {}
         if isinstance(payload.get("speech"), dict):
             state_payload["speech"] = dict(payload["speech"])
+        if isinstance(payload.get("capture"), dict):
+            state_payload["capture"] = dict(payload["capture"])
         if status:
             state_payload["status"] = str(status)
             # Pause/resume can come from the dashboard, which only
@@ -2471,6 +2786,84 @@ class MeetingRuntime(QObject):
             self._host_url = payload.get("host_url") or self._host_url
             self._guest_url = payload.get("guest_url") or self._guest_url
         self.meeting_server_started.emit(dict(payload))
+
+    def _on_server_stopped_event(self, payload: Dict[str, Any]) -> None:
+        with self._lock:
+            self._host_url = None
+            self._guest_url = None
+        self.meeting_state_changed.emit({
+            "dashboard_available": False,
+            "web_ui_enabled": False,
+        })
+
+    def _emit_formatted_segments(
+        self,
+        rows: list,
+        *,
+        replace: bool = False,
+        engine: Any = None,
+    ) -> None:
+        from meeting.export.transcript_txt import speaker_name
+
+        target_engine = engine if engine is not None else self._engine
+        participants: Dict[str, Dict[str, Any]] = {}
+        store = (
+            getattr(target_engine, "store", None)
+            if target_engine is not None
+            else None
+        )
+        if store is not None:
+            try:
+                with_state = getattr(store, "with_state", None)
+                if callable(with_state):
+                    participants = with_state(
+                        lambda s: {
+                            pid: p.to_dict() if hasattr(p, "to_dict") else dict(p)
+                            for pid, p in (getattr(s, "participants", None) or {}).items()
+                        }
+                    )
+                elif callable(getattr(store, "snapshot", None)):
+                    participants = dict(
+                        (store.snapshot() or {}).get("participants") or {}
+                    )
+            except Exception:
+                logger.debug(
+                    "Could not read participants for live segments", exc_info=True
+                )
+        formatted = []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            speaker_label = speaker_name(r, participants)
+            formatted.append({
+                "id": str(r.get("id") or ""),
+                "start_s": float(r.get("start_s") or 0.0),
+                "end_s": float(r.get("end_s") or 0.0),
+                "speaker": speaker_label,
+                "channel": str(r.get("channel") or ""),
+                "text": str(r.get("text") or ""),
+            })
+        self.meeting_live_segments.emit({
+            "items": formatted,
+            "replace": bool(replace),
+        })
+
+    def _on_segments_event(self, payload: Dict[str, Any]) -> None:
+        items = list(payload.get("items") or [])
+        self._emit_formatted_segments(
+            items, replace=bool(payload.get("removed_ids"))
+        )
+
+    def _on_speech_preview_event(self, payload: Dict[str, Any]) -> None:
+        self.meeting_speech_preview.emit(dict(payload))
+
+    def _on_state_changed_event(self, payload: Dict[str, Any]) -> None:
+        digest = dict(payload)
+        self.meeting_live_digest.emit(digest)
+        if "title" in digest:
+            self.meeting_state_changed.emit({
+                "title": str(digest.get("title") or ""),
+            })
 
     def _on_error_event(self, payload: Dict[str, Any]) -> None:
         message = payload.get("message") or str(payload)
@@ -2640,19 +3033,104 @@ class MeetingRuntime(QObject):
     ) -> Dict[str, Any]:
         if not meeting_id:
             return {}
-        from meeting.content import summarize_meeting_content
+        from meeting.content import meeting_preview_text, summarize_meeting_content
+        from meeting.export.transcript_txt import speaker_name
+        from meeting.stored import stored_state_dict
 
-        summary = summarize_meeting_content(self._repository(), meeting_id)
+        repo = self._repository()
+        summary = summarize_meeting_content(repo, meeting_id)
         row = meeting
         if row is None:
             try:
-                row = self._repository().get_meeting(meeting_id)
+                row = repo.get_meeting(meeting_id)
             except Exception:
                 logger.exception(
                     "Could not read meeting status for content summary"
                 )
         summary["meeting_status"] = str((row or {}).get("status") or "")
         summary.update(self._speaker_rerun_fields())
+
+        summary_is_dict = isinstance(summary, dict)
+        try:
+            state = stored_state_dict(row or {}) if isinstance(row, dict) else {}
+        except Exception:
+            state = {}
+        participants = (
+            state.get("participants")
+            if isinstance(state.get("participants"), dict)
+            else {}
+        )
+        cards = state.get("cards") if isinstance(state.get("cards"), dict) else {}
+
+        def _card_count(card_key: str) -> int:
+            items = cards.get(card_key)
+            if not isinstance(items, list):
+                return 0
+            return sum(
+                1
+                for item in items
+                if isinstance(item, dict)
+                and item.get("status") != "removed"
+                and str(item.get("text") or "").strip()
+            )
+
+        raw_rs = state.get("rolling_summary")
+        if isinstance(raw_rs, dict):
+            rolling_summary = str(raw_rs.get("text") or "").strip()
+        else:
+            rolling_summary = str(raw_rs or "").strip()
+
+        summary_preview = rolling_summary
+        if not summary_preview and isinstance(row, dict):
+            preview_row = dict(row)
+            if summary_is_dict:
+                preview_row["content_summary"] = summary
+            summary_preview = meeting_preview_text(preview_row)
+
+        segments = []
+        get_segments = getattr(repo, "get_segments", None)
+        if callable(get_segments):
+            try:
+                raw_segments = get_segments(meeting_id)
+                if isinstance(raw_segments, (list, tuple)):
+                    segments = list(raw_segments)
+            except Exception:
+                logger.debug(
+                    "Could not inspect transcript preview for meeting %s",
+                    meeting_id,
+                    exc_info=True,
+                )
+
+        non_empty_segments = [
+            seg for seg in segments
+            if isinstance(seg, dict) and str(seg.get("text") or "").strip()
+        ]
+        if summary_is_dict and isinstance(summary.get("transcript_segments"), int):
+            segment_count = int(summary["transcript_segments"])
+        else:
+            segment_count = len(non_empty_segments)
+
+        preview_lines: list[str] = []
+        used = 0
+        for seg in non_empty_segments:
+            text = str(seg.get("text") or "").strip()
+            line = f"{speaker_name(seg, participants)}: {text}"
+            preview_lines.append(line)
+            used += len(line) + 1
+            if used >= 240:
+                break
+        transcript_preview = "\n".join(preview_lines).strip()
+        if len(transcript_preview) > 240:
+            transcript_preview = transcript_preview[:240].rstrip() + "…"
+        if not transcript_preview and summary_is_dict:
+            transcript_preview = str(summary.get("preview_text") or "").strip()
+
+        summary["segment_count"] = segment_count
+        summary["summary_preview"] = summary_preview
+        summary["transcript_preview"] = transcript_preview
+        summary["note_count"] = _card_count("live_notes") + _card_count("user_notes")
+        summary["action_count"] = _card_count("action_items")
+        summary["decision_count"] = _card_count("decisions")
         return summary
 
     @staticmethod

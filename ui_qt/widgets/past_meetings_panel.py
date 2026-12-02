@@ -104,6 +104,8 @@ class PastMeetingItem(QFrame):
     """Compact card for one persisted meeting session."""
 
     meeting_selected = pyqtSignal(str)
+    read_meeting_requested = pyqtSignal(str)
+    open_web_requested = pyqtSignal(str)
     edit_meeting_requested = pyqtSignal(str)
     copy_transcript_requested = pyqtSignal(str)
     delete_requested = pyqtSignal(str)
@@ -292,6 +294,21 @@ class PastMeetingItem(QFrame):
 
     def _show_context_menu(self, pos) -> None:
         menu = context_menu(self)
+        if not self.stored_on:
+            historical = (
+                str(self.meeting.get("status") or "").lower()
+                not in _NON_HISTORICAL_STATUSES
+            )
+            read_action = menu.addAction("Read meeting…")
+            read_action.setEnabled(historical)
+            read_action.triggered.connect(
+                lambda: self.read_meeting_requested.emit(self.meeting_id)
+            )
+            web_action = menu.addAction("Open in Web UI")
+            web_action.setEnabled(historical)
+            web_action.triggered.connect(
+                lambda: self.open_web_requested.emit(self.meeting_id)
+            )
         edit_action = menu.addAction("Edit meeting…")
         edit_action.setEnabled(self._can_edit())
         edit_action.triggered.connect(lambda: self.edit_meeting_requested.emit(self.meeting_id))
@@ -373,6 +390,8 @@ class PastMeetingsPanel(QWidget):
     """Sidebar page listing completed meetings from the meeting repository."""
 
     meeting_selected = pyqtSignal(str)
+    read_meeting_requested = pyqtSignal(str)
+    open_web_requested = pyqtSignal(str)
     edit_meeting_requested = pyqtSignal(str)
     copy_transcript_requested = pyqtSignal(str)
     delete_meeting_requested = pyqtSignal(str, bool)
@@ -867,6 +886,8 @@ class PastMeetingsPanel(QWidget):
                 annotation=annotations_by_id.get(mid),
             )
             card.meeting_selected.connect(self._on_card_selected)
+            card.read_meeting_requested.connect(self.read_meeting_requested.emit)
+            card.open_web_requested.connect(self.open_web_requested.emit)
             card.edit_meeting_requested.connect(self._on_edit_requested)
             card.copy_transcript_requested.connect(
                 self.copy_transcript_requested.emit

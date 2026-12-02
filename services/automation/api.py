@@ -723,10 +723,16 @@ def _register_extended_routes(router, live: _LiveRoutes) -> None:
             cloud = body.get("cloud")
             if cloud is not None and type(cloud) is not bool:
                 raise _Invalid("cloud must be true or false.")
+            web_ui = body.get("web_ui")
+            if web_ui is not None and type(web_ui) is not bool:
+                raise _Invalid("web_ui must be true or false.")
             ctrl = require_app_control()
+            kwargs: dict[str, Any] = {"title": title, "cloud": cloud, "source": "api"}
             if intent:
-                return ctrl.start_meeting(title=title, intent=intent, cloud=cloud, source="api")
-            return ctrl.start_meeting(title=title, cloud=cloud, source="api")
+                kwargs["intent"] = intent
+            if web_ui is not None:
+                kwargs["web_ui"] = web_ui
+            return ctrl.start_meeting(**kwargs)
 
         return await live.respond("meetings.start", work, status=202)
 

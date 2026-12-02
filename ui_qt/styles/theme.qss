@@ -3071,7 +3071,10 @@ QWidget#meetingPlain,
 QWidget#meetingIdleCard,
 QWidget#meetingResultHost,
 QScrollArea#meetingResultScroll,
-QWidget#meetingIntro {
+QWidget#meetingIntro,
+QStackedWidget#meetingLiveStack,
+QWidget#meetingLiveTranscriptPage,
+QWidget#meetingLiveNotesPage {
     background-color: transparent;
     border: none;
 }
@@ -3175,7 +3178,7 @@ QLabel#meetingRecentPill[tone="warning"] {
 QFrame#meetingOnAir {
     background-color: @surface;
     border: 1px solid @border;
-    border-radius: 22px;
+    border-radius: 14px;
 }
 
 QFrame#meetingOnAir[tone="live"] {
@@ -3225,12 +3228,155 @@ QLabel#meetingStatusPill[tone="paused"] {
 
 QLabel#meetingElapsedLabel {
     color: @text-heading;
-    font-size: 68px;
+    font-size: 24px;
     font-weight: 700;
     background-color: transparent;
 }
 
+QLabel#meetingCaptureBadge {
+    color: @text-secondary;
+    background-color: rgba(@overlay-rgb, 0.08);
+    border: 1px solid @border;
+    border-radius: 9px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QLineEdit#meetingLiveTitleInput {
+    background-color: @bg;
+    color: @text;
+    border: 1px solid @border;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 13px;
+    selection-background-color: @accent;
+}
+
+QLineEdit#meetingLiveTitleInput:hover {
+    border-color: @border-strong;
+}
+
+QLineEdit#meetingLiveTitleInput:focus {
+    border-color: @accent;
+}
+
+QFrame#meetingLiveWorkspace {
+    background-color: @surface;
+    border: 1px solid @border;
+    border-radius: 12px;
+}
+
+QPushButton#meetingLiveTabButton {
+    color: @text-secondary;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    min-width: 0;
+    min-height: 0;
+}
+
+QPushButton#meetingLiveTabButton:hover {
+    color: @text;
+    background-color: rgba(@overlay-rgb, 0.06);
+}
+
+QPushButton#meetingLiveTabButton:checked {
+    color: @text-heading;
+    background-color: rgba(@accent-rgb, 0.16);
+    border-color: rgba(@accent-rgb, 0.36);
+}
+
+QLabel#meetingLiveModeBadge {
+    color: @text-secondary;
+    background-color: @surface-sunken;
+    border: 1px solid @border;
+    border-radius: 8px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 500;
+}
+
+QLabel#meetingLiveModeBadge[tone="web"] {
+    color: @accent-soft;
+    background-color: rgba(@accent-rgb, 0.14);
+    border-color: rgba(@accent-rgb, 0.32);
+}
+
+QTextBrowser#meetingLiveTranscriptView,
+QTextBrowser#meetingLiveInsightsView {
+    background-color: @surface-sunken;
+    color: @text;
+    border: 1px solid @border-subtle;
+    border-radius: 8px;
+    padding: 8px 10px;
+    selection-background-color: @accent;
+}
+
+QLineEdit#meetingQuickNoteInput {
+    background-color: @bg;
+    color: @text;
+    border: 1px solid @border;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+    selection-background-color: @accent;
+}
+
+QLineEdit#meetingQuickNoteInput:hover {
+    border-color: @border-strong;
+}
+
+QLineEdit#meetingQuickNoteInput:focus {
+    border-color: @accent;
+}
+
+QPushButton#meetingQuickNoteButton {
+    background-color: @bg;
+    color: @text;
+    border: 1px solid @border;
+    border-radius: 8px;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    min-width: 0;
+    min-height: 0;
+}
+
+QPushButton#meetingQuickNoteButton:hover {
+    background-color: @surface-hover;
+    border-color: @border-strong;
+}
+
+QPushButton#meetingQuickNoteButton:disabled {
+    color: @text-muted;
+}
+
+/* Optional Web UI switch row in the Meeting Mode control column. */
+QFrame#meetingWebUiRow {
+    background-color: @bg;
+    border: 1px solid @border;
+    border-radius: 10px;
+}
+
+QLabel#meetingWebUiTitle {
+    color: @text-heading;
+    font-size: 12px;
+    font-weight: 600;
+    background-color: transparent;
+}
+
+QLabel#meetingWebUiSubtitle {
+    color: @text-secondary;
+    font-size: 11px;
+    background-color: transparent;
+}
+
 /* On the column, whose own colour is the default button fill. */
+QPushButton#meetingLiveCopyButton,
 QPushButton#meetingDashboardButton,
 QPushButton#meetingGuestLinkButton {
     background-color: @bg;
@@ -3240,11 +3386,13 @@ QPushButton#meetingGuestLinkButton {
     border-radius: 10px;
 }
 
+QPushButton#meetingLiveCopyButton:hover,
 QPushButton#meetingDashboardButton:hover,
 QPushButton#meetingGuestLinkButton:hover {
     background-color: @surface-hover;
 }
 
+QPushButton#meetingLiveCopyButton:disabled,
 QPushButton#meetingDashboardButton:disabled,
 QPushButton#meetingGuestLinkButton:disabled {
     color: @text-muted;
@@ -3254,10 +3402,10 @@ QPushButton#meetingPauseButton {
     background-color: rgba(@overlay-rgb, 0.08);
     border: 1px solid rgba(@overlay-rgb, 0.14);
     color: @text;
-    padding: 8px 16px;
+    padding: 6px 12px;
     font-size: 13px;
     font-weight: 600;
-    border-radius: 22px;
+    border-radius: 16px;
 }
 
 QPushButton#meetingPauseButton:hover {
@@ -3273,10 +3421,10 @@ QPushButton#meetingPauseButton:disabled {
 QPushButton#meetingEndButton {
     background-color: @danger;
     color: @on-accent;
-    padding: 8px 16px;
+    padding: 6px 12px;
     font-size: 13px;
     font-weight: 600;
-    border-radius: 22px;
+    border-radius: 16px;
 }
 
 QPushButton#meetingEndButton:hover {
@@ -3509,7 +3657,9 @@ QWidget#meetingModeTab QPushButton[capabilityTile="true"]:focus {
     text-decoration: none;
 }
 
-QWidget#meetingModeTab QPushButton#meetingBriefToggle:focus {
+QWidget#meetingModeTab QPushButton#meetingBriefToggle:focus,
+QWidget#meetingModeTab QPushButton#meetingLiveTabButton:focus {
+    border-color: @accent-soft;
     text-decoration: none;
 }
 
@@ -3628,6 +3778,24 @@ QWidget#meetingFinalizationStepsWidget {
     background-color: @inset-soft;
     border: 1px solid @border;
     border-radius: 8px;
+}
+
+QFrame#meetingFinalizationRecap {
+    background-color: @surface-sunken;
+    border: 1px solid @border;
+    border-radius: 8px;
+}
+
+QLabel#meetingFinalizationRecapText {
+    color: @text;
+    font-size: 12px;
+    background-color: transparent;
+}
+
+QLabel#meetingFinalizationRecapMeta {
+    color: @text-secondary;
+    font-size: 11px;
+    background-color: transparent;
 }
 
 QWidget#meetingFinalizationStepRow {

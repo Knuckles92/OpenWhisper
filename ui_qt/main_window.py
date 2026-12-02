@@ -419,6 +419,8 @@ class MainWindow(QMainWindow):
     # (family, model).
     host_model_selected = pyqtSignal(str, str)
     past_meeting_requested = pyqtSignal(str)
+    past_meeting_read_requested = pyqtSignal(str)
+    past_meeting_web_requested = pyqtSignal(str)
     past_meeting_edit_requested = pyqtSignal(str)
     past_meeting_copy_requested = pyqtSignal(str)
     past_meeting_delete_requested = pyqtSignal(str, bool)
@@ -654,6 +656,12 @@ class MainWindow(QMainWindow):
         self.history_sidebar.past_meeting_selected.connect(
             self.past_meeting_requested.emit
         )
+        self.history_sidebar.past_meeting_read_requested.connect(
+            self.past_meeting_read_requested.emit
+        )
+        self.history_sidebar.past_meeting_web_requested.connect(
+            self.past_meeting_web_requested.emit
+        )
         self.history_sidebar.past_meeting_edit_requested.connect(
             self.past_meeting_edit_requested.emit
         )
@@ -787,13 +795,34 @@ class MainWindow(QMainWindow):
 
     def update_screen(self, key, method, *args, **kwargs):
         """Retain the latest runtime values until an inactive screen opens."""
+        widget = self._screen_widgets.get(key)
         if key == "meeting" and method == "set_meeting_state":
+            if args and isinstance(args[0], dict) and args[0].get("status") == "starting":
+                for stale in ("append_live_segments", "set_speech_preview", "set_live_digest"):
+                    self._screen_updates[key].pop(stale, None)
             previous = self._screen_updates[key].get(method, (({},), {}))[0][0]
             args = ({**previous, **args[0]},)
+        elif (
+            key == "meeting"
+            and method == "append_live_segments"
+            and widget is None
+            and args
+            and isinstance(args[0], dict)
+            and not args[0].get("replace")
+        ):
+            cached = self._screen_updates[key].get(method)
+            if cached is not None and cached[0] and isinstance(cached[0][0], dict):
+                prev_payload = cached[0][0]
+                prev_mid = prev_payload.get("meeting_id")
+                next_mid = args[0].get("meeting_id")
+                if not (prev_mid and next_mid and prev_mid != next_mid):
+                    merged_items = list(prev_payload.get("items") or []) + list(
+                        args[0].get("items") or []
+                    )
+                    args = ({**prev_payload, **args[0], "items": merged_items},)
         cache_key = (method, args[0]) if method == "set_model_downloading" else method
         self._screen_updates[key].pop(cache_key, None)
         self._screen_updates[key][cache_key] = (args, kwargs)
-        widget = self._screen_widgets.get(key)
         if widget is not None:
             getattr(widget, method)(*args, **kwargs)
 

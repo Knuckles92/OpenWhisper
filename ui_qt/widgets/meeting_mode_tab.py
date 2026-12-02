@@ -28,15 +28,19 @@ from typing import Any, Dict, List, Optional, Tuple
 from PyQt6.QtCore import QEvent, QObject, QPointF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QPainter
 from PyQt6.QtWidgets import (
+    QButtonGroup,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStackedWidget,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -60,7 +64,8 @@ from ui_qt.widgets.eliding_label import ElidingLabel
 from ui_qt.widgets.settings_switch import SettingsSwitch
 from ui_qt.widgets.studio import COLUMN_WIDTH, GAP, Stage, StudioSplit, scaled
 from ui_qt.widgets.wrapped_label import WrappedLabel
-from ui_qt.utils.font_scale import apply_scaled_font, scaled_font
+from ui_qt.utils.font_scale import apply_scaled_font, current_ui_font_scale, scaled_font
+from ui_qt.utils.markdown_render import PREVIEW_STYLE, render_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -71,9 +76,11 @@ STAGE_WIDTH = 560
 STAGE_HEIGHT = 540
 #: Under the column's top edge: Start, or the two dashboard actions.
 TOP_SLOT_HEIGHT = 48
-#: The on-air card at its widest, and its Pause and End buttons.
-ON_AIR_WIDTH = 520
-ON_AIR_BUTTON_WIDTH = 150
+#: The on-air card's compact Pause and End buttons.
+ON_AIR_PAUSE_WIDTH = 96
+ON_AIR_END_WIDTH = 84
+#: Maximum trailing live transcript segments kept rendered in the Qt live view.
+_MAX_LIVE_SEGMENTS = 400
 #: How many meetings the empty stage offers to open.
 RECENT_SHOWN = 3
 #: Meetings still being captured are not history yet.
@@ -410,12 +417,31 @@ class RecentMeetingRow(QFrame):
         super().keyPressEvent(event)
 
 
+def _format_clock_mmss(seconds: Any) -> str:
+    """Format a meeting-relative timestamp in seconds as MM:SS (or H:MM:SS)."""
+    try:
+        total = max(0, int(float(seconds)))
+    except (TypeError, ValueError):
+        total = 0
+    hours, remainder = divmod(total, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes:02d}:{secs:02d}"
+
+
+def _plural(count: int, singular: str, plural: Optional[str] = None) -> str:
+    """Return ``"1 segment"`` or ``"3 segments"``."""
+    word = singular if count == 1 else (plural or f"{singular}s")
+    return f"{count} {word}"
+
+
 def meeting_audio_support_copy(platform: Optional[str] = None) -> tuple[str, str]:
     """Return accurate Meeting Mode capture copy for the current platform."""
     platform = platform or sys.platform
     subtitle = (
         "Capture microphone audio and, when supported, system audio. Follow "
-        "the transcript and insights in the browser dashboard."
+        "the live transcript and notes right here, or turn on Web UI to share with others."
     )
     if platform.startswith("win"):
         hint = "System audio uses Windows WASAPI loopback when available."
@@ -786,6 +812,16 @@ class MeetingModeTab(QWidget):
     defer_insights_requested = pyqtSignal()
     #: A recent meeting on the empty stage was opened: its id.
     past_meeting_requested = pyqtSignal(str)
+    #: Toggle the optional local Web UI server / browser dashboard.
+    web_ui_toggled = pyqtSignal(bool)
+    #: Inline meeting title edited during a live meeting.
+    live_title_changed = pyqtSignal(str)
+    #: Timestamped personal note submitted from the Qt live workspace.
+    live_note_submitted = pyqtSignal(str)
+    #: Copy the running live meeting transcript to the clipboard.
+    copy_live_transcript_requested = pyqtSignal()
+    #: Open the native Qt reader for a saved meeting id.
+    read_meeting_requested = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -806,6 +842,11 @@ class MeetingModeTab(QWidget):
         self._finalization: Optional[Dict[str, Any]] = None
         self._identity: Dict[str, Any] = {}
         self._meeting_id: Optional[str] = None
+        self._live_meeting_id: Optional[str] = None
+        self._live_segments: List[Dict[str, Any]] = []
+        self._speech_previews: Dict[str, Dict[str, Any]] = {}
+        self._live_digest: Dict[str, Any] = {}
+        self._live_title_text: str = ""
         self._has_dashboard = False
         self._can_rerun_speakers = False
         # Whether settings allow the OpenAI speaker pass: not offered hides
@@ -1028,6 +1069,17 @@ class MeetingModeTab(QWidget):
         live_layout = QHBoxLayout(self.live_actions)
         live_layout.setContentsMargins(0, 0, 0, 0)
         live_layout.setSpacing(8)
+        self.live_copy_button = Button("Copy transcript")
+        self.live_copy_button.setObjectName("meetingLiveCopyButton")
+        self.live_copy_button.setAccessibleDescription(
+            "Copy the running meeting transcript to the clipboard."
+        )
+        self.live_copy_button.clicked.connect(self.copy_live_transcript_requested)
+        self._live_copy_timer = QTimer(self)
+        self._live_copy_timer.setSingleShot(True)
+        self._live_copy_timer.timeout.connect(
+            lambda: self.live_copy_button.setText("Copy transcript")
+        )
         self.dashboard_button = Button("Open dashboard")
         self.dashboard_button.setObjectName("meetingDashboardButton")
         self.dashboard_button.setAccessibleDescription(
@@ -1043,7 +1095,7 @@ class MeetingModeTab(QWidget):
         self._guest_copy_timer = QTimer(self)
         self._guest_copy_timer.setSingleShot(True)
         self._guest_copy_timer.timeout.connect(lambda: self.guest_link_button.setText("Copy guest link"))
-        for button in (self.dashboard_button, self.guest_link_button):
+        for button in (self.live_copy_button, self.dashboard_button, self.guest_link_button):
             button.setSizePolicy(
                 QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
             )
@@ -1059,6 +1111,8 @@ class MeetingModeTab(QWidget):
         slot.addStretch(1)
         body.addWidget(self.top_slot)
 
+        body.addSpacing(8)
+        body.addWidget(self._build_web_ui_row())
         body.addWidget(self._build_ai_panel())
         body.addWidget(self._build_brief_panel())
 
@@ -1096,6 +1150,57 @@ class MeetingModeTab(QWidget):
         foot.addWidget(self.demo_button)
         body.addLayout(foot)
         return column
+
+    def _build_web_ui_row(self) -> QFrame:
+        """Build the compact optional Web UI toggle row under the primary slot."""
+        row = self.web_ui_row = QFrame()
+        row.setObjectName("meetingWebUiRow")
+        row.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(11, 6, 11, 6)
+        layout.setSpacing(8)
+
+        text_box = QVBoxLayout()
+        text_box.setContentsMargins(0, 0, 0, 0)
+        text_box.setSpacing(1)
+        self.web_ui_title = QLabel("Web UI", row)
+        self.web_ui_title.setObjectName("meetingWebUiTitle")
+        text_box.addWidget(self.web_ui_title)
+
+        self.web_ui_subtitle = ElidingLabel("Off · Lightweight Qt mode", parent=row)
+        self.web_ui_subtitle.setObjectName("meetingWebUiSubtitle")
+        text_box.addWidget(self.web_ui_subtitle)
+        layout.addLayout(text_box, 1)
+
+        web_ui_tip = (
+            "Off: record lightly in OpenWhisper without starting the web server or opening a browser tab.\n"
+            "On: launch the browser dashboard and guest link for multiple clients or other people in the meeting."
+        )
+        self.web_ui_checkbox = SettingsSwitch(row)
+        self.web_ui_checkbox.setText("Web UI")
+        self.web_ui_checkbox.setAccessibleName("Web UI")
+        self.web_ui_checkbox.setAccessibleDescription(web_ui_tip)
+        self.web_ui_checkbox.setToolTip(web_ui_tip)
+        self.web_ui_checkbox.setChecked(
+            _saved_switch(SettingsKey.MEETING_WEB_UI_ENABLED)
+        )
+        self.web_ui_checkbox.toggled.connect(self._on_web_ui_toggled)
+        layout.addWidget(self.web_ui_checkbox, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.setToolTip(web_ui_tip)
+        self._sync_web_ui_subtitle()
+        return row
+
+    def _sync_web_ui_subtitle(self) -> None:
+        if self.web_ui_checkbox.isChecked():
+            self.web_ui_subtitle.setText("On · Browser & guest link")
+        else:
+            self.web_ui_subtitle.setText("Off · Lightweight Qt mode")
+
+    def _on_web_ui_toggled(self, checked: bool) -> None:
+        self._sync_web_ui_subtitle()
+        if self._built:
+            self._apply_layout_state()
+        self.web_ui_toggled.emit(bool(checked))
 
     def _build_ai_panel(self) -> QWidget:
         """Build the 2x2 capability grid (Speech, Live Pulses, Built-in Notes, Own Agent)."""
@@ -1398,25 +1503,25 @@ class MeetingModeTab(QWidget):
         return pane
 
     def _build_live_pane(self) -> QFrame:
-        """A meeting on the stage: the on-air card with its clock, Pause and End."""
+        """A meeting on the stage: compact on-air header + standalone Qt live workspace."""
         pane = self._pane()
         outer = QVBoxLayout(pane)
-        outer.setContentsMargins(28, 24, 28, 24)
-        outer.setSpacing(0)
-        outer.addStretch(2)
+        outer.setContentsMargins(16, 16, 16, 16)
+        outer.setSpacing(12)
 
         self.session_card = QFrame()
         self.session_card.setObjectName("meetingOnAir")
         self.session_card.setProperty("tone", "starting")
+        self.session_card.setMaximumWidth(16777215)
         card = QVBoxLayout(self.session_card)
-        card.setContentsMargins(24, 26, 24, 24)
-        card.setSpacing(0)
+        card.setContentsMargins(16, 14, 16, 14)
+        card.setSpacing(10)
 
-        status_row = QHBoxLayout()
-        status_row.setSpacing(10)
-        status_row.addStretch(1)
+        header_row = QHBoxLayout()
+        header_row.setContentsMargins(0, 0, 0, 0)
+        header_row.setSpacing(8)
         self.live_dot = LiveDot()
-        status_row.addWidget(self.live_dot, 0, Qt.AlignmentFlag.AlignVCenter)
+        header_row.addWidget(self.live_dot, 0, Qt.AlignmentFlag.AlignVCenter)
         self.status_pill = QLabel("Meeting")
         self.status_pill.setObjectName("meetingStatusPill")
         self.status_pill.setProperty("tone", "starting")
@@ -1424,47 +1529,165 @@ class MeetingModeTab(QWidget):
         font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 114)
         self.status_pill.setFont(font)
         self.status_pill.setAccessibleName("Meeting status: Meeting")
-        status_row.addWidget(self.status_pill, 0, Qt.AlignmentFlag.AlignVCenter)
-        status_row.addStretch(1)
-        card.addLayout(status_row)
+        header_row.addWidget(self.status_pill, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.capture_badge = QLabel("")
+        self.capture_badge.setObjectName("meetingCaptureBadge")
+        self.capture_badge.hide()
+        header_row.addWidget(self.capture_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        header_row.addStretch(1)
 
         self.elapsed_label = QLabel("00:00")
         self.elapsed_label.setObjectName("meetingElapsedLabel")
-        self.elapsed_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.elapsed_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         self.elapsed_label.setAccessibleName("Meeting elapsed time: 00:00")
-        card.addWidget(self.elapsed_label)
-        card.addSpacing(14)
+        header_row.addWidget(self.elapsed_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        controls_row = QHBoxLayout()
-        controls_row.setSpacing(12)
-        controls_row.addStretch(1)
         self.pause_button = Button("Pause")
         self.pause_button.setObjectName("meetingPauseButton")
         self.pause_button.setAccessibleDescription("Pause meeting capture.")
         self.pause_button.clicked.connect(self._on_pause_clicked)
-        controls_row.addWidget(self.pause_button)
+        header_row.addWidget(self.pause_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
         self.end_button = DangerButton("End")
         self.end_button.setObjectName("meetingEndButton")
         self.end_button.setAccessibleDescription(
             "Stop capture and begin post-meeting finalization."
         )
         self.end_button.clicked.connect(self.end_requested)
-        controls_row.addWidget(self.end_button)
-        controls_row.addStretch(1)
-        card.addLayout(controls_row)
+        header_row.addWidget(self.end_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        card.addLayout(header_row)
 
-        centre = QHBoxLayout()
-        centre.addStretch(1)
-        centre.addWidget(self.session_card, 10)
-        centre.addStretch(1)
-        outer.addLayout(centre)
-        outer.addSpacing(16)
+        self.live_title_input = QLineEdit()
+        self.live_title_input.setObjectName("meetingLiveTitleInput")
+        self.live_title_input.setPlaceholderText("Meeting title (optional)…")
+        self.live_title_input.setAccessibleName("Meeting title")
+        self.live_title_input.editingFinished.connect(self._on_live_title_finished)
+        card.addWidget(self.live_title_input)
+
+        outer.addWidget(self.session_card, 0)
+
+        self.live_workspace = QFrame()
+        self.live_workspace.setObjectName("meetingLiveWorkspace")
+        self.live_workspace.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        ws_layout = QVBoxLayout(self.live_workspace)
+        ws_layout.setContentsMargins(12, 10, 12, 10)
+        ws_layout.setSpacing(8)
+
+        ws_header = QHBoxLayout()
+        ws_header.setContentsMargins(0, 0, 0, 0)
+        ws_header.setSpacing(6)
+        self.live_transcript_tab_button = QPushButton("Transcript")
+        self.live_transcript_tab_button.setObjectName("meetingLiveTabButton")
+        self.live_transcript_tab_button.setCheckable(True)
+        self.live_transcript_tab_button.setChecked(True)
+        self.live_transcript_tab_button.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self.live_notes_tab_button = QPushButton("Notes & Insights")
+        self.live_notes_tab_button.setObjectName("meetingLiveTabButton")
+        self.live_notes_tab_button.setCheckable(True)
+        self.live_notes_tab_button.setChecked(False)
+        self.live_notes_tab_button.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self._live_tab_group = QButtonGroup(self)
+        self._live_tab_group.setExclusive(True)
+        self._live_tab_group.addButton(self.live_transcript_tab_button, 0)
+        self._live_tab_group.addButton(self.live_notes_tab_button, 1)
+        self._live_tab_group.idClicked.connect(self._set_live_tab)
+
+        ws_header.addWidget(self.live_transcript_tab_button)
+        ws_header.addWidget(self.live_notes_tab_button)
+        ws_header.addStretch(1)
+
+        self.live_mode_badge = QLabel("Lightweight · Qt only")
+        self.live_mode_badge.setObjectName("meetingLiveModeBadge")
+        self.live_mode_badge.setProperty("tone", "light")
+        ws_header.addWidget(self.live_mode_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        ws_layout.addLayout(ws_header)
+
+        self.live_stack = QStackedWidget()
+        self.live_stack.setObjectName("meetingLiveStack")
+
+        # Page 0: Live Transcript
+        self.live_transcript_page = self._plain("meetingLiveTranscriptPage")
+        tx_layout = QVBoxLayout(self.live_transcript_page)
+        tx_layout.setContentsMargins(0, 0, 0, 0)
+        tx_layout.setSpacing(0)
+        self.live_transcript_view = QTextBrowser()
+        self.live_transcript_view.setObjectName("meetingLiveTranscriptView")
+        self.live_transcript_view.setReadOnly(True)
+        self.live_transcript_view.setOpenExternalLinks(False)
+        self.live_transcript_view.setFrameShape(QFrame.Shape.NoFrame)
+        self.live_transcript_view.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self.live_transcript_view.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.live_transcript_view.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored
+        )
+        tx_layout.addWidget(self.live_transcript_view, 1)
+        self.live_stack.addWidget(self.live_transcript_page)
+
+        # Page 1: Notes & Live Insights
+        self.live_notes_page = self._plain("meetingLiveNotesPage")
+        notes_layout = QVBoxLayout(self.live_notes_page)
+        notes_layout.setContentsMargins(0, 0, 0, 0)
+        notes_layout.setSpacing(8)
+        self.live_insights_view = QTextBrowser()
+        self.live_insights_view.setObjectName("meetingLiveInsightsView")
+        self.live_insights_view.setReadOnly(True)
+        self.live_insights_view.setOpenExternalLinks(False)
+        self.live_insights_view.setFrameShape(QFrame.Shape.NoFrame)
+        self.live_insights_view.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self.live_insights_view.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.live_insights_view.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored
+        )
+        notes_layout.addWidget(self.live_insights_view, 1)
+
+        note_bar = QHBoxLayout()
+        note_bar.setContentsMargins(0, 0, 0, 0)
+        note_bar.setSpacing(8)
+        self.live_note_input = QLineEdit()
+        self.live_note_input.setObjectName("meetingQuickNoteInput")
+        self.live_note_input.setPlaceholderText(
+            "Jot a timestamped note and press Enter…"
+        )
+        self.live_note_input.setAccessibleName("Add meeting note")
+        self.live_note_input.returnPressed.connect(self._submit_live_note)
+        note_bar.addWidget(self.live_note_input, 1)
+
+        self.live_note_add_button = Button("Add")
+        self.live_note_add_button.setObjectName("meetingQuickNoteButton")
+        self.live_note_add_button.setAccessibleName("Add note")
+        self.live_note_add_button.clicked.connect(self._submit_live_note)
+        note_bar.addWidget(self.live_note_add_button, 0)
+        notes_layout.addLayout(note_bar)
+        self.live_stack.addWidget(self.live_notes_page)
+
+        ws_layout.addWidget(self.live_stack, 1)
+        outer.addWidget(self.live_workspace, 1)
+
         self.live_hint = self._text(
             "The wrap-up opens here when you end the meeting.", "meetingHint", wrap=True
         )
         self.live_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.live_hint.hide()
         outer.addWidget(self.live_hint)
-        outer.addStretch(3)
+
+        self._render_live_transcript()
+        self._render_live_insights()
         return pane
 
     def _build_result_pane(self) -> QFrame:
@@ -1648,6 +1871,25 @@ class MeetingModeTab(QWidget):
         self._keep_natural_height(self.finalization_steps_widget)
         self.finalization_card.layout.addWidget(self.finalization_steps_widget)
 
+        # Compact inline recap preview for completed / AI-off meetings.
+        self.finalization_recap_box = QFrame()
+        self.finalization_recap_box.setObjectName("meetingFinalizationRecap")
+        recap_layout = QVBoxLayout(self.finalization_recap_box)
+        recap_layout.setContentsMargins(10, 8, 10, 8)
+        recap_layout.setSpacing(4)
+        self.finalization_recap_text = WrappedLabel("", break_long_words=True)
+        self.finalization_recap_text.setObjectName("meetingFinalizationRecapText")
+        self.finalization_recap_text.setTextFormat(Qt.TextFormat.PlainText)
+        recap_layout.addWidget(self.finalization_recap_text)
+        self.finalization_recap_meta = WrappedLabel("")
+        self.finalization_recap_meta.setObjectName("meetingFinalizationRecapMeta")
+        self.finalization_recap_meta.setTextFormat(Qt.TextFormat.PlainText)
+        self.finalization_recap_meta.hide()
+        recap_layout.addWidget(self.finalization_recap_meta)
+        self._keep_natural_height(self.finalization_recap_box)
+        self.finalization_recap_box.hide()
+        self.finalization_card.layout.addWidget(self.finalization_recap_box)
+
         # Secondary actions stay with the meeting record.
         self.finalization_footer = QWidget()
         self.finalization_footer.setObjectName("meetingFinalizationFooter")
@@ -1776,6 +2018,15 @@ class MeetingModeTab(QWidget):
         self.speech_tile.setAccessibleDescription(speech_detail)
 
         saved = settings_manager.load_all_settings()
+        if not self._starting:
+            web_ui_saved = SettingsKey.MEETING_WEB_UI_ENABLED.read(saved)
+            if web_ui_saved != self.web_ui_checkbox.isChecked():
+                self.web_ui_checkbox.blockSignals(True)
+                self.web_ui_checkbox.setChecked(web_ui_saved)
+                self.web_ui_checkbox.blockSignals(False)
+                self._sync_web_ui_subtitle()
+                if self._built:
+                    self._apply_layout_state()
         where, privacy = ai_insights_destination(saved)
         line = f"{where} — {privacy}."
         if line == self._ai_destination_line and not self._starting:
@@ -1898,7 +2149,42 @@ class MeetingModeTab(QWidget):
 
         self._apply_background(payload)
         self._apply_cloud_choice(payload)
+        self._apply_web_ui_choice(payload)
         self._apply_speech_destination(payload.get("speech"))
+
+        incoming_status = str(payload.get("status") or "")
+        incoming_mid = (
+            str(payload.get("meeting_id")) if payload.get("meeting_id") else None
+        )
+        starting_fresh = (
+            incoming_status == "starting"
+            or (
+                payload.get("active") is True
+                and not self._active
+                and not self._starting
+            )
+            or (
+                incoming_mid is not None
+                and self._live_meeting_id is not None
+                and incoming_mid != self._live_meeting_id
+                and bool(payload.get("active", self._active))
+            )
+        )
+        if starting_fresh:
+            self._reset_live_views()
+            self._live_meeting_id = None if incoming_status == "starting" else incoming_mid
+        elif incoming_mid is not None and bool(payload.get("active", self._active)):
+            self._live_meeting_id = incoming_mid
+
+        if "capture" in payload:
+            self._apply_capture_status(payload.get("capture"))
+
+        if "title" in payload and not self.live_title_input.hasFocus():
+            title_text = str(payload.get("title") or "").strip()
+            self._live_title_text = title_text
+            self.live_title_input.blockSignals(True)
+            self.live_title_input.setText(title_text)
+            self.live_title_input.blockSignals(False)
 
         # Paused first: the elapsed value then anchors on the state it
         # describes, not the one being left.
@@ -1927,6 +2213,323 @@ class MeetingModeTab(QWidget):
             self._set_active(bool(payload["active"]))
         else:
             self._apply_layout_state()
+
+    def _apply_web_ui_choice(self, payload: Dict[str, Any]) -> None:
+        if "web_ui_enabled" not in payload:
+            return
+        self.web_ui_checkbox.blockSignals(True)
+        self.web_ui_checkbox.setChecked(bool(payload["web_ui_enabled"]))
+        self.web_ui_checkbox.blockSignals(False)
+        self._sync_web_ui_subtitle()
+
+    def _apply_capture_status(self, capture: Any) -> None:
+        if not isinstance(capture, dict):
+            self.capture_badge.setText("")
+            self.capture_badge.hide()
+            return
+        mic = bool(capture.get("mic_available"))
+        loopback = bool(capture.get("loopback_available"))
+        if mic and loopback:
+            text = "Mic + System audio"
+        elif mic:
+            text = "Mic only"
+        elif loopback:
+            text = "System audio"
+        else:
+            text = ""
+        self.capture_badge.setText(text)
+        self.capture_badge.setVisible(bool(text))
+
+    # ---- standalone Qt live workspace ----
+
+    def _set_live_tab(self, index: int) -> None:
+        index = 1 if index == 1 else 0
+        self.live_stack.setCurrentIndex(index)
+        self.live_transcript_tab_button.setChecked(index == 0)
+        self.live_notes_tab_button.setChecked(index == 1)
+
+    def _on_live_title_finished(self) -> None:
+        text = self.live_title_input.text().strip()
+        if text != self._live_title_text:
+            self._live_title_text = text
+            self.live_title_changed.emit(text)
+
+    def _submit_live_note(self) -> None:
+        text = self.live_note_input.text().strip()
+        if not text:
+            return
+        self.live_note_input.clear()
+        self.live_note_submitted.emit(text)
+
+    def _reset_live_views(self) -> None:
+        self._live_segments = []
+        self._speech_previews = {}
+        self._live_digest = {}
+        self._live_title_text = ""
+        self.live_title_input.blockSignals(True)
+        self.live_title_input.clear()
+        self.live_title_input.blockSignals(False)
+        self.capture_badge.setText("")
+        self.capture_badge.hide()
+        self.live_notes_tab_button.setText("Notes & Insights")
+        self._set_live_tab(0)
+        self._render_live_transcript()
+        self._render_live_insights()
+
+    def append_live_segments(self, payload: Dict[str, Any]) -> None:
+        """Append, update, or replace live transcript segments in the Qt view."""
+        if not isinstance(payload, dict):
+            return
+        items = [
+            dict(item)
+            for item in (payload.get("items") or [])
+            if isinstance(item, dict)
+        ]
+        if payload.get("replace"):
+            self._live_segments = items
+        else:
+            index_by_id: Dict[str, int] = {}
+            for idx, existing in enumerate(self._live_segments):
+                seg_id = str(existing.get("id") or "")
+                if seg_id:
+                    index_by_id[seg_id] = idx
+            for item in items:
+                seg_id = str(item.get("id") or "")
+                if seg_id and seg_id in index_by_id:
+                    self._live_segments[index_by_id[seg_id]] = item
+                else:
+                    if seg_id:
+                        index_by_id[seg_id] = len(self._live_segments)
+                    self._live_segments.append(item)
+        if len(self._live_segments) > _MAX_LIVE_SEGMENTS:
+            self._live_segments = self._live_segments[-_MAX_LIVE_SEGMENTS:]
+        self._render_live_transcript()
+
+    def set_speech_preview(self, payload: Dict[str, Any]) -> None:
+        """Show or clear an active non-final live speech preview line."""
+        if not isinstance(payload, dict):
+            return
+        channel = str(payload.get("channel") or "mic")
+        text = str(payload.get("text") or "").strip()
+        if bool(payload.get("final")) or not text:
+            self._speech_previews.pop(channel, None)
+        else:
+            self._speech_previews[channel] = {
+                "channel": channel,
+                "text": text,
+                "start_s": payload.get("start_s"),
+                "end_s": payload.get("end_s"),
+            }
+        self._render_live_transcript()
+
+    def set_live_digest(self, payload: Dict[str, Any]) -> None:
+        """Update the live notes & AI insights digest rendered on page 1."""
+        if not isinstance(payload, dict):
+            return
+        self._live_digest = dict(payload)
+        if "title" in payload and not self.live_title_input.hasFocus():
+            title_text = str(payload.get("title") or "").strip()
+            self._live_title_text = title_text
+            self.live_title_input.blockSignals(True)
+            self.live_title_input.setText(title_text)
+            self.live_title_input.blockSignals(False)
+
+        cards = payload.get("cards") if isinstance(payload.get("cards"), dict) else {}
+        item_count = 0
+        for key in ("user_notes", "action_items", "decisions", "key_points", "live_notes"):
+            entries = cards.get(key)
+            if isinstance(entries, list):
+                item_count += sum(
+                    1
+                    for entry in entries
+                    if isinstance(entry, dict) and str(entry.get("text") or "").strip()
+                )
+        self.live_notes_tab_button.setText(
+            f"Notes & Insights ({item_count})" if item_count > 0 else "Notes & Insights"
+        )
+        if self._live_segments and "participants" in payload:
+            self._render_live_transcript()
+        self._render_live_insights()
+
+    def _participant_name_map(self) -> Dict[str, str]:
+        raw = self._live_digest.get("participants")
+        names: Dict[str, str] = {}
+        if isinstance(raw, dict):
+            for pid, info in raw.items():
+                if isinstance(info, dict):
+                    label = str(info.get("display_name") or info.get("name") or "").strip()
+                else:
+                    label = str(info or "").strip()
+                if label:
+                    names[str(pid)] = label
+        elif isinstance(raw, list):
+            for info in raw:
+                if isinstance(info, dict):
+                    pid = str(info.get("id") or "")
+                    label = str(info.get("display_name") or info.get("name") or "").strip()
+                    if pid and label:
+                        names[pid] = label
+        return names
+
+    def _resolve_segment_speaker(
+        self, segment: Dict[str, Any], participants: Dict[str, str]
+    ) -> str:
+        for key in ("speaker_name", "speaker_label", "speaker"):
+            val = str(segment.get(key) or "").strip()
+            if val:
+                return val
+        pid = str(segment.get("speaker_participant_id") or "")
+        if pid and pid in participants:
+            return participants[pid]
+        channel = str(segment.get("channel") or "").lower()
+        return "Me" if channel == "mic" else "Others"
+
+    def _render_live_transcript(self) -> None:
+        participants = self._participant_name_map()
+        lines: List[str] = []
+        for segment in self._live_segments:
+            text = " ".join(str(segment.get("text") or "").split())
+            if not text:
+                continue
+            clock = _format_clock_mmss(segment.get("start_s"))
+            speaker = self._resolve_segment_speaker(segment, participants)
+            lines.append(f"**{clock} · {speaker}** — {text}")
+
+        for preview in sorted(
+            self._speech_previews.values(),
+            key=lambda item: float(item.get("start_s") or 0.0),
+        ):
+            text = " ".join(str(preview.get("text") or "").split())
+            if not text:
+                continue
+            clock = _format_clock_mmss(preview.get("start_s"))
+            lines.append(f"*{clock} · Speaking: {text}*")
+
+        if lines:
+            markdown = "\n\n".join(lines)
+        else:
+            markdown = "*Listening… live transcript lines will appear here as people speak.*"
+
+        sb = self.live_transcript_view.verticalScrollBar()
+        prev_val = sb.value()
+        at_bottom = prev_val >= max(0, sb.maximum() - 24)
+        render_markdown(
+            self.live_transcript_view.document(),
+            markdown,
+            PREVIEW_STYLE.scaled(current_ui_font_scale()),
+        )
+        if at_bottom:
+            sb.setValue(sb.maximum())
+        else:
+            sb.setValue(min(prev_val, sb.maximum()))
+
+    def _render_live_insights(self) -> None:
+        digest = self._live_digest if isinstance(self._live_digest, dict) else {}
+        participants = self._participant_name_map()
+        sections: List[str] = []
+
+        raw_topic = digest.get("topic")
+        if isinstance(raw_topic, dict):
+            topic = str(raw_topic.get("current") or "").strip()
+        else:
+            topic = str(raw_topic or "").strip()
+        if topic:
+            sections.append(f"### Current Topic\n\n{topic}")
+
+        summary = str(digest.get("rolling_summary") or "").strip()
+        if summary:
+            sections.append(f"### Summary\n\n{summary}")
+
+        cards = digest.get("cards") if isinstance(digest.get("cards"), dict) else {}
+
+        user_notes = [
+            item for item in (cards.get("user_notes") or [])
+            if isinstance(item, dict) and str(item.get("text") or "").strip()
+        ]
+        if user_notes:
+            note_lines: List[str] = []
+            for item in user_notes:
+                text = " ".join(str(item.get("text") or "").split())
+                data = item.get("data") if isinstance(item.get("data"), dict) else {}
+                start_s = data.get("start_s")
+                if isinstance(start_s, (int, float)):
+                    note_lines.append(f"- [{_format_clock_mmss(start_s)}] {text}")
+                else:
+                    note_lines.append(f"- {text}")
+            sections.append("### Your Notes\n\n" + "\n".join(note_lines))
+
+        action_items = [
+            item for item in (cards.get("action_items") or [])
+            if isinstance(item, dict) and str(item.get("text") or "").strip()
+        ]
+        if action_items:
+            ai_lines: List[str] = []
+            for item in action_items:
+                text = " ".join(str(item.get("text") or "").split())
+                data = item.get("data") if isinstance(item.get("data"), dict) else {}
+                owner = str(data.get("owner") or "").strip()
+                if not owner:
+                    owner_id = str(data.get("owner_participant_id") or "")
+                    owner = participants.get(owner_id, "")
+                ai_lines.append(f"- **{owner}**: {text}" if owner else f"- {text}")
+            sections.append("### Action Items\n\n" + "\n".join(ai_lines))
+
+        decisions = [
+            item for item in (cards.get("decisions") or [])
+            if isinstance(item, dict) and str(item.get("text") or "").strip()
+        ]
+        if decisions:
+            dec_lines = [
+                f"- {' '.join(str(item.get('text') or '').split())}"
+                for item in decisions
+            ]
+            sections.append("### Decisions\n\n" + "\n".join(dec_lines))
+
+        key_points = [
+            item for item in (cards.get("key_points") or [])
+            if isinstance(item, dict) and str(item.get("text") or "").strip()
+        ]
+        if key_points:
+            kp_lines = [
+                f"- {' '.join(str(item.get('text') or '').split())}"
+                for item in key_points
+            ]
+            sections.append("### Key Points\n\n" + "\n".join(kp_lines))
+
+        live_notes = [
+            item for item in (cards.get("live_notes") or [])
+            if isinstance(item, dict) and str(item.get("text") or "").strip()
+        ]
+        if live_notes:
+            ln_lines: List[str] = []
+            for item in live_notes:
+                text = " ".join(str(item.get("text") or "").split())
+                data = item.get("data") if isinstance(item.get("data"), dict) else {}
+                heading = str(data.get("heading") or "").strip()
+                start_s = data.get("start_s")
+                prefix = f"[{_format_clock_mmss(start_s)}] " if isinstance(start_s, (int, float)) else ""
+                if heading:
+                    ln_lines.append(f"- {prefix}**{heading}**: {text}")
+                else:
+                    ln_lines.append(f"- {prefix}{text}")
+            sections.append("### Meeting Notes\n\n" + "\n".join(ln_lines))
+
+        if sections:
+            markdown = "\n\n".join(sections)
+        else:
+            markdown = (
+                "*Your timestamped notes typed below — and live AI takeaways when "
+                "AI insights are on — will appear here.*"
+            )
+
+        sb = self.live_insights_view.verticalScrollBar()
+        prev_val = sb.value()
+        render_markdown(
+            self.live_insights_view.document(),
+            markdown,
+            PREVIEW_STYLE.scaled(current_ui_font_scale()),
+        )
+        sb.setValue(min(prev_val, sb.maximum()))
 
     def _apply_background(self, payload: Dict[str, Any]) -> None:
         if "background_available" in payload:
@@ -2029,6 +2632,10 @@ class MeetingModeTab(QWidget):
     def show_guest_link_copied(self) -> None:
         self.guest_link_button.setText("Copied!")
         self._guest_copy_timer.start(1800)
+
+    def show_live_transcript_copied(self, copied: bool = True) -> None:
+        self.live_copy_button.setText("Copied!" if copied else "No speech yet")
+        self._live_copy_timer.start(1800)
 
     def _copy_finalization_transcript(self) -> None:
         if self._meeting_id:
@@ -2223,13 +2830,40 @@ class MeetingModeTab(QWidget):
         )
         self.pause_button.setEnabled(self._active)
         self.end_button.setEnabled(self._active)
-        self.guest_link_button.setEnabled(self._active and self._has_dashboard)
+        self.web_ui_checkbox.setEnabled(not self._starting)
+        self._sync_web_ui_subtitle()
+
+        web_ui_active = self._has_dashboard or self.web_ui_checkbox.isChecked()
+        if web_ui_active:
+            self.dashboard_button.setText("Open dashboard")
+            self.dashboard_button.setToolTip(
+                "Open the live transcript and meeting insights in your web browser."
+            )
+            self.dashboard_button.setEnabled(
+                self._active and self._has_dashboard
+                or (not self._active and self._has_dashboard)
+            )
+            self.guest_link_button.setVisible(True)
+            self.guest_link_button.setEnabled(self._active and self._has_dashboard)
+            self.live_copy_button.setVisible(False)
+            self.live_mode_badge.setText("Web UI active")
+            set_style_property(self.live_mode_badge, "tone", "web")
+        else:
+            self.live_copy_button.setVisible(True)
+            self.live_copy_button.setEnabled(self._active)
+            self.dashboard_button.setText("Start Web UI")
+            self.dashboard_button.setToolTip(
+                "Start the local web server and open the browser dashboard to share with others."
+            )
+            self.dashboard_button.setEnabled(self._active)
+            self.guest_link_button.setVisible(False)
+            self.live_mode_badge.setText("Lightweight · Qt only")
+            set_style_property(self.live_mode_badge, "tone", "light")
 
         if show_finalization and finalization is not None:
             self._render_identity()
             self._render_finalization(finalization)
 
-        self.dashboard_button.setEnabled(self._active or self._has_dashboard)
         self.finalization_report_button.setVisible(show_finalization)
         self.finalization_footer.setVisible(
             show_finalization and any(
@@ -2261,8 +2895,8 @@ class MeetingModeTab(QWidget):
             set_style_property(widget, "tone", tone)
         self.live_dot.set_live(tone == "live")
         # Pause becomes Resume, and a button sizes itself to its new label.
-        for button in (self.pause_button, self.end_button):
-            button.setFixedWidth(scaled(ON_AIR_BUTTON_WIDTH))
+        self.pause_button.setFixedWidth(scaled(ON_AIR_PAUSE_WIDTH))
+        self.end_button.setFixedWidth(scaled(ON_AIR_END_WIDTH))
 
     def _apply_sizes(self) -> None:
         """Size the column and the on-air card for the type size in use."""
@@ -2270,9 +2904,14 @@ class MeetingModeTab(QWidget):
             return
         self.split.set_column_width(scaled(COLUMN_WIDTH))
         self.top_slot.setMinimumHeight(scaled(TOP_SLOT_HEIGHT))
-        for button in (self.start_button, self.dashboard_button, self.guest_link_button):
+        for button in (
+            self.start_button,
+            self.live_copy_button,
+            self.dashboard_button,
+            self.guest_link_button,
+        ):
             button.setMinimumHeight(scaled(TOP_SLOT_HEIGHT))
-        self.session_card.setMaximumWidth(scaled(ON_AIR_WIDTH))
+        self.session_card.setMaximumWidth(16777215)
         self._sync_live_tone()
 
     def changeEvent(self, event) -> None:
@@ -2280,6 +2919,9 @@ class MeetingModeTab(QWidget):
         if event.type() == QEvent.Type.StyleChange:
             # A new type size restyles every widget; the column follows it.
             self._apply_sizes()
+            if getattr(self, "_built", False):
+                self._render_live_transcript()
+                self._render_live_insights()
 
     def preferred_width(self) -> int:
         """Room for the column beside the stage, at any type size."""
@@ -2417,7 +3059,61 @@ class MeetingModeTab(QWidget):
                 tone = "info"
                 self._show_off_finalization()
 
+        self._render_finalization_recap(view, finalization)
         self._apply_finalization_tone(tone)
+
+    def _render_finalization_recap(
+        self, view: _FinalizationView, finalization: Dict[str, Any]
+    ) -> None:
+        """Show a compact inline summary/transcript preview on finished result cards."""
+        if view.status not in {"completed", "disabled"} or view.empty_meeting:
+            self.finalization_recap_box.hide()
+            return
+        content = view.content
+        preview = str(content.get("summary_preview") or "").strip()
+        if not preview:
+            preview = str(content.get("transcript_preview") or "").strip()
+        if not preview:
+            self.finalization_recap_box.hide()
+            return
+        preview = " ".join(preview.split())
+        if len(preview) > 280:
+            preview = preview[:277].rstrip() + "…"
+        self.finalization_recap_text.setText(preview)
+
+        stats = finalization.get("summary_stats")
+        if not isinstance(stats, dict):
+            stats = {}
+
+        def _count(*keys: str) -> int:
+            for src in (content, stats):
+                for k in keys:
+                    val = src.get(k)
+                    if isinstance(val, (int, float)) and val > 0:
+                        return int(val)
+            return 0
+
+        meta_parts: List[str] = []
+        segments = _count("transcript_segments", "segments")
+        if segments:
+            meta_parts.append(_plural(segments, "segment"))
+        action_items = _count("action_items")
+        if action_items:
+            meta_parts.append(_plural(action_items, "action item"))
+        decisions = _count("decisions")
+        if decisions:
+            meta_parts.append(_plural(decisions, "decision"))
+        key_points = _count("key_points")
+        if key_points:
+            meta_parts.append(_plural(key_points, "key point"))
+        notes = _count("user_notes", "notes")
+        if notes:
+            meta_parts.append(_plural(notes, "note"))
+
+        meta = " · ".join(meta_parts)
+        self.finalization_recap_meta.setText(meta)
+        self.finalization_recap_meta.setVisible(bool(meta))
+        self.finalization_recap_box.show()
 
     def _update_report_button(self, view: _FinalizationView) -> None:
         no_report = view.empty_meeting or view.meeting_failed or view.status == "running"
@@ -2426,6 +3122,8 @@ class MeetingModeTab(QWidget):
             report_tip = "No report for this meeting"
         elif view.status == "running":
             report_tip = "The final report is still being prepared"
+        elif not self._has_dashboard and not self.web_ui_enabled:
+            report_tip = "Read the meeting report and transcript"
         else:
             report_tip = "Open the final report in the web dashboard"
         self.finalization_report_button.setToolTip(report_tip)
@@ -2658,6 +3356,11 @@ class MeetingModeTab(QWidget):
         self.elapsed_label.setAccessibleName(
             f"Meeting elapsed time: {elapsed_text}"
         )
+
+    @property
+    def web_ui_enabled(self) -> bool:
+        """True when the optional Web UI switch is checked."""
+        return bool(self.web_ui_checkbox.isChecked())
 
     @property
     def is_meeting_active(self) -> bool:
