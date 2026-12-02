@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Fixed
+
+- **A meeting left running for hours no longer reports dropped audio.** After the computer slept, or the audio device stalled or changed, Meeting Mode could show "loopback audio blocks were dropped because recording storage fell behind" and mark the recording incomplete. Recording now discards the silence backlog Windows audio capture hands back after an outage, bridges a long gap without saving a silent chunk for every few seconds of it, and converts the session recording as it goes, so switching audio devices or ending a long meeting stays quick. ([#164](https://github.com/Knuckles92/OpenWhisper/pull/164))
+
 ## [2.9.04] - 2026-12-01
 
 ### Added
