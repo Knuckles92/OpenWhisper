@@ -452,6 +452,9 @@ class UIController(QObject):
             self.open_settings_destination
         )
         self.main_window.hotkeys_requested.connect(self.open_hotkey_settings)
+        self.main_window.view_logs_requested.connect(self.show_logs_dialog)
+        self.main_window.export_logs_requested.connect(self.show_export_logs_dialog)
+        self.main_window.open_logs_folder_requested.connect(self.open_logs_folder)
         self.main_window.about_requested.connect(self.show_about_dialog)
         self.main_window.check_for_updates_requested.connect(
             self._on_check_for_updates_requested
@@ -3039,6 +3042,21 @@ class UIController(QObject):
         if not message:
             return
         QMessageBox.warning(self.main_window, "Update failed", message)
+
+    def show_logs_dialog(self):
+        from ui_qt.dialogs.logs_dialog import show_logs_dialog
+
+        show_logs_dialog(self.main_window, focus_export=False)
+
+    def show_export_logs_dialog(self):
+        from ui_qt.dialogs.logs_dialog import show_logs_dialog
+
+        show_logs_dialog(self.main_window, focus_export=True)
+
+    def open_logs_folder(self):
+        from ui_qt.dialogs.logs_dialog import open_logs_directory
+
+        open_logs_directory()
 
     def show_about_dialog(self):
         channel = channel_label(detect_channel())
