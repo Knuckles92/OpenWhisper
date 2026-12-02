@@ -740,6 +740,9 @@ class SettingsKey:
         "meeting_cloud_consent_given", False,
     )
     MEETING_CLOUD_LAST_ENABLED: Final = BoolSetting("meeting_cloud_last_enabled", False)
+    MEETING_WEB_UI_ENABLED: Final = BoolSetting(
+        "meeting_web_ui_enabled", config.MEETING_WEB_UI_ENABLED,
+    )
     MEETING_SPEAKER_ID_BACKEND: Final = ChoiceSetting(
         "meeting_speaker_id_backend", config.MEETING_SPEAKER_ID_BACKEND, MeetingSpeakerIdBackend.ALL,
     )
@@ -1681,6 +1684,7 @@ resolve_meeting_backup_agent = SettingsKey.MEETING_BACKUP_AGENT.read
 resolve_meeting_live_thinking = SettingsKey.MEETING_LIVE_THINKING.read
 resolve_meeting_final_thinking = SettingsKey.MEETING_FINAL_THINKING.read
 resolve_meeting_server_bind = SettingsKey.MEETING_SERVER_BIND.read
+resolve_meeting_web_ui_enabled = SettingsKey.MEETING_WEB_UI_ENABLED.read
 resolve_meeting_call_detection_policy = SettingsKey.MEETING_CALL_DETECTION_POLICY.read
 resolve_meeting_call_detection_apps = SettingsKey.MEETING_CALL_DETECTION_APPS.read
 resolve_meeting_call_auto_stop = SettingsKey.MEETING_CALL_AUTO_STOP.read

@@ -213,6 +213,26 @@ class TranscriptViewerDialog(QDialog):
         """Show ``text``, with ``raw`` behind the Raw switch when it differs."""
         self._set_pages((_ViewerPage("Transcript", text or "", raw),), title)
 
+    def set_meeting_document(self, document: dict) -> None:
+        """Show a meeting's structured pages (report, notes, transcript, etc.)."""
+        doc = document if isinstance(document, dict) else {}
+        title = str(doc.get("title") or "Meeting")
+        raw_pages = list(doc.get("pages") or [])
+        pages = [
+            _ViewerPage(
+                str(p.get("label") or "Meeting"),
+                str(p.get("text") or ""),
+                p.get("raw"),
+                str(p.get("tooltip") or ""),
+            )
+            for p in raw_pages
+            if isinstance(p, dict)
+        ]
+        if not pages:
+            pages = [_ViewerPage("Meeting", "")]
+        self._set_pages(tuple(pages), title)
+        self.setWindowTitle(f"Meeting — {title}" if title else "Meeting")
+
     def set_batch_result(
         self,
         result: BatchResult,

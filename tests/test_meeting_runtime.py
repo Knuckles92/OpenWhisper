@@ -2192,3 +2192,434 @@ def test_saved_meeting_editor_reuses_retained_store(runtime, repo, monkeypatch):
     assert received[-1]["display_title"] == "Review"
     assert edited == [("meeting", meeting_id)]
     assert woken == [True]
+
+
+def test_start_with_web_ui_disabled_succeeds_and_emits_initial_stage_data(
+    runtime, monkeypatch
+):
+    from meeting.clock import MeetingClock
+    from meeting.engine import MeetingEngineOptions
+
+    rt, controller = runtime
+    states, errors, digests, live_segments = [], [], [], []
+    rt.meeting_state_changed.connect(lambda p: states.append(dict(p)))
+    rt.meeting_error.connect(errors.append)
+    rt.meeting_live_digest.connect(lambda d: digests.append(dict(d)))
+    rt.meeting_live_segments.connect(lambda s: live_segments.append(dict(s)))
+
+    class LiteEngine:
+        def __init__(self, options, repository=None):
+            self.options = options
+            self.clock = MeetingClock()
+            self.meeting_id = "m_lite"
+            self.store = SimpleNamespace(
+                with_state=lambda fn: fn(SimpleNamespace(participants={})),
+            )
+
+        def add_listener(self, listener):
+            self.listener = listener
+
+        def start(self):
+            return {
+                "meeting_id": self.meeting_id,
+                "url": None,
+                "host_url": None,
+                "guest_url": None,
+            }
+
+        def live_state_digest(self):
+            return {
+                "meeting_id": self.meeting_id,
+                "title": "Lite Sync",
+                "topic": "",
+                "rolling_summary": "",
+                "participants": {},
+                "cards": {"user_notes": []},
+            }
+
+        def get_transcript(self):
+            return [
+                {
+                    "id": "sg_1",
+                    "start_s": 0.0,
+                    "end_s": 1.5,
+                    "channel": "mic",
+                    "text": "Hello from demo",
+                }
+            ]
+
+    monkeypatch.setattr(
+        _RUNTIME_GLOBALS["settings_manager"],
+        "load_all_settings",
+        lambda: {SettingsKey.MEETING_WEB_UI_ENABLED: False},
+    )
+    monkeypatch.setattr("meeting.engine.MeetingEngine", LiteEngine)
+    monkeypatch.setattr(
+        rt,
+        "_build_options",
+        lambda *args, **kwargs: MeetingEngineOptions(web_ui_enabled=False),
+    )
+    monkeypatch.setattr(rt, "_refresh_past_meetings", lambda: None)
+    monkeypatch.setitem(_RUNTIME_GLOBALS, "speaker_model_path", lambda: "/cached/model")
+
+    rt._starting = True
+    rt._start_worker(False, demo=True)
+
+    assert errors == []
+    assert controller.meeting_active is True
+    assert states[-1]["active"] is True
+    assert states[-1]["web_ui_enabled"] is False
+    assert states[-1]["dashboard_available"] is False
+    assert digests and digests[-1]["title"] == "Lite Sync"
+    assert live_segments and live_segments[-1]["replace"] is True
+    assert live_segments[-1]["items"][0]["speaker"] == "Me"
+    assert live_segments[-1]["items"][0]["text"] == "Hello from demo"
+
+
+def test_toggle_web_ui_pre_meeting_and_mid_meeting(runtime, monkeypatch, qapp):
+    rt, controller = runtime
+    saved_settings = []
+    monkeypatch.setattr(
+        _RUNTIME_GLOBALS["settings_manager"],
+        "save_setting",
+        lambda key, val: saved_settings.append((key, val)),
+    )
+    states, statuses, server_events = [], [], []
+    rt.meeting_state_changed.connect(lambda p: states.append(dict(p)))
+    rt.meeting_status_update.connect(statuses.append)
+    rt.meeting_server_started.connect(lambda p: server_events.append(dict(p)))
+
+    # Pre-meeting toggle persists and updates status without touching an engine.
+    rt.toggle_web_ui(True)
+    assert saved_settings[-1] == (SettingsKey.MEETING_WEB_UI_ENABLED, True)
+    assert states[-1] == {"web_ui_enabled": True}
+    assert statuses[-1] == "Web UI on for next meeting"
+
+    rt.toggle_web_ui(False)
+    assert saved_settings[-1] == (SettingsKey.MEETING_WEB_UI_ENABLED, False)
+    assert states[-1] == {"web_ui_enabled": False}
+    assert statuses[-1] == "Web UI off — meetings open in OpenWhisper"
+
+    # Mid-meeting toggle spins up and tears down the engine's web server.
+    started_event = threading.Event()
+    stopped_event = threading.Event()
+
+    class ToggleEngine:
+        meeting_id = "m_toggle"
+
+        def is_active(self):
+            return True
+
+        def set_web_ui_enabled(self, enabled):
+            if enabled:
+                rt._queue_engine_event(
+                    self,
+                    "server_started",
+                    {
+                        "url": "http://127.0.0.1:9100",
+                        "host_url": "http://127.0.0.1:9100/h/abc",
+                        "guest_url": "http://127.0.0.1:9100/g/def",
+                    },
+                )
+                started_event.set()
+                return {"meeting_id": self.meeting_id, "host_url": "http://127.0.0.1:9100/h/abc"}
+            rt._queue_engine_event(self, "server_stopped", {"meeting_id": self.meeting_id})
+            stopped_event.set()
+            return None
+
+    rt._engine = ToggleEngine()
+    controller.meeting_active = True
+
+    # Clicking open_dashboard() while active with no URL starts the Web UI.
+    rt.open_dashboard()
+    assert started_event.wait(5)
+    qapp.processEvents()
+    assert rt._host_url == "http://127.0.0.1:9100/h/abc"
+    assert rt._guest_url == "http://127.0.0.1:9100/g/def"
+    assert server_events and server_events[-1]["host_url"] == "http://127.0.0.1:9100/h/abc"
+
+    rt.toggle_web_ui(False)
+    assert stopped_event.wait(5)
+    qapp.processEvents()
+    assert rt._host_url is None
+    assert rt._guest_url is None
+    assert any(
+        s.get("dashboard_available") is False and s.get("web_ui_enabled") is False
+        for s in states
+    )
+    assert "Web UI stopped — continuing in OpenWhisper" in statuses
+
+
+def test_live_engine_events_bridge_segments_preview_digest_and_capture(runtime):
+    from meeting.state.schema import MeetingState, Participant
+    from meeting.state.store import MeetingStateStore
+
+    rt, _controller = runtime
+    segments_out, previews_out, digests_out, states_out = [], [], [], []
+    rt.meeting_live_segments.connect(segments_out.append)
+    rt.meeting_speech_preview.connect(previews_out.append)
+    rt.meeting_live_digest.connect(digests_out.append)
+    rt.meeting_state_changed.connect(states_out.append)
+
+    state = MeetingState(meeting_id="m_live")
+    state.participants["p_alice"] = Participant(id="p_alice", display_name="Alice")
+    engine = _ClockedEngine()
+    engine.meeting_id = "m_live"
+    engine.store = MeetingStateStore(state)
+    rt._engine = engine
+
+    rt._on_engine_event(
+        "segments",
+        {
+            "items": [
+                {
+                    "id": "sg_1",
+                    "start_s": 1.0,
+                    "end_s": 3.0,
+                    "channel": "loopback",
+                    "speaker_participant_id": "p_alice",
+                    "text": "Let's ship Friday",
+                }
+            ]
+        },
+    )
+    assert segments_out[-1] == {
+        "items": [
+            {
+                "id": "sg_1",
+                "start_s": 1.0,
+                "end_s": 3.0,
+                "speaker": "Alice",
+                "channel": "loopback",
+                "text": "Let's ship Friday",
+            }
+        ],
+        "replace": False,
+    }
+
+    rt._on_engine_event(
+        "segments",
+        {"items": [], "removed_ids": ["sg_1"]},
+    )
+    assert segments_out[-1]["replace"] is True
+
+    preview = {"channel": "mic", "text": "sounds good", "start_s": 3.0, "end_s": 4.0, "final": False}
+    rt._on_engine_event("speech_preview", preview)
+    assert previews_out[-1] == preview
+
+    digest = {"meeting_id": "m_live", "title": "Release Prep", "topic": "Launch"}
+    rt._on_engine_event("state_changed", digest)
+    assert digests_out[-1] == digest
+    assert states_out[-1] == {"title": "Release Prep"}
+
+    capture = {"mic_available": True, "loopback_available": True, "message": ""}
+    rt._on_engine_event("status", {"status": "active", "capture": capture})
+    assert states_out[-1]["capture"] == capture
+
+
+def test_copy_live_or_past_transcript(runtime, monkeypatch):
+    rt, _controller = runtime
+    statuses = []
+    rt.meeting_status_update.connect(statuses.append)
+
+    class LiveEngine:
+        meeting_id = "m_live_copy"
+
+        def __init__(self, segments):
+            self._segments = segments
+            self.store = SimpleNamespace(
+                snapshot=lambda: {"title": "Live Sync", "participants": {}}
+            )
+
+        def is_active(self):
+            return True
+
+        def get_transcript(self):
+            return list(self._segments)
+
+    rt._repo = SimpleNamespace(get_meeting=lambda mid: {"id": mid, "title": "Live Sync"})
+    rt._engine = LiveEngine([])
+    assert rt.copy_live_or_past_transcript() is None
+    assert statuses[-1] == "No transcript to copy yet"
+
+    rt._engine = LiveEngine([{"text": "Action item one", "start_s": 1.0, "channel": "mic"}])
+    text = rt.copy_live_or_past_transcript()
+    assert text is not None
+    assert "Live Sync" in text
+    assert "Action item one" in text
+
+    past_calls = []
+    monkeypatch.setattr(
+        rt,
+        "copy_past_meeting_transcript",
+        lambda mid: past_calls.append(mid) or "PAST TEXT",
+    )
+    assert rt.copy_live_or_past_transcript("m_old") == "PAST TEXT"
+    assert past_calls == ["m_old"]
+
+
+def test_read_meeting_document_and_enriched_content_summary(runtime, repo):
+    from datetime import datetime
+    from meeting.interfaces import TranscriptSegment
+    from meeting.state.schema import CardItem, MeetingState
+
+    rt, _controller = runtime
+    rt._repo = repo
+
+    # 1. Meeting with intelligence + segments -> 3 pages
+    state = MeetingState(
+        meeting_id="m_full",
+        title="Quarterly Review",
+        status="ended",
+        rolling_summary="Agreed to ship v2 next week.",
+    )
+    state.cards["user_notes"].append(CardItem(id="it_1", card="user_notes", text="Check pricing"))
+    state.cards["action_items"].append(CardItem(id="it_2", card="action_items", text="Send recap"))
+    state.cards["decisions"].append(CardItem(id="it_3", card="decisions", text="Ship Tuesday"))
+    repo.create_meeting(
+        id="m_full",
+        title="Quarterly Review",
+        status="ended",
+        started_at=datetime.now().isoformat(),
+        ended_at=datetime.now().isoformat(),
+        host_token="h",
+        guest_token="g",
+        cloud_enabled=True,
+        spool_dir="",
+        state_json=json.dumps(state.to_dict()),
+        state_seq=1,
+    )
+    repo.add_segments([
+        TranscriptSegment(
+            segment_id="sg_1",
+            meeting_id="m_full",
+            chunk_id=None,
+            channel="mic",
+            start_s=0.0,
+            end_s=2.0,
+            text="Let us ship v2 on Tuesday.",
+        ),
+    ])
+
+    doc = rt.read_meeting_document("m_full")
+    assert doc is not None
+    assert doc["meeting_id"] == "m_full"
+    assert doc["title"] == "Quarterly Review"
+    assert [p["label"] for p in doc["pages"]] == [
+        "Summary & Notes",
+        "Transcript",
+        "Full Document",
+    ]
+    assert "Agreed to ship v2 next week." in doc["pages"][0]["text"]
+    assert doc["pages"][1]["raw"] is not None
+    assert "Let us ship v2 on Tuesday." in doc["pages"][1]["raw"]
+
+    summary = rt._meeting_content_summary("m_full")
+    assert summary["segment_count"] == 1
+    assert summary["summary_preview"] == "Agreed to ship v2 next week."
+    assert "Let us ship v2 on Tuesday." in summary["transcript_preview"]
+    assert summary["note_count"] == 1
+    assert summary["action_count"] == 1
+    assert summary["decision_count"] == 1
+
+    # 2. Transcript-only meeting -> 1 Transcript page
+    repo.create_meeting(
+        id="m_tx_only",
+        title="Quick Call",
+        status="ended",
+        started_at=datetime.now().isoformat(),
+        ended_at=datetime.now().isoformat(),
+        host_token="h2",
+        guest_token="g2",
+        cloud_enabled=False,
+        spool_dir="",
+        state_json=json.dumps(MeetingState(meeting_id="m_tx_only", title="Quick Call").to_dict()),
+        state_seq=0,
+    )
+    repo.add_segments([
+        TranscriptSegment(
+            segment_id="sg_tx",
+            meeting_id="m_tx_only",
+            chunk_id=None,
+            channel="mic",
+            start_s=0.0,
+            end_s=1.0,
+            text="Just a quick hello.",
+        ),
+    ])
+    tx_doc = rt.read_meeting_document("m_tx_only")
+    assert [p["label"] for p in tx_doc["pages"]] == ["Transcript"]
+    assert tx_doc["pages"][0]["raw"] is not None
+
+    # 3. Notes-only meeting (no segments) -> 1 Summary & Notes page
+    notes_only_state = MeetingState(
+        meeting_id="m_notes_only",
+        title="Notes Only",
+        rolling_summary="Brief summary without audio.",
+    )
+    repo.create_meeting(
+        id="m_notes_only",
+        title="Notes Only",
+        status="ended",
+        started_at=datetime.now().isoformat(),
+        ended_at=datetime.now().isoformat(),
+        host_token="h3",
+        guest_token="g3",
+        cloud_enabled=True,
+        spool_dir="",
+        state_json=json.dumps(notes_only_state.to_dict()),
+        state_seq=0,
+    )
+    notes_doc = rt.read_meeting_document("m_notes_only")
+    assert [p["label"] for p in notes_doc["pages"]] == ["Summary & Notes"]
+
+
+def test_app_control_start_meeting_forwards_web_ui(monkeypatch):
+    from services.automation import app_control_ext as ext
+
+    monkeypatch.setattr(
+        ext.settings_manager,
+        "load_all_settings",
+        lambda: {
+            SettingsKey.MEETING_CLOUD_LAST_ENABLED: False,
+            SettingsKey.MEETING_CLOUD_CONSENT_GIVEN: True,
+            SettingsKey.MEETING_WEB_UI_ENABLED: False,
+        },
+    )
+
+    calls = []
+
+    class FakeSignal:
+        def connect(self, fn):
+            pass
+
+        def disconnect(self, fn):
+            pass
+
+    class FakeRuntime:
+        is_finalizing = False
+        is_claimed = False
+        is_active = False
+        meeting_status_update = FakeSignal()
+
+        def start_meeting(self, **kwargs):
+            calls.append(kwargs)
+            self.is_claimed = True
+
+    controller = SimpleNamespace(
+        meeting_runtime=FakeRuntime(),
+        is_meeting_active=lambda: False,
+        recorder=SimpleNamespace(is_recording=False),
+        transcription_runtime=SimpleNamespace(has_active_job=False),
+    )
+
+    res_default = ext.start_meeting(controller, title="Standup")
+    assert res_default["started"] is True
+    assert res_default["web_ui"] is False
+    assert "web_ui_enabled" not in calls[-1]
+
+    controller.meeting_runtime.is_claimed = False
+    res_override = ext.start_meeting(controller, title="Demo", web_ui=True)
+    assert res_override["web_ui"] is True
+    assert calls[-1]["web_ui_enabled"] is True
+

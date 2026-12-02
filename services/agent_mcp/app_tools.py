@@ -117,20 +117,27 @@ def _register_meeting_control_tools(mcp, hints, live_call) -> None:
         title: OptShortStr = None,
         intent: Annotated[str | None, Field(max_length=2_000)] = None,
         cloud: bool | None = None,
+        web_ui: bool | None = None,
     ) -> dict[str, object]:
-        """Start Meeting Mode (mic + system audio) with an optional title and standing intent/brief; needs Control Meeting Mode.
+        """Start Meeting Mode (mic + system audio) with an optional title, standing intent/brief, and web UI toggle; needs Control Meeting Mode.
 
         title names the meeting directly; intent sets the standing brief for the AI note-taker.
+        web_ui optionally overrides whether the browser dashboard server starts for this meeting.
         Refuses cleanly if cloud intelligence consent has not yet been accepted
         in OpenWhisper (pass cloud=false for local-only transcription).
         """
         def _start(_saved):
             ctrl = require_app_control()
+            kwargs: dict[str, object] = {
+                "title": title or "",
+                "cloud": cloud,
+                "source": "mcp",
+            }
             if intent:
-                return ctrl.start_meeting(
-                    title=title or "", intent=intent, cloud=cloud, source="mcp"
-                )
-            return ctrl.start_meeting(title=title or "", cloud=cloud, source="mcp")
+                kwargs["intent"] = intent
+            if web_ui is not None:
+                kwargs["web_ui"] = web_ui
+            return ctrl.start_meeting(**kwargs)
 
         return await live_call(permissions.CONTROL_MEETINGS, _start)
 

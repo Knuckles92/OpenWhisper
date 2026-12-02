@@ -416,6 +416,24 @@ class ApplicationController(QObject):
             self.meeting_runtime.copy_guest_link
         )
         self.ui_controller.on_meeting_toggle_cloud = self.meeting_runtime.toggle_cloud
+        self.ui_controller.on_meeting_toggle_web_ui = getattr(
+            self.meeting_runtime, "toggle_web_ui", None
+        )
+        self.ui_controller.on_meeting_live_title = getattr(
+            self.meeting_runtime, "set_live_title", None
+        )
+        self.ui_controller.on_meeting_live_note = getattr(
+            self.meeting_runtime, "add_live_note", None
+        )
+        self.ui_controller.on_meeting_copy_live_transcript = getattr(
+            self.meeting_runtime, "copy_live_or_past_transcript", None
+        )
+        self.ui_controller.on_meeting_read_document = getattr(
+            self.meeting_runtime, "read_meeting_document", None
+        )
+        self.ui_controller.on_meeting_open_past_web = getattr(
+            self.meeting_runtime, "open_past_meeting", None
+        )
         self.ui_controller.on_meeting_retry_insights = (
             self.meeting_runtime.retry_insights
         )

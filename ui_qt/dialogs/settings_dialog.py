@@ -64,6 +64,7 @@ from services.settings import (
     resolve_recording_trigger_mode,
     resolve_meeting_server_bind,
     resolve_meeting_server_port,
+    resolve_meeting_web_ui_enabled,
     resolve_recording_overlay_clock,
     resolve_recording_overlay_dot,
     resolve_recording_overlay_look,
@@ -389,6 +390,8 @@ def _meeting_after_rail_value(settings: dict) -> str:
 
 
 def _meeting_dashboard_rail_value(settings: dict) -> str:
+    if not resolve_meeting_web_ui_enabled(settings):
+        return "Off"
     bind = resolve_meeting_server_bind(settings)
     port = resolve_meeting_server_port(settings)
     if bind != MeetingServerBind.LAN:
@@ -471,6 +474,7 @@ class SettingsDialog(QDialog):
     on_hf_policy_changed: Optional[Callable] = None
     on_api_keys_changed: Optional[Callable[[], None]] = None
     on_developer_mode_changed: Optional[Callable] = None
+    on_meeting_web_ui_changed: Optional[Callable[[bool], None]] = None
     on_cleanup_changed: Optional[Callable] = None
     on_cleanup_profiles_changed: Optional[Callable] = None
     on_profile_hotkey_capture: Optional[Callable] = None
@@ -2449,6 +2453,23 @@ class SettingsDialog(QDialog):
             setattr(self, name, getattr(self.meeting_after, name))
 
     def _build_meeting_dashboard_page(self, layout: QVBoxLayout) -> None:
+        self.meeting_web_ui_tile = SettingTile(
+            "Launch Web UI with meetings",
+            "Start the browser dashboard and guest link server when a meeting "
+            "begins. Keep off for lightweight Qt-only meetings; turn on when "
+            "sharing with guests or multiple clients.",
+            design_icon("box-blue.svg"),
+        )
+        self.meeting_web_ui_check = self.meeting_web_ui_tile.checkbox
+        self.meeting_web_ui_check.setObjectName("meetingWebUiCheck")
+        self._meeting_bindings.checkbox(
+            self.meeting_web_ui_check,
+            SettingsKey.MEETING_WEB_UI_ENABLED,
+            resolve_meeting_web_ui_enabled,
+        )
+        self.meeting_web_ui_check.toggled.connect(self._on_meeting_web_ui_changed)
+        self._tile_group(layout, "Web UI", [self.meeting_web_ui_tile], columns=1)
+
         self.meeting_bind_combo = ElidingComboBox()
         self.meeting_bind_combo.setObjectName("meetingBindCombo")
         self.meeting_bind_combo.addItem(
@@ -3776,6 +3797,12 @@ class SettingsDialog(QDialog):
             return
         if self.on_developer_mode_changed:
             self.on_developer_mode_changed(bool(checked))
+
+    def _on_meeting_web_ui_changed(self, checked: bool) -> None:
+        if self._loading:
+            return
+        if self.on_meeting_web_ui_changed:
+            self.on_meeting_web_ui_changed(bool(checked))
 
     def _on_hf_policy_changed(self, _index: int = 0) -> None:
         policy = self.hf_policy_combo.currentData()

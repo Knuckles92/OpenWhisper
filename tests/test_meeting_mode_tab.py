@@ -1421,5 +1421,334 @@ class TestAiInsightsDestination(unittest.TestCase):
         self.assertIn("Settings → Meeting Mode → Intelligence", privacy)
 
 
+class TestMeetingModeLightweightQtWorkspace(unittest.TestCase):
+    """Lightweight Qt Meeting Mode controls, live studio panes, and inline recap."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.load_settings = patch.object(
+            settings_manager,
+            "load_all_settings",
+            return_value={},
+        )
+        self.get_setting = patch.object(
+            settings_manager,
+            "get",
+            side_effect=lambda key, default=None: default,
+        )
+        self.load_settings.start()
+        self.get_setting.start()
+        self.tab = MeetingModeTab()
+
+    def tearDown(self):
+        self.tab.deleteLater()
+        self.app.processEvents()
+        self.get_setting.stop()
+        self.load_settings.stop()
+
+    def test_web_ui_toggle_defaults_off_and_adapts_live_actions(self):
+        toggled = []
+        copied = []
+        self.tab.web_ui_toggled.connect(toggled.append)
+        self.tab.copy_live_transcript_requested.connect(lambda: copied.append(True))
+
+        self.assertFalse(self.tab.web_ui_enabled)
+        self.assertFalse(self.tab.web_ui_checkbox.isChecked())
+        self.assertEqual(self.tab.web_ui_checkbox.accessibleName(), "Web UI")
+        self.assertIn("Off:", self.tab.web_ui_checkbox.toolTip())
+        self.assertIn("On:", self.tab.web_ui_checkbox.toolTip())
+        self.assertEqual(self.tab.web_ui_subtitle.text(), "Off · Lightweight Qt mode")
+        self.assertTrue(self.tab.web_ui_checkbox.isEnabled())
+
+        # Disabled only while startup is in flight.
+        self.tab.set_meeting_state({"active": False, "status": "starting"})
+        self.assertFalse(self.tab.web_ui_checkbox.isEnabled())
+
+        # Active in Lightweight Qt mode.
+        self.tab.set_meeting_state({
+            "active": True,
+            "status": "active",
+            "dashboard_available": False,
+        })
+        self.app.processEvents()
+        self.assertTrue(self.tab.web_ui_checkbox.isEnabled())
+        self.assertFalse(self.tab.live_copy_button.isHidden())
+        self.assertTrue(self.tab.live_copy_button.isEnabled())
+        self.assertEqual(self.tab.dashboard_button.text(), "Start Web UI")
+        self.assertTrue(self.tab.dashboard_button.isEnabled())
+        self.assertTrue(self.tab.guest_link_button.isHidden())
+        self.assertEqual(self.tab.live_mode_badge.text(), "Lightweight · Qt only")
+
+        self.tab.live_copy_button.click()
+        self.assertEqual(copied, [True])
+        self.tab.show_live_transcript_copied(True)
+        self.assertEqual(self.tab.live_copy_button.text(), "Copied!")
+        self.tab.show_live_transcript_copied(False)
+        self.assertEqual(self.tab.live_copy_button.text(), "No speech yet")
+
+        # Turning Web UI on mid-meeting adapts live actions and emits signal.
+        self.tab.web_ui_checkbox.setChecked(True)
+        self.app.processEvents()
+        self.assertEqual(toggled, [True])
+        self.assertTrue(self.tab.web_ui_enabled)
+        self.assertEqual(self.tab.web_ui_subtitle.text(), "On · Browser & guest link")
+        self.assertEqual(self.tab.live_mode_badge.text(), "Web UI active")
+        self.assertTrue(self.tab.live_copy_button.isHidden())
+        self.assertFalse(self.tab.guest_link_button.isHidden())
+        self.assertEqual(self.tab.dashboard_button.text(), "Open dashboard")
+        self.assertFalse(self.tab.dashboard_button.isEnabled())
+        self.assertFalse(self.tab.guest_link_button.isEnabled())
+
+        self.tab.set_meeting_state({"dashboard_available": True})
+        self.app.processEvents()
+        self.assertTrue(self.tab.dashboard_button.isEnabled())
+        self.assertTrue(self.tab.guest_link_button.isEnabled())
+
+    def test_refresh_ai_destination_syncs_web_ui_setting_when_idle(self):
+        toggled = []
+        self.tab.web_ui_toggled.connect(toggled.append)
+        with patch.object(
+            settings_manager,
+            "load_all_settings",
+            return_value={SettingsKey.MEETING_WEB_UI_ENABLED.key: True},
+        ):
+            self.tab.refresh_ai_destination()
+        self.assertTrue(self.tab.web_ui_enabled)
+        self.assertEqual(self.tab.web_ui_subtitle.text(), "On · Browser & guest link")
+        self.assertEqual(toggled, [])
+
+    def test_capture_badge_and_inline_live_title_editing(self):
+        titles = []
+        self.tab.live_title_changed.connect(titles.append)
+
+        self.assertTrue(self.tab.capture_badge.isHidden())
+        self.tab.set_meeting_state({
+            "active": True,
+            "status": "active",
+            "meeting_id": "m_cap",
+            "capture": {"mic_available": True, "loopback_available": True},
+        })
+        self.assertFalse(self.tab.capture_badge.isHidden())
+        self.assertEqual(self.tab.capture_badge.text(), "Mic + System audio")
+
+        self.tab.set_meeting_state({
+            "capture": {"mic_available": True, "loopback_available": False},
+        })
+        self.assertEqual(self.tab.capture_badge.text(), "Mic only")
+
+        self.tab.set_meeting_state({
+            "capture": {"mic_available": False, "loopback_available": True},
+        })
+        self.assertEqual(self.tab.capture_badge.text(), "System audio")
+
+        self.tab.live_title_input.setText("  Sprint Planning  ")
+        self.tab.live_title_input.editingFinished.emit()
+        self.assertEqual(titles, ["Sprint Planning"])
+        # Re-firing editingFinished without changes should not duplicate signal.
+        self.tab.live_title_input.editingFinished.emit()
+        self.assertEqual(titles, ["Sprint Planning"])
+
+        # Remote/state title update syncs into the field when unfocused.
+        self.tab.set_meeting_state({"title": "Q4 Release Review"})
+        self.assertEqual(self.tab.live_title_input.text(), "Q4 Release Review")
+
+    def test_live_transcript_streaming_dedup_preview_and_reset(self):
+        self.assertIn("Listening", self.tab.live_transcript_view.toPlainText())
+
+        self.tab.set_meeting_state({
+            "active": True,
+            "status": "active",
+            "meeting_id": "m_stream_1",
+        })
+        self.tab.append_live_segments({
+            "items": [
+                {"id": "sg_1", "start_s": 12, "channel": "mic", "text": "Let's review the release schedule."},
+                {"id": "sg_2", "start_s": 25, "channel": "loopback", "speaker_name": "Alex", "text": "QA signs off Friday."},
+            ],
+            "replace": False,
+        })
+        text = self.tab.live_transcript_view.toPlainText()
+        self.assertIn("00:12 · Me", text)
+        self.assertIn("Let's review the release schedule.", text)
+        self.assertIn("00:25 · Alex", text)
+        self.assertIn("QA signs off Friday.", text)
+
+        # Updating an existing segment id replaces it in place without duplicating.
+        self.tab.append_live_segments({
+            "items": [
+                {"id": "sg_1", "start_s": 12, "channel": "mic", "text": "Let's review the updated schedule."},
+            ],
+            "replace": False,
+        })
+        text = self.tab.live_transcript_view.toPlainText()
+        self.assertIn("updated schedule", text)
+        self.assertNotIn("release schedule", text)
+        self.assertEqual(len(self.tab._live_segments), 2)
+
+        # Speech preview appears while non-final and clears when final.
+        self.tab.set_speech_preview({
+            "channel": "mic",
+            "text": "Sounds good to me",
+            "start_s": 31,
+            "end_s": 33,
+            "final": False,
+        })
+        self.assertIn("00:31 · Speaking: Sounds good to me", self.tab.live_transcript_view.toPlainText())
+        self.tab.set_speech_preview({
+            "channel": "mic",
+            "text": "Sounds good to me",
+            "start_s": 31,
+            "end_s": 33,
+            "final": True,
+        })
+        self.assertNotIn("Speaking: Sounds good to me", self.tab.live_transcript_view.toPlainText())
+
+        # Starting a fresh meeting clears previous live transcript & preview state.
+        self.tab.set_meeting_state({"active": False, "status": "starting"})
+        self.assertEqual(self.tab._live_segments, [])
+        self.assertIn("Listening", self.tab.live_transcript_view.toPlainText())
+
+    def test_live_digest_tabs_and_quick_note_submission(self):
+        notes_submitted = []
+        self.tab.live_note_submitted.connect(notes_submitted.append)
+
+        self.tab.set_meeting_state({
+            "active": True,
+            "status": "active",
+            "meeting_id": "m_digest",
+        })
+        self.tab.set_live_digest({
+            "title": "Architecture Sync",
+            "topic": {"current": "Storage migration"},
+            "rolling_summary": "Team agreed to migrate to SQLite WAL mode.",
+            "participants": {"p1": {"display_name": "Sam"}},
+            "cards": {
+                "user_notes": [
+                    {"id": "it_1", "text": "Double-check backup retention", "data": {"start_s": 75}},
+                ],
+                "action_items": [
+                    {"id": "it_2", "text": "Benchmark WAL writes", "data": {"owner_participant_id": "p1"}},
+                ],
+                "decisions": [
+                    {"id": "it_3", "text": "Keep local-first storage"},
+                ],
+                "key_points": [
+                    {"id": "it_4", "text": "Zero downtime rollout required"},
+                ],
+                "live_notes": [
+                    {"id": "it_5", "text": "Migration runs on startup", "data": {"heading": "Rollout", "start_s": 90}},
+                ],
+            },
+        })
+
+        self.assertEqual(self.tab.live_title_input.text(), "Architecture Sync")
+        self.assertEqual(self.tab.live_notes_tab_button.text(), "Notes & Insights (5)")
+        insights_text = self.tab.live_insights_view.toPlainText()
+        self.assertIn("Storage migration", insights_text)
+        self.assertIn("SQLite WAL mode", insights_text)
+        self.assertIn("[01:15] Double-check backup retention", insights_text)
+        self.assertIn("Sam: Benchmark WAL writes", insights_text)
+        self.assertIn("Keep local-first storage", insights_text)
+        self.assertIn("Zero downtime rollout required", insights_text)
+        self.assertIn("Rollout: Migration runs on startup", insights_text)
+
+        # Switching workspace tabs.
+        self.assertEqual(self.tab.live_stack.currentIndex(), 0)
+        self.tab.live_notes_tab_button.click()
+        self.assertEqual(self.tab.live_stack.currentIndex(), 1)
+        self.tab.live_transcript_tab_button.click()
+        self.assertEqual(self.tab.live_stack.currentIndex(), 0)
+
+        # Quick note submission via button and Enter.
+        self.tab.live_note_input.setText("   ")
+        self.tab.live_note_add_button.click()
+        self.assertEqual(notes_submitted, [])
+
+        self.tab.live_note_input.setText("  Follow up with legal  ")
+        self.tab.live_note_add_button.click()
+        self.assertEqual(notes_submitted, ["Follow up with legal"])
+        self.assertEqual(self.tab.live_note_input.text(), "")
+
+        self.tab.live_note_input.setText("Confirm timeline")
+        self.tab.live_note_input.returnPressed.emit()
+        self.assertEqual(notes_submitted, ["Follow up with legal", "Confirm timeline"])
+        self.assertEqual(self.tab.live_note_input.text(), "")
+
+    def test_finalization_inline_recap_and_qt_report_tooltip(self):
+        self.tab.set_meeting_state({
+            "active": False,
+            "status": "ended",
+            "meeting_id": "m_recap",
+            "dashboard_available": False,
+            "finalization": {
+                "status": "completed",
+                "message": "Final insights are ready.",
+                "content_summary": {
+                    "has_transcript": True,
+                    "summary_preview": "Agreed to ship lightweight Qt meeting mode first.",
+                    "transcript_segments": 12,
+                    "action_items": 3,
+                    "user_notes": 2,
+                },
+            },
+        })
+        self.app.processEvents()
+
+        self.assertFalse(self.tab.finalization_recap_box.isHidden())
+        self.assertIn("lightweight Qt meeting mode", self.tab.finalization_recap_text.text())
+        self.assertEqual(
+            self.tab.finalization_recap_meta.text(),
+            "12 segments · 3 action items · 2 notes",
+        )
+        self.assertEqual(
+            self.tab.finalization_report_button.toolTip(),
+            "Read the meeting report and transcript",
+        )
+
+        # Enabling Web UI switches report tooltip back to web dashboard copy.
+        self.tab.web_ui_checkbox.setChecked(True)
+        self.app.processEvents()
+        self.assertEqual(
+            self.tab.finalization_report_button.toolTip(),
+            "Open the final report in the web dashboard",
+        )
+
+        # AI-off disabled finalization falls back to transcript_preview.
+        self.tab.set_meeting_state({
+            "active": False,
+            "status": "ended",
+            "meeting_id": "m_off",
+            "finalization": {
+                "status": "disabled",
+                "message": "AI insights are off for this meeting.",
+                "content_summary": {
+                    "has_transcript": True,
+                    "transcript_preview": "We covered Q3 goals and hiring targets.",
+                    "transcript_segments": 4,
+                },
+            },
+        })
+        self.app.processEvents()
+        self.assertFalse(self.tab.finalization_recap_box.isHidden())
+        self.assertIn("Q3 goals", self.tab.finalization_recap_text.text())
+        self.assertEqual(self.tab.finalization_recap_meta.text(), "4 segments")
+
+        # Empty or running finalizations hide the recap box.
+        self.tab.set_meeting_state({
+            "active": False,
+            "status": "ended",
+            "finalization": {
+                "status": "running",
+                "message": "Preparing final insights…",
+                "content_summary": {"summary_preview": "Should stay hidden while running."},
+            },
+        })
+        self.app.processEvents()
+        self.assertTrue(self.tab.finalization_recap_box.isHidden())
+
+
 if __name__ == "__main__":
     unittest.main()

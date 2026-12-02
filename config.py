@@ -742,6 +742,7 @@ class AppConfig:
     MEETING_REPORT_RIBBON: bool = True
     MEETING_REPORT_BRIEF: bool = True
     MEETING_REPORT_SIGNAL: bool = True
+    MEETING_WEB_UI_ENABLED: bool = False
     MEETING_SERVER_BIND: str = "localhost"
     MEETING_SERVER_PORT: int = 0
     MEETINGS_FOLDER: str = field(

@@ -2579,3 +2579,136 @@ def test_final_highlights_run_after_transcript_edits(make_engine, fakes, end_rep
     engine._end_thread.join(timeout=10)
     assert not engine._end_thread.is_alive()
     assert checks == [True]
+
+
+class TestOptionalWebUiAndLiveSignals:
+    def test_start_with_web_ui_disabled_skips_server_and_runs_pipeline(
+        self, make_engine, fakes
+    ):
+        engine = make_engine(cloud_enabled=False, web_ui_enabled=False)
+        result = engine.start()
+
+        assert result == {
+            "meeting_id": engine.meeting_id,
+            "url": None,
+            "host_url": None,
+            "guest_url": None,
+        }
+        assert fakes.servers == []
+        assert engine._server is None
+        assert events_of(engine, "server_started") == []
+        assert engine.is_active() is True
+        assert all(source.is_active() for source in engine._capture.sources)
+        assert engine._asr is not None
+        assert engine.store is not None
+
+        digests = events_of(engine, "state_changed")
+        assert digests
+        assert digests[-1]["meeting_id"] == engine.meeting_id
+        assert digests[-1]["title"] == "Test meeting"
+
+    def test_live_title_and_user_note_emit_state_changed_and_persist(
+        self, make_engine, fakes
+    ):
+        engine = make_engine(cloud_enabled=False, web_ui_enabled=False)
+        engine.start()
+        initial_count = len(events_of(engine, "state_changed"))
+
+        assert engine.set_live_title("Weekly Architecture Sync") is True
+        digests = events_of(engine, "state_changed")
+        assert len(digests) > initial_count
+        assert digests[-1]["title"] == "Weekly Architecture Sync"
+        assert engine.store.snapshot()["title"] == "Weekly Architecture Sync"
+
+        assert engine.add_live_user_note("   ") is False
+        assert engine.add_live_user_note("Confirm Q3 rollout dates") is True
+        digests = events_of(engine, "state_changed")
+        user_notes = digests[-1]["cards"]["user_notes"]
+        assert len(user_notes) == 1
+        assert user_notes[0]["text"] == "Confirm Q3 rollout dates"
+        assert isinstance(user_notes[0]["data"]["start_s"], float)
+
+    def test_speech_preview_and_chunk_clear_emit_listener_events(
+        self, make_engine, repo, fakes
+    ):
+        engine = make_engine(cloud_enabled=False, web_ui_enabled=False)
+        engine.start()
+
+        preview = {
+            "channel": "mic",
+            "text": "checking live caption",
+            "start_s": 0.0,
+            "end_s": 1.25,
+            "final": False,
+        }
+        engine._on_speech_preview(preview)
+        previews = events_of(engine, "speech_preview")
+        assert previews[-1] == preview
+
+        chunk_id = repo.register_chunk(
+            meeting_id=engine.meeting_id,
+            channel="mic",
+            seq=0,
+            file_path=os.devnull,
+            start_s=0.0,
+            duration_s=2.0,
+            sample_rate=16000,
+        )
+        chunk = SpooledChunk(
+            chunk_id=chunk_id,
+            meeting_id=engine.meeting_id,
+            channel="mic",
+            seq=0,
+            file_path=os.devnull,
+            start_s=0.0,
+            duration_s=2.0,
+            sample_rate=16000,
+        )
+        seg = TranscriptSegment(
+            segment_id="sg_live_1",
+            meeting_id=engine.meeting_id,
+            chunk_id=chunk_id,
+            channel="mic",
+            start_s=0.0,
+            end_s=2.0,
+            text="checking live caption committed",
+        )
+        engine._on_chunk_result(chunk, [seg])
+
+        previews = events_of(engine, "speech_preview")
+        assert previews[-1] == {
+            "channel": "mic",
+            "text": "",
+            "start_s": 0.0,
+            "end_s": 2.0,
+            "final": True,
+        }
+        seg_events = events_of(engine, "segments")
+        assert seg_events and seg_events[-1]["items"][0]["text"] == "checking live caption committed"
+
+    def test_set_web_ui_enabled_toggles_server_mid_meeting(
+        self, make_engine, fakes
+    ):
+        engine = make_engine(cloud_enabled=False, web_ui_enabled=False)
+        engine.start()
+        assert fakes.servers == []
+
+        started = engine.set_web_ui_enabled(True)
+        assert started is not None
+        assert started["meeting_id"] == engine.meeting_id
+        assert started["host_url"] == fakes.servers[0].host_url
+        assert started["guest_url"] == fakes.servers[0].guest_url
+        assert len(fakes.servers) == 1
+        assert len(events_of(engine, "server_started")) == 1
+
+        # Calling enable while already running reuses the active server.
+        reused = engine.set_web_ui_enabled(True)
+        assert reused is not None
+        assert reused["host_url"] == fakes.servers[0].host_url
+        assert len(fakes.servers) == 1
+
+        assert engine.set_web_ui_enabled(False) is None
+        assert fakes.servers[0].stopped is True
+        assert engine._server is None
+        assert events_of(engine, "server_stopped") == [{"meeting_id": engine.meeting_id}]
+

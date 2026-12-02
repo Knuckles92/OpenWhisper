@@ -93,6 +93,7 @@ class AppControl(Protocol):
         title: str = "",
         intent: str = "",
         cloud: Optional[bool] = None,
+        web_ui: Optional[bool] = None,
         source: str = "mcp",
     ) -> dict: ...
     def pause_meeting(self) -> dict: ...

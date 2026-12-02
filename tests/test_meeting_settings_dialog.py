@@ -162,3 +162,71 @@ class TestInsightReviewSettings(_DialogTestCase):
         saved = isolated.load_all_settings()
         assert not saved[SettingsKey.MEETING_INSIGHT_REVIEW]
         assert saved[SettingsKey.MEETING_INSIGHT_REVIEW_CONSENT] == ""
+
+
+class TestMeetingWebUiSettings(_DialogTestCase):
+    _open = TestKnowledgeFolderSettings._open
+
+    def test_web_ui_defaults_off_persists_and_updates_rail_value(self, tmp_path):
+        from services.settings import MeetingServerBind
+        from ui_qt.dialogs import settings_metadata
+
+        assert (
+            settings_metadata.CONTROL_DESTINATIONS["meeting_web_ui_check"]
+            == "meeting_dashboard"
+        )
+        assert (
+            settings_metadata.CONTROL_DESTINATIONS["meeting_web_ui_tile"]
+            == "meeting_dashboard"
+        )
+        search_attrs = [
+            attr for attr, _title, _desc in settings_metadata.PAGE_SEARCH_FIELDS["meeting_dashboard"]
+        ]
+        assert "meeting_web_ui_tile" in search_attrs
+
+        rail_val = settings_dialog_module._meeting_dashboard_rail_value
+        assert rail_val({}) == "Off"
+        assert rail_val({SettingsKey.MEETING_WEB_UI_ENABLED: False}) == "Off"
+        assert rail_val({SettingsKey.MEETING_WEB_UI_ENABLED: True}) == "Localhost"
+        assert (
+            rail_val(
+                {
+                    SettingsKey.MEETING_WEB_UI_ENABLED: True,
+                    SettingsKey.MEETING_SERVER_BIND: MeetingServerBind.LAN,
+                    SettingsKey.MEETING_SERVER_PORT: 0,
+                }
+            )
+            == "LAN · auto"
+        )
+        assert (
+            rail_val(
+                {
+                    SettingsKey.MEETING_WEB_UI_ENABLED: True,
+                    SettingsKey.MEETING_SERVER_BIND: MeetingServerBind.LAN,
+                    SettingsKey.MEETING_SERVER_PORT: 8765,
+                }
+            )
+            == "LAN · 8765"
+        )
+
+        isolated = SettingsManager(str(tmp_path / "web-ui-settings.json"))
+        settings_patch, history_patch = self._open(isolated)
+        with settings_patch, history_patch:
+            dialog = settings_dialog_module.SettingsDialog(background_cache_scan=False)
+            assert not dialog.meeting_web_ui_check.isChecked()
+            assert dialog.meeting_web_ui_tile.property("checked") is False
+
+            dialog.meeting_web_ui_check.setChecked(True)
+            assert dialog.meeting_web_ui_tile.property("checked") is True
+            dialog.close()
+
+            assert isolated.load_all_settings()[SettingsKey.MEETING_WEB_UI_ENABLED] is True
+
+            reopened = settings_dialog_module.SettingsDialog(background_cache_scan=False)
+            assert reopened.meeting_web_ui_check.isChecked()
+            assert reopened.meeting_web_ui_tile.property("checked") is True
+            reopened.meeting_web_ui_check.setChecked(False)
+            assert reopened.meeting_web_ui_tile.property("checked") is False
+            reopened.close()
+
+        assert isolated.load_all_settings()[SettingsKey.MEETING_WEB_UI_ENABLED] is False

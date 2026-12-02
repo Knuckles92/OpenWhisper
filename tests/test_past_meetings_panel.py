@@ -266,3 +266,189 @@ def test_subminute_duration_uses_seconds_instead_of_zero_minutes():
     }
 
     assert _format_duration(meeting) == "40 sec"
+
+
+def test_past_meeting_context_menu_exposes_read_and_open_web_actions():
+    from unittest.mock import patch
+    from PyQt6.QtCore import QPoint
+
+    app = QApplication.instance() or QApplication([])
+    panel = PastMeetingsPanel(
+        meeting_provider=lambda: [_meeting("m_ctx", title="Context review")]
+    )
+    read_ids = []
+    web_ids = []
+    panel.read_meeting_requested.connect(read_ids.append)
+    panel.open_web_requested.connect(web_ids.append)
+    panel.refresh()
+    card = _list_cards(panel)[0]
+
+    captured = {}
+
+    def fake_exec(menu_self, _pos):
+        actions = {a.text(): a for a in menu_self.actions() if not a.isSeparator()}
+        captured["actions"] = actions
+        actions["Read meeting…"].trigger()
+        actions["Open in Web UI"].trigger()
+        return None
+
+    with patch("PyQt6.QtWidgets.QMenu.exec", fake_exec):
+        card._show_context_menu(QPoint(4, 4))
+
+    assert "Read meeting…" in captured["actions"]
+    assert "Open in Web UI" in captured["actions"]
+    assert captured["actions"]["Read meeting…"].isEnabled()
+    assert captured["actions"]["Open in Web UI"].isEnabled()
+    assert read_ids == ["m_ctx"]
+    assert web_ids == ["m_ctx"]
+
+    # Non-historical local item disables read/web actions.
+    active_card = PastMeetingItem(_meeting("m_live", status="active", title="Live"))
+    active_captured = {}
+
+    def fake_exec_active(menu_self, _pos):
+        active_captured["actions"] = {
+            a.text(): a for a in menu_self.actions() if not a.isSeparator()
+        }
+        return None
+
+    with patch("PyQt6.QtWidgets.QMenu.exec", fake_exec_active):
+        active_card._show_context_menu(QPoint(4, 4))
+
+    assert not active_captured["actions"]["Read meeting…"].isEnabled()
+    assert not active_captured["actions"]["Open in Web UI"].isEnabled()
+
+    # Remote (stored_on) item omits local read/web actions.
+    remote_row = _meeting("m_remote", title="Remote")
+    remote_row["stored_on"] = "Desktop"
+    remote_card = PastMeetingItem(remote_row)
+    remote_captured = {}
+
+    def fake_exec_remote(menu_self, _pos):
+        remote_captured["actions"] = {
+            a.text(): a for a in menu_self.actions() if not a.isSeparator()
+        }
+        return None
+
+    with patch("PyQt6.QtWidgets.QMenu.exec", fake_exec_remote):
+        remote_card._show_context_menu(QPoint(4, 4))
+
+    assert "Read meeting…" not in remote_captured["actions"]
+    assert "Open in Web UI" not in remote_captured["actions"]
+
+    active_card.deleteLater()
+    remote_card.deleteLater()
+    panel.deleteLater()
+    app.processEvents()
+
+
+def test_transcript_viewer_dialog_set_meeting_document():
+    from ui_qt.dialogs.transcript_viewer_dialog import TranscriptViewerDialog
+
+    app = QApplication.instance() or QApplication([])
+    dialog = TranscriptViewerDialog()
+    dialog.set_meeting_document(
+        {
+            "meeting_id": "m1",
+            "title": "Architecture Sync",
+            "pages": [
+                {
+                    "label": "Summary",
+                    "text": "# Architecture Sync\n\nDecisions made.",
+                    "tooltip": "Meeting report",
+                },
+                {
+                    "label": "Transcript",
+                    "text": "Alice: Ship it.",
+                    "raw": "um Alice ship it",
+                    "tooltip": "Full transcript",
+                },
+            ],
+        }
+    )
+
+    assert dialog.windowTitle() == "Meeting — Architecture Sync"
+    assert dialog.title_label.text() == "Architecture Sync"
+    assert dialog.page_tabs.count() == 2
+    assert dialog.page_tabs.tabText(0) == "Summary"
+    assert dialog.page_tabs.tabText(1) == "Transcript"
+    assert dialog.page_tabs.tabToolTip(0) == "Meeting report"
+    assert dialog.shown_text() == "# Architecture Sync\n\nDecisions made."
+
+    dialog.page_tabs.setCurrentIndex(1)
+    assert dialog.shown_text() == "Alice: Ship it."
+    assert not dialog.version_toggle.isHidden()
+
+    # Fallback when pages is empty.
+    dialog.set_meeting_document({"title": "Empty Meeting", "pages": []})
+    assert dialog.windowTitle() == "Meeting — Empty Meeting"
+    assert dialog.page_tabs.count() == 1
+    assert dialog.page_tabs.tabText(0) == "Meeting"
+    assert dialog.shown_text() == ""
+
+    dialog.deleteLater()
+    app.processEvents()
+
+
+def test_main_window_update_screen_merges_and_clears_meeting_live_segments():
+    from types import SimpleNamespace
+    from ui_qt.main_window import MainWindow
+
+    stub = SimpleNamespace(
+        _screen_widgets={},
+        _screen_updates={"meeting": {}},
+    )
+    update = MainWindow.update_screen.__get__(stub, type(stub))
+
+    update("meeting", "append_live_segments", {"meeting_id": "m1", "items": [{"id": 1}]})
+    update("meeting", "append_live_segments", {"meeting_id": "m1", "items": [{"id": 2}]})
+    update("meeting", "set_speech_preview", {"text": "speaking..."})
+    update("meeting", "set_live_digest", {"summary": "digest"})
+
+    cached_args, _ = stub._screen_updates["meeting"]["append_live_segments"]
+    assert cached_args[0]["items"] == [{"id": 1}, {"id": 2}]
+
+    # replace=True replaces cached items instead of merging.
+    update(
+        "meeting",
+        "append_live_segments",
+        {"meeting_id": "m1", "items": [{"id": 9}], "replace": True},
+    )
+    cached_args, _ = stub._screen_updates["meeting"]["append_live_segments"]
+    assert cached_args[0]["items"] == [{"id": 9}]
+
+    # Starting a new meeting clears stale cached live stream entries.
+    update("meeting", "set_meeting_state", {"status": "starting", "meeting_id": "m2"})
+    assert "append_live_segments" not in stub._screen_updates["meeting"]
+    assert "set_speech_preview" not in stub._screen_updates["meeting"]
+    assert "set_live_digest" not in stub._screen_updates["meeting"]
+
+
+def test_ui_controller_open_report_uses_reader_when_web_ui_off():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+    from ui_qt.ui_controller import UIController
+
+    ctrl = SimpleNamespace(
+        _meeting_urls={},
+        on_meeting_read_document=MagicMock(return_value={"title": "Demo", "pages": []}),
+        on_meeting_open_report=MagicMock(),
+        open_meeting_reader=MagicMock(),
+    )
+    fn = UIController._on_meeting_open_report.__get__(ctrl, type(ctrl))
+
+    with patch("ui_qt.ui_controller.resolve_meeting_web_ui_enabled", return_value=False), patch(
+        "ui_qt.ui_controller.settings_manager.load_all_settings", return_value={}
+    ):
+        fn()
+    ctrl.open_meeting_reader.assert_called_once_with()
+    ctrl.on_meeting_open_report.assert_not_called()
+
+    ctrl.open_meeting_reader.reset_mock()
+    ctrl._meeting_urls = {"host_url": "http://127.0.0.1:9999/host"}
+    with patch("ui_qt.ui_controller.resolve_meeting_web_ui_enabled", return_value=False), patch(
+        "ui_qt.ui_controller.settings_manager.load_all_settings", return_value={}
+    ):
+        fn()
+    ctrl.open_meeting_reader.assert_not_called()
+    ctrl.on_meeting_open_report.assert_called_once_with()

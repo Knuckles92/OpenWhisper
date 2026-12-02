@@ -358,6 +358,7 @@ def start_meeting(
     title: str = "",
     intent: str = "",
     cloud: Optional[bool] = None,
+    web_ui: Optional[bool] = None,
 ) -> dict[str, Any]:
     runtime = getattr(controller, "meeting_runtime", None)
     if runtime is None:
@@ -376,6 +377,10 @@ def start_meeting(
         bool(cloud) if cloud is not None
         else SettingsKey.MEETING_CLOUD_LAST_ENABLED.read(saved)
     )
+    effective_web_ui = (
+        bool(web_ui) if web_ui is not None
+        else SettingsKey.MEETING_WEB_UI_ENABLED.read(saved)
+    )
     if effective_cloud and not SettingsKey.MEETING_CLOUD_CONSENT_GIVEN.read(saved):
         raise ControlError(
             REFUSED,
@@ -393,11 +398,14 @@ def start_meeting(
 
     runtime.meeting_status_update.connect(capture)
     try:
-        runtime.start_meeting(
-            cloud_enabled=effective_cloud,
-            title=clean_title,
-            intent=clean_intent,
-        )
+        start_kwargs: dict[str, Any] = {
+            "cloud_enabled": effective_cloud,
+            "title": clean_title,
+            "intent": clean_intent,
+        }
+        if web_ui is not None:
+            start_kwargs["web_ui_enabled"] = effective_web_ui
+        runtime.start_meeting(**start_kwargs)
     finally:
         try:
             runtime.meeting_status_update.disconnect(capture)
@@ -409,6 +417,7 @@ def start_meeting(
     response: dict[str, Any] = {
         "started": True,
         "cloud": effective_cloud,
+        "web_ui": effective_web_ui,
         "status": "active" if runtime.is_active else "starting",
     }
     if clean_title:

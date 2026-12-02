@@ -54,6 +54,7 @@ from ui_qt.widgets import TabbedContentWidget
 from ui_qt.widgets.transcription_progress import stage_for_overlay_state
 from services.settings import (
     SettingsKey,
+    resolve_meeting_web_ui_enabled,
     resolve_ui_theme,
     resolve_update_restart_prompt_enabled,
     resolve_walkthrough_minimize_to_tray,
@@ -370,6 +371,13 @@ class UIController(QObject):
         self.on_meeting_open_report: Optional[Callable] = None
         self.on_meeting_copy_guest_link: Optional[Callable] = None
         self.on_meeting_toggle_cloud: Optional[Callable] = None  # (enabled: bool)
+        self.on_meeting_toggle_web_ui: Optional[Callable] = None
+        self.on_meeting_live_title: Optional[Callable] = None
+        self.on_meeting_live_note: Optional[Callable] = None
+        self.on_meeting_copy_live_transcript: Optional[Callable] = None
+        self.on_meeting_read_document: Optional[Callable] = None
+        self.on_meeting_open_past_web: Optional[Callable] = None
+        self._meeting_viewer_dialog: Optional[Any] = None
         self.on_meeting_retry_insights: Optional[Callable] = None
         self.on_meeting_retry_speakers: Optional[Callable] = None
         self.on_meeting_retry_step: Optional[Callable] = None  # (step_id: str)
@@ -471,6 +479,12 @@ class UIController(QObject):
         )
         self.main_window.past_meeting_requested.connect(
             self._on_past_meeting_requested
+        )
+        self.main_window.past_meeting_read_requested.connect(
+            self.open_meeting_reader
+        )
+        self.main_window.past_meeting_web_requested.connect(
+            self._on_past_meeting_web_requested
         )
         self.main_window.past_meeting_edit_requested.connect(self._on_meeting_edit_requested)
         self.main_window.past_meeting_copy_requested.connect(
@@ -594,6 +608,18 @@ class UIController(QObject):
         meeting_tab.defer_insights_requested.connect(
             self._on_meeting_defer_insights
         )
+        if hasattr(meeting_tab, "web_ui_toggled"):
+            meeting_tab.web_ui_toggled.connect(self._on_meeting_web_ui_toggled)
+        if hasattr(meeting_tab, "live_title_changed"):
+            meeting_tab.live_title_changed.connect(self._on_meeting_live_title_changed)
+        if hasattr(meeting_tab, "live_note_submitted"):
+            meeting_tab.live_note_submitted.connect(self._on_meeting_live_note_submitted)
+        if hasattr(meeting_tab, "copy_live_transcript_requested"):
+            meeting_tab.copy_live_transcript_requested.connect(
+                self._on_meeting_copy_live_transcript
+            )
+        if hasattr(meeting_tab, "read_meeting_requested"):
+            meeting_tab.read_meeting_requested.connect(self.open_meeting_reader)
 
     def _update_screen(self, key, method, *args, **kwargs):
         if isinstance(getattr(self.main_window, "_screen_widgets", None), dict):
@@ -1695,6 +1721,7 @@ class UIController(QObject):
         dialog.on_developer_mode_changed = (
             lambda enabled: self._update_screen("meeting", "set_developer_mode", enabled)
         )
+        dialog.on_meeting_web_ui_changed = self._on_settings_meeting_web_ui_changed
         dialog.on_cleanup_changed = self._on_settings_cleanup_changed
         dialog.on_hotkeys_changed = self._on_settings_hotkeys_changed
         dialog.on_cleanup_profiles_changed = self._on_cleanup_profiles_changed
@@ -1837,6 +1864,8 @@ class UIController(QObject):
     def _redraw_rendered_text(self) -> None:
         """Re-render Markdown documents, whose colours are baked in at render time."""
         self.main_window.quick_record_tab.redraw_transcript()
+        if self._meeting_viewer_dialog is not None:
+            self._meeting_viewer_dialog.refresh_typography()
         upload = getattr(self.main_window, "_screen_widgets", {}).get("upload")
         if upload is None:
             return
@@ -2248,11 +2277,83 @@ class UIController(QObject):
         if self.on_meeting_toggle_cloud:
             self.on_meeting_toggle_cloud(enabled)
 
+    def _on_settings_meeting_web_ui_changed(self, enabled: bool) -> None:
+        if not self._meeting_active:
+            self._update_screen(
+                "meeting", "set_meeting_state", {"web_ui_enabled": bool(enabled)}
+            )
+
+    def _on_meeting_web_ui_toggled(self, enabled: bool) -> None:
+        if self.on_meeting_toggle_web_ui:
+            self.on_meeting_toggle_web_ui(bool(enabled))
+        if self._settings_dialog is not None:
+            self._settings_dialog.refresh()
+
+    def _on_meeting_live_title_changed(self, title: str) -> None:
+        if self.on_meeting_live_title:
+            self.on_meeting_live_title(title)
+
+    def _on_meeting_live_note_submitted(self, text: str) -> None:
+        if self.on_meeting_live_note:
+            self.on_meeting_live_note(text)
+
+    def _on_meeting_copy_live_transcript(self) -> None:
+        text = (
+            self.on_meeting_copy_live_transcript()
+            if self.on_meeting_copy_live_transcript
+            else ""
+        )
+        copied = bool(text and self.copy_to_clipboard(text))
+        self._update_screen("meeting", "show_live_transcript_copied", copied)
+        self.set_meeting_status(
+            "Transcript copied" if copied else "No transcript to copy yet"
+        )
+        if copied:
+            self.show_copied_animation()
+
+    def on_meeting_live_segments(self, payload: Any) -> None:
+        self._update_screen("meeting", "append_live_segments", payload)
+
+    def on_meeting_speech_preview(self, payload: Any) -> None:
+        self._update_screen("meeting", "set_speech_preview", payload)
+
+    def on_meeting_live_digest(self, payload: Any) -> None:
+        self._update_screen("meeting", "set_live_digest", payload)
+
+    def open_meeting_reader(self, meeting_id: str = "") -> None:
+        if not self.on_meeting_read_document:
+            return
+        doc = self.on_meeting_read_document(meeting_id or None)
+        if not doc:
+            return
+        if self._meeting_viewer_dialog is None:
+            from ui_qt.dialogs.transcript_viewer_dialog import TranscriptViewerDialog
+
+            dialog = TranscriptViewerDialog(self.main_window)
+            dialog.copy_requested.connect(
+                lambda text: self.copy_to_clipboard(text)
+                and self.set_meeting_status("Copied to clipboard")
+            )
+            self._meeting_viewer_dialog = dialog
+        self._meeting_viewer_dialog.set_meeting_document(doc)
+        self._meeting_viewer_dialog.show()
+        self._meeting_viewer_dialog.raise_()
+        self._meeting_viewer_dialog.activateWindow()
+
     def _on_meeting_open_dashboard(self):
         if self.on_meeting_open_dashboard:
             self.on_meeting_open_dashboard()
 
     def _on_meeting_open_report(self):
+        web_enabled = resolve_meeting_web_ui_enabled(
+            settings_manager.load_all_settings()
+        )
+        has_live_url = bool(
+            self._meeting_urls.get("host_url") or self._meeting_urls.get("url")
+        )
+        if not web_enabled and not has_live_url and self.on_meeting_read_document is not None:
+            self.open_meeting_reader()
+            return
         if self.on_meeting_open_report:
             self.on_meeting_open_report()
 
@@ -2275,6 +2376,10 @@ class UIController(QObject):
     def _on_past_meeting_requested(self, meeting_id: str) -> None:
         if self.on_meeting_open_past:
             self.on_meeting_open_past(meeting_id)
+
+    def _on_past_meeting_web_requested(self, meeting_id: str) -> None:
+        if meeting_id and self.on_meeting_open_past_web:
+            self.on_meeting_open_past_web(meeting_id)
 
     def _on_meeting_edit_requested(self, meeting_id: str) -> None:
         if not (meeting_id and self.on_meeting_editor):
@@ -2389,9 +2494,9 @@ class UIController(QObject):
                 # Unlock other tabs once capture ends; finalization stays on
                 # the Meeting Mode tab without blocking Quick Record.
                 self.main_window.tabbed_content.set_recording_state(False, -1)
-        elif has_dashboard:
+        elif has_dashboard or payload.get("dashboard_available") is False:
             self.tray_manager.set_meeting_active(
-                self._meeting_active, dashboard_available=True
+                self._meeting_active, dashboard_available=has_dashboard
             )
 
     def set_meeting_status(self, status: str) -> None:
@@ -2516,6 +2621,12 @@ class UIController(QObject):
         self.tray_manager.set_meeting_active(
             self._meeting_active, dashboard_available=has_dashboard
         )
+        if has_dashboard:
+            self._update_screen(
+                "meeting",
+                "set_meeting_state",
+                {"dashboard_available": True, "web_ui_enabled": True},
+            )
         self._update_screen("meeting", "set_dashboard_available", has_dashboard)
         if self.on_meeting_open_dashboard:
             self.on_meeting_open_dashboard()

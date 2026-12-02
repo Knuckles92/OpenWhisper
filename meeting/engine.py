@@ -80,7 +80,8 @@ DIARIZATION_DEGRADED = "Speaker separation stopped working during the meeting."
 DIARIZATION_DEMO = "The demo meeting uses channel labels."
 
 #: Engine listener: ``cb(kind, payload)`` with kinds ``status``, ``segments``,
-#: ``server_started``, ``error``, ``ended``, ``intelligence``.
+#: ``speech_preview``, ``state_changed``, ``server_started``, ``server_stopped``,
+#: ``error``, ``ended``, ``intelligence``.
 Listener = Callable[[str, Dict[str, Any]], None]
 
 
@@ -139,6 +140,8 @@ class MeetingEngineOptions:
     #: How long post-meeting finalization waits for an external MCP agent to
     #: call ``complete_meeting_finalization`` before timing out and repairing.
     external_finalization_timeout_s: float = 300.0
+    #: Start the local browser dashboard server alongside the meeting.
+    web_ui_enabled: bool = True
 
 
 _INTELLIGENCE_OFFLINE_MESSAGE = (
@@ -284,13 +287,67 @@ class MeetingEngine:
                 self._listeners.append(cb)
 
     def _emit(self, kind: str, payload: Dict[str, Any]) -> None:
-        with self._listener_lock:
-            listeners = list(self._listeners)
+        lock = getattr(self, "_listener_lock", None)
+        if lock is None:
+            listeners = list(getattr(self, "_listeners", ()))
+        else:
+            with lock:
+                listeners = list(self._listeners)
         for cb in listeners:
             try:
                 cb(kind, payload)
             except Exception:
                 logger.exception("Meeting listener raised for %s event", kind)
+
+    def live_state_digest(self) -> Dict[str, Any]:
+        """Lightweight, serialization-safe digest of live meeting state for UI listeners."""
+        if self.store is None:
+            return {
+                "meeting_id": self.meeting_id or "",
+                "title": "",
+                "topic": "",
+                "rolling_summary": "",
+                "participants": {},
+                "cards": {},
+            }
+
+        def _build(state: MeetingState) -> Dict[str, Any]:
+            raw_summary = state.rolling_summary
+            summary_text = (
+                raw_summary
+                if isinstance(raw_summary, str)
+                else str(getattr(raw_summary, "text", "") or "")
+            )
+            return {
+                "meeting_id": self.meeting_id or "",
+                "title": str(state.title or ""),
+                "topic": str(getattr(state.topic, "current", "") or ""),
+                "rolling_summary": summary_text,
+                "participants": {
+                    pid: p.to_dict() for pid, p in state.participants.items()
+                },
+                "cards": {
+                    card_key: [
+                        item.to_dict()
+                        for item in items
+                        if getattr(item, "status", "") != "removed"
+                    ]
+                    for card_key, items in state.cards.items()
+                },
+            }
+
+        return self.store.with_state(_build)
+
+    def _on_store_ops(self, seq: int, applied: List[OpResult]) -> None:
+        """Emit a non-blocking ``state_changed`` digest when store ops land."""
+        if not applied or self.store is None:
+            return
+        try:
+            digest = self.live_state_digest()
+        except Exception:
+            logger.exception("Failed to build live meeting state digest")
+            return
+        self._emit("state_changed", digest)
 
     def _stop_asr(self, context: str) -> bool:
         """Stop the ASR engine and announce that its model is freed.
@@ -652,6 +709,7 @@ class MeetingEngine:
                     self.repository, meeting_id,
                 ),
             )
+            self.store.subscribe(self._on_store_ops)
             results = self.store.apply("system", None, [{
                 "op": "upsert_participant", "display_name": "Me",
                 "kind": "me", "is_provisional": False,
@@ -673,9 +731,14 @@ class MeetingEngine:
                     self._start_asr()
                 capture_note = self._capture.start(meeting_id, spool_dir)
             self._refresh_live_highlights_status()
-            url = self._start_server()
+            if bool(self.options.web_ui_enabled):
+                url: Optional[str] = self._start_server()
+            else:
+                url = None
+                self._server = None
             self._start_processing()
             self._emit_status(note=capture_note)
+            self._emit("state_changed", self.live_state_digest())
 
             return {
                 "meeting_id": meeting_id,
@@ -1701,6 +1764,7 @@ class MeetingEngine:
     def _on_speech_preview(self, payload) -> None:
         frontier = getattr(self, "_preview_frontiers", {}).get(payload["channel"], -1)
         if self._active and not self.clock.is_paused and payload["end_s"] > frontier:
+            self._emit("speech_preview", dict(payload))
             self._broadcast({"type": "speech_preview", **payload})
             listener = self._voice_command_listener()
             if listener is not None:
@@ -1729,8 +1793,15 @@ class MeetingEngine:
         frontiers = getattr(self, "_preview_frontiers", {})
         frontiers[chunk.channel] = max(frontiers.get(chunk.channel, 0), frontier)
         self._preview_frontiers = frontiers
-        self._broadcast({"type": "speech_preview", "channel": chunk.channel,
-                         "text": "", "start_s": chunk.start_s, "end_s": frontier, "final": True})
+        preview_clear = {
+            "channel": chunk.channel,
+            "text": "",
+            "start_s": chunk.start_s,
+            "end_s": frontier,
+            "final": True,
+        }
+        self._emit("speech_preview", dict(preview_clear))
+        self._broadcast({"type": "speech_preview", **preview_clear})
         scheduler = self._scheduler
         if scheduler is not None:
             try:
@@ -2007,6 +2078,80 @@ class MeetingEngine:
         except Exception:
             # Diarizer callback thread; runs after every relabel pass.
             self._failures.failed("diarizer_relabel", "Diarizer relabel batch failed")
+
+    def set_web_ui_enabled(self, enabled: bool) -> Optional[Dict[str, Any]]:
+        """Start or stop the optional web dashboard server mid-meeting."""
+        enabled = bool(enabled)
+        if enabled:
+            with self._lifecycle_lock:
+                if self._shutting_down or not self.meeting_id:
+                    return None
+                self.options.web_ui_enabled = True
+                server = self._server
+                if server is not None:
+                    is_running = getattr(server, "is_running", None)
+                    running = (
+                        bool(is_running())
+                        if callable(is_running)
+                        else (not getattr(server, "stopped", False))
+                    )
+                    if running:
+                        return {
+                            "meeting_id": self.meeting_id,
+                            "url": getattr(server, "base_url", None) or getattr(server, "host_url", None),
+                            "host_url": getattr(server, "host_url", None),
+                            "guest_url": getattr(server, "guest_url", None),
+                        }
+                try:
+                    url = self._start_server()
+                except Exception:
+                    self.options.web_ui_enabled = False
+                    raise
+                return {
+                    "meeting_id": self.meeting_id,
+                    "url": url,
+                    "host_url": getattr(self._server, "host_url", None) if self._server else None,
+                    "guest_url": getattr(self._server, "guest_url", None) if self._server else None,
+                }
+        with self._lifecycle_lock:
+            self.options.web_ui_enabled = False
+            server = self._server
+            self._server = None
+            meeting_id = self.meeting_id
+        _stop_quietly(server, "Meeting web server stop failed")
+        self._emit("server_stopped", {"meeting_id": meeting_id})
+        return None
+
+    def set_live_title(self, title: str) -> bool:
+        """Update the active meeting title as host."""
+        if self.store is None or not self._active:
+            return False
+        results = self.apply_client_action(
+            "host",
+            self._me_participant_id,
+            {"op": "set_title", "text": str(title or "").strip()},
+        )
+        return bool(results and results[0].ok)
+
+    def add_live_user_note(self, text: str) -> bool:
+        """Add a timestamped host note to the ``user_notes`` card."""
+        if self.store is None or not self._active:
+            return False
+        clean_text = str(text or "").strip()
+        if not clean_text:
+            return False
+        start_s = round(float(self.clock.now_s()), 1)
+        results = self.apply_client_action(
+            "host",
+            self._me_participant_id,
+            {
+                "op": "add_item",
+                "card": "user_notes",
+                "text": clean_text,
+                "data": {"start_s": start_s},
+            },
+        )
+        return bool(results and results[0].ok)
 
     def _start_server(self) -> str:
         try:

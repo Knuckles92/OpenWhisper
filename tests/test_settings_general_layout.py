@@ -248,8 +248,9 @@ class TestSettingsGeneralLayout(unittest.TestCase):
             after = dialog._pages[MEETING_AFTER]
             self.assertEqual(len(after.findChildren(SettingTile)), 7)
             dashboard = dialog._pages[MEETING_DASHBOARD]
+            self.assertEqual(len(dashboard.findChildren(SettingTile)), 1)
             self.assertEqual(len(dashboard.findChildren(FieldTile)), 2)
-            self.assertEqual(len(dashboard.findChildren(TileBase)), 2)
+            self.assertEqual(len(dashboard.findChildren(TileBase)), 3)
             self.assertIs(
                 dialog.meeting_bind_warning.parentWidget(),
                 dialog.meeting_bind_tile.body,
