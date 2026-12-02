@@ -31,11 +31,12 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-01",
+    updated="2026-12-02",
     text=(
-        "Resume an interrupted walkthrough or recover what it captured, edit "
-        "saved meetings and their speakers, export a single day of logs, and "
-        "act on detected calls from a clearer card with a Stop recording button."
+        "Meeting Mode now runs lightly in the desktop app with live transcripts, "
+        "quick notes, and a native report reader—toggle Web UI on only when sharing "
+        "with others. View or export logs from the Help menu, and long meetings "
+        "stay smooth across sleep and device switches."
     ),
 )
 

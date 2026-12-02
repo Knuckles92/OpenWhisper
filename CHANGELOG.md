@@ -7,6 +7,13 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.05] - 2026-12-02
+
+### Added
+
+- **Lightweight Qt-only Meeting Mode with an optional Web UI toggle.** Meeting Mode now runs directly inside the desktop app by default without starting a local web server or opening a browser tab. Toggle **Web UI** on the Meeting Mode tab (or in **Settings → Meeting Mode → Dashboard**) before or during a meeting whenever you want the browser dashboard or guest link. The live Qt stage now streams speaker-attributed transcripts and speech previews, supports inline meeting titles and timestamped quick notes alongside live AI insights, shows an inline post-meeting recap, and opens finished reports in a tabbed native Meeting Reader. ([#166](https://github.com/Knuckles92/OpenWhisper/pull/166))
+- **View and export logs from the Help menu.** Open **Help → View Logs…** or **Help → Export Logs…** to pick a date preset or custom range, search and filter by level, copy entries, or export a combined log file (with optional crash log), and use **Help → Open Logs Folder** to jump straight to the log directory. ([#163](https://github.com/Knuckles92/OpenWhisper/pull/163))
+
 ### Fixed
 
 - **A meeting left running for hours no longer reports dropped audio.** After the computer slept, or the audio device stalled or changed, Meeting Mode could show "loopback audio blocks were dropped because recording storage fell behind" and mark the recording incomplete. Recording now discards the silence backlog Windows audio capture hands back after an outage, bridges a long gap without saving a silent chunk for every few seconds of it, and converts the session recording as it goes, so switching audio devices or ending a long meeting stays quick. ([#164](https://github.com/Knuckles92/OpenWhisper/pull/164))
