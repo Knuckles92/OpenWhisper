@@ -1139,8 +1139,9 @@ class MeetingRuntime(QObject):
         except Exception as exc:
             logger.warning(f"Could not persist meeting cloud toggle: {exc}", exc_info=True)
 
+        pending_web_ui = getattr(self, "_pending_web_ui_enabled", None)
         web_ui_override = (
-            self._pending_web_ui_enabled
+            pending_web_ui
             if web_ui_enabled is None
             else bool(web_ui_enabled)
         )
@@ -1421,12 +1422,13 @@ class MeetingRuntime(QObject):
             if demo
             else (self._pending_title or self._pending_call_title or "")
         )
+        pending_web_ui = getattr(self, "_pending_web_ui_enabled", None)
         effective_web_ui = (
             bool(web_ui_enabled)
             if web_ui_enabled is not None
             else (
-                bool(self._pending_web_ui_enabled)
-                if self._pending_web_ui_enabled is not None
+                bool(pending_web_ui)
+                if pending_web_ui is not None
                 else resolve_meeting_web_ui_enabled(settings)
             )
         )
