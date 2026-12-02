@@ -399,6 +399,9 @@ class MainWindow(QMainWindow):
     settings_destination_requested = pyqtSignal(str)
     engine_help_requested = pyqtSignal(str)
     hotkeys_requested = pyqtSignal()
+    view_logs_requested = pyqtSignal()
+    export_logs_requested = pyqtSignal()
+    open_logs_folder_requested = pyqtSignal()
     about_requested = pyqtSignal()
     check_for_updates_requested = pyqtSignal()
     #: The title bar's update notice was clicked.
@@ -1027,6 +1030,15 @@ class MainWindow(QMainWindow):
         )
 
         help_menu = menubar.addMenu("Help")
+        view_logs_action = help_menu.addAction("View Logs…", self.open_logs_viewer)
+        view_logs_action.setMenuRole(QAction.MenuRole.NoRole)
+        export_logs_action = help_menu.addAction("Export Logs…", self.open_export_logs)
+        export_logs_action.setMenuRole(QAction.MenuRole.NoRole)
+        open_logs_folder_action = help_menu.addAction(
+            "Open Logs Folder", self.open_logs_folder
+        )
+        open_logs_folder_action.setMenuRole(QAction.MenuRole.NoRole)
+        help_menu.addSeparator()
         updates_action = QAction("Check for Updates...", self)
         # Set the role before insertion so macOS merges it into the app menu.
         updates_action.setMenuRole(
@@ -1489,6 +1501,18 @@ class MainWindow(QMainWindow):
     def open_hotkey_settings(self):
         logger.info("Opening hotkey settings")
         self.hotkeys_requested.emit()
+
+    def open_logs_viewer(self):
+        logger.info("Opening application logs viewer")
+        self.view_logs_requested.emit()
+
+    def open_export_logs(self):
+        logger.info("Opening application logs exporter")
+        self.export_logs_requested.emit()
+
+    def open_logs_folder(self):
+        logger.info("Opening logs folder")
+        self.open_logs_folder_requested.emit()
 
     def check_for_updates(self):
         logger.info("Check for updates requested")

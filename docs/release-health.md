@@ -129,9 +129,16 @@ drivers or filesystems.
 
 ## Retrieving logs after a crash
 
-To retrieve the previous day's **raw application log** on the computer where
-the failure occurred, run `OpenWhisper --export-log yesterday yesterday.txt`
-or pass a local date such as `2026-11-30`. Source runs use
+In the desktop app, open **Help → View Logs…** or **Help → Export Logs…** to
+pick a preset (**Today**, **Yesterday**, **Last 7 days**, **All**) or a custom
+date range, search or filter by level, view or copy retained entries, and
+export a full text file (optionally including `openwhisper.crash.log`). Use
+**Help → Open Logs Folder** to jump straight to the folder containing the log
+files.
+
+From a terminal, you can also retrieve a day's **raw application log** without
+opening the GUI by running `OpenWhisper --export-log yesterday yesterday.txt`
+or passing a local date such as `2026-11-30`. Source runs use
 `python main.py --export-log yesterday yesterday.txt`. This reads the
 current log and its numbered backups in order and includes multiline
 tracebacks. Restarting the app appends to the log. Size-based rotation keeps
