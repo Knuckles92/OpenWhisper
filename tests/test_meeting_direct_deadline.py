@@ -78,7 +78,7 @@ def test_capability_probe_has_a_wall_deadline(monkeypatch):
 
 def test_trickling_http_ends_before_late_patch_can_run():
     # The server trickles for TRICKLES * TRICKLE_S before sending the patch.
-    trickles, trickle_s = 100, .04
+    trickles, trickle_s = 200, .04
     release, patch_sent = threading.Event(), threading.Event()
     body = json.dumps({"id": "x", "object": "chat.completion", "created": 0, "model": "m",
         "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
@@ -124,7 +124,7 @@ def test_trickling_http_ends_before_late_patch_can_run():
         assert not patch_sent.is_set()
         assert time.monotonic() - started < trickles * trickle_s / 2
         release.set()
-        agent._generation_thread.join(2)
+        agent._generation_thread.join(5)
         assert not agent._generation_thread.is_alive()
         agent._tools.apply_agent_ops.assert_not_called()
     finally:

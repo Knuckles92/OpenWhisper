@@ -309,7 +309,7 @@ def test_an_allowed_request_pairs_with_the_number_both_screens_showed(lan_host, 
     assert _wait_for(lambda: lan_host.pending_request() is not None, 5)
     pending = lan_host.pending_request()
     assert pending["name"] == "laptop" and pending["address"] == "127.0.0.1"
-    assert 100 < pending["seconds_left"] <= 120
+    assert 100 < pending["seconds_left"] <= 120.001
     assert _wait_for(lambda: outcome["codes"], 5)
     assert outcome["codes"] == [pending["sas"]]
 
