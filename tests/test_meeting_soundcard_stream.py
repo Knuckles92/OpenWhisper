@@ -50,3 +50,90 @@ def test_loopback_imports_soundcard_before_initializing_com(monkeypatch):
     assert sink_label == "Speakers"
     assert monitor.name == "Speakers loopback"
     assert server_kind == "wasapi"
+
+
+def test_drop_stale_pending_discards_oversized_backlog():
+    import numpy as np
+
+    # Normal ~40 ms WASAPI silence packet stays untouched.
+    small = np.zeros(1920 * 2, dtype=np.float32)
+    recorder = SimpleNamespace(_pending_chunk=small)
+    assert soundcard_stream._drop_stale_pending(recorder, channels=2) == 0.0
+    assert recorder._pending_chunk is small
+
+    # Multi-second/multi-hour synthetic silence backlog after suspend is cleared
+    # with a fresh empty array so the giant base buffer can be freed immediately.
+    huge_base = np.zeros(soundcard_stream.SAMPLERATE * 10 * 2, dtype=np.float32)
+    recorder._pending_chunk = huge_base[2048:]
+    dropped_s = soundcard_stream._drop_stale_pending(recorder, channels=2)
+    assert dropped_s > 9.5
+    assert recorder._pending_chunk.size == 0
+    assert recorder._pending_chunk.base is None
+
+
+def _installed_soundcard_record():
+    """``_Recorder.record`` compiled from the installed SoundCard source.
+
+    Importing ``soundcard.mediafoundation`` needs Windows COM, but the method
+    is plain numpy, so this compiles that one function on any OS.
+    """
+    import ast
+    from pathlib import Path
+
+    import numpy as np
+    import pytest
+
+    spec = importlib.util.find_spec("soundcard")
+    if spec is None or not spec.submodule_search_locations:
+        pytest.skip("SoundCard is not installed")
+    path = Path(next(iter(spec.submodule_search_locations))) / "mediafoundation.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    recorder = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "_Recorder"
+    )
+    record = next(
+        node for node in recorder.body
+        if isinstance(node, ast.FunctionDef) and node.name == "record"
+    )
+    namespace = {"numpy": np}
+    exec(compile(ast.Module(body=[record], type_ignores=[]), str(path), "exec"),
+         namespace)
+    return namespace["record"]
+
+
+def test_drop_stale_pending_stops_soundcard_replaying_an_outage():
+    # ``_drop_stale_pending`` reaches into a private SoundCard attribute. This
+    # runs the installed library's own ``record`` so a release that buffers
+    # the backlog anywhere else fails here instead of flooding the spool.
+    import numpy as np
+    import pytest
+
+    record = _installed_soundcard_record()
+    reads = []
+
+    class Recorder:
+        channelmap = [0, 1]
+        _pending_chunk = np.zeros(0, dtype=np.float32)
+
+        def _record_chunk(self):
+            reads.append(len(reads))
+            if len(reads) == 1:
+                # A minute asleep, synthesized by SoundCard as one run of zeros.
+                return np.zeros(soundcard_stream.SAMPLERATE * 60 * 2,
+                                dtype=np.float32)
+            return np.full(960, 0.25, dtype=np.float32)  # live audio
+
+    recorder = Recorder()
+    first = record(recorder, numframes=soundcard_stream.BLOCK_FRAMES)
+    assert first.shape == (soundcard_stream.BLOCK_FRAMES, 2)
+    # The rest of the minute waits where every later read would return at
+    # once: 2,800 blocks into a 512-block spool queue within milliseconds.
+    assert recorder._pending_chunk.size > soundcard_stream.SAMPLERATE * 59 * 2
+
+    dropped_s = soundcard_stream._drop_stale_pending(recorder, channels=2)
+
+    assert dropped_s == pytest.approx(60.0, abs=0.1)
+    after = record(recorder, numframes=soundcard_stream.BLOCK_FRAMES)
+    assert len(reads) > 1, "the next read must go back to the device"
+    assert np.all(after == 0.25)

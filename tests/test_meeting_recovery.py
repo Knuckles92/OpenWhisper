@@ -621,3 +621,52 @@ def test_startup_scan_discovers_terminal_meeting_with_stranded_wav(repo, tmp_pat
     chunks = repo.get_audio_chunks(meeting["id"])
     assert len(chunks) == 1
     assert chunks[0]["asr_status"] == "pending"
+
+
+def test_reconcile_recovers_a_writer_killed_mid_meeting(repo, tmp_path):
+    """The converted 16 kHz prefix and the open native window are one timeline."""
+    import time
+
+    from meeting.capture.spool import SpoolWriter
+    from meeting.clock import MeetingClock
+    from meeting.interfaces import CaptureBlock
+
+    meeting = _create_meeting(repo, tmp_path)
+    clock = MeetingClock()
+    clock.start()
+    t0 = time.monotonic()
+    writer = SpoolWriter(
+        meeting["id"], "mic", str(tmp_path), clock, repo,
+        on_chunk=lambda chunk: None, max_sec=25.0, queue_size=100000,
+    )
+    rate, block = 48000, 1024
+    tone = (6000 * np.sin(2 * np.pi * 440.0 * np.arange(block) / rate)).astype(
+        np.int16
+    )
+    blocks = int(70 * rate / block)
+    for index in range(blocks):
+        writer.feed(CaptureBlock("mic", tone, rate, t0 + index * block / rate))
+    # A killed process finalizes nothing, and the OS closes its files.
+    writer._finalize_remainder = lambda: None
+    writer._finalize_session = lambda: None
+    writer.flush()
+    writer._session_fp.close()
+    # Unbroken tone is cut every 25 s, so 50 s is registered. Of the 20 s
+    # that is not, 10 s was already converted (two 30 s windows) and 10 s is
+    # still native-rate.
+    assert (tmp_path / "mic_session.16k.pcm").stat().st_size == 60 * 16000 * 2
+    assert len(repo.get_audio_chunks(meeting["id"])) == 2
+
+    result = reconcile_meeting_audio(repo, meeting)
+
+    rows = sorted(
+        repo.get_audio_chunks(meeting["id"]), key=lambda row: row["start_s"]
+    )
+    assert result == {"orphan_chunks": 0, "tail_chunks": 2}
+    for earlier, later in zip(rows, rows[1:]):
+        assert later["start_s"] == pytest.approx(
+            earlier["start_s"] + earlier["duration_s"], abs=0.001
+        )
+    assert rows[-1]["start_s"] + rows[-1]["duration_s"] == pytest.approx(
+        blocks * block / rate, abs=0.001
+    )

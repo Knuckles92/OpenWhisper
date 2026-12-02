@@ -233,8 +233,8 @@ def test_concat_channel_chunks_to_wav_chunks_long_silence_gap(tmp_path):
         assert wf.getnframes() == int(round(7.5 * TARGET_RATE))
 
 
-def test_spool_finalize_session_streams_directly_to_wav_without_16k_pcm(tmp_path):
-    """Normal flush stream-resamples native PCM directly into session WAV without .16k.pcm."""
+def test_spool_flush_leaves_only_the_session_wav(tmp_path):
+    """Flush wraps the session as a 16 kHz WAV and removes both working PCM files."""
     from meeting.capture.spool import SpoolWriter, session_wav_path
     from meeting.clock import MeetingClock
 
