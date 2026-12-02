@@ -18,7 +18,17 @@ queue. Everything expensive -- gap-fill, cut scanning, resampling, WAV
 writing, SQLite registration and the ``on_chunk`` callback -- runs on a
 dedicated daemon writer thread. A full queue drops blocks and logs once
 (bounded memory beats a stalled audio thread); it is sized for ~12 s of
-audio, far beyond the worst observed SQLite busy-wait.
+audio, so nothing on the writer thread may take time that grows with the
+length of the meeting or of an outage.
+
+Session audio
+-------------
+Beside the chunks, each channel keeps one continuous 16 kHz recording for the
+offline pass. Native frames collect in ``*_session.pcm`` and are converted
+into ``*_session.16k.pcm`` one ``SESSION_RESAMPLE_WINDOW_S`` window at a time
+as they are recorded, so a rate change or the end of the meeting never has
+more than one window left to convert. ``flush()`` wraps the result as
+``*_session.wav``.
 
 Timeline accuracy
 -----------------
@@ -89,6 +99,10 @@ DEFAULT_MAX_SEC = 20.0
 #: ``flush()`` waits at most this long for the writer thread to finish.
 FLUSH_TIMEOUT_S = 30.0
 
+#: Most audio bytes one WAV file can describe: its header stores sizes in 32
+#: bits. At 16 kHz mono 16-bit that is 37.3 hours.
+WAV_MAX_DATA_BYTES = 0xFFFFFFFF - 36
+
 #: Poll interval for the writer thread when the queue is empty.
 _WRITER_POLL_S = 0.05
 
@@ -98,9 +112,10 @@ _REGISTER_RETRY_DELAY_S = 0.1
 #: Gap/overlap corrections logged at INFO before falling back to DEBUG.
 _MAX_GAP_LOGS = 5
 
-#: Native-rate session PCM is resampled to 16 kHz in these windows at flush.
-#: Large enough to avoid the per-block FFT discontinuity, small enough to
-#: keep peak memory bounded on a long meeting.
+#: Native-rate session PCM is resampled to 16 kHz in these windows, each as
+#: soon as it has been recorded. Large enough to avoid the per-block FFT
+#: discontinuity, small enough that one conversion (22 ms measured at 48 kHz)
+#: never holds up the writer thread.
 SESSION_RESAMPLE_WINDOW_S = 30.0
 
 #: Seconds of audio between session JSON watermark rewrites during capture.
@@ -108,6 +123,15 @@ _SESSION_META_EVERY_S = 5.0
 
 #: Queue item that tells the writer thread to finalize and exit.
 _SENTINEL = object()
+
+
+def resampled_len(n_frames: int, src_rate: int) -> int:
+    """Samples ``resample_to_16k`` returns for ``n_frames`` at ``src_rate``."""
+    if n_frames <= 0:
+        return 0
+    if int(src_rate) == TARGET_RATE:
+        return int(n_frames)
+    return max(1, int(round(n_frames * TARGET_RATE / float(src_rate))))
 
 
 def resample_to_16k(frames_int16: np.ndarray, src_rate: int) -> np.ndarray:
@@ -131,8 +155,11 @@ def resample_to_16k(frames_int16: np.ndarray, src_rate: int) -> np.ndarray:
         return np.zeros(0, dtype=np.int16)
     if int(src_rate) == TARGET_RATE:
         return frames.astype(np.int16, copy=False)
+    n_out = resampled_len(frames.size, src_rate)
+    if not np.any(frames):
+        # Silence resamples to silence; a long quiet stretch needs no FFT.
+        return np.zeros(n_out, dtype=np.int16)
     float_frames = frames.astype(np.float32) / 32768.0
-    n_out = max(1, int(round(frames.size * TARGET_RATE / float(src_rate))))
     resampled = fft_resample(float_frames, n_out)
     resampled = np.clip(resampled, -1.0, 1.0)
     return (resampled * 32767.0).astype(np.int16)
@@ -403,7 +430,8 @@ def write_session_meta(
         sample_count: Number of int16 samples written so far.
         origin_s: Meeting-clock time of the first sample.
         pcm_origin_s: Meeting-clock time of the current native PCM's first
-            sample. This differs from ``origin_s`` after a rate change.
+            sample. This differs from ``origin_s`` once a window has been
+            converted.
         prefix_16k_samples: Samples already stored in ``*.16k.pcm`` before
             the current native PCM suffix.
         pcm_active: Whether ``*_session.pcm`` is a current, unconverted suffix.
@@ -412,7 +440,7 @@ def write_session_meta(
         "sample_rate": int(sample_rate),
         "sample_count": int(sample_count),
         "origin_s": float(origin_s),
-        # ``*_session.pcm`` is overwritten after a native-rate change while
+        # ``*_session.pcm`` starts over each time a window is converted while
         # ``*.16k.pcm`` keeps the already converted prefix.  These fields make
         # the current raw file independently placeable after a hard kill.
         "pcm_origin_s": float(
@@ -455,47 +483,6 @@ def load_session_meta(path: str) -> Optional[Dict[str, Any]]:
         return result
     except (TypeError, ValueError):
         return None
-
-
-def resample_pcm_file_to_16k(
-    src_pcm: str,
-    src_rate: int,
-    dest_pcm: str,
-    *,
-    append: bool = False,
-    window_s: float = SESSION_RESAMPLE_WINDOW_S,
-) -> int:
-    """Streaming-resample a native PCM file into 16 kHz PCM.
-
-    Args:
-        src_pcm: Native-rate packed int16 PCM.
-        src_rate: Sample rate of ``src_pcm``.
-        dest_pcm: Destination 16 kHz packed int16 PCM.
-        append: When True, append to ``dest_pcm`` if it already exists.
-        window_s: FFT window size in seconds.
-
-    Returns:
-        Number of 16 kHz samples written.
-    """
-    rate = max(1, int(src_rate))
-    window_n = max(1, int(round(float(window_s) * rate)))
-    written = 0
-    mode = "ab" if append and os.path.isfile(dest_pcm) else "wb"
-    os.makedirs(os.path.dirname(os.path.abspath(dest_pcm)) or ".", exist_ok=True)
-    with open(src_pcm, "rb") as src, open(dest_pcm, mode) as dest:
-        while True:
-            raw = src.read(window_n * 2)
-            if not raw:
-                break
-            frames = np.frombuffer(raw, dtype="<i2")
-            if frames.size == 0:
-                break
-            out = resample_to_16k(frames, rate)
-            dest.write(np.ascontiguousarray(out, dtype=np.int16).tobytes())
-            written += int(out.size)
-        dest.flush()
-        os.fsync(dest.fileno())
-    return written
 
 
 def pcm_slice_to_wav(
@@ -554,60 +541,37 @@ def pcm_slice_to_wav(
         raise
 
 
-def pcm16k_to_wav(pcm_path: str, wav_path: str) -> None:
-    """Wrap packed 16 kHz int16 PCM as a mono WAV (atomic replace)."""
-    write_session_wav_from_pcm(wav_path, prefix_16k_pcm=pcm_path)
-
-
-def write_session_wav_from_pcm(
-    wav_path: str,
-    *,
-    prefix_16k_pcm: Optional[str] = None,
-    native_pcm: Optional[str] = None,
-    native_rate: int = TARGET_RATE,
-    window_s: float = SESSION_RESAMPLE_WINDOW_S,
-) -> int:
-    """Stream optional 16 kHz prefix and native PCM directly into one atomic WAV.
-
-    Eliminates the redundant intermediate ``*.16k.pcm`` full-file copy on the
-    normal flush path while still supporting mid-meeting sample-rate changes
-    that spilled an earlier 16 kHz prefix.
+def pcm16k_to_wav(pcm_path: str, wav_path: str) -> int:
+    """Wrap packed 16 kHz int16 PCM as a mono WAV (atomic replace).
 
     Returns:
-        Total number of 16 kHz samples written.
+        Number of samples written.
+
+    Raises:
+        ValueError: The audio is longer than one WAV file can hold. Nothing
+            is written; ``wave`` would otherwise copy all of it and only then
+            fail to pack the header.
     """
+    size = os.path.getsize(pcm_path)
+    if size > WAV_MAX_DATA_BYTES:
+        raise ValueError(
+            f"{size / (TARGET_RATE * 2 * 3600.0):.1f} h of session audio does "
+            f"not fit in one WAV file: {pcm_path}"
+        )
     tmp_path = wav_path + ".tmp"
     os.makedirs(os.path.dirname(os.path.abspath(wav_path)) or ".", exist_ok=True)
     written = 0
     try:
-        with wave.open(tmp_path, "wb") as wav_file:
+        with wave.open(tmp_path, "wb") as wav_file, open(pcm_path, "rb") as src:
             wav_file.setnchannels(1)
             wav_file.setsampwidth(2)
             wav_file.setframerate(TARGET_RATE)
-            if prefix_16k_pcm and os.path.isfile(prefix_16k_pcm):
-                with open(prefix_16k_pcm, "rb") as src:
-                    while True:
-                        raw = src.read(TARGET_RATE * 2 * 10)
-                        if not raw:
-                            break
-                        wav_file.writeframesraw(raw)
-                        written += len(raw) // 2
-            if native_pcm and os.path.isfile(native_pcm):
-                rate = max(1, int(native_rate))
-                window_n = max(1, int(round(float(window_s) * rate)))
-                with open(native_pcm, "rb") as src:
-                    while True:
-                        raw = src.read(window_n * 2)
-                        if not raw:
-                            break
-                        frames = np.frombuffer(raw, dtype="<i2")
-                        if frames.size == 0:
-                            break
-                        out = resample_to_16k(frames, rate)
-                        wav_file.writeframesraw(
-                            np.ascontiguousarray(out, dtype=np.int16).tobytes()
-                        )
-                        written += int(out.size)
+            while True:
+                raw = src.read(TARGET_RATE * 2 * 10)
+                if not raw:
+                    break
+                wav_file.writeframesraw(raw)
+                written += len(raw) // 2
         with open(tmp_path, "r+b") as handle:
             os.fsync(handle.fileno())
         os.replace(tmp_path, wav_path)
@@ -807,7 +771,8 @@ class SpoolWriter:
         self._gap_logs = 0
         self._final_chunk: Optional[SpooledChunk] = None
         self._session_fp: Optional[Any] = None
-        self._session_samples = 0
+        self._session_samples = 0  # native samples in the open window
+        self._session_window_n = 0  # native samples per conversion window
         self._session_rate: Optional[int] = None
         self._session_origin_s = 0.0
         # Immutable meeting-time origin for the durable concatenated session.
@@ -998,6 +963,23 @@ class SpoolWriter:
             self._cut_ready_chunks()
             remaining -= n
 
+    def _fill_long_gap(self, frame_count: int) -> None:
+        """Bridge a long outage without cutting it into silent chunks.
+
+        Audio buffered before the gap is finalized first; the silence then
+        goes into the session recording only and the stream cursor moves past
+        it. Cutting, resampling and registering a chunk for every few seconds
+        of a multi-hour outage (a sleeping computer, an unplugged device)
+        held this thread for 1.6 ms per second of gap, long enough from about
+        two hours on for live blocks to overflow the capture queue.
+        """
+        if frame_count <= 0 or self._rate is None:
+            return
+        if self._pending > 0:
+            self._finalize_remainder()
+        self._append_session_silence(frame_count)
+        self._consumed += int(frame_count)
+
     def _process_block(self, frames: np.ndarray, t_meeting: float,
                        src_rate: int) -> None:
         frames = np.asarray(frames, dtype=np.int16).reshape(-1)
@@ -1029,7 +1011,10 @@ class SpoolWriter:
             if fill_count > 0:
                 self._log_timeline_fix("Filling %.3fs of silence on channel %s",
                                        gap_s)
-                self._append_silence_frames(fill_count)
+                if gap_s > self._target_sec:
+                    self._fill_long_gap(fill_count)
+                else:
+                    self._append_silence_frames(fill_count)
         elif gap_s < -GAP_TOLERANCE_S:
             # The stream already covers this span: a stalled source delivered
             # a burst of buffered audio stamped at delivery time. Trim the
@@ -1101,32 +1086,111 @@ class SpoolWriter:
             return
         self._emit_chunk(buffered, start_s, rate)
 
+    def _ensure_session_fp(self) -> bool:
+        if self._session_fp is not None or self._rate is None:
+            return False
+        pcm_path = session_pcm_path(self._spool_dir, self._channel)
+        self._session_fp = open(pcm_path, "wb")
+        self._session_rate = int(self._rate)
+        self._session_window_n = max(
+            1, int(round(SESSION_RESAMPLE_WINDOW_S * self._session_rate))
+        )
+        if self._session_meeting_origin_s is None:
+            self._session_meeting_origin_s = float(self._origin_s)
+        # Always publish the immutable first-sample meeting time.
+        self._session_origin_s = float(self._session_meeting_origin_s)
+        self._session_samples = 0
+        self._session_meta_at = 0
+        return True
+
     def _append_session(self, frames: np.ndarray) -> None:
+        """Add native frames to the session, converting each window it fills."""
         if frames.size == 0 or self._rate is None:
             return
-        opened = self._session_fp is None
-        if opened:
-            pcm_path = session_pcm_path(self._spool_dir, self._channel)
-            self._session_fp = open(pcm_path, "wb")
-            self._session_rate = int(self._rate)
-            if self._session_meeting_origin_s is None:
-                self._session_meeting_origin_s = float(self._origin_s)
-            # Always publish the immutable first-sample meeting time.
-            self._session_origin_s = float(self._session_meeting_origin_s)
-            self._session_samples = 0
-            self._session_meta_at = 0
-        payload = np.ascontiguousarray(frames, dtype=np.int16)
-        self._session_fp.write(payload.tobytes())
-        self._session_samples += int(payload.size)
-        # The session PCM is at the device rate; the interval is in seconds.
-        meta_every = int(
-            _SESSION_META_EVERY_S * (self._session_rate or TARGET_RATE)
-        )
-        if opened or (
-            self._session_samples - self._session_meta_at >= meta_every
-        ):
+        rest = np.ascontiguousarray(frames, dtype=np.int16)
+        while rest.size:
+            opened = self._ensure_session_fp()
+            room = self._session_window_n - self._session_samples
+            head, rest = rest[:room], rest[room:]
+            self._session_fp.write(head.tobytes())
+            self._session_samples += int(head.size)
+            if self._session_samples >= self._session_window_n:
+                self._spill_session_pcm()
+                continue
+            # The session PCM is at the device rate; the interval is in seconds.
+            meta_every = int(_SESSION_META_EVERY_S * self._session_rate)
+            if opened or (
+                self._session_samples - self._session_meta_at >= meta_every
+            ):
+                self._write_session_meta()
+                self._session_meta_at = self._session_samples
+
+    def _append_session_silence(self, frame_count: int) -> None:
+        """Add ``frame_count`` native frames of silence without resampling them.
+
+        Zeros finish the open window like any other audio. Every whole window
+        after that is silence at any rate, so its 16 kHz length is appended
+        to the converted prefix directly. The remainder starts the next
+        window. The result is sample-for-sample what feeding the zeros
+        through ``_append_session`` would produce.
+        """
+        if frame_count <= 0 or self._rate is None:
+            return
+        rate = int(self._rate)
+        window_n = max(1, int(round(SESSION_RESAMPLE_WINDOW_S * rate)))
+        remaining = int(frame_count)
+        if self._session_fp is not None:
+            head = min(remaining, self._session_window_n - self._session_samples)
+            self._append_session_zeros(head)
+            remaining -= head
+        windows, tail = divmod(remaining, window_n)
+        if windows:
+            try:
+                self._append_16k_silence(windows * resampled_len(window_n, rate))
+            except Exception:
+                self._record_health_error(
+                    f"{self._channel} session audio could not be written. "
+                    "Partial meeting audio was kept for recovery."
+                )
+                logger.exception("Session silence write failed (%s)",
+                                 self._channel)
             self._write_session_meta()
-            self._session_meta_at = self._session_samples
+        self._append_session_zeros(tail)
+
+    def _append_session_zeros(self, frame_count: int) -> None:
+        block = np.zeros(
+            min(frame_count, max(1, int(GAP_FILL_CHUNK_S * float(self._rate)))),
+            dtype=np.int16,
+        )
+        remaining = int(frame_count)
+        while remaining > 0:
+            n = min(remaining, block.size)
+            self._append_session(block[:n])
+            remaining -= n
+
+    def _append_16k(self, samples: np.ndarray) -> None:
+        """Append converted audio to the 16 kHz prefix.
+
+        Not fsynced: like the native PCM and the chunk WAVs, live audio is
+        durable against a crash of this process, not against power loss. An
+        fsync here would also have to push out any long silence written
+        just before it, on the writer thread.
+        """
+        with open(self._session_16k_pcm, "ab") as dest:
+            dest.write(np.ascontiguousarray(samples, dtype=np.int16).tobytes())
+        self._session_16k_samples += int(samples.size)
+
+    def _append_16k_silence(self, count: int) -> None:
+        block = np.zeros(
+            min(count, int(GAP_FILL_CHUNK_S * TARGET_RATE)), dtype=np.int16
+        ).tobytes()
+        with open(self._session_16k_pcm, "ab") as dest:
+            remaining = int(count)
+            while remaining > 0:
+                n = min(remaining, len(block) // 2)
+                dest.write(block[: n * 2])
+                remaining -= n
+        self._session_16k_samples += int(count)
 
     def _write_session_meta(self) -> None:
         if self._session_fp is not None:
@@ -1141,8 +1205,8 @@ class SpoolWriter:
         origin = self._session_meeting_origin_s
         if origin is None:
             origin = self._session_origin_s
-        # Prefer durable 16 kHz totals once any segment has spilled so offline
-        # consumers see one contiguous timeline origin even mid-meeting.
+        # The open native window sits after the converted 16 kHz prefix on the
+        # one contiguous session timeline that starts at ``origin``.
         if self._session_rate is not None and self._session_samples > 0:
             rate = int(self._session_rate)
             samples = int(self._session_samples)
@@ -1194,21 +1258,25 @@ class SpoolWriter:
         return pcm_path
 
     def _spill_session_pcm(self) -> None:
+        """Convert the open native window to 16 kHz and start a new one.
+
+        Runs whenever a window fills, on a rate change and at the end, so no
+        caller ever has more than one window to convert. Converting a whole
+        recording in one pass took 2.7 s per recorded hour: on a rate change
+        that outlasted the capture queue after about four hours, and at the
+        end it outlasted ``FLUSH_TIMEOUT_S`` after about eleven.
+        """
         pcm_path = self._close_session_pcm()
         rate = self._session_rate
+        self._session_samples = 0
+        self._session_rate = None
         if pcm_path is None or rate is None:
-            self._session_samples = 0
-            self._session_rate = None
             return
         converted = False
         try:
-            written = resample_pcm_file_to_16k(
-                pcm_path,
-                rate,
-                self._session_16k_pcm,
-                append=os.path.isfile(self._session_16k_pcm),
-            )
-            self._session_16k_samples += int(written or 0)
+            with open(pcm_path, "rb") as src:
+                frames = np.frombuffer(src.read(), dtype="<i2")
+            self._append_16k(resample_to_16k(frames, rate))
             converted = True
         except Exception:
             self._record_health_error(
@@ -1222,27 +1290,16 @@ class SpoolWriter:
             except OSError:
                 logger.debug("Could not remove converted session PCM %s",
                              pcm_path, exc_info=True)
-        self._session_samples = 0
-        self._session_rate = None
         # Rewrite meta against the durable 16 kHz timeline after each spill.
         self._write_session_meta()
 
     def _finalize_session(self) -> None:
-        pcm_path = self._close_session_pcm()
-        rate = self._session_rate or TARGET_RATE
-        has_prefix = os.path.isfile(self._session_16k_pcm)
-        if pcm_path is None and not has_prefix:
-            self._session_samples = 0
-            self._session_rate = None
+        self._spill_session_pcm()
+        if not os.path.isfile(self._session_16k_pcm):
             return
         wav_path = session_wav_path(self._spool_dir, self._channel)
         try:
-            written = write_session_wav_from_pcm(
-                wav_path,
-                prefix_16k_pcm=self._session_16k_pcm if has_prefix else None,
-                native_pcm=pcm_path,
-                native_rate=rate,
-            )
+            written = pcm16k_to_wav(self._session_16k_pcm, wav_path)
         except Exception:
             self._record_health_error(
                 f"{self._channel} session audio could not be written. "
@@ -1255,14 +1312,11 @@ class SpoolWriter:
         self._session_rate = TARGET_RATE
         self._session_samples = int(written)
         self._write_session_meta()
-        for temp_pcm in (pcm_path, self._session_16k_pcm if has_prefix else None):
-            if not temp_pcm:
-                continue
-            try:
-                os.remove(temp_pcm)
-            except OSError:
-                logger.debug("Could not remove finalized session PCM %s",
-                             temp_pcm, exc_info=True)
+        try:
+            os.remove(self._session_16k_pcm)
+        except OSError:
+            logger.debug("Could not remove finalized session PCM %s",
+                         self._session_16k_pcm, exc_info=True)
 
     def _emit_chunk(self, native_samples: np.ndarray, start_s: float,
                     rate: int) -> Optional[SpooledChunk]:

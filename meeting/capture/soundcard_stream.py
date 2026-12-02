@@ -64,6 +64,13 @@ _CLOCK_RESYNC_S = 0.15
 #: A single lag this large is a dropout on its own; skip ahead at once.
 _CLOCK_JUMP_S = 2.5
 
+#: Maximum audio buffered in SoundCard's Windows ``_pending_chunk`` before we
+#: treat it as synthetic silence accumulated across a suspend/stall. Normal
+#: WASAPI packets are 10-40ms; a multi-second/multi-hour sleep causes SoundCard
+#: to synthesize the whole outage into ``_pending_chunk`` and drain it in a
+#: tight zero-sleep loop, instantly overflowing ``SpoolWriter._queue``.
+_MAX_PENDING_S = 0.5
+
 
 class _SampleClock:
     """Stamps blocks by sample count instead of by delivery time.
@@ -257,6 +264,8 @@ class SoundcardLoopbackSource:
                 )
                 while self._running:
                     data = recorder.record(numframes=BLOCK_FRAMES)
+                    if not linux:
+                        _drop_stale_pending(recorder, min(2, channels))
                     if data is None or len(data) == 0:
                         continue
                     self._emit(data)
@@ -350,6 +359,38 @@ class SoundcardLoopbackSource:
             self._callback_errors += 1
             if self._callback_errors <= _MAX_LOGGED_CALLBACK_ERRORS:
                 logger.exception("Soundcard loopback block delivery failed")
+
+
+def _drop_stale_pending(recorder: Any, channels: int) -> float:
+    """Clear an oversized Windows ``soundcard`` ``_pending_chunk`` backlog.
+
+    ``soundcard.mediafoundation._Recorder._record_chunk`` fills idle gaps using
+    ``perf_counter_ns()`` with no upper bound. After a suspend/resume or OS
+    pause, ``_pending_chunk`` can hold seconds to hours of synthetic zeros that
+    would otherwise be sliced in a tight zero-sleep loop and overflow the spool
+    queue. Clearing it frees the backing array immediately and lets
+    ``SpoolWriter`` bridge the real elapsed gap cleanly on the meeting clock.
+
+    Returns:
+        Seconds of buffered audio discarded (``0.0`` when within bounds).
+    """
+    pending = getattr(recorder, "_pending_chunk", None)
+    if not isinstance(pending, np.ndarray):
+        return 0.0
+    rec_channels = max(1, int(channels))
+    max_samples = int(round(_MAX_PENDING_S * SAMPLERATE)) * rec_channels
+    if pending.size <= max_samples:
+        return 0.0
+    dropped_s = pending.size / float(SAMPLERATE * rec_channels)
+    # Allocate a fresh 0-length array (not a slice view) so numpy releases the
+    # potentially multi-GB backing buffer from numpy.split immediately.
+    recorder._pending_chunk = np.zeros(0, dtype=pending.dtype)
+    logger.warning(
+        "Soundcard loopback discarded %.1fs of buffered backlog after a "
+        "capture pause; timeline gap will be filled by the spool",
+        dropped_s,
+    )
+    return dropped_s
 
 
 def _loopback_or_none(sc: Any, device_id: Any) -> Any:

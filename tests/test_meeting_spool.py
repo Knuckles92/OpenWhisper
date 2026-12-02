@@ -217,6 +217,28 @@ def _start_clock():
     clock.start()
     return clock, time.monotonic()
 
+def _wait_until(predicate, timeout_s=30.0):
+    """Wait for the writer thread, which works behind ``feed()``."""
+    import time
+    deadline = time.monotonic() + timeout_s
+    while not predicate():
+        assert time.monotonic() < deadline, "the writer thread never got there"
+        time.sleep(0.005)
+
+def _track_converted_seconds(monkeypatch):
+    """Seconds of audio handed to each ``resample_to_16k`` call from here on."""
+    import meeting.capture.spool as spool_mod
+
+    converted_s = []
+    resample = spool_mod.resample_to_16k
+
+    def tracking(frames, src_rate):
+        converted_s.append(np.asarray(frames).size / float(src_rate))
+        return resample(frames, src_rate)
+
+    monkeypatch.setattr(spool_mod, "resample_to_16k", tracking)
+    return converted_s
+
 
 def test_queue_overflow_marks_audio_incomplete_and_keeps_accepted_blocks(tmp_path):
     repo = FakeRepo()
@@ -484,6 +506,29 @@ class TestSessionWav:
             nframes = wav.getnframes()
         assert nframes == pytest.approx(int(2.0 * TARGET_RATE), abs=BLOCK)
 
+    def test_session_too_long_for_a_wav_keeps_its_audio(self, tmp_path, monkeypatch):
+        """A WAV header cannot describe more than 37.3 h at 16 kHz. Past that
+        the end of the meeting must fail at once and leave the audio alone,
+        not copy gigabytes and then fail to pack the header."""
+        from meeting.capture import spool
+
+        rate = 16000
+        repo = FakeRepo()
+        collector = Collector(repo)
+        clock, t0 = _start_clock()
+        writer = _make_writer(tmp_path, repo, collector, clock)
+        fed = _signal(2.0, rate)
+        _feed_stream(writer, fed, rate, t0)
+        monkeypatch.setattr(spool, "WAV_MAX_DATA_BYTES", 1000)
+        writer.flush()
+
+        assert "session audio could not be written" in writer.health_error
+        kept = np.fromfile(tmp_path / "mic_session.16k.pcm", dtype="<i2")
+        usable = (fed.size // BLOCK) * BLOCK
+        assert np.array_equal(kept, fed[:usable])
+        assert not (tmp_path / "mic_session.wav").exists()
+        assert not (tmp_path / "mic_session.wav.tmp").exists()
+
     def test_pause_does_not_create_session_files(self, tmp_path):
         rate = 16000
         repo = FakeRepo()
@@ -646,3 +691,176 @@ class TestRateChangeAndLargeGaps:
         assert max(silence_allocs) <= int(rate * spool_mod.GAP_FILL_CHUNK_S) + 1
         # Full-interval allocation would be ~30 * rate samples in one shot.
         assert max(silence_allocs) < int(gap_s * rate) // 2
+
+    def test_long_gap_skips_silent_live_chunks_and_preserves_session_timeline(
+        self, tmp_path
+    ):
+        """A multi-minute gap must not emit dozens of silent live WAV chunks."""
+        from meeting.capture.spool import load_session_meta
+
+        rate = 48000
+        repo = FakeRepo()
+        collector = Collector(repo)
+        clock, t0 = _start_clock()
+        writer = _make_writer(
+            tmp_path, repo, collector, clock, target_sec=5.0, max_sec=20.0
+        )
+
+        first = _signal(1.0, rate)
+        _feed_stream(writer, first, rate, t0)
+        first_dur = (first.size // BLOCK) * BLOCK / float(rate)
+
+        gap_s = 120.0
+        second = _signal(1.0, rate)
+        resume_t0 = t0 + first_dur + gap_s
+        idx = 0
+        while idx + BLOCK <= second.size:
+            writer.feed(
+                CaptureBlock(
+                    channel="mic",
+                    frames=second[idx:idx + BLOCK],
+                    sample_rate=rate,
+                    t_mono=resume_t0 + idx / float(rate),
+                )
+            )
+            idx += BLOCK
+        writer.flush()
+
+        assert writer.health_error is None
+        assert writer._dropped_blocks == 0
+        # Only the pre-gap and post-gap speech chunks are emitted, not ~22
+        # pure-silence chunks across the 120s gap.
+        assert len(collector.chunks) == 2
+        assert collector.chunks[0].start_s == pytest.approx(0.0, abs=0.05)
+        assert collector.chunks[1].start_s == pytest.approx(
+            first_dur + gap_s, abs=0.15
+        )
+
+        wav_path = os.path.join(tmp_path, "mic_session.wav")
+        with wave.open(wav_path, "rb") as wav:
+            frames = np.frombuffer(
+                wav.readframes(wav.getnframes()), dtype=np.int16
+            )
+        assert frames.size / float(TARGET_RATE) == pytest.approx(
+            first_dur + gap_s + first_dur, abs=0.001
+        )
+        # The gap spans three whole conversion windows that are written as
+        # 16 kHz silence without being resampled; the audio after them must
+        # still sit where its chunk says it starts.
+        meta = load_session_meta(os.path.join(tmp_path, "mic_session.json"))
+        expected_at = (
+            collector.chunks[1].start_s - meta["origin_s"]
+        ) * TARGET_RATE
+        # Search from half a second early: the resampler rings for a few
+        # samples at each window edge, and one edge is a second before this.
+        search_from = int(expected_at) - TARGET_RATE // 2
+        resumed_at = search_from + int(
+            np.flatnonzero(np.abs(frames[search_from:]) > 1000)[0]
+        )
+        assert resumed_at == pytest.approx(expected_at, abs=3)
+
+    def test_session_audio_is_converted_as_it_is_recorded(
+        self, tmp_path, monkeypatch
+    ):
+        """Ending a long meeting converts one window, not the whole recording."""
+        import meeting.capture.spool as spool_mod
+
+        converted_s = _track_converted_seconds(monkeypatch)
+        rate = 48000
+        window_n = int(spool_mod.SESSION_RESAMPLE_WINDOW_S * rate)
+        repo = FakeRepo()
+        collector = Collector(repo)
+        clock, t0 = _start_clock()
+        writer = _make_writer(tmp_path, repo, collector, clock)
+
+        signal = _signal(100.0, rate, quiet_every_s=7.0)
+        fed = _feed_stream(writer, signal, rate, t0)
+
+        prefix = tmp_path / "mic_session.16k.pcm"
+        three_windows = 3 * 30 * TARGET_RATE * 2
+        _wait_until(
+            lambda: prefix.is_file() and prefix.stat().st_size == three_windows
+        )
+        before_end = sum(converted_s)
+        writer.flush()
+
+        assert writer.health_error is None
+        assert sum(converted_s) - before_end <= (
+            spool_mod.SESSION_RESAMPLE_WINDOW_S + DEFAULT_MAX_SEC
+        )
+        # Window by window gives the same samples as one pass at the end did.
+        expected = np.concatenate([
+            spool_mod.resample_to_16k(
+                signal[start:min(start + window_n, fed)], rate
+            )
+            for start in range(0, fed, window_n)
+        ])
+        with wave.open(os.path.join(tmp_path, "mic_session.wav"), "rb") as wav:
+            frames = np.frombuffer(
+                wav.readframes(wav.getnframes()), dtype=np.int16
+            )
+        assert np.array_equal(frames, expected)
+        assert not list(tmp_path.glob("*.pcm"))
+
+    def test_rate_change_converts_only_the_open_window(
+        self, tmp_path, monkeypatch
+    ):
+        """A device switch late in a long meeting must not convert all of it."""
+        import meeting.capture.spool as spool_mod
+
+        converted_s = _track_converted_seconds(monkeypatch)
+        repo = FakeRepo()
+        collector = Collector(repo)
+        clock, t0 = _start_clock()
+        writer = _make_writer(tmp_path, repo, collector, clock)
+
+        first = _signal(100.0, 44100, quiet_every_s=7.0)
+        fed = _feed_stream(writer, first, 44100, t0)
+        first_dur = fed / 44100.0
+        prefix = tmp_path / "mic_session.16k.pcm"
+        three_windows = 3 * 30 * TARGET_RATE * 2
+        _wait_until(
+            lambda: prefix.is_file() and prefix.stat().st_size == three_windows
+        )
+        before_change = sum(converted_s)
+
+        second = _signal(1.0, 48000)
+        idx = 0
+        while idx + BLOCK <= second.size:
+            writer.feed(
+                CaptureBlock(
+                    channel="mic",
+                    frames=second[idx:idx + BLOCK],
+                    sample_rate=48000,
+                    t_mono=t0 + first_dur + idx / 48000.0,
+                )
+            )
+            idx += BLOCK
+        # The prefix grows past three windows once the old-rate audio that
+        # was still open has been converted.
+        _wait_until(lambda: prefix.stat().st_size > three_windows)
+        assert sum(converted_s) - before_change <= (
+            spool_mod.SESSION_RESAMPLE_WINDOW_S + DEFAULT_MAX_SEC
+        )
+        writer.flush()
+
+        assert writer.health_error is None
+        with wave.open(os.path.join(tmp_path, "mic_session.wav"), "rb") as wav:
+            duration = wav.getnframes() / float(wav.getframerate())
+        assert duration == pytest.approx(first_dur + idx / 48000.0, abs=0.001)
+        assert not list(tmp_path.glob("*.pcm"))
+
+    def test_resample_to_16k_skips_fft_for_all_zero_audio(self, monkeypatch):
+        import meeting.capture.spool as spool_mod
+
+        monkeypatch.setattr(
+            spool_mod,
+            "fft_resample",
+            lambda *args, **kwargs: (_ for _ in ()).throw(
+                AssertionError("fft_resample should not run on pure silence")
+            ),
+        )
+        out = spool_mod.resample_to_16k(np.zeros(48000, dtype=np.int16), 48000)
+        assert out.dtype == np.int16
+        assert out.size == 16000
+        assert not np.any(out)
