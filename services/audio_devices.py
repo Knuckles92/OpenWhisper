@@ -17,6 +17,8 @@ import threading
 from dataclasses import dataclass
 from typing import Any, Iterable, List, Mapping, Optional, Sequence
 
+import numpy as np
+
 logger = logging.getLogger(__name__)
 
 LOOPBACK_MARKER = "[Loopback]"
@@ -270,6 +272,32 @@ def extra_settings(device: Optional[InputDevice], sd=None):
     sd = sd or _sounddevice()
     settings = getattr(sd, "WasapiSettings", None)
     return settings(auto_convert=True) if settings is not None else None
+
+
+def capture_dtype(storage_dtype=np.int16) -> np.dtype:
+    """The sample format to ask PortAudio for when blocks are kept as ``storage_dtype``.
+
+    Linux: asking ALSA's PulseAudio/PipeWire PCM for int16 has returned noise
+    on recent distributions (Ubuntu 26.04), while float32 is clean. Capture
+    there as float32 and let ``to_storage_dtype`` restore the stored format.
+    """
+    storage = np.dtype(storage_dtype)
+    if sys.platform.startswith("linux") and storage == np.int16:
+        return np.dtype(np.float32)
+    return storage
+
+
+def to_storage_dtype(block: np.ndarray, storage_dtype=np.int16) -> np.ndarray:
+    """A copy of a captured block in ``storage_dtype``, detached from PortAudio's buffer."""
+    storage = np.dtype(storage_dtype)
+    block = np.asarray(block)
+    if block.dtype == storage:
+        return block.copy()
+    if np.issubdtype(block.dtype, np.floating) and np.issubdtype(storage, np.integer):
+        info = np.iinfo(storage)
+        scaled = np.rint(np.clip(block, -1.0, 1.0).astype(np.float64) * -float(info.min))
+        return np.clip(scaled, info.min, info.max).astype(storage)
+    return block.astype(storage)
 
 
 def can_open(

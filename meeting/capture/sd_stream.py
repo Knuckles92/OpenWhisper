@@ -20,6 +20,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from meeting.interfaces import CaptureBlock
+from services.audio_devices import capture_dtype, to_storage_dtype
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ class SdCaptureSource:
                 device=self._device_index,
                 samplerate=self._samplerate,
                 channels=self._n_channels,
-                dtype="int16",
+                dtype=capture_dtype(np.int16).name,
                 blocksize=BLOCKSIZE,
                 callback=self._callback,
                 finished_callback=self._on_finished,
@@ -141,11 +142,14 @@ class SdCaptureSource:
             except Exception:
                 pass  # keep the plain monotonic stamp
 
+            # Copies: PortAudio reuses the buffer after the callback returns.
             if indata.ndim == 2 and indata.shape[1] > 1:
-                mono = indata.astype(np.int32).mean(axis=1).astype(np.int16)
+                if np.issubdtype(indata.dtype, np.floating):
+                    mono = to_storage_dtype(indata.mean(axis=1), np.int16)
+                else:
+                    mono = indata.astype(np.int32).mean(axis=1).astype(np.int16)
             else:
-                # Copy: PortAudio reuses the buffer after the callback returns.
-                mono = np.asarray(indata, dtype=np.int16).reshape(-1).copy()
+                mono = to_storage_dtype(indata, np.int16).reshape(-1)
 
             on_block = self._on_block
             if on_block is not None and self._active:

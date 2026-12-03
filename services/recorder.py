@@ -298,6 +298,8 @@ class AudioRecorder:
 
         self.chunk = config.CHUNK_SIZE
         self.dtype = config.AUDIO_FORMAT
+        # What PortAudio is asked for; blocks are stored as ``self.dtype``.
+        self.capture_dtype = audio_devices.capture_dtype(self.dtype)
         self.channels = config.CHANNELS
         self.rate = config.SAMPLE_RATE
 
@@ -441,7 +443,7 @@ class AudioRecorder:
                 sd=sd,
                 samplerate=self.rate,
                 channels=self.channels,
-                dtype=np.dtype(self.dtype).name,
+                dtype=self.capture_dtype.name,
             )
         except Exception:
             logger.warning("Couldn't list audio inputs", exc_info=True)
@@ -492,7 +494,7 @@ class AudioRecorder:
                 device=None if device is None else device.index,
                 samplerate=self.rate,
                 channels=self.channels,
-                dtype=self.dtype,
+                dtype=self.capture_dtype.name,
                 blocksize=self.chunk,
                 callback=callback,
                 finished_callback=finished,
@@ -665,7 +667,7 @@ class AudioRecorder:
                     # The microphone stays watched (a lost one still switches);
                     # only what it hears is let go.
                     return
-                audio_copy = indata.copy()
+                audio_copy = audio_devices.to_storage_dtype(indata, self.dtype)
                 block_frames = int(audio_copy.shape[0] if audio_copy.ndim else frames)
                 if self.first_block_mono is None:
                     now_mono = self._last_callback_at

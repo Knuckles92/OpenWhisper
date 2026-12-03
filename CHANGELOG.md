@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Fixed
+
+- **Linux microphone recordings are no longer noise on Ubuntu 26.04.** Dictation and Meeting Mode now ask the Linux audio stack for floating-point samples and convert them to 16-bit themselves, because asking for 16-bit samples directly could return noise instead of speech. Saved recordings keep the same format; Windows and macOS capture is unchanged. ([#165](https://github.com/Knuckles92/OpenWhisper/issues/165))
+
 ## [2.9.05] - 2026-12-02
 
 ### Added
