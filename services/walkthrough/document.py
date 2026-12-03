@@ -100,7 +100,7 @@ class Walkthrough:
     #: Recording length in seconds.
     duration_s: float
     sections: tuple[Section, ...]
-    #: Monotonic user-facing reference number (1 -> "#001"), or None on legacy manifests.
+    #: Monotonic user-facing reference number (1 -> "W-001"), or None on legacy manifests.
     number: int | None = None
 
 

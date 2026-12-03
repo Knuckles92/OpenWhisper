@@ -16,10 +16,10 @@ transcriptions, meetings, and walkthroughs:
      **Agent Notes** button inside the record viewer — unannotated records stay
      completely untouched, and original transcript text is never modified.
 2. **In Your Own External Database (Obsidian, Notion, Linear, SQLite, memory store)**:
-   - Every OpenWhisper record has a permanent, unique identifier:
-     - Transcription: UUID (`record_id`)
-     - Meeting: `m_<hex>` (`meeting_id`)
-     - Walkthrough: folder ID (`YYYY-MM-DD_HH-MM-SS`, also addressable as `#001`)
+   - Every OpenWhisper record has a permanent, unique identifier (plus an easy local ref):
+     - Transcription: UUID (`record_id`, also addressable as `R-001` for quick records or `U-001` for uploads)
+     - Meeting: `m_<hex>` (`meeting_id`, also addressable as `M-001`)
+     - Walkthrough: folder ID (`YYYY-MM-DD_HH-MM-SS`, also addressable as `W-001` or `#001`)
    - Store OpenWhisper's `(record_kind, record_id)` in your external store AND
      write a lightweight `external_refs` pointer back onto the OpenWhisper record:
      ```json

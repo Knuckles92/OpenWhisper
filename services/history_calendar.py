@@ -234,6 +234,7 @@ class CalendarItem:
     place: Place
     source: Any
     also_on: str = ""
+    ref: str = ""
 
     @property
     def day(self) -> date:
@@ -551,6 +552,8 @@ def entry_item(entry: Any, when: datetime, also_on: str = "") -> CalendarItem:
 
     A title the entry was given is shown in place of its source's label.
     """
+    from services.history_refs import entry_ref
+
     kind, label = classify_source(getattr(entry, "source_name", None),
                                   getattr(entry, "entry_kind", None))
     return CalendarItem(
@@ -563,6 +566,7 @@ def entry_item(entry: Any, when: datetime, also_on: str = "") -> CalendarItem:
         place=record_place(entry),
         source=entry,
         also_on=also_on,
+        ref=entry_ref(entry),
     )
 
 
@@ -570,6 +574,8 @@ def meeting_item(meeting: Dict[str, Any], when: datetime, also_on: str = "") -> 
     """A past meeting summary (this computer's or a host-kept one) as a calendar item."""
     from meeting.content import fallback_meeting_title, meeting_preview_text
 
+    place = record_place(meeting)
+    ref = str(meeting.get("ref") or "").strip() if place == HERE else ""
     return CalendarItem(
         kind=MEETING,
         record_id=str(meeting.get("id") or ""),
@@ -577,7 +583,8 @@ def meeting_item(meeting: Dict[str, Any], when: datetime, also_on: str = "") -> 
         title=fallback_meeting_title(meeting),
         preview=meeting_preview_text(meeting),
         seconds=_meeting_seconds(meeting),
-        place=record_place(meeting),
+        place=place,
         source=meeting,
         also_on=also_on,
+        ref=ref,
     )

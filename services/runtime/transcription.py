@@ -2482,6 +2482,14 @@ class TranscriptionRuntime:
             self._deliver(transcript, job, notice=notice, before_cleanup=raw_text)
         finally:
             entry.update(context)
+            if job is not None and job.mode == JobMode.WALKTHROUGH:
+                with self._job_lock:
+                    session = self._walkthrough
+                wt_result = session.result if session is not None else None
+                wt_num = getattr(wt_result, "number", None)
+                if type(wt_num) is int and wt_num >= 1:
+                    entry["ref_prefix"] = "W"
+                    entry["record_number"] = wt_num
             self._queue_history([entry])
 
     def _delivery_notice(self) -> str:

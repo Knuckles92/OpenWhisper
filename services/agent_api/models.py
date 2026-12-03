@@ -27,6 +27,9 @@ class ApiStatus(BaseModel):
 
 class TranscriptionSummary(BaseModel):
     id: str
+    ref: str | None = None
+    number: int | None = None
+    entry_kind: str | None = None
     device_id: str | None = None
     title: str | None = None
     timestamp: str
@@ -135,13 +138,14 @@ class MeetingInsights(BaseModel):
 class SearchHit(BaseModel):
     kind: Literal["transcription", "meeting", "segment"]
     id: str
+    ref: str | None = None
     device_id: str | None = None
     origin_device_name: str | None = None
     meeting_id: str | None = None
     title: str
     timestamp: str
     excerpt: str
-    matched_field: Literal["text", "raw_text", "source_name", "title"]
+    matched_field: Literal["text", "raw_text", "source_name", "title", "ref"]
     start_s: float | None = None
     end_s: float | None = None
     origin_device_id: str | None = None
