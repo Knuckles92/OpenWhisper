@@ -1,4 +1,4 @@
-"""Beta system-audio acoustic echo cancellation (AEC) for dictation.
+"""System-audio acoustic echo cancellation (AEC) for dictation.
 
 Captures system audio (loopback) in parallel with the microphone during a
 dictation recording and strips speaker bleed from the saved WAV before
@@ -6,10 +6,10 @@ transcription using WebRTC AEC3 (``pywebrtc-audio``).
 
 Design goals:
 * **Zero cost when off** (default): ``pywebrtc_audio`` and ``meeting.capture``
-  are imported lazily only when the user enables the beta setting.
+  are imported lazily only when the user enables the setting.
 * **Non-blocking start & fail-open**: loopback opens on a background thread
   and any driver, permission, or DSP failure leaves the raw microphone WAV
-  untouched so dictation never fails because of beta AEC.
+  untouched so dictation never fails because of AEC.
 * **Headphones-safe**: if system audio is silent, or if GCC-PHAT finds no
   acoustic correlation between loopback and microphone (e.g. headphones or
   muted speakers), AEC is skipped so clean speech is never attenuated.
@@ -588,14 +588,14 @@ class LoopbackReferenceCapture:
             source, backend = self._start_best_source()
         except Exception:
             logger.warning(
-                "Beta echo cancellation: could not open system-audio loopback",
+                "Echo cancellation: could not open system-audio loopback",
                 exc_info=True,
             )
             return
 
         if source is None:
             logger.info(
-                "Beta echo cancellation: system-audio loopback unavailable; "
+                "Echo cancellation: system-audio loopback unavailable; "
                 "keeping raw microphone audio"
             )
             return
@@ -611,7 +611,7 @@ class LoopbackReferenceCapture:
         if stop_now:
             self._safe_stop_source(source)
         else:
-            logger.info("Beta echo cancellation: loopback reference started (%s)", backend)
+            logger.info("Echo cancellation: loopback reference started (%s)", backend)
 
     def _start_best_source(self) -> tuple[Any, str]:
         """Try WASAPI loopback first on Windows, then ScreenCaptureKit / SoundCard."""
@@ -681,7 +681,7 @@ class LoopbackReferenceCapture:
                 self._overflowed = True
                 self._blocks.clear()
                 logger.warning(
-                    "Beta echo cancellation: reference buffer limit reached; "
+                    "Echo cancellation: reference buffer limit reached; "
                     "skipping echo cancellation for this recording"
                 )
                 return

@@ -1906,7 +1906,7 @@ class SettingsDialog(QDialog):
         )
 
         self.audio_echo_cancellation_tile = SettingTile(
-            "Cancel system audio (Beta)",
+            "Cancel system audio",
             "Off by default. Captures system audio alongside your microphone "
             "during dictation and uses WebRTC echo cancellation to strip out "
             "speakers (shows, videos, music) before transcription. Skips "

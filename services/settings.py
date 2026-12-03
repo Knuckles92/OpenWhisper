@@ -960,7 +960,7 @@ class SettingsKey:
     # Ordered [{name, hostapi}] microphones; the single source of truth once
     # migrated from the legacy AUDIO_INPUT_DEVICE index (kept for downgrades).
     AUDIO_INPUT_PRIORITY: Final = ListSetting("audio_input_priority")
-    # Beta: cancel system audio (speakers) leaking into the microphone during
+    # Cancel system audio (speakers) leaking into the microphone during
     # dictation using WebRTC AEC3 with system-audio loopback as reference.
     AUDIO_ECHO_CANCELLATION: Final = BoolSetting("audio_echo_cancellation", False)
     # Language codes the user dictates in, and the one currently active ("" =

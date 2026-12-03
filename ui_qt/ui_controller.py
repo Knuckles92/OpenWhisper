@@ -713,13 +713,13 @@ class UIController(QObject):
             self.on_streaming_settings_changed()
 
     def _on_echo_cancel_changed(self):
-        """A tab footer toggled Echo cancel (Beta); sync an open Settings window."""
-        logger.info("Echo cancel (Beta) toggled via main GUI")
+        """A tab footer toggled Echo cancel; sync an open Settings window."""
+        logger.info("Echo cancel toggled via main GUI")
         if self._settings_dialog is not None:
             self._settings_dialog.refresh()
 
     def _on_settings_echo_cancel_changed(self):
-        """Settings dialog toggled Cancel system audio (Beta): mirror it in the tabs."""
+        """Settings dialog toggled Cancel system audio: mirror it in the tabs."""
         self.refresh_echo_cancel_controls()
 
     def _on_tray_update(self):

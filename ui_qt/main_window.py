@@ -391,7 +391,7 @@ class MainWindow(QMainWindow):
     # The Remote engine's link was clicked while the host was out of reach.
     remote_retry_requested = pyqtSignal()
     live_preview_changed = pyqtSignal()  # Live preview toggled from a tab footer
-    echo_cancel_changed = pyqtSignal()  # Echo cancel (Beta) toggled from a tab footer
+    echo_cancel_changed = pyqtSignal()  # Echo cancel toggled from a tab footer
     cleanup_toggled = pyqtSignal()  # AI cleanup toggled from a tab footer
     settings_requested = pyqtSignal()
     guided_setup_requested = pyqtSignal()
@@ -1202,7 +1202,7 @@ class MainWindow(QMainWindow):
             tab.load_live_preview_setting()
 
     def _on_echo_cancel_changed(self):
-        """Re-sync every tab's Echo cancel (Beta) checkbox, then notify listeners."""
+        """Re-sync every tab's Echo cancel checkbox, then notify listeners."""
         self.refresh_echo_cancel_controls()
         self.echo_cancel_changed.emit()
 

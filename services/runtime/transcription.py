@@ -236,7 +236,7 @@ class TranscriptionRuntime:
         self._cancel_started_at = 0.0
         # True only while _cancel_recording announces that the recording stopped.
         self.canceling_recording = False
-        # Beta: parallel system-audio loopback capture for post-stop AEC.
+        # Parallel system-audio loopback capture for post-stop AEC.
         self._echo_capture: Any = None
 
     @property
@@ -336,7 +336,7 @@ class TranscriptionRuntime:
         self._end_walkthrough(keep=True)
 
     def _start_echo_capture(self, settings: Optional[Dict[str, Any]]) -> bool:
-        """Start parallel loopback capture when beta echo cancellation is enabled."""
+        """Start parallel loopback capture when echo cancellation is enabled."""
         self._discard_echo_capture()
         try:
             loaded = settings if settings is not None else settings_manager.load_all_settings()
@@ -346,7 +346,7 @@ class TranscriptionRuntime:
 
             if not is_available():
                 logger.warning(
-                    "Beta echo cancellation is enabled but pywebrtc-audio is not installed; "
+                    "Echo cancellation is enabled but pywebrtc-audio is not installed; "
                     "keeping raw microphone audio"
                 )
                 return False
@@ -356,7 +356,7 @@ class TranscriptionRuntime:
                 self._echo_capture = capture
             return True
         except Exception:
-            logger.warning("Beta echo cancellation could not start", exc_info=True)
+            logger.warning("Echo cancellation could not start", exc_info=True)
             return False
 
     def _stop_echo_capture(self, *, discard: bool = False) -> Any:
@@ -368,7 +368,7 @@ class TranscriptionRuntime:
         try:
             return capture.stop(discard=discard)
         except Exception:
-            logger.warning("Beta echo cancellation loopback stop failed", exc_info=True)
+            logger.warning("Echo cancellation loopback stop failed", exc_info=True)
             return None
 
     def _discard_echo_capture(self) -> None:
@@ -392,7 +392,7 @@ class TranscriptionRuntime:
             )
             if result.applied:
                 logger.info(
-                    "Beta echo cancellation applied (%s): lag=%.1f ms, z=%.1f, "
+                    "Echo cancellation applied (%s): lag=%.1f ms, z=%.1f, "
                     "rms %.1f -> %.1f dBFS (far %.1f dBFS) in %.0f ms",
                     reference.backend or "loopback",
                     result.delay_ms,
@@ -404,7 +404,7 @@ class TranscriptionRuntime:
                 )
             else:
                 logger.info(
-                    "Beta echo cancellation skipped (%s; lag=%.1f ms, z=%.1f, far=%.1f dBFS)",
+                    "Echo cancellation skipped (%s; lag=%.1f ms, z=%.1f, far=%.1f dBFS)",
                     result.reason,
                     result.delay_ms,
                     result.correlation_z,
@@ -412,7 +412,7 @@ class TranscriptionRuntime:
                 )
         except Exception:
             logger.warning(
-                "Beta echo cancellation failed; continuing with raw microphone audio",
+                "Echo cancellation failed; continuing with raw microphone audio",
                 exc_info=True,
             )
 
@@ -713,7 +713,7 @@ class TranscriptionRuntime:
         if mode != JobMode.WALKTHROUGH and not echo_capture_active:
             # A walkthrough is decoded section by section once it stops,
             # never as one recording, so early windows would be wasted.
-            # When beta echo cancellation is active, the saved WAV is cleaned
+            # When echo cancellation is active, the saved WAV is cleaned
             # after stop, so early raw-mic windows would not match it.
             self._incremental.start(self.controller, recognition=self._job.recognition)
         self.controller.recording_state_changed.emit(True)

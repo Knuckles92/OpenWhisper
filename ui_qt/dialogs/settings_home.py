@@ -485,7 +485,7 @@ class HomePage(QWidget):
         )
         self.toggle(
             group,
-            "Cancel system audio (Beta)",
+            "Cancel system audio",
             "Filter out speaker audio like videos or music while recording.",
             RECORDING,
             "audio_echo_cancellation_check",

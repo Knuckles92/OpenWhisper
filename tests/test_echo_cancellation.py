@@ -1,4 +1,4 @@
-"""Tests for beta system-audio acoustic echo cancellation (AEC)."""
+"""Tests for system-audio acoustic echo cancellation (AEC)."""
 
 from __future__ import annotations
 
@@ -278,7 +278,7 @@ def test_transcription_runtime_off_by_default_skips_loopback(tmp_path, monkeypat
         inc_start.assert_called_once()
 
 
-def test_transcription_runtime_beta_aec_runs_before_transcription_and_fails_open(tmp_path, monkeypatch):
+def test_transcription_runtime_aec_runs_before_transcription_and_fails_open(tmp_path, monkeypatch):
     runtime, controller, wav_path = _make_runtime(tmp_path)
     monkeypatch.setattr(config, "RECORDED_AUDIO_FILE", wav_path)
     monkeypatch.setattr("services.runtime.transcription.audio_player.stop_playback", lambda: None)
@@ -331,7 +331,7 @@ def test_transcription_runtime_cancel_discards_loopback_capture(tmp_path, monkey
 
 
 @pytest.mark.qt
-def test_settings_recording_page_exposes_beta_echo_cancellation_toggle(monkeypatch):
+def test_settings_recording_page_exposes_echo_cancellation_toggle(monkeypatch):
     from tests.fakes.personalize import settings_dialogs
     from ui_qt.dialogs import settings_dialog as settings_dialog_module
     from ui_qt.dialogs import settings_metadata
@@ -428,7 +428,7 @@ def test_main_ui_echo_cancel_checkbox_placement_locking_and_persistence():
         QApplication.processEvents()
         try:
             assert tab.echo_cancel_check.isVisible()
-            assert tab.echo_cancel_check.text() == "Echo cancel (Beta)"
+            assert tab.echo_cancel_check.text() == "Echo cancel"
             assert tab.engine_card.isAncestorOf(tab.echo_cancel_check)
             preview_x = tab.live_preview_check.mapTo(tab, tab.live_preview_check.rect().topLeft()).x()
             echo_x = tab.echo_cancel_check.mapTo(tab, tab.echo_cancel_check.rect().topLeft()).x()

@@ -257,7 +257,7 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_history_tile',
                 'selected model and follows the General paste and clipboard settings. Its text '
                 'size is under Appearance.'),
                ('audio_echo_cancellation_tile',
-                'Cancel system audio (Beta)',
+                'Cancel system audio',
                 'Off by default. Captures system audio alongside your microphone during dictation '
                 'and uses WebRTC echo cancellation to strip out speakers (shows, videos, music) '
                 'before transcription. Skips automatically when no speaker bleed is detected, '

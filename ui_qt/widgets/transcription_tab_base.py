@@ -62,7 +62,7 @@ _LIVE_PREVIEW_TIP = (
 )
 
 _ECHO_CANCEL_TIP = (
-    "Cancel system audio (Beta).\n"
+    "Cancel system audio.\n"
     "Captures system audio alongside your microphone and uses WebRTC\n"
     "echo cancellation to strip out speakers (shows, videos, music)\n"
     "before transcription. Skips automatically on headphones."
@@ -139,7 +139,7 @@ class TranscriptionTabBase(QWidget):
     engine_downloads_requested = pyqtSignal()
     transcription_collapsed = pyqtSignal(bool, int)  # collapsed, freed-height delta
     live_preview_changed = pyqtSignal()  # Live preview checkbox persisted a change
-    echo_cancel_changed = pyqtSignal()  # Echo cancel (Beta) checkbox persisted a change
+    echo_cancel_changed = pyqtSignal()  # Echo cancel checkbox persisted a change
     cleanup_toggled = pyqtSignal()  # AI cleanup checkbox persisted a change
 
     CONTENT_OBJECT_NAME = "transcriptionTabContent"
@@ -149,7 +149,7 @@ class TranscriptionTabBase(QWidget):
     #: Show the Live preview checkbox in the engine footer. The preview only
     #: runs while dictating, so tabs without a microphone flow turn it off.
     LIVE_PREVIEW_CONTROL = True
-    #: Show the Echo cancel (Beta) checkbox in the engine footer. Only applies
+    #: Show the Echo cancel checkbox in the engine footer. Only applies
     #: to live microphone recordings, so file-upload tabs turn it off.
     ECHO_CANCEL_CONTROL = True
     #: Dictation here uses "Languages I dictate in" once they're set, so the
@@ -356,7 +356,7 @@ class TranscriptionTabBase(QWidget):
         if not self.LIVE_PREVIEW_CONTROL:
             self.live_preview_check.hide()
 
-        self.echo_cancel_check = QCheckBox("Echo cancel (Beta)")
+        self.echo_cancel_check = QCheckBox("Echo cancel")
         self.echo_cancel_check.setObjectName("engineEchoCancelCheck")
         self.echo_cancel_check.setToolTip(_ECHO_CANCEL_TIP)
         if not self.ECHO_CANCEL_CONTROL:
@@ -535,7 +535,7 @@ class TranscriptionTabBase(QWidget):
         self._sync_live_preview()
 
     def _on_echo_cancel_toggled(self, checked: bool):
-        """Persist the beta echo-cancellation toggle and notify listeners."""
+        """Persist the echo-cancellation toggle and notify listeners."""
         try:
             settings_manager.save_setting(
                 SettingsKey.AUDIO_ECHO_CANCELLATION, bool(checked)
