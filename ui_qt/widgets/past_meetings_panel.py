@@ -137,7 +137,7 @@ class PastMeetingItem(QFrame):
         apply_scaled_font(self.title_label, 12, QFont.Weight.DemiBold)
         title_row = QHBoxLayout()
         title_row.addWidget(self.title_label, 1)
-        self.edit_button = QPushButton("Edit")
+        self.edit_button = QPushButton("Edit", self)
         self.edit_button.setObjectName("pastMeetingEditButton")
         self.edit_button.setAccessibleName("Edit meeting")
         self.edit_button.setToolTip("Edit the title, notes, and speakers")

@@ -452,3 +452,51 @@ def test_ui_controller_open_report_uses_reader_when_web_ui_off():
         fn()
     ctrl.open_meeting_reader.assert_not_called()
     ctrl.on_meeting_open_report.assert_called_once_with()
+
+
+def test_panel_refresh_does_not_flash_top_level_child_windows():
+    from PyQt6.QtCore import QEvent, QObject
+    from PyQt6.QtWidgets import QWidget
+
+    app = QApplication.instance() or QApplication([])
+    host = QWidget()
+    panel = PastMeetingsPanel(
+        host,
+        meeting_provider=lambda: [
+            _meeting("m1", status="ended", title="Standup"),
+            _meeting("m2", status="failed", title="Sync"),
+            _meeting("m3", status="canceled", title="Retro"),
+        ],
+    )
+    host.show()
+    app.processEvents()
+
+    shown_windows = []
+
+    class _WindowShowWatcher(QObject):
+        def eventFilter(self, obj, event):
+            if (
+                event.type() == QEvent.Type.Show
+                and isinstance(obj, QWidget)
+                and obj.isWindow()
+            ):
+                shown_windows.append((type(obj).__name__, obj.objectName()))
+            return False
+
+    watcher = _WindowShowWatcher()
+    app.installEventFilter(watcher)
+    try:
+        panel.refresh()
+        app.processEvents()
+    finally:
+        app.removeEventFilter(watcher)
+
+    assert shown_windows == []
+    cards = _list_cards(panel)
+    assert len(cards) == 3
+    assert all(not card.edit_button.isHidden() for card in cards)
+    assert all(card.edit_button.parent() is card for card in cards)
+
+    host.close()
+    host.deleteLater()
+    app.processEvents()
