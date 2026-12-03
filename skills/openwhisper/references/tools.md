@@ -14,15 +14,15 @@ text, or returns raw audio files.
 | `get_status` | Verify history DB availability, read-only status, paired `clients`, and `capabilities` |
 | `get_capabilities` | Exact map of enabled action permissions, `mcp_events`, and writable setting keys |
 | `get_history_digest` | Fetch a chronological batch of dictations, meetings, and (if allowed) walkthroughs with text + annotations; supports `only_unannotated=true` |
-| `search_history` | Literal substring search across dictations, meeting titles, and meeting speech (`since`/`before` require timezone, e.g. `2026-11-25T00:00:00Z`). Does not search generated insights |
-| `list_transcriptions` | Paginated dictations & file transcriptions, newest first |
-| `get_transcription` | Full cleaned/raw text and source metadata (use `get_record_annotation` or `get_history_digest` for notes/tags) |
+| `search_history` | Literal substring search across dictations, meeting titles, meeting speech, and local `R-001`/`U-001`/`M-001` refs (`since`/`before` require timezone, e.g. `2026-11-25T00:00:00Z`). Does not search generated insights |
+| `list_transcriptions` | Paginated quick records (`R-001`) & uploads (`U-001`), newest first (`q` matches text, title, source, or `R-001`/`U-001` ref) |
+| `get_transcription` | Full cleaned/raw text, `ref`, and source metadata; accepts UUID, `R-001`, `U-001`, or `latest` (use `get_record_annotation` or `get_history_digest` for notes/tags) |
 | `list_meetings` | Paginated meetings, newest first with `ref` (`M-001`), `display_title`, `duration_s`, `segment_count`, and `preview` (`q` matches title, generated topic, or `M-001` ref; use `search_history` for speech) |
 | `get_meeting` | Meeting metadata (`ref`, `display_title`, `preview`, `duration_s`, status, origin); accepts `m_...`, `M-001`, `#001`, `latest`, or `active` |
 | `list_meeting_segments` | Transcript segments in speaking order (`start_s` inclusive, `end_s` exclusive, in seconds); accepts `m_...`, `M-001`, `latest`, or `active` |
 | `get_meeting_segment` | Resolve one evidence segment ID (`sg_...`) to exact speaker, timestamps, and text (accepts `M-001`, `latest`, `active`, or `m_...`) |
 | `get_meeting_insights` | Saved summary, key points, decisions, action items, questions, and custom reports from SQLite (accepts `M-001`, `latest`, `active`, or `m_...`). **Strips Jev fields** (`live_highlights`, `citation_check`, `voice_feedback`, `insight_review`, and question `suggested_answer`/`confidence`) — use live tools below for those |
-| `get_record_annotation` | Read agent summary, notes, tags, and `external_refs` for a transcription, meeting, or walkthrough |
+| `get_record_annotation` | Read agent summary, notes, tags, and `external_refs` for a transcription (`R-001`/`U-001`), meeting (`M-001`), or walkthrough (`W-001`) |
 | `list_annotations` | Browse annotated records filtered by `record_kind`, `tag`, `external_system`, or `q` |
 | `list_tags` | List all tags currently used on saved records with counts |
 
@@ -44,7 +44,7 @@ text, or returns raw audio files.
 
 | Tool | Permission in Settings → API & MCP | Notes |
 | --- | --- | --- |
-| `retitle_transcription` | **Rename dictations** (`retitle_transcriptions`) | 1–200 chars; local only; preserves `source_name` & text |
+| `retitle_transcription` | **Rename dictations** (`retitle_transcriptions`) | 1–200 chars; local only; accepts UUID, `R-001`, `U-001`, or `latest`; preserves `source_name` & text |
 | `retitle_meeting` | **Rename finished meetings** (`retitle_meetings`) | 1–200 chars; finished local meetings only (use `update_live_meeting` for active meetings) |
 | `set_record_annotation` | **Attach agent notes & tags** (`manage_annotations`) | Attach/merge `summary`, `notes`, `tags`, `external_refs`, `author` on any local transcription, meeting, or walkthrough |
 | `delete_record_annotation` | **Attach agent notes & tags** (`manage_annotations`) | Remove an annotation without touching the record |
@@ -70,8 +70,8 @@ exposed), **History**, and **Updates**.
 
 | Tool | Permission | Notes |
 | --- | --- | --- |
-| `list_walkthroughs` | **Read saved walkthroughs** (`read_walkthroughs`) | Lists `#001` references, folder IDs, timestamps, shot counts, write-up status, and annotation indicators |
-| `get_walkthrough` | **Read saved walkthroughs** (`read_walkthroughs`) | Pass `ref="#001"`, `"latest"`, or folder ID; optional `spoken=true`, `include_images=true` (bounded PNGs) |
+| `list_walkthroughs` | **Read saved walkthroughs** (`read_walkthroughs`) | Lists `W-001` references, folder IDs, timestamps, shot counts, write-up status, and annotation indicators |
+| `get_walkthrough` | **Read saved walkthroughs** (`read_walkthroughs`) | Pass `ref="W-001"`, `"#001"`, `"latest"`, or folder ID; optional `spoken=true`, `include_images=true` (bounded PNGs) |
 | `start_walkthrough`, `finish_walkthrough`, `cancel_walkthrough`, `set_walkthrough_paused` | **Control walkthroughs & screenshots** (`control_walkthroughs`) | Lifecycle control; `start_walkthrough` accepts `snap_mode` (`region`, `window`, `screen`, `delayed`) and `auto_mode` |
 | `snap_walkthrough`, `choose_walkthrough_snap_mode`, `edit_walkthrough_shots` | **Control walkthroughs & screenshots** (`control_walkthroughs`) | Capture screenshots, change capture mode, or `undo` / `remove` / `move` (`step: -1 \| 1`) shots in the active walkthrough |
 | `run_walkthrough_writeup` | **Control walkthroughs & screenshots** (`control_walkthroughs`) | Generate or re-run a saved walkthrough's AI write-up (`ref`, optional `style`) |

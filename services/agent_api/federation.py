@@ -111,8 +111,13 @@ class FederatedHistory:
                         item.display_title = item.title or "Meeting"
                 elif isinstance(item, MeetingInsights):
                     item.ref = None
+                elif isinstance(item, TranscriptionSummary):
+                    item.ref = None
+                    item.number = None
                 if isinstance(item, SearchHit):
                     from urllib.parse import quote
+
+                    item.ref = None
 
                     if item.kind == "transcription":
                         item.resource = f"/v1/transcriptions/{quote(item.id, safe='')}"

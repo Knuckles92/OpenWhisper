@@ -87,11 +87,16 @@ class TranscriptionHistory(Base):
     # The AI output, kept beside raw_text so "Undo AI edit" never loses it.
     cleaned_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     language: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # Monotonic local reference per kind (R-001 quick record, U-001 upload,
+    # W-001 walkthrough); NULL on remote copies.
+    ref_prefix: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    record_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     __table_args__ = (
         Index('idx_history_timestamp', 'timestamp'),
         Index('idx_history_audio_file', 'audio_file'),
         Index('idx_history_origin_timestamp', 'origin_device_id', 'timestamp'),
+        Index('idx_history_ref', 'ref_prefix', 'record_number'),
     )
 
     @classmethod
@@ -107,6 +112,8 @@ class TranscriptionHistory(Base):
         cleanup_provider: Optional[str] = None,
         cleanup_model: Optional[str] = None,
         source_name: Optional[str] = None,
+        ref_prefix: Optional[str] = None,
+        record_number: Optional[int] = None,
         **context: Optional[str],
     ) -> 'TranscriptionHistory':
         """Create a new entry with auto-generated id and UTC timestamp.
@@ -126,8 +133,19 @@ class TranscriptionHistory(Base):
             cleanup_provider=cleanup_provider,
             cleanup_model=cleanup_model,
             source_name=source_name,
+            ref_prefix=ref_prefix,
+            record_number=record_number,
             **history_context(context),
         )
+
+    @property
+    def ref(self) -> str:
+        """Human-friendly local reference (e.g. ``R-001``, ``U-001``, ``W-001``), or ``''``."""
+        if self.origin_device_id is not None:
+            return ""
+        from services.history_refs import format_transcription_ref
+
+        return format_transcription_ref(self.ref_prefix, self.record_number)
 
     @property
     def formatted_timestamp(self) -> str:

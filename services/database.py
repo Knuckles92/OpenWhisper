@@ -4,12 +4,19 @@ import logging
 import os
 import threading
 from contextlib import contextmanager
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
-from sqlalchemy import create_engine, event, func, inspect, or_, select, text
+from sqlalchemy import and_, create_engine, event, func, inspect, or_, select, text
 from sqlalchemy.orm import scoped_session, sessionmaker
 
 from config import config
+from services.history_refs import (
+    AUTO_NUMBERED_PREFIXES,
+    VALID_PREFIXES,
+    load_local_transcription_numbers,
+    parse_transcription_ref,
+    transcription_ref_prefix,
+)
 from services.models import (
     FAILED_RECORDING_KIND, HISTORY_CONTEXT_COLUMNS, Base, RecordAnnotation, SchemaVersion,
     TranscriptionHistory, history_context,
@@ -17,7 +24,7 @@ from services.models import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 
 
 def _table_exists(conn, table: str) -> bool:
@@ -221,6 +228,62 @@ def _migrate_to_v21(conn) -> None:
     logger.info("Migration v20->v21: Added and backfilled meeting_sessions.meeting_number")
 
 
+def _migrate_to_v22(conn) -> None:
+    """Add stable monotonic ``ref_prefix`` / ``record_number`` (R-001, U-001) to local history."""
+    if not _table_exists(conn, "transcription_history"):
+        return
+    existing = _table_columns(conn, "transcription_history")
+    if "ref_prefix" not in existing:
+        conn.execute(text("ALTER TABLE transcription_history ADD COLUMN ref_prefix TEXT"))
+    if "record_number" not in existing:
+        conn.execute(text("ALTER TABLE transcription_history ADD COLUMN record_number INTEGER"))
+    conn.execute(text(
+        "CREATE INDEX IF NOT EXISTS idx_history_ref "
+        "ON transcription_history (ref_prefix, record_number)"
+    ))
+
+    next_by_prefix = {}
+    for prefix in AUTO_NUMBERED_PREFIXES:
+        max_num = conn.execute(
+            text(
+                "SELECT COALESCE(MAX(record_number), 0) FROM transcription_history "
+                "WHERE origin_device_id IS NULL AND ref_prefix = :prefix"
+            ),
+            {"prefix": prefix},
+        ).scalar() or 0
+        next_by_prefix[prefix] = int(max_num) + 1
+
+    has_entry_kind = "entry_kind" in existing
+    has_source_name = "source_name" in existing
+    select_cols = [
+        "id",
+        "source_name" if has_source_name else "NULL AS source_name",
+        "entry_kind" if has_entry_kind else "NULL AS entry_kind",
+    ]
+    rows = conn.execute(text(
+        f"SELECT {', '.join(select_cols)} FROM transcription_history "
+        "WHERE origin_device_id IS NULL AND record_number IS NULL "
+        "ORDER BY COALESCE(julianday(timestamp), 0.0) ASC, id ASC"
+    )).fetchall()
+
+    for row_id, source_name, entry_kind in rows:
+        prefix = transcription_ref_prefix(source_name, entry_kind)
+        if prefix not in AUTO_NUMBERED_PREFIXES:
+            continue
+        num = next_by_prefix[prefix]
+        conn.execute(
+            text(
+                "UPDATE transcription_history "
+                "SET ref_prefix = :prefix, record_number = :num "
+                "WHERE id = :id"
+            ),
+            {"prefix": prefix, "num": num, "id": row_id},
+        )
+        next_by_prefix[prefix] = num + 1
+
+    logger.info("Migration v21->v22: Added and backfilled transcription_history refs (R-001, U-001)")
+
+
 # (schema version a step brings the database to, step). A step runs when the
 # database is older than its version; steps run in this order. v16 needed none.
 _MIGRATIONS = (
@@ -239,6 +302,7 @@ _MIGRATIONS = (
     (19, _migrate_to_v19),
     (20, _migrate_to_v20),
     (21, _migrate_to_v21),
+    (22, _migrate_to_v22),
 )
 
 
@@ -477,10 +541,50 @@ class DatabaseManager:
         cleanup_provider: Optional[str] = None,
         cleanup_model: Optional[str] = None,
         source_name: Optional[str] = None,
+        ref_prefix: Optional[str] = None,
+        record_number: Optional[int] = None,
         **context: Optional[str],
-    ) -> None:
+    ) -> Tuple[Optional[str], Optional[int]]:
         """Insert an entry; ``context`` sets any of HISTORY_CONTEXT_COLUMNS."""
+        ctx = history_context(context)
+        normalized_prefix = (
+            ref_prefix.strip().upper()
+            if isinstance(ref_prefix, str) and ref_prefix.strip().upper() in VALID_PREFIXES
+            else None
+        )
+        assigned_prefix = normalized_prefix or transcription_ref_prefix(
+            source_name, ctx.get("entry_kind")
+        )
+        assigned_number = (
+            record_number if type(record_number) is int and record_number >= 1 else None
+        )
         with self.get_session() as session:
+            if assigned_prefix in AUTO_NUMBERED_PREFIXES and assigned_number is None:
+                max_num = session.query(func.max(TranscriptionHistory.record_number)).filter(
+                    TranscriptionHistory.origin_device_id.is_(None),
+                    TranscriptionHistory.ref_prefix == assigned_prefix,
+                ).scalar() or 0
+                has_unnumbered = session.query(TranscriptionHistory.id).filter(
+                    TranscriptionHistory.origin_device_id.is_(None),
+                    TranscriptionHistory.record_number.is_(None),
+                    or_(
+                        TranscriptionHistory.entry_kind.is_(None),
+                        TranscriptionHistory.entry_kind != "walkthrough",
+                    ),
+                ).first() is not None
+                if has_unnumbered:
+                    assigned_map = load_local_transcription_numbers(
+                        session.connection(), TranscriptionHistory.__table__
+                    )
+                    fallback_max = max(
+                        (num for pref, num in assigned_map.values() if pref == assigned_prefix),
+                        default=0,
+                    )
+                    max_num = max(int(max_num), int(fallback_max))
+                assigned_number = int(max_num) + 1
+            elif assigned_prefix not in AUTO_NUMBERED_PREFIXES and assigned_number is None:
+                assigned_prefix = None
+
             session.add(TranscriptionHistory(
                 id=entry_id, text=text, raw_text=raw_text,
                 timestamp=timestamp, model=model,
@@ -488,8 +592,11 @@ class DatabaseManager:
                 audio_duration=audio_duration, file_size=file_size,
                 cleanup_provider=cleanup_provider, cleanup_model=cleanup_model,
                 source_name=source_name,
-                **history_context(context),
+                ref_prefix=assigned_prefix,
+                record_number=assigned_number,
+                **ctx,
             ))
+        return assigned_prefix, assigned_number
 
     @staticmethod
     def _origin_filter(q, origin):
@@ -527,6 +634,7 @@ class DatabaseManager:
             .replace("_", "\\_")
         )
         pattern = f"%{escaped}%"
+        parsed_ref = parse_transcription_ref(needle)
         with self.get_session() as session:
             annotated_ids = select(RecordAnnotation.record_id).where(
                 RecordAnnotation.record_kind == "transcription",
@@ -536,17 +644,38 @@ class DatabaseManager:
                     RecordAnnotation.tags_json.ilike(pattern, escape="\\"),
                 ),
             )
-            q = self._origin_filter(session.query(TranscriptionHistory), origin).filter(
-                or_(
-                    TranscriptionHistory.text.ilike(pattern, escape="\\"),
-                    TranscriptionHistory.raw_text.ilike(pattern, escape="\\"),
-                    TranscriptionHistory.timestamp.ilike(pattern, escape="\\"),
-                    TranscriptionHistory.source_name.ilike(pattern, escape="\\"),
-                    TranscriptionHistory.title.ilike(pattern, escape="\\"),
-                    TranscriptionHistory.origin_device_name.ilike(pattern, escape="\\"),
-                    TranscriptionHistory.app_name.ilike(pattern, escape="\\"),
-                    TranscriptionHistory.id.in_(annotated_ids),
+            formatted_ref_expr = (
+                TranscriptionHistory.ref_prefix
+                + "-"
+                + func.printf("%03d", TranscriptionHistory.record_number)
+            )
+            clauses = [
+                TranscriptionHistory.text.ilike(pattern, escape="\\"),
+                TranscriptionHistory.raw_text.ilike(pattern, escape="\\"),
+                TranscriptionHistory.timestamp.ilike(pattern, escape="\\"),
+                TranscriptionHistory.source_name.ilike(pattern, escape="\\"),
+                TranscriptionHistory.title.ilike(pattern, escape="\\"),
+                TranscriptionHistory.origin_device_name.ilike(pattern, escape="\\"),
+                TranscriptionHistory.app_name.ilike(pattern, escape="\\"),
+                TranscriptionHistory.id.in_(annotated_ids),
+                and_(
+                    TranscriptionHistory.origin_device_id.is_(None),
+                    TranscriptionHistory.ref_prefix.is_not(None),
+                    TranscriptionHistory.record_number.is_not(None),
+                    formatted_ref_expr.ilike(pattern, escape="\\"),
+                ),
+            ]
+            if parsed_ref is not None:
+                prefix, num = parsed_ref
+                clauses.append(
+                    and_(
+                        TranscriptionHistory.origin_device_id.is_(None),
+                        TranscriptionHistory.ref_prefix == prefix,
+                        TranscriptionHistory.record_number == num,
+                    )
                 )
+            q = self._origin_filter(session.query(TranscriptionHistory), origin).filter(
+                or_(*clauses)
             ).order_by(TranscriptionHistory.timestamp.desc())
             if limit:
                 q = q.limit(limit)

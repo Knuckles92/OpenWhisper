@@ -22,6 +22,11 @@ from meeting.state.schema import parse_state_json
 from meeting.time_utils import meeting_duration_s
 from services import annotations as record_annotations
 from services.automation import permissions
+from services.history_refs import (
+    format_transcription_ref,
+    load_local_transcription_numbers,
+    resolve_transcription_id_in_conn,
+)
 from services.models import MeetingSegment, MeetingSession, RecordAnnotation, TranscriptionHistory
 from services.titles import normalize_title
 from services.settings import (
@@ -639,7 +644,7 @@ class AgentControls:
         ).__table__
         engine = self._engine()
         canonical_id = record_id
-        meeting_ref = None
+        record_ref = None
         try:
             with engine.begin() as conn:
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
@@ -650,9 +655,18 @@ class AgentControls:
                     if resolved is None:
                         raise ControlError("not_found: Local record not found.")
                     canonical_id = resolved
+                else:
+                    resolved = resolve_transcription_id_in_conn(
+                        conn, table, record_id, include_remote=False
+                    )
+                    if resolved is None:
+                        raise ControlError("not_found: Local record not found.")
+                    canonical_id = resolved
                 columns = [table.c.title]
                 if kind == "meeting":
                     columns.extend([table.c.status, table.c.state_json, table.c.meeting_number])
+                else:
+                    columns.extend([table.c.ref_prefix, table.c.record_number, table.c.entry_kind])
                 row = (
                     conn.execute(
                         select(*columns).where(
@@ -672,7 +686,18 @@ class AgentControls:
                         if type(raw_num) is int and raw_num >= 1
                         else load_local_meeting_numbers(conn, table).get(canonical_id)
                     )
-                    meeting_ref = format_meeting_ref(num) or None
+                    record_ref = format_meeting_ref(num) or None
+                else:
+                    raw_prefix = row["ref_prefix"]
+                    raw_num = row["record_number"]
+                    if isinstance(raw_prefix, str) and type(raw_num) is int and raw_num >= 1:
+                        prefix, num = raw_prefix, raw_num
+                    elif row["entry_kind"] != "walkthrough":
+                        pair = load_local_transcription_numbers(conn, table).get(canonical_id)
+                        prefix, num = pair if pair is not None else (None, None)
+                    else:
+                        prefix, num = None, None
+                    record_ref = format_transcription_ref(prefix, num) or None
                 if kind == "meeting" and row["status"] not in {"ended", "failed"}:
                     raise ControlError(
                         "record_busy: Finish the meeting before changing its history title."
@@ -705,8 +730,8 @@ class AgentControls:
             engine.dispose()
         self._changed(kind, {"id": canonical_id, "title": title})
         result = {"id": canonical_id, "title": title, "previous_title": previous}
-        if kind == "meeting" and meeting_ref:
-            result["ref"] = meeting_ref
+        if record_ref:
+            result["ref"] = record_ref
         return result
 
     # ---- Annotations, organization & history digests ------------------------
@@ -770,23 +795,29 @@ class AgentControls:
                 )
             return resolved
 
-        try:
-            rid = record_annotations.normalize_record_id(record_id)
-        except record_annotations.AnnotationValidationError as exc:
-            raise ControlError(f"invalid_parameters: {exc}") from None
+        if not isinstance(record_id, str) or not record_id.strip():
+            raise ControlError("invalid_parameters: Transcription reference is required.")
+        token = record_id.strip()
+        if len(token) > 200 or any(
+            ord(ch) < 32 or ord(ch) == 127 or ch in "/\\?" for ch in token
+        ):
+            raise ControlError(
+                "invalid_parameters: record_id must be a valid record identifier."
+            )
 
-        table = TranscriptionHistory.__table__
-        stmt = select(table.c.id).where(table.c.id == rid)
-        if require_local:
-            stmt = stmt.where(table.c.origin_device_id.is_(None))
-        row = conn.execute(stmt).first()
-        if row is None:
+        resolved = resolve_transcription_id_in_conn(
+            conn,
+            TranscriptionHistory.__table__,
+            token,
+            include_remote=not require_local,
+        )
+        if resolved is None:
             raise ControlError(
                 "not_found: Local record not found."
                 if require_local
                 else "not_found: Record not found."
             )
-        return rid
+        return resolved
 
     def get_annotation(self, record_kind: str, record_id: str) -> dict[str, Any]:
         self._check_enabled()
@@ -1325,6 +1356,8 @@ class AgentControls:
                 if kind in {"all", "transcription"}:
                     stmt = select(
                         H.c.id,
+                        H.c.ref_prefix,
+                        H.c.record_number,
                         H.c.title,
                         H.c.source_name,
                         H.c.timestamp,
@@ -1348,13 +1381,37 @@ class AgentControls:
                             func.coalesce(func.julianday(H.c.timestamp), 0.0) < func.julianday(before)
                         )
                     fetch_limit = limit * 4 if only_unannotated else limit
-                    for row in conn.execute(stmt.limit(fetch_limit)).mappings().all():
+                    history_rows = list(conn.execute(stmt.limit(fetch_limit)).mappings().all())
+                    needs_t_fallback = any(
+                        r["origin_device_id"] is None
+                        and r["record_number"] is None
+                        and r["entry_kind"] != "walkthrough"
+                        for r in history_rows
+                    )
+                    t_fallback = (
+                        load_local_transcription_numbers(conn, H) if needs_t_fallback else {}
+                    )
+                    for row in history_rows:
                         ann = ann_map.get(("transcription", row["id"]))
                         if only_unannotated and ann is not None:
                             continue
+                        if row["origin_device_id"] is None:
+                            raw_prefix = row["ref_prefix"]
+                            raw_num = row["record_number"]
+                            if isinstance(raw_prefix, str) and type(raw_num) is int and raw_num >= 1:
+                                prefix, num = raw_prefix, raw_num
+                            else:
+                                pair = t_fallback.get(row["id"])
+                                prefix, num = pair if pair is not None else (None, None)
+                            ref = format_transcription_ref(prefix, num) or None
+                        else:
+                            num = None
+                            ref = None
                         item: dict[str, Any] = {
                             "record_kind": "transcription",
                             "record_id": row["id"],
+                            "ref": ref,
+                            "number": num,
                             "timestamp": row["timestamp"],
                             "title": row["title"],
                             "source_name": row["source_name"],

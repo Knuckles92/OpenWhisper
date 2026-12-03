@@ -466,8 +466,11 @@ class RecentRow(QFrame):
         self.title_label.setObjectName("walkthroughTitle")
         words.addWidget(self.title_label)
         when = summary.when
-        meta = summary.meta if when is None else (
-            f"{_day(when, today)} · {_time(when)} · {summary.meta}")
+        meta = " · ".join(part for part in (
+            summary.ref,
+            f"{_day(when, today)} · {_time(when)}" if when is not None else "",
+            summary.meta,
+        ) if part)
         words.addWidget(_label(meta, "walkthroughHint"))
         row.addLayout(words, 1)
         if summary.pill:

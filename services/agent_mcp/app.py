@@ -34,11 +34,15 @@ INSTRUCTIONS = (
     "clients that allow history sharing, and report unavailable clients. Pass returned "
     "device_id values when retrieving live records. Both storage keeps copies available "
     "with include_remote when a client is offline. Live client records are read-only. "
-    "Walkthroughs carry easy reference numbers such as #001 (shown in the ready popup "
-    "and list_walkthroughs); pass ref='#001', 'latest', or a folder id to get_walkthrough. "
+    "Walkthroughs carry easy reference numbers such as W-001 (shown in the ready popup, "
+    "Walkthroughs panel, and list_walkthroughs); pass ref='W-001', '#001', 'latest', or a folder id to get_walkthrough. "
     "Local meetings carry easy reference numbers such as M-001 (shown in Past Meetings, "
     "list_meetings, and get_history_digest); pass 'M-001', '#001', 'latest', 'active', "
     "or a canonical m_... meeting_id to meeting tools, retitle_meeting, and annotations. "
+    "Local history entries carry easy reference numbers: R-001 for quick records/dictations "
+    "and U-001 for uploaded/transcribed files (shown in History, list_transcriptions, "
+    "search_history, and get_history_digest); pass 'R-001', 'U-001', 'latest', or a canonical "
+    "UUID to get_transcription, retitle_transcription, and annotations. "
     "Use get_history_digest to pull a bounded chronological batch of recent dictations, "
     "meetings, and (if allowed) walkthroughs with existing annotations (pass "
     "only_unannotated=true for incremental organizing). Use list_tags, get_record_annotation, "
@@ -87,6 +91,9 @@ Cursor = Annotated[str | None, Field(max_length=2048)]
 Query = Annotated[str, Field(min_length=1, max_length=500)]
 RecordId = Annotated[
     str, Field(min_length=1, max_length=200, pattern=r"^[^/\\?#\x00-\x1f]+$")
+]
+TranscriptionRef = Annotated[
+    str, Field(min_length=1, max_length=200, pattern=r"^[^/\\?\x00-\x1f]+$")
 ]
 MeetingRef = Annotated[
     str, Field(min_length=1, max_length=200, pattern=r"^[^/\\?\x00-\x1f]+$")
@@ -267,12 +274,14 @@ def _register_control_tools(mcp, hints, controls):
 
     @mcp.tool(annotations=hints["write"])
     async def retitle_transcription(
-        record_id: RecordId, title: Title
+        record_id: TranscriptionRef, title: Title
     ) -> dict[str, object]:
         """Set a local transcription's display title (1–200 characters).
 
-        Requires retitling permission. Preserves source filename and transcript
-        text; paired-computer records cannot be changed.
+        Accepts a canonical UUID, short ref ('R-001' for quick records, 'U-001'
+        for uploads), or 'latest'. Requires retitling permission. Preserves
+        source filename and transcript text; paired-computer records cannot be
+        changed.
         """
         return await _control_call(controls.retitle, "transcription", record_id, title)
 
@@ -293,8 +302,9 @@ def _register_control_tools(mcp, hints, controls):
     ) -> dict[str, object]:
         """Read saved agent notes, summary, tags, and external_refs for a transcription, meeting, or walkthrough.
 
+        For transcriptions, record_id may be a canonical UUID, 'R-001' (quick record), 'U-001' (upload), or 'latest'.
         For meetings, record_id may be a canonical m_... id, 'M-001', '#001', 'latest', or 'active'.
-        For walkthroughs, record_id may be a folder id, '#001', or 'latest'
+        For walkthroughs, record_id may be a folder id, 'W-001', '#001', or 'latest'
         (requires Read saved walkthroughs).
         """
         return await _control_call(controls.get_annotation, record_kind, record_id)
@@ -670,7 +680,10 @@ def _register_transcription_tools(mcp, hints, get):
         since: datetime | None = None,
         before: datetime | None = None,
     ) -> dict[str, object]:
-        """List saved dictations and file transcriptions, newest first. Dates need timezones."""
+        """List saved dictations (R-001) and uploads (U-001), newest first. Dates need timezones.
+
+        q matches text, raw_text, title, source_name, or local R-001/U-001 refs.
+        """
         return await get(
             "/v1/transcriptions",
             q=q,
@@ -685,9 +698,13 @@ def _register_transcription_tools(mcp, hints, get):
 
     @mcp.tool(annotations=hints["read"])
     async def get_transcription(
-        record_id: RecordId, include_remote: bool = False, device_id: RecordId | None = None
+        record_id: TranscriptionRef, include_remote: bool = False, device_id: RecordId | None = None
     ) -> dict[str, object]:
-        """Read a saved transcription's full cleaned/raw text and source metadata."""
+        """Read a saved transcription's ref, full cleaned/raw text, and source metadata.
+
+        record_id accepts a canonical UUID, local ref ('R-001' quick record,
+        'U-001' upload), or 'latest'.
+        """
         return await get(
             f"/v1/transcriptions/{quote(record_id, safe='')}",
             include_remote=include_remote,
