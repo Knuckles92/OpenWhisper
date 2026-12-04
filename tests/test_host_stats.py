@@ -7,7 +7,6 @@ import sqlite3
 import time
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
-from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -311,7 +310,7 @@ def test_v22_database_migrates_to_v23_with_host_stats_table(tmp_path):
 
 
 def test_speech_host_persists_transcriptions_and_ai_stats_over_tls(tmp_path):
-    from services.remote_asr import client, protocol, tailscale
+    from services.remote_asr import client, protocol
     from services.remote_asr.host import DeviceRegistry, SpeechHost
     from services.remote_asr.tls import ensure_host_identity
     from tests.fakes.remote import FakeEngine
