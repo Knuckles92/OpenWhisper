@@ -65,7 +65,7 @@ class MeetingAgentSetupDialog(QDialog):
             ))
 
         self.include_connection = QCheckBox(
-            "Include one-time MCP connection details (URL & access token)"
+            "Include one-time MCP connection details (URL && access token)"
         )
         self.include_connection.setChecked(not already_ready)
         layout.addWidget(self.include_connection)

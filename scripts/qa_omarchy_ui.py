@@ -34,6 +34,7 @@ def main() -> int:
         os.environ["OPENWHISPER_UI"] = "omarchy"
         from PyQt6.QtCore import qInstallMessageHandler
 
+        from services import hyprland
         from services.settings import SettingsKey, settings_manager
         from ui_qt.app import QtApplication
         from ui_qt.dialogs.settings_dialog import SettingsDialog
@@ -128,7 +129,12 @@ def main() -> int:
                     xwayland=client["xwayland"],
                 )
                 assert view["qt_size"] == client["size"], view
-                assert client["at"][1] >= 0, view
+                # Tiles are the compositor's to place; a floating window that
+                # hangs off the monitor has controls out of reach.
+                hanging = hyprland.off_screen_windows(
+                    clients, hyprland.query("monitors"), os.getpid()
+                )
+                assert client["address"] not in hanging, view
             assert view["qt_size"] == view["content_size"], view
             target.grab().save(str(args.output / f"{name}.png"))
             report["views"].append(view)
@@ -146,9 +152,10 @@ def main() -> int:
         window.toggle_history()
         capture("history")
         window.toggle_history()
-        window.tabbed_content.set_current_index(1)
-        capture("upload")
-        window.tabbed_content.set_current_index(2)
+        tabs = window.tabbed_content
+        tabs.set_current_index(tabs.TAB_WALKTHROUGH)
+        capture("walkthrough")
+        tabs.set_current_index(tabs.TAB_MEETING_MODE)
         capture("meeting")
         if app.platformName().startswith("wayland"):
             from PyQt6.QtWidgets import QWidget

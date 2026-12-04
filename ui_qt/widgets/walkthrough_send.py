@@ -253,10 +253,24 @@ class SendMenu(QMenu):
         if self.isVisible():
             self.fill()
 
+    def _dialog_owner(self) -> QWidget | None:
+        """The window a dialog opened from this menu belongs to.
+
+        The ready card never takes focus, so a dialog owned by it could not
+        either. A dialog with no owner is a separate window, though, which a
+        tiling desktop lays out as a tile of its own: the main window owns it.
+        """
+        owner = self.parentWidget().window() if self.parentWidget() else None
+        if owner is None or (
+            owner.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
+        ):
+            return None
+        return owner
+
     def _ask_folder(self, make) -> None:
-        # No parent: the ready card that may own this menu never takes focus.
-        folder = QFileDialog.getExistingDirectory(None, "Choose the project folder",
-                                                  os.path.expanduser("~"))
+        folder = QFileDialog.getExistingDirectory(
+            self._dialog_owner(), "Choose the project folder", os.path.expanduser("~")
+        )
         if folder:
             folder = os.path.normpath(folder)
             send.choose_folder(folder)

@@ -173,8 +173,12 @@ def desktop_stylesheet(source: str) -> str:
         "border-radius: 2px",
         source,
     )
-    return re.sub(
-        r"font-family\s*:\s*[^;}{]+",
-        'font-family: "Noto Sans", "DejaVu Sans", sans-serif',
-        source,
-    )
+    return re.sub(r"font-family\s*:\s*[^;}{]+", _desktop_font_family, source)
+
+
+def _desktop_font_family(match: re.Match) -> str:
+    # Fixed-pitch text (logs, paths, code) stays fixed-pitch: the generic
+    # family resolves to the monospace font the desktop is set to.
+    if "monospace" in match.group(0):
+        return "font-family: monospace"
+    return 'font-family: "Noto Sans", "DejaVu Sans", sans-serif'

@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
 
 from ui_qt.utils.desktop import is_wayland
 from ui_qt.utils.palette import token_color
+from ui_qt.widgets.buttons import literal_ampersands
 
 _CARD_FLAGS = (
     Qt.WindowType.ToolTip
@@ -89,7 +90,7 @@ class FieldHelp(QPushButton):
         layout.addWidget(self._body)
         self.links = []
         for text, destination in links:
-            button = QPushButton(text)
+            button = QPushButton(literal_ampersands(text))
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(lambda checked=False, d=destination: self._navigate(d))
             layout.addWidget(button)

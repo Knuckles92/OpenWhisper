@@ -181,6 +181,7 @@ from ui_qt.widgets.button_row import ButtonRow
 from ui_qt.widgets.buttons import (
     compact_primary_button,
     fit_compact_button,
+    literal_ampersands,
     neutral_button,
 )
 from ui_qt.widgets.hotkey_capture import (
@@ -827,7 +828,7 @@ class SettingsDialog(QDialog):
         current = self.rail.current_key()
 
         def add(key: str) -> None:
-            action = menu.addAction(self.rail.name(key))
+            action = menu.addAction(literal_ampersands(self.rail.name(key)))
             action.setCheckable(True)
             action.setChecked(key == current)
             action.triggered.connect(lambda _checked=False, key=key: self.select_destination(key))
@@ -837,7 +838,7 @@ class SettingsDialog(QDialog):
                 add(key)
         for chapter in self.rail.chapters():
             menu.addSeparator()
-            heading = menu.addAction(chapter)
+            heading = menu.addAction(literal_ampersands(chapter))
             heading.setEnabled(False)
             for key in self.rail.chapter_keys(chapter):
                 add(key)
@@ -3133,7 +3134,7 @@ class SettingsDialog(QDialog):
         self.page_crumb.setText((self.rail.chapter(key) or "Settings").upper())
         self.page_title.setText(title)
         self.page_subtitle.setText(subtitle)
-        self.page_menu_button.setText(self.rail.name(key))
+        self.page_menu_button.setText(literal_ampersands(self.rail.name(key)))
         if self._pages_ready:
             self.models.on_destination_shown(key)
             if key == OVERVIEW:

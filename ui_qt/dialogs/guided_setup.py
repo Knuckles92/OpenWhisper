@@ -67,7 +67,11 @@ from ui_qt.utils.font_scale import current_ui_font_scale
 from ui_qt.utils.icons import design_icon
 from ui_qt.utils.restyle import set_style_property
 from ui_qt.widgets import Button
-from ui_qt.widgets.buttons import compact_primary_button, neutral_button
+from ui_qt.widgets.buttons import (
+    compact_primary_button,
+    literal_ampersands,
+    neutral_button,
+)
 from ui_qt.widgets.hotkey_capture import mouse_shortcut_note
 from ui_qt.widgets.microphone_check import MicrophoneCheck
 from ui_qt.widgets.no_wheel import ElidingComboBox
@@ -343,6 +347,7 @@ def _label(text, name="guidedDetail"):
 
 def _button(text, callback, name="guidedButton"):
     """A link, or a footer-style button in the shared Settings and dialog look."""
+    text = literal_ampersands(text)
     if name == "guidedLink":
         button = QPushButton(text)
     else:

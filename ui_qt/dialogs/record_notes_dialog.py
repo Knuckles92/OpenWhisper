@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
 from services import annotations as record_annotations
 from services.format_utils import format_timestamp
 from ui_qt.widgets import Button, DangerButton, PrimaryButton
-from ui_qt.widgets.buttons import neutral_button
+from ui_qt.widgets.buttons import literal_ampersands, neutral_button
 from ui_qt.utils.font_scale import apply_scaled_font
 
 logger = logging.getLogger(__name__)
@@ -221,8 +221,7 @@ class RecordNotesDialog(QDialog):
             refs_layout.addWidget(refs_title)
             for ref in refs:
                 label = ref.get("label") or ref["id"]
-                # Escape '&' so Qt does not turn it into a mnemonic underline.
-                text = f"{ref['system']} · {label}".replace("&", "&&")
+                text = literal_ampersands(f"{ref['system']} · {label}")
                 btn = QPushButton(text)
                 btn.setObjectName("recordNotesRefLink")
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)

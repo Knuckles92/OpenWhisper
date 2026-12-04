@@ -54,7 +54,7 @@ from services.remote_asr.activity import empty_snapshot
 from services.settings import SettingsKey, settings_manager
 from ui_qt.utils.palette import token_color
 from ui_qt.utils.restyle import set_style_property
-from ui_qt.widgets.buttons import Button, PrimaryButton
+from ui_qt.widgets.buttons import Button, PrimaryButton, literal_ampersands
 from ui_qt.widgets.eliding_label import ElidingLabel
 from ui_qt.widgets.engine_field import EngineStatus, StatusDot
 from ui_qt.widgets.no_wheel import NoWheelComboBox
@@ -456,7 +456,7 @@ class _Card(QFrame):
 
 
 def _link(text: str, object_name: str) -> QPushButton:
-    button = QPushButton(text)
+    button = QPushButton(literal_ampersands(text))
     button.setObjectName(object_name)
     button.setProperty("hostLink", True)
     button.setCursor(Qt.CursorShape.PointingHandCursor)

@@ -1,5 +1,9 @@
 """Use actual Qt platform capabilities, not the presence of an XWayland display."""
 
+import logging
+import os
+import threading
+
 from PyQt6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
 from PyQt6.QtWidgets import (
     QApplication,
@@ -10,7 +14,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from services import hyprland
 from services.desktop_session import is_wayland_session, use_omarchy_ui
+
+logger = logging.getLogger(__name__)
 
 
 def is_wayland() -> bool:
@@ -91,14 +98,39 @@ def fit_desktop_dialog(dialog: QDialog) -> None:
     dialog.resize(dialog.size().boundedTo(room))
 
 
+def _keep_dialogs_on_screen() -> None:
+    try:
+        hyprland.keep_windows_on_screen(os.getpid())
+    except Exception:
+        logger.warning("Could not bring a dialog back on screen", exc_info=True)
+
+
 class DesktopWindowFilter(QObject):
     """Cover dialogs created later, including Qt's own message/file dialogs."""
 
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        # Dialog surfaces shown and not yet drawn; a compositor places a
+        # window as its first frame arrives.
+        self._undrawn: set = set()
+
     def eventFilter(self, obj, event):
-        if isinstance(obj, QDialog) and use_omarchy_ui():
-            if event.type() == QEvent.Type.Polish:
+        kind = event.type()
+        if kind == QEvent.Type.Expose:
+            if obj in self._undrawn and obj.isExposed():
+                self._undrawn.discard(obj)
+                threading.Thread(
+                    target=_keep_dialogs_on_screen, name="dialog-placement", daemon=True
+                ).start()
+        elif isinstance(obj, QDialog) and use_omarchy_ui():
+            if kind == QEvent.Type.Polish:
                 obj.setWindowFlags(without_window_buttons(obj.windowFlags()))
                 obj.setSizeGripEnabled(False)
-            elif event.type() == QEvent.Type.Show and not event.spontaneous():
+            elif kind == QEvent.Type.Show and not event.spontaneous():
                 fit_desktop_dialog(obj)
+                surface = obj.windowHandle()
+                if surface is not None and hyprland.available():
+                    self._undrawn.add(surface)
+            elif kind == QEvent.Type.Hide and not event.spontaneous():
+                self._undrawn.discard(obj.windowHandle())
         return False

@@ -1588,7 +1588,7 @@ class MeetingModeTab(QWidget):
         self.live_transcript_tab_button.setChecked(True)
         self.live_transcript_tab_button.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self.live_notes_tab_button = QPushButton("Notes & Insights")
+        self.live_notes_tab_button = QPushButton("Notes && Insights")
         self.live_notes_tab_button.setObjectName("meetingLiveTabButton")
         self.live_notes_tab_button.setCheckable(True)
         self.live_notes_tab_button.setChecked(False)
@@ -1823,7 +1823,7 @@ class MeetingModeTab(QWidget):
         fin_header_layout.addWidget(self.finalization_retry_button)
 
         self.finalization_skip_button = self._decision_button(
-            "Skip & finish now",
+            "Skip && finish now",
             "meetingFinalizationSkipButton",
             "Stop waiting for the external MCP agent and keep the current transcript and insights.",
         )
@@ -2271,7 +2271,7 @@ class MeetingModeTab(QWidget):
         self.live_title_input.blockSignals(False)
         self.capture_badge.setText("")
         self.capture_badge.hide()
-        self.live_notes_tab_button.setText("Notes & Insights")
+        self.live_notes_tab_button.setText("Notes && Insights")
         self._set_live_tab(0)
         self._render_live_transcript()
         self._render_live_insights()
@@ -2345,7 +2345,7 @@ class MeetingModeTab(QWidget):
                     if isinstance(entry, dict) and str(entry.get("text") or "").strip()
                 )
         self.live_notes_tab_button.setText(
-            f"Notes & Insights ({item_count})" if item_count > 0 else "Notes & Insights"
+            f"Notes && Insights ({item_count})" if item_count > 0 else "Notes && Insights"
         )
         if self._live_segments and "participants" in payload:
             self._render_live_transcript()

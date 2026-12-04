@@ -37,6 +37,7 @@ from PyQt6.QtWidgets import (
 
 from config import config, user_data_path
 from services.format_utils import format_file_size
+from services.desktop_session import use_omarchy_ui
 from services.remote_asr import invite as remote_invite
 from services.remote_asr import protocol
 from services.remote_asr import settings as remote_settings
@@ -378,6 +379,11 @@ class _AdaptiveRow(QWidget):
             self.reflow()
 
 
+def _bar_radius(rounded: float) -> float:
+    """A painted bar's corner: square on Omarchy, like its stylesheet's surfaces."""
+    return 1.0 if use_omarchy_ui() else rounded
+
+
 class HostCapacityBar(QWidget):
     """Multi-segment disk capacity bar painted strictly with theme palette tokens."""
 
@@ -427,7 +433,7 @@ class HostCapacityBar(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         palette = current_palette()
         rect = QRectF(0.5, 0.5, max(1.0, self.width() - 1.0), max(1.0, self.height() - 1.0))
-        radius = min(5.0, rect.height() / 2.0)
+        radius = _bar_radius(min(5.0, rect.height() / 2.0))
 
         clip = QPainterPath()
         clip.addRoundedRect(rect, radius, radius)
@@ -491,7 +497,7 @@ class _MiniUsageBar(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         palette = current_palette()
         rect = QRectF(0.0, 0.0, float(self.width()), float(self.height()))
-        radius = rect.height() / 2.0
+        radius = _bar_radius(rect.height() / 2.0)
 
         clip = QPainterPath()
         clip.addRoundedRect(rect, radius, radius)

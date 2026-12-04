@@ -117,6 +117,12 @@ class SystemTrayManager(QSystemTrayIcon):
 
     def _connect_signals(self):
         self.activated.connect(self._on_activated)
+        self.messageClicked.connect(self._on_show)
+
+    def show_message(self, title: str, body: str) -> None:
+        """Post a desktop notification; clicking it brings the main window up."""
+        if self.available and self.supportsMessages():
+            self.showMessage(title, body, self.icon())
 
     def _on_activated(self, reason):
         Reason = QSystemTrayIcon.ActivationReason
