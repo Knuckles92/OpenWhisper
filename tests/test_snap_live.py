@@ -770,3 +770,87 @@ def test_manual_toolbar_snap_targets_the_monitor_drawn_on(monkeypatch, no_focus_
         assert drawing.target_screen() is primary
     finally:
         drawing.close()
+
+
+@pytest.mark.parametrize("style", [RedactStyle.BLUR, RedactStyle.PIXELATE])
+def test_live_blur_and_pixelate_capture_backdrop_and_cover_screen(
+    monkeypatch, no_focus_moves, style
+):
+    from PyQt6.QtGui import QColor, QImage, QPainter
+
+    from ui_qt.snap.annotations import REDACTION_COLOR
+
+    screen = live.capture.screen_under_cursor()
+    size = screen.geometry().size()
+    desktop = QImage(size, QImage.Format.Format_RGB32)
+    desktop.fill(QColor("#FFFFFF"))
+    painter = QPainter(desktop)
+    for x in range(0, size.width(), 4):
+        painter.fillRect(x, 0, 2, size.height(), QColor("#000000"))
+    painter.end()
+
+    monkeypatch.setattr(live.capture, "_grab_screen", lambda s: desktop.copy())
+    owner = QObject()
+    drawing = live.LiveAnnotations(owner, auto_mode=False)
+    try:
+        drawing.arm(Tool.REDACT)
+        drawing.set_redact_style(style)
+        canvas = drawing._canvases[screen]
+        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=QPoint(40, 40))
+        QTest.mouseMove(canvas, pos=QPoint(160, 110))
+        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=QPoint(160, 110))
+
+        assert canvas._backdrop is not None
+        # Paint onto a transparent buffer just like the live translucent canvas.
+        surface = QImage(200, 150, QImage.Format.Format_ARGB32_Premultiplied)
+        surface.fill(Qt.GlobalColor.transparent)
+        p = QPainter(surface)
+        for mark in canvas.items():
+            live.paint_annotation(mark, p, canvas._backdrop)
+        p.end()
+
+        mid = surface.pixelColor(100, 75)
+        assert mid.alpha() == 255
+        assert 30 < mid.red() < 225
+        assert mid != QColor(REDACTION_COLOR)
+        assert surface.pixelColor(10, 10).alpha() == 0
+
+        # Disarming keeps the backdrop while the redaction remains visible,
+        # and clearing releases it.
+        drawing.disarm()
+        assert canvas._backdrop is not None
+        drawing.clear()
+        assert canvas._backdrop is None
+    finally:
+        drawing.close()
+
+
+@pytest.mark.parametrize("style", [RedactStyle.BLUR, RedactStyle.PIXELATE])
+def test_live_blur_and_pixelate_stay_opaque_when_backdrop_unavailable(
+    monkeypatch, no_focus_moves, style
+):
+    from PyQt6.QtGui import QImage, QPainter
+
+    screen = live.capture.screen_under_cursor()
+    monkeypatch.setattr(live.capture, "_grab_screen", lambda s: None)
+    owner = QObject()
+    drawing = live.LiveAnnotations(owner, auto_mode=False)
+    try:
+        drawing.arm(Tool.REDACT)
+        drawing.set_redact_style(style)
+        canvas = drawing._canvases[screen]
+        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=QPoint(40, 40))
+        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=QPoint(160, 110))
+
+        assert canvas._backdrop is None
+        surface = QImage(200, 150, QImage.Format.Format_ARGB32_Premultiplied)
+        surface.fill(Qt.GlobalColor.transparent)
+        p = QPainter(surface)
+        for mark in canvas.items():
+            live.paint_annotation(mark, p, canvas._backdrop)
+        p.end()
+
+        assert surface.pixelColor(100, 75).alpha() == 255
+        assert surface.pixelColor(10, 10).alpha() == 0
+    finally:
+        drawing.close()
