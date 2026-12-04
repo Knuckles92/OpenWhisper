@@ -1676,7 +1676,6 @@ class TestMainWindowUploadTabIntegration:
 
             for index, tab in (
                 (TabbedContentWidget.TAB_QUICK_RECORD, window.quick_record_tab),
-                (TabbedContentWidget.TAB_UPLOAD_FILE, window.upload_file_tab),
             ):
                 window.tabbed_content.set_current_index(index)
                 # The window grows into each page; its scrollbar stays off meanwhile.
@@ -1962,3 +1961,48 @@ class TestChunkCountFollowsTheEngine:
         assert [row.state for row in rows] == ["done", "done"]
         assert tab._items[1].preview is previews[1], "a small file is not re-read"
         assert decodes == []
+
+
+class TestQuickRecordSideBySideUploadDeck:
+    """Quick Record hosts the compact upload drop tile alongside recording."""
+
+    def test_dropping_files_swaps_deck_for_file_card_and_clear_restores_it(self, tmp_path):
+        from ui_qt.widgets.quick_record_tab import QuickRecordTab
+        from tests.test_audio_processor import write_wav
+
+        clip = write_wav(tmp_path / "clip.wav", seconds=0.5)
+        with _isolated_settings():
+            tab = QuickRecordTab()
+        tab.show()
+        QApplication.processEvents()
+
+        assert tab.record_deck.isVisible()
+        assert tab.drop_zone.isVisible()
+        assert not tab.file_info_card.isVisible()
+
+        with _inline_threads():
+            tab._on_files_selected([str(clip)], 0)
+
+        assert not tab.record_deck.isVisible()
+        assert tab.file_info_card.isVisible()
+        assert tab.queued_paths == [str(clip)]
+
+        tab.clear_file()
+        assert tab.record_deck.isVisible()
+        assert tab.drop_zone.isVisible()
+        assert not tab.file_info_card.isVisible()
+
+    def test_recording_disables_drop_zone_and_reenables_when_stopped(self):
+        from ui_qt.widgets.quick_record_tab import QuickRecordTab
+
+        with _isolated_settings():
+            tab = QuickRecordTab()
+
+        assert tab.drop_zone.isEnabled()
+        tab.is_recording = True
+        tab._update_recording_state()
+        assert not tab.drop_zone.isEnabled()
+
+        tab.is_recording = False
+        tab._update_recording_state()
+        assert tab.drop_zone.isEnabled()

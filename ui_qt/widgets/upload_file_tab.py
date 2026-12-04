@@ -198,12 +198,13 @@ class DropZoneWidget(QFrame):
         }
     """ + _CHILD_STYLE
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, compact: bool = False):
         super().__init__(parent)
+        self._compact = compact
         self.setObjectName("dropZone")
         self.setAcceptDrops(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumHeight(150)
+        self.setMinimumHeight(0 if compact else 150)
         self.setStyleSheet(self._IDLE_STYLE)
 
         # Stretches center the content rather than layout alignment: an
@@ -211,49 +212,62 @@ class DropZoneWidget(QFrame):
         # than it lays the label out at, which cut the notice's first and
         # last lines.
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(4)
+        if compact:
+            layout.setContentsMargins(14, 10, 14, 10)
+            layout.setSpacing(3)
+        else:
+            layout.setContentsMargins(20, 20, 20, 20)
+            layout.setSpacing(4)
         layout.addStretch(1)
 
         icon_label = QLabel()
         icon_label.setObjectName("dropZoneIcon")
-        icon_label.setFixedSize(52, 52)
+        if compact:
+            icon_label.setFixedSize(36, 36)
+            icon_label.setPixmap(_tabler_pixmap("cloud-upload-blue.svg", 20))
+        else:
+            icon_label.setFixedSize(52, 52)
+            icon_label.setPixmap(_tabler_pixmap("cloud-upload-blue.svg", 26))
         icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon_label.setPixmap(_tabler_pixmap("cloud-upload-blue.svg", 26))
         layout.addWidget(icon_label, alignment=Qt.AlignmentFlag.AlignHCenter)
 
-        layout.addSpacing(8)
+        layout.addSpacing(4 if compact else 8)
 
-        title = QLabel("Drop audio files here")
-        apply_scaled_font(title, 13, QFont.Weight.DemiBold)
+        title = QLabel("Upload audio" if compact else "Drop audio files here")
+        apply_scaled_font(title, 12 if compact else 13, QFont.Weight.DemiBold)
         title.setStyleSheet("color: @text;")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
 
-        subtitle = QLabel("or click to browse  ·  several files become a queue")
-        apply_scaled_font(subtitle, 11)
+        subtitle = WrappedLabel(
+            "Drop files or click to browse"
+            if compact
+            else "or click to browse  ·  several files become a queue"
+        )
+        subtitle.setTextFormat(Qt.TextFormat.PlainText)
+        apply_scaled_font(subtitle, 10 if compact else 11)
         subtitle.setStyleSheet("color: @text-secondary;")
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(subtitle)
 
-        layout.addSpacing(8)
-
-        formats = QLabel("WAV  ·  MP3  ·  M4A  ·  OGG  ·  FLAC  ·  WMA")
-        apply_scaled_font(formats, 10)
-        formats.setStyleSheet("color: @text-muted;")
-        formats.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(formats)
+        if not compact:
+            layout.addSpacing(8)
+            formats = QLabel("WAV  ·  MP3  ·  M4A  ·  OGG  ·  FLAC  ·  WMA")
+            apply_scaled_font(formats, 10)
+            formats.setStyleSheet("color: @text-muted;")
+            formats.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            layout.addWidget(formats)
 
         # Why the last attempt landed back here (unreadable file, nothing
         # droppable); the tab has no status line of its own.
         self.notice = WrappedLabel(break_long_words=True)
         self.notice.setObjectName("dropZoneNotice")
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
-        apply_scaled_font(self.notice, 11)
+        apply_scaled_font(self.notice, 10 if compact else 11)
         self.notice.setStyleSheet("color: @danger-text;")
         self.notice.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         self.notice.hide()
-        layout.addSpacing(4)
+        layout.addSpacing(2 if compact else 4)
         layout.addWidget(self.notice)
         layout.addStretch(1)
 
@@ -265,6 +279,9 @@ class DropZoneWidget(QFrame):
         return _is_supported_audio(path)
 
     def dragEnterEvent(self, event: QDragEnterEvent):
+        if not self.isEnabled():
+            event.ignore()
+            return
         paths, skipped = _audio_paths_from_mime(event.mimeData())
         if paths or skipped:
             # Accept URL drags here so Qt delivers drop and leave for invalid files too.
@@ -278,6 +295,9 @@ class DropZoneWidget(QFrame):
 
     def dropEvent(self, event: QDropEvent):
         self.setStyleSheet(self._IDLE_STYLE)
+        if not self.isEnabled():
+            event.ignore()
+            return
         paths, skipped = _audio_paths_from_mime(event.mimeData())
         if paths:
             event.acceptProposedAction()
@@ -288,7 +308,7 @@ class DropZoneWidget(QFrame):
         event.ignore()
 
     def mousePressEvent(self, event: QMouseEvent):
-        if event.button() == Qt.MouseButton.LeftButton:
+        if self.isEnabled() and event.button() == Qt.MouseButton.LeftButton:
             self.open_file_browser()
 
     def open_file_browser(self):
@@ -1009,36 +1029,14 @@ class FileInfoCard(QFrame):
             self.progress_shown.emit(False)
 
 
-class UploadFileTab(TranscriptionTabBase):
-    """Tab widget for uploading and transcribing audio files.
+class FileUploadMixin:
+    """Shared single-file and multi-file upload queue lifecycle.
 
-    One file takes the same path it always has (``upload_requested``); two or
-    more become a queue and go out as one ``BatchUploadRequest``.
+    Mixed into both ``QuickRecordTab`` (which hosts the compact side-by-side
+    drop tile) and the standalone ``UploadFileTab`` widget.
     """
 
-    upload_requested = pyqtSignal(str, float)
-    upload_files_requested = pyqtSignal(object)
-    cancel_requested = pyqtSignal()
-    copy_requested = pyqtSignal(str)
-
-    CONTENT_OBJECT_NAME = "uploadFileContent"
-    INITIAL_STATUS = "Ready to transcribe"
-    TRANSCRIPT_PLACEHOLDER = (
-        "Transcription will appear here...\n"
-        "Upload an audio file to begin."
-    )
-    # A multi-file job heads each file's text with its name.
-    TRANSCRIPT_MARKDOWN = True
-    # Files are transcribed whole; there is no while-you-speak preview here.
-    LIVE_PREVIEW_CONTROL = False
-    # Files have no live microphone or system-audio reference to cancel.
-    ECHO_CANCEL_CONTROL = False
-    # Files always use the engine's language, so its Language field stays.
-    DICTATION_LANGUAGES = False
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-
+    def _init_upload_state(self) -> None:
         self._viewer = None
         self._batch_result: BatchResult | None = None
         self.expand_btn = QPushButton()
@@ -1051,20 +1049,12 @@ class UploadFileTab(TranscriptionTabBase):
         self.expand_btn.setToolTip("Open in a reading window")
         self.expand_btn.clicked.connect(self.open_transcript_viewer)
         self.expand_btn.hide()
-        self.transcript_pane.set_corner_widget(self.expand_btn)
 
-        # State (safe to set after the base constructor: _setup_ui never
-        # reads it, and no signals can fire during init)
         self._items: list[QueueItem] = []
         self._recording_active = False
-        # Mirrors of the single queued file, kept for the single-file callers.
         self._audio_path: str | None = None
         self._preview: AudioFilePreview | None = None
-        # What the last drop left out (non-audio, duplicates) or what the last
-        # Transcribe removed; shown in the queue header until the next drop,
-        # clear, or job.
         self._queue_note = ""
-        # Stop on this tab, until the job's terminal signal settles the rows.
         self._stop_requested = False
 
         settings = settings_manager.load_all_settings()
@@ -1073,16 +1063,7 @@ class UploadFileTab(TranscriptionTabBase):
         self._custom_combine = resolve_transcript_batch_custom_combine(settings)
         self._apply_relation_to_picker()
 
-    def _build_content_before_status(self, layout: QVBoxLayout):
-        self.drop_zone = DropZoneWidget()
-        layout.addWidget(self.drop_zone)
-
-        self.file_info_card = FileInfoCard()
-        self.file_info_card.hide()
-        layout.addWidget(self.file_info_card)
-
-    def _connect_signals(self):
-        super()._connect_signals()
+    def _connect_upload_signals(self) -> None:
         self.drop_zone.files_selected.connect(self._on_files_selected)
         card = self.file_info_card
         card.transcribe_clicked.connect(self._on_transcribe)
@@ -1103,9 +1084,19 @@ class UploadFileTab(TranscriptionTabBase):
         self._preview_token = next(_tokens)
         _preview_relay().ready.connect(self._on_preview_ready)
 
+    def _set_upload_queue_visible(self, visible: bool) -> None:
+        self.drop_zone.setVisible(not visible)
+        self.file_info_card.setVisible(visible)
+
+    def _emit_upload_cancel(self) -> None:
+        self.cancel_requested.emit()
+
+    def _emit_upload_copy(self, text: str) -> None:
+        self.copy_requested.emit(text)
+
     @property
     def is_transcribing(self) -> bool:
-        """Whether a job started from this tab is still running."""
+        """Whether a file-upload job started from this tab is still running."""
         return self.file_info_card.is_transcribing
 
     @property
@@ -1117,15 +1108,6 @@ class UploadFileTab(TranscriptionTabBase):
         self._recording_active = active
         self._refresh_ready()
         self._update_engine_lock()
-
-    def set_status(self, status_text: str):
-        """Show a runtime message in the progress panel while a job is up.
-
-        Outside a job the message is dropped: the card and the drop zone
-        already say what state the tab is in.
-        """
-        if self.file_info_card.is_progress_shown:
-            self.file_info_card.progress.set_detail(status_text)
 
     def set_progress_state(self, state: OverlayState) -> None:
         """Take a stage that hotkey dictation would have shown on the overlay.
@@ -1197,8 +1179,7 @@ class UploadFileTab(TranscriptionTabBase):
 
         self._queue_note = self._drop_note_for(skipped, duplicates)
         self.drop_zone.set_notice("")
-        self.drop_zone.hide()
-        self.file_info_card.show()
+        self._set_upload_queue_visible(True)
         if added:
             self._reset_result()
         self._render()
@@ -1497,17 +1478,12 @@ class UploadFileTab(TranscriptionTabBase):
         # unlocking here would let a second job start under the first.
         self._stop_requested = True
         self.file_info_card.progress.set_stopping()
-        self.cancel_requested.emit()
+        self._emit_upload_cancel()
 
     def _release_working_queue_rows(
         self, *, success: bool, canceled: bool = False
     ) -> None:
-        """Clear any Working badge once the job has ended.
-
-        Batch progress marks a row active when that file starts, and done or
-        failed when it finishes. Stop (and any other end that skips that
-        second update) left the row highlighted as if work were still running.
-        """
+        """Clear any Working badge once the job has ended."""
         if (
             canceled
             or self._stop_requested
@@ -1527,9 +1503,7 @@ class UploadFileTab(TranscriptionTabBase):
         if changed:
             self.file_info_card.queue.render(self._items)
 
-    def set_transcript(self, text: str, raw=None):
-        self._batch_result = None
-        super().set_transcript(text, raw=raw)
+    def _finish_upload_transcript(self, text: str) -> None:
         stripped = (text or "").strip()
         failed = stripped.startswith("Error:")
         canceled = failed and "canceled" in stripped.lower()
@@ -1558,19 +1532,13 @@ class UploadFileTab(TranscriptionTabBase):
         self._batch_result = result
         self._sync_viewer()
 
-    def clear_transcription(self):
-        self._batch_result = None
-        super().clear_transcription()
-        self.expand_btn.hide()
-        self._sync_viewer()
-
     def open_transcript_viewer(self):
         """Show the current transcript in the reading window, creating it once."""
         if self._viewer is None:
             from ui_qt.dialogs.transcript_viewer_dialog import TranscriptViewerDialog
 
             self._viewer = TranscriptViewerDialog(self.window())
-            self._viewer.copy_requested.connect(self.copy_requested)
+            self._viewer.copy_requested.connect(self._emit_upload_copy)
         self._sync_viewer()
         self._viewer.show()
         self._viewer.raise_()
@@ -1604,6 +1572,102 @@ class UploadFileTab(TranscriptionTabBase):
         self.set_backend_enabled(not busy)
         self.local_engine.set_busy(busy)
 
+    def _on_copy(self):
+        """Emit the current display transcript for the shared clipboard path."""
+        text = self.shown_transcript().strip()
+        if text:
+            self._emit_upload_copy(text)
+
+    def _on_row_copy(self, path: str) -> None:
+        item = self._item_for(path)
+        if item is not None and item.transcript:
+            self._emit_upload_copy(item.transcript)
+
+    def _reset_result(self) -> None:
+        """Drop the last job's transcript and timing once other files are up."""
+        self.file_info_card.clear_result()
+        self.file_info_card.set_copy_enabled(False)
+        self.clear_transcription()
+
+    def clear_file(self):
+        self._items = []
+        self._audio_path = None
+        self._preview = None
+        self._queue_note = ""
+        card = self.file_info_card
+        card.set_transcribing(False)
+        self._reset_result()
+        card.queue.render([])
+        card.queue.set_note("")
+        card.set_mode("single")
+        card.set_ready(not self._recording_active)
+        self._set_upload_queue_visible(False)
+        self._update_engine_lock()
+
+    def open_file_browser(self):
+        self.drop_zone.open_file_browser()
+
+
+class UploadFileTab(FileUploadMixin, TranscriptionTabBase):
+    """Tab widget for uploading and transcribing audio files.
+
+    One file takes the same path it always has (``upload_requested``); two or
+    more become a queue and go out as one ``BatchUploadRequest``.
+    """
+
+    upload_requested = pyqtSignal(str, float)
+    upload_files_requested = pyqtSignal(object)
+    cancel_requested = pyqtSignal()
+    copy_requested = pyqtSignal(str)
+
+    CONTENT_OBJECT_NAME = "uploadFileContent"
+    INITIAL_STATUS = "Ready to transcribe"
+    TRANSCRIPT_PLACEHOLDER = (
+        "Transcription will appear here...\n"
+        "Upload an audio file to begin."
+    )
+    # A multi-file job heads each file's text with its name.
+    TRANSCRIPT_MARKDOWN = True
+    # Files are transcribed whole; there is no while-you-speak preview here.
+    LIVE_PREVIEW_CONTROL = False
+    # Files have no live microphone or system-audio reference to cancel.
+    ECHO_CANCEL_CONTROL = False
+    # Files always use the engine's language, so its Language field stays.
+    DICTATION_LANGUAGES = False
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._init_upload_state()
+        self.transcript_pane.set_corner_widget(self.expand_btn)
+
+    def _build_content_before_status(self, layout: QVBoxLayout):
+        self.drop_zone = DropZoneWidget()
+        layout.addWidget(self.drop_zone)
+
+        self.file_info_card = FileInfoCard()
+        self.file_info_card.hide()
+        layout.addWidget(self.file_info_card)
+
+    def _connect_signals(self):
+        super()._connect_signals()
+        self._connect_upload_signals()
+
+    def set_status(self, status_text: str):
+        """Show a runtime message in the progress panel while a job is up."""
+        if self.file_info_card.is_progress_shown:
+            self.file_info_card.progress.set_detail(status_text)
+
+    def set_transcript(self, text: str, raw=None):
+        self._batch_result = None
+        super().set_transcript(text, raw=raw)
+        self._finish_upload_transcript(text)
+
+    def clear_transcription(self):
+        self._batch_result = None
+        super().clear_transcription()
+        self.expand_btn.hide()
+        self._sync_viewer()
+
     def set_transcription_stats(
         self,
         transcription_time: float,
@@ -1619,43 +1683,3 @@ class UploadFileTab(TranscriptionTabBase):
 
     def clear_transcription_stats(self):
         self.file_info_card.clear_result()
-
-    def _on_copy(self):
-        """Emit the current display transcript for the shared clipboard path."""
-        text = self.shown_transcript().strip()
-        if text:
-            self.copy_requested.emit(text)
-
-    def _on_row_copy(self, path: str) -> None:
-        item = self._item_for(path)
-        if item is not None and item.transcript:
-            self.copy_requested.emit(item.transcript)
-
-    def _reset_result(self) -> None:
-        """Drop the last job's transcript and timing once other files are up.
-
-        Left showing, they read as the new file's result and Copy copied
-        them. History keeps every finished transcript.
-        """
-        self.file_info_card.clear_result()
-        self.file_info_card.set_copy_enabled(False)
-        self.clear_transcription()
-
-    def clear_file(self):
-        self._items = []
-        self._audio_path = None
-        self._preview = None
-        self._queue_note = ""
-        card = self.file_info_card
-        card.hide()
-        card.set_transcribing(False)
-        self._reset_result()
-        card.queue.render([])
-        card.queue.set_note("")
-        card.set_mode("single")
-        card.set_ready(not self._recording_active)
-        self.drop_zone.show()
-        self._update_engine_lock()
-
-    def open_file_browser(self):
-        self.drop_zone.open_file_browser()

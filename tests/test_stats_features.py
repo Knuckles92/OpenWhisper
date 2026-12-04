@@ -397,7 +397,7 @@ def test_each_feature_opens_its_past_items_or_its_settings_page():
     for key in _stats().FEATURES + ("unknown",):
         UIController.open_stats_feature(app, key)
 
-    assert tabs == [TabbedContentWidget.TAB_MEETING_MODE, TabbedContentWidget.TAB_UPLOAD_FILE,
+    assert tabs == [TabbedContentWidget.TAB_MEETING_MODE, TabbedContentWidget.TAB_QUICK_RECORD,
                     TabbedContentWidget.TAB_WALKTHROUGH]
     assert pages == ["actions", "commands", "snippets", "dictionary"]
 

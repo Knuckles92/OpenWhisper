@@ -6,6 +6,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6.QtCore import QEvent, QSize
+from PyQt6.QtGui import QResizeEvent
 from PyQt6.QtWidgets import QApplication, QLabel, QStackedWidget, QVBoxLayout, QWidget
 
 from services.settings import SettingsKey, UiFontScale, UiTheme
@@ -351,3 +353,26 @@ class TestSettingsFontScaleControl:
                 assert applied == [UiFontScale.EXTRA_LARGE]
         finally:
             dialog.close()
+
+    def test_staged_build_ignores_font_and_resize_events_before_rail_exists(self):
+        with patch.object(SettingsDialog, "_load_settings", lambda self: None):
+            dialog = SettingsDialog(staged=True)
+            try:
+                saw_partial_header = False
+                while True:
+                    # Simulate Qt delivering FontChange/Resize between build steps.
+                    QApplication.sendEvent(dialog, QEvent(QEvent.Type.FontChange))
+                    QApplication.sendEvent(
+                        dialog, QResizeEvent(QSize(640, 480), dialog.size())
+                    )
+                    if (
+                        "settings_brand" in dialog.__dict__
+                        and "rail_pane" not in dialog.__dict__
+                    ):
+                        saw_partial_header = True
+                    if dialog.build_step():
+                        break
+                assert saw_partial_header
+                assert "rail_pane" in dialog.__dict__
+            finally:
+                dialog.close()

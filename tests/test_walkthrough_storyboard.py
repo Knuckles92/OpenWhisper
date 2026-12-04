@@ -688,7 +688,7 @@ def test_starting_a_walkthrough_from_another_tab_moves_once_and_dictation_still_
     from services.dictation_pipeline import JobMode
     from ui_qt.widgets.tabbed_content import TabbedContentWidget
 
-    _open_tab(window, TabbedContentWidget.TAB_UPLOAD_FILE)
+    _open_tab(window, TabbedContentWidget.TAB_MEETING_MODE)
 
     tabs_visited = []
     window.tabbed_content.tab_changed.connect(tabs_visited.append)

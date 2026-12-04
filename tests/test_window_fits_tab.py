@@ -20,7 +20,6 @@ from ui_qt.widgets.tabbed_content import TabbedContentWidget
 
 TABS = (
     TabbedContentWidget.TAB_QUICK_RECORD,
-    TabbedContentWidget.TAB_UPLOAD_FILE,
     TabbedContentWidget.TAB_WALKTHROUGH,
     TabbedContentWidget.TAB_MEETING_MODE,
 )
@@ -165,7 +164,7 @@ def test_an_open_transcript_keeps_the_height_the_user_gives_it(window):
     _settle(window)
     assert window.height() == 900
 
-    _open(window, TabbedContentWidget.TAB_UPLOAD_FILE)
+    _open(window, TabbedContentWidget.TAB_WALKTHROUGH)
     assert window.height() < 900
     _open(window, TabbedContentWidget.TAB_QUICK_RECORD)
     assert window.height() == 900

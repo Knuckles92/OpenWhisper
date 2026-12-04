@@ -677,6 +677,7 @@ class SettingsDialog(QDialog):
         handle.setToolTip("Drag to resize the settings sidebar")
         self.setMinimumSize(self.MINIMUM_SIZE)
         self.resize(self.DEFAULT_SIZE)
+        self._sync_responsive_chrome()
 
         lookup_relay().looked_up.connect(self._on_agent_looked_up)
         self.finished.connect(self.cleanup_rules.release_recorder)
@@ -2966,6 +2967,17 @@ class SettingsDialog(QDialog):
             area.verticalScrollBar().setValue(0)
 
     def _sync_responsive_chrome(self) -> None:
+        if any(
+            name not in self.__dict__
+            for name in (
+                "settings_brand",
+                "settings_label",
+                "search_text",
+                "rail_pane",
+                "page_menu_button",
+            )
+        ):
+            return
         scale = current_ui_font_scale()
         self.settings_brand.setVisible(self.width() >= round(560 * scale))
         self.settings_label.setVisible(self.width() >= round(700 * scale))
@@ -3944,11 +3956,12 @@ class SettingsDialog(QDialog):
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
-        # A theme switch restyles the window. QDialog.__init__ already
-        # delivers events, so the button may not exist yet.
+        # A theme switch restyles the window. QDialog.__init__ and staged
+        # construction already deliver events, so chrome widgets may not
+        # exist yet.
         if event.type() == QEvent.Type.StyleChange and "page_menu_button" in self.__dict__:
             self._apply_page_menu_icon()
-        elif event.type() == QEvent.Type.FontChange and "settings_brand" in self.__dict__:
+        elif event.type() == QEvent.Type.FontChange:
             self._sync_responsive_chrome()
 
     def event(self, event):

@@ -21,7 +21,7 @@ def make_tabs(monkeypatch):
 
     def create():
         tabs = TabbedContentWidget()
-        for title in ("Quick Record", "Upload File", "Walkthrough", "Meeting Mode"):
+        for title in ("Quick Record", "Walkthrough", "Meeting Mode"):
             tabs.add_tab(QWidget(), title)
         tabs.sync_stack_with_tab_bar()
         tabs.resize(720, 240)
@@ -40,13 +40,13 @@ def make_tabs(monkeypatch):
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-TABS = list(range(4))
+TABS = list(range(3))
 SAVED = TabbedContentWidget.SAVED_TAB_IDS
 
 
 @pytest.mark.parametrize("selected_tab", TABS)
 def test_user_tab_selection_is_saved_and_restored(make_tabs, selected_tab):
-    settings_manager.save_setting(SettingsKey.LAST_TAB_INDEX, SAVED[(selected_tab + 1) % 4])
+    settings_manager.save_setting(SettingsKey.LAST_TAB_INDEX, SAVED[(selected_tab + 1) % 3])
     tabs = make_tabs()
 
     saved = QSignalSpy(tabs._tab_save_timer.timeout)
@@ -91,13 +91,13 @@ def test_recording_selects_source_without_visiting_other_tabs(
     ("saved", "tab"),
     [
         (0, TabbedContentWidget.TAB_QUICK_RECORD),
-        (1, TabbedContentWidget.TAB_UPLOAD_FILE),
+        (1, TabbedContentWidget.TAB_QUICK_RECORD),
         (2, TabbedContentWidget.TAB_MEETING_MODE),
         (3, TabbedContentWidget.TAB_WALKTHROUGH),
     ],
 )
 def test_a_tab_saved_before_walkthrough_joined_still_opens(make_tabs, saved, tab):
-    """Meeting Mode was saved as 2 when it was the third tab; it is fourth now."""
+    """Saved tab IDs still map cleanly; legacy Upload File (1) opens Quick Record."""
     settings_manager.save_setting(SettingsKey.LAST_TAB_INDEX, saved)
     assert make_tabs().current_index() == tab
 
