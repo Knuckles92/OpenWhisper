@@ -271,7 +271,7 @@ def test_database_v20_indexes_on_fresh_and_migrated_db(tmp_path):
             }
             assert expected_indexes.issubset(names)
             ver = conn.execute(text("SELECT version FROM schema_version")).scalar()
-            assert ver == SCHEMA_VERSION == 22
+            assert ver == SCHEMA_VERSION == 23
     finally:
         fresh.close()
 
@@ -297,7 +297,7 @@ def test_database_v20_indexes_on_fresh_and_migrated_db(tmp_path):
             }
             assert expected_indexes.issubset(names)
             ver = conn.execute(text("SELECT version FROM schema_version")).scalar()
-            assert ver == SCHEMA_VERSION == 22
+            assert ver == SCHEMA_VERSION == 23
     finally:
         migrated.close()
 

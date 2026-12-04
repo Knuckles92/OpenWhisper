@@ -71,7 +71,10 @@ class BarChart(QWidget):
         return self._bars
 
     def set_bars(self, bars: Sequence[Bar], name: str, *, highlight: Optional[int] = None,
-                 average: float = 0.0) -> None:
+                 average: float = 0.0,
+                 value_text: Optional[Callable[[int], str]] = None) -> None:
+        if value_text is not None:
+            self._value_text = value_text
         self._bars = tuple(bars)
         self._highlight = highlight
         self._average = average
@@ -182,6 +185,7 @@ class ActivityMap(QWidget):
         self._days: tuple[tuple[date, int], ...] = ()
         self._thresholds: tuple[int, ...] = ()
         self._cells: list[tuple[QRectF, date, int]] = []
+        self._value_text: Callable[[int], str] = words_text
         self._first_weekday = QLocale().firstDayOfWeek().value - 1
         label = self.fontMetrics().height()
         self.setFixedHeight(label + 4 + 7 * (self._cell + self._gap) + label + 6)
@@ -191,7 +195,9 @@ class ActivityMap(QWidget):
     def days(self) -> tuple[tuple[date, int], ...]:
         return self._days
 
-    def set_days(self, days: Sequence[tuple[date, int]]) -> None:
+    def set_days(self, days: Sequence[tuple[date, int]], *,
+                 value_text: Callable[[int], str] = words_text) -> None:
+        self._value_text = value_text
         self._days = tuple(days)
         busy = sorted(words for _day, words in self._days if words)
         # Quartiles of the days with words, so one huge day doesn't wash out the rest.
@@ -200,14 +206,16 @@ class ActivityMap(QWidget):
         )
         active = len(busy)
         self.setAccessibleName("Activity, a square per day")
+        words_mode = value_text is words_text
         if busy:
             best_day, best = max(self._days, key=lambda item: (item[1], item[0]))
+            label = f"{active} days with words" if words_mode else f"{active} active days"
             self.setAccessibleDescription(
-                f"{active} days with words; the busiest, {best_day:%B} {best_day.day}, "
-                f"had {words_text(best)}"
+                f"{label}; the busiest, {best_day:%B} {best_day.day}, "
+                f"had {self._value_text(best)}"
             )
         else:
-            self.setAccessibleDescription("No days with words yet")
+            self.setAccessibleDescription("No days with words yet" if words_mode else "No activity yet")
         self.update()
 
     def level(self, words: int) -> int:
@@ -295,7 +303,7 @@ class ActivityMap(QWidget):
         for cell, day, words in self._cells:
             if cell.adjusted(-1, -1, 1, 1).contains(position):
                 QToolTip.showText(event.globalPosition().toPoint(),
-                                  f"{day:%a}, {day:%b} {day.day} · {words_text(words)}", self)
+                                  f"{day:%a}, {day:%b} {day.day} · {self._value_text(words)}", self)
                 return
         QToolTip.hideText()
 
@@ -319,6 +327,7 @@ class HourGrid(QWidget):
         self._grid: tuple[tuple[int, ...], ...] = ()
         self._thresholds: tuple[int, ...] = ()
         self._cells: list[tuple[QRectF, int, int, int]] = []
+        self._value_text: Callable[[int], str] = words_text
         first = QLocale().firstDayOfWeek().value - 1
         self._order = tuple((first + offset) % 7 for offset in range(7))
         self.setMinimumWidth(self._gutter() + 24 * (3 + self._gap))
@@ -328,22 +337,25 @@ class HourGrid(QWidget):
     def grid(self) -> tuple[tuple[int, ...], ...]:
         return self._grid
 
-    def set_grid(self, grid: Sequence[Sequence[int]]) -> None:
-        """``grid`` is words by weekday, Monday first, then hour."""
+    def set_grid(self, grid: Sequence[Sequence[int]], *,
+                 value_text: Callable[[int], str] = words_text) -> None:
+        """``grid`` is counts by weekday, Monday first, then hour."""
+        self._value_text = value_text
         self._grid = tuple(tuple(day) for day in grid)
         busy = sorted(words for day in self._grid for words in day if words)
         self._thresholds = (
             tuple(busy[(len(busy) - 1) * step // 4] for step in (1, 2, 3)) if busy else ()
         )
-        self.setAccessibleName("Words by weekday and hour")
+        words_mode = value_text is words_text
+        self.setAccessibleName("Words by weekday and hour" if words_mode else "Activity by weekday and hour")
         peak = self.peak()
         if peak is None:
-            self.setAccessibleDescription("No words yet")
+            self.setAccessibleDescription("No words yet" if words_mode else "No activity yet")
         else:
             weekday, hour = peak
             self.setAccessibleDescription(
                 f"Busiest on {WEEKDAYS[weekday]:%A}s around {hour_text(hour)}, "
-                f"with {words_text(self._grid[weekday][hour])}"
+                f"with {self._value_text(self._grid[weekday][hour])}"
             )
         self.update()
 
@@ -417,7 +429,7 @@ class HourGrid(QWidget):
                 QToolTip.showText(
                     event.globalPosition().toPoint(),
                     f"{WEEKDAYS[weekday]:%A}s, {hour_text(hour)} – {hour_text(hour + 1)} · "
-                    f"{words_text(words)}", self,
+                    f"{self._value_text(words)}", self,
                 )
                 return
         QToolTip.hideText()
@@ -434,13 +446,16 @@ class SplitBar(QWidget):
         self.setFixedHeight(8)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._parts: tuple[tuple[str, int, bool], ...] = ()
+        self._value_text: Callable[[int], str] = words_text
 
     @property
     def parts(self) -> tuple[tuple[str, int, bool], ...]:
         return self._parts
 
-    def set_parts(self, parts: Sequence[tuple[str, int, bool]], name: str) -> None:
-        """``parts`` are ``(label, words, named)``; an unnamed share is drawn grey."""
+    def set_parts(self, parts: Sequence[tuple[str, int, bool]], name: str, *,
+                  value_text: Callable[[int], str] = words_text) -> None:
+        """``parts`` are ``(label, count, named)``; an unnamed share is drawn grey."""
+        self._value_text = value_text
         self._parts = tuple(part for part in parts if part[1] > 0)
         total = sum(words for _label, words, _named in self._parts)
         self.setAccessibleName(name)
@@ -483,7 +498,7 @@ class SplitBar(QWidget):
             if rect.left() - 1 <= event.position().x() <= rect.right() + 1:
                 QToolTip.showText(
                     event.globalPosition().toPoint(),
-                    f"{label} · {words_text(words)} · {round(words * 100 / total)}%", self,
+                    f"{label} · {self._value_text(words)} · {round(words * 100 / total)}%", self,
                 )
                 return
         QToolTip.hideText()
