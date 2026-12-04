@@ -23,6 +23,29 @@ _RELATIVE_URL_RE = re.compile(r"url\(\s*(?!['\"]?[a-zA-Z]:)(?!['\"]?[:/])([^)]+?
 _CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 _CSS_RULE_RE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 _FONT_SIZE_DECL_RE = re.compile(r"font-size\s*:\s*[^;]+;?", re.IGNORECASE)
+_SELECTOR_ID_RE = re.compile(r"#([A-Za-z0-9_-]+)")
+_SELECTOR_PROP_RE = re.compile(r"""\[([A-Za-z0-9_-]+)\s*=\s*["']([^"']+)["']\]""")
+
+
+def _index_font_size_selectors(
+    font_size_qss: str,
+) -> tuple[frozenset[str], dict[str, frozenset[str]]]:
+    """Index subject ``#objectName`` and ``[prop="val"]`` selectors from font-size rules."""
+    ids: set[str] = set()
+    props: dict[str, set[str]] = {}
+    for match in _CSS_RULE_RE.finditer(font_size_qss):
+        for selector in match.group(1).split(","):
+            selector = selector.strip()
+            if not selector:
+                continue
+            subject = selector.split()[-1]
+            if "::" in subject:
+                continue
+            for id_match in _SELECTOR_ID_RE.finditer(subject):
+                ids.add(id_match.group(1))
+            for prop_match in _SELECTOR_PROP_RE.finditer(subject):
+                props.setdefault(prop_match.group(1), set()).add(prop_match.group(2))
+    return frozenset(ids), {k: frozenset(v) for k, v in props.items()}
 
 
 def extract_font_size_rules(stylesheet: str) -> str:
@@ -63,6 +86,8 @@ class ThemeManager(QObject):
         super().__init__()
         self._template = ""
         self._font_size_template = ""
+        self._font_size_ids: frozenset[str] = frozenset()
+        self._font_size_props: dict[str, frozenset[str]] = {}
         self._font_size_cache: dict[float, str] = {}
         self._palette: Palette = palette_for(theme)
         set_current_palette(self._palette)
@@ -92,6 +117,9 @@ class ThemeManager(QObject):
                 theme_path.read_text(encoding="utf-8"), Path(bundle_root())
             )
             self._font_size_template = extract_font_size_rules(self._template)
+            self._font_size_ids, self._font_size_props = _index_font_size_selectors(
+                self._font_size_template
+            )
             self._font_size_cache.clear()
             return self._template
         except Exception as e:
@@ -123,6 +151,30 @@ class ThemeManager(QObject):
         resolved = scale_qss_fonts(self._font_size_template, float(scale))
         self._font_size_cache[key] = resolved
         return resolved
+
+    def has_font_size_rule(self, widget) -> bool:
+        """Return True when the theme stylesheet declares a specific ``font-size``
+        rule targeting ``widget`` by object name or dynamic property.
+        """
+        name = widget.objectName()
+        if name and name in self._font_size_ids:
+            return True
+        if self._font_size_props:
+            for raw_prop in widget.dynamicPropertyNames():
+                prop = bytes(raw_prop).decode("utf-8", "ignore")
+                allowed = self._font_size_props.get(prop)
+                if not allowed:
+                    continue
+                val = widget.property(prop)
+                if isinstance(val, bool):
+                    val_str = "true" if val else "false"
+                elif val is None:
+                    continue
+                else:
+                    val_str = str(val)
+                if val_str in allowed:
+                    return True
+        return False
 
     def set_theme(self, theme_name: str, *, desktop_palette: bool = False) -> bool:
         """Switch the palette. Returns True when the theme actually changed."""

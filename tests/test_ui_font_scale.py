@@ -301,6 +301,43 @@ class TestLiveSubtreeFontScaling:
         finally:
             win.close()
 
+    def test_theme_styled_buttons_keep_qss_font_size_under_live_overlay(self):
+        from ui_qt.widgets.buttons import Button, PrimaryButton, neutral_button
+
+        manager = ThemeManager()
+        apply_ui_font_scale(UiFontScale.DEFAULT, app=self.app, theme_manager=manager)
+        parts = _build_stacked_window()
+        win = parts["window"]
+        page_a = parts["page_a"]
+        page_a.setObjectName("downloadsPage")
+        primary = PrimaryButton("Download selected", page_a)
+        flat = Button("Select all", page_a)
+        flat.setObjectName("downloadsFlatButton")
+        neutral = neutral_button(Button("Manage", page_a))
+        page_a.layout().addWidget(primary)
+        page_a.layout().addWidget(flat)
+        page_a.layout().addWidget(neutral)
+        win.show()
+        self.app.processEvents()
+        try:
+            assert primary.font().pixelSize() == 13
+            assert flat.font().pixelSize() == 12
+            assert neutral.font().pixelSize() == 13
+
+            apply_ui_font_scale(UiFontScale.LARGE, app=self.app)
+            self.app.processEvents()
+            # Live overlay must not clobber QSS-styled buttons with Button.__init__'s 12pt fallback.
+            assert primary.styleSheet() == ""
+            assert flat.styleSheet() == ""
+            assert neutral.styleSheet() == ""
+            assert primary.font().pixelSize() == 15
+            assert flat.font().pixelSize() == 14
+            assert neutral.font().pixelSize() == 15
+            # Plain apply_scaled_font labels without a specific QSS rule still scale.
+            assert parts["scaled_a"].font().pointSizeF() == 11.5
+        finally:
+            win.close()
+
 
 class TestSettingsFontScaleControl:
     @classmethod
