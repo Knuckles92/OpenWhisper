@@ -643,6 +643,20 @@ class TestStagedBuild:
         staged.select_destination(GENERAL)
         assert GENERAL in staged._built_pages
 
+    def test_font_change_and_resize_between_staged_steps_do_not_crash(self, make_dialog):
+        staged, _store = make_dialog(staged=True)
+        assert staged.build_step() is False
+        assert "settings_brand" in staged.__dict__
+        assert "rail_pane" not in staged.__dict__
+
+        staged.changeEvent(QEvent(QEvent.Type.FontChange))
+        staged.resize(700, 600)
+        QApplication.processEvents()
+
+        staged.finish_build()
+        assert staged.rail_pane.isVisibleTo(staged) is True
+        assert staged.page_menu_button.isVisibleTo(staged) is False
+
     def _controller(self, steps):
         dialog = MagicMock()
         dialog.build_step.side_effect = steps
