@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -37,6 +38,7 @@ from services.remote_asr import protocol
 from services.remote_asr.qr import render_invite_qr_svg_bytes
 from services.settings import SettingsKey, settings_manager
 from ui_qt.utils.palette import current_palette
+from ui_qt.utils.restyle import set_style_property
 from ui_qt.widgets import (
     AnimatedProgressBar,
     Button,
@@ -149,6 +151,105 @@ class _TileSection(QWidget):
 
     def add_tile_grid(self, grid, tiles, columns) -> None:
         self._page.add_tile_grid(grid, tiles, columns)
+
+
+_CLIENT_CAPABILITY_SPECS = (
+    ("speech", "Speech transcription", "Remote speech engine", "microphone-blue.svg", False),
+    ("text_cleanup", "AI Cleanup & Rewrites", "", "wand-purple.svg", True),
+    ("fast_judgments", "Fast Judgments", "", "bolt-green.svg", True),
+    ("walkthrough_writeup", "Walkthrough Write-Ups", "", "file-text-blue.svg", True),
+    ("meeting_ai", "Meeting AI & Speaker ID", "", "users-amber.svg", True),
+    ("agent_ask", "Agent Ask", "Assistant queries on host", "cpu-blue.svg", False),
+    ("records", "Record Storage", "Host-backed history & meetings", "box-blue.svg", False),
+)
+
+
+class _CapabilityRow(QFrame):
+    """One host service or AI capability row inside ``capabilities_tile``."""
+
+    ICON_SIZE = 18
+
+    def __init__(
+        self,
+        cap_id: str,
+        title: str,
+        hint: str,
+        icon_obj: Optional[QIcon],
+        *,
+        toggleable: bool,
+        first: bool = False,
+        last: bool = False,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.cap_id = cap_id
+        self.hint = hint
+        self.setObjectName("remoteCapRow")
+        self.setProperty("capId", cap_id)
+        self.setProperty("first", first)
+        self.setProperty("last", last)
+        self.setProperty("clickable", False)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(12)
+
+        self.icon_label = QLabel()
+        self.icon_label.setObjectName("remoteCapIcon")
+        self.icon_label.setFixedSize(self.ICON_SIZE, self.ICON_SIZE)
+        if icon_obj is not None:
+            self.icon_label.setPixmap(icon_obj.pixmap(self.ICON_SIZE, self.ICON_SIZE))
+        layout.addWidget(self.icon_label, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+        text_widget = QWidget()
+        text_widget.setObjectName("remoteCapText")
+        text_layout = QVBoxLayout(text_widget)
+        text_layout.setContentsMargins(0, 0, 0, 0)
+        text_layout.setSpacing(2)
+
+        self.name_label = WrappedLabel(title)
+        self.name_label.setObjectName("remoteCapName")
+        self.name_label.setProperty("state", "pending")
+        text_layout.addWidget(self.name_label)
+
+        self.state_label = WrappedLabel(hint or "Checking…")
+        self.state_label.setObjectName("remoteCapState")
+        self.state_label.setProperty("state", "pending")
+        text_layout.addWidget(self.state_label)
+
+        layout.addWidget(text_widget, stretch=1, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+        self.badge: Optional[QLabel] = None
+        self.switch: Optional[SettingsSwitch] = None
+        if toggleable:
+            self.switch = SettingsSwitch()
+            self.switch.setObjectName(f"remoteUseHost_{cap_id}")
+            self.switch.setAccessibleName(f"Use host for {title}")
+            layout.addWidget(self.switch, alignment=Qt.AlignmentFlag.AlignVCenter)
+        else:
+            self.badge = QLabel("Checking…")
+            self.badge.setObjectName("remoteCapBadge")
+            self.badge.setProperty("tone", "pending")
+            self.badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            layout.addWidget(self.badge, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+    def set_clickable(self, clickable: bool) -> None:
+        self.setCursor(
+            Qt.CursorShape.PointingHandCursor if clickable else Qt.CursorShape.ArrowCursor
+        )
+        set_style_property(self, "clickable", bool(clickable))
+
+    def mousePressEvent(self, event) -> None:
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and self.switch is not None
+            and self.switch.isEnabled()
+        ):
+            self.switch.toggle()
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
 
 def _set_tile_id(tile, tile_id: str) -> None:
@@ -656,40 +757,34 @@ class RemoteEngineSection(QObject):
         self.capabilities_status_label = WrappedLabel("")
         self.capabilities_status_label.setObjectName("remoteCapabilitiesStatus")
         self.capabilities_tile.add_body(self.capabilities_status_label)
+        self.capabilities_list = QFrame()
+        self.capabilities_list.setObjectName("remoteCapabilitiesList")
+        caps_list_layout = QVBoxLayout(self.capabilities_list)
+        caps_list_layout.setContentsMargins(0, 0, 0, 0)
+        caps_list_layout.setSpacing(0)
         self._client_cap_rows: dict = {}
         self.client_use_host_switches: dict = {}
-        for cap_id, label_text, toggleable in (
-            ("speech", "Speech transcription", False),
-            ("text_cleanup", "AI Cleanup & Rewrites", True),
-            ("fast_judgments", "Fast Judgments", True),
-            ("walkthrough_writeup", "Walkthrough Write-Ups", True),
-            ("meeting_ai", "Meeting AI & Speaker ID", True),
-            ("agent_ask", "Agent Ask", False),
-            ("records", "Record Storage", False),
+        last_idx = len(_CLIENT_CAPABILITY_SPECS) - 1
+        for idx, (cap_id, label_text, hint_text, icon_name, toggleable) in enumerate(
+            _CLIENT_CAPABILITY_SPECS
         ):
-            cap_row = QWidget()
-            cap_row.setObjectName(f"remoteCapRow_{cap_id}")
-            cap_layout = QHBoxLayout(cap_row)
-            cap_layout.setContentsMargins(0, 2, 0, 2)
-            cap_layout.setSpacing(10)
-            name_lbl = QLabel(label_text)
-            name_lbl.setObjectName("remoteCapName")
-            state_lbl = WrappedLabel("Checking…")
-            state_lbl.setObjectName("remoteCapState")
-            cap_layout.addWidget(name_lbl)
-            cap_layout.addWidget(state_lbl, stretch=1)
-            sw = None
-            if toggleable:
-                sw = SettingsSwitch()
-                sw.setObjectName(f"remoteUseHost_{cap_id}")
-                sw.setAccessibleName(f"Use host for {label_text}")
-                sw.toggled.connect(
+            cap_row = _CapabilityRow(
+                cap_id,
+                label_text,
+                hint_text,
+                icon(icon_name),
+                toggleable=toggleable,
+                first=(idx == 0),
+                last=(idx == last_idx),
+            )
+            if cap_row.switch is not None:
+                cap_row.switch.toggled.connect(
                     lambda checked, cid=cap_id: self._on_client_use_host_toggled(cid, checked)
                 )
-                cap_layout.addWidget(sw)
-                self.client_use_host_switches[cap_id] = sw
-            self._client_cap_rows[cap_id] = (cap_row, state_lbl, sw)
-            self.capabilities_tile.add_body(cap_row)
+                self.client_use_host_switches[cap_id] = cap_row.switch
+            self._client_cap_rows[cap_id] = (cap_row, cap_row.state_label, cap_row.switch)
+            caps_list_layout.addWidget(cap_row)
+        self.capabilities_tile.add_body(self.capabilities_list)
         cap_actions = QHBoxLayout()
         cap_actions.setContentsMargins(0, 4, 0, 0)
         self.refresh_caps_button = Button("Refresh host capabilities")
@@ -1048,8 +1143,8 @@ class RemoteEngineSection(QObject):
     _UI_ATTRIBUTES |= frozenset({
         'credential_recovery', 'credential_help', 'retry_key_button', 'open_keychain_button',
         'invite_link_row', 'invite_link_edit', 'invite_link_button',
-        'capabilities_tile', 'capabilities_status_label', 'client_use_host_switches',
-        'refresh_caps_button',
+        'capabilities_tile', 'capabilities_status_label', 'capabilities_list',
+        'client_use_host_switches', 'refresh_caps_button',
         'host_ai_tiles', 'text_cleanup_tile', 'fast_judgments_tile',
         'walkthrough_writeup_tile', 'meeting_ai_tile', 'agent_ask_tile',
         'invite_tile', 'invite_url_label', 'invite_generate_button',
@@ -2335,7 +2430,7 @@ class RemoteEngineSection(QObject):
                 or settings_snap.get(SettingsKey.MEETING_SPEAKER_ID_BACKEND) == remote_invite.REMOTE_HOST_PROVIDER
             ),
         }
-        for cap_id, (_row, state_lbl, sw) in self._client_cap_rows.items():
+        for cap_id, (row, state_lbl, sw) in self._client_cap_rows.items():
             if cap_id == "speech":
                 offered = True
             elif cap_id == "meeting_ai":
@@ -2344,17 +2439,52 @@ class RemoteEngineSection(QObject):
                 offered = bool(self._host_caps.get(cap_id))
             ai_info = self._host_ai_meta.get(cap_id) if isinstance(self._host_ai_meta.get(cap_id), dict) else {}
             provider_label = str(ai_info.get("label") or "")
-            if offered:
-                state_lbl.setText(f"Available on host ({provider_label})" if provider_label else "Available on host")
-            elif self._host_caps:
-                state_lbl.setText("Off on host")
-            else:
-                state_lbl.setText("Not checked yet")
             if sw is not None:
+                active = bool(active_checks.get(cap_id))
+                can_toggle = offered or active
+                if offered and active:
+                    state_lbl.setText(f"Using host · {provider_label}" if provider_label else "Using host")
+                    tone = "active"
+                elif offered:
+                    state_lbl.setText(
+                        f"Available on host · {provider_label}" if provider_label else "Available on host"
+                    )
+                    tone = "available"
+                elif active:
+                    state_lbl.setText("Off on host · toggle off to stop routing")
+                    tone = "warning"
+                elif self._caps_busy:
+                    state_lbl.setText("Checking…")
+                    tone = "pending"
+                elif self._host_caps:
+                    state_lbl.setText("Off on host")
+                    tone = "off"
+                else:
+                    state_lbl.setText("Not checked yet")
+                    tone = "pending"
+                set_style_property(row.name_label, "state", tone)
+                set_style_property(state_lbl, "state", tone)
                 blk = sw.blockSignals(True)
-                sw.setChecked(bool(active_checks.get(cap_id)))
-                sw.setEnabled(offered or bool(active_checks.get(cap_id)))
+                sw.setChecked(active)
+                sw.setEnabled(can_toggle)
                 sw.blockSignals(blk)
+                row.set_clickable(can_toggle)
+            else:
+                subtitle = provider_label if (offered and provider_label) else row.hint
+                if offered:
+                    badge_text, tone = "Available", "available"
+                elif self._caps_busy:
+                    badge_text, tone = "Checking…", "pending"
+                elif self._host_caps:
+                    badge_text, tone = "Off on host", "off"
+                else:
+                    badge_text, tone = "Not checked", "pending"
+                state_lbl.setText(subtitle)
+                set_style_property(row.name_label, "state", tone)
+                set_style_property(state_lbl, "state", "muted")
+                if row.badge is not None:
+                    row.badge.setText(badge_text)
+                    set_style_property(row.badge, "tone", tone)
 
     def _on_client_use_host_toggled(self, cap_id: str, checked: bool) -> None:
         if cap_id == "text_cleanup":

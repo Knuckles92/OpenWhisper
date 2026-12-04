@@ -2303,6 +2303,16 @@ def test_toggle_web_ui_pre_meeting_and_mid_meeting(runtime, monkeypatch, qapp):
     # Mid-meeting toggle spins up and tears down the engine's web server.
     started_event = threading.Event()
     stopped_event = threading.Event()
+    workers = []
+
+    def tracked_thread(*args, **kwargs):
+        worker = threading.Thread(*args, **kwargs)
+        workers.append(worker)
+        return worker
+
+    monkeypatch.setitem(
+        _RUNTIME_GLOBALS, "threading", SimpleNamespace(Thread=tracked_thread)
+    )
 
     class ToggleEngine:
         meeting_id = "m_toggle"
@@ -2330,24 +2340,34 @@ def test_toggle_web_ui_pre_meeting_and_mid_meeting(runtime, monkeypatch, qapp):
     rt._engine = ToggleEngine()
     controller.meeting_active = True
 
-    # Clicking open_dashboard() while active with no URL starts the Web UI.
-    rt.open_dashboard()
-    assert started_event.wait(5)
-    qapp.processEvents()
-    assert rt._host_url == "http://127.0.0.1:9100/h/abc"
-    assert rt._guest_url == "http://127.0.0.1:9100/g/def"
-    assert server_events and server_events[-1]["host_url"] == "http://127.0.0.1:9100/h/abc"
+    try:
+        # Clicking open_dashboard() while active with no URL starts the Web UI.
+        rt.open_dashboard()
+        assert started_event.wait(5)
+        assert len(workers) == 1
+        workers[0].join(5)
+        assert not workers[0].is_alive()
+        qapp.processEvents()
+        assert rt._host_url == "http://127.0.0.1:9100/h/abc"
+        assert rt._guest_url == "http://127.0.0.1:9100/g/def"
+        assert server_events and server_events[-1]["host_url"] == "http://127.0.0.1:9100/h/abc"
 
-    rt.toggle_web_ui(False)
-    assert stopped_event.wait(5)
-    qapp.processEvents()
-    assert rt._host_url is None
-    assert rt._guest_url is None
-    assert any(
-        s.get("dashboard_available") is False and s.get("web_ui_enabled") is False
-        for s in states
-    )
-    assert "Web UI stopped — continuing in OpenWhisper" in statuses
+        rt.toggle_web_ui(False)
+        assert stopped_event.wait(5)
+        assert len(workers) == 2
+        workers[1].join(5)
+        assert not workers[1].is_alive()
+        qapp.processEvents()
+        assert rt._host_url is None
+        assert rt._guest_url is None
+        assert any(
+            s.get("dashboard_available") is False and s.get("web_ui_enabled") is False
+            for s in states
+        )
+        assert "Web UI stopped — continuing in OpenWhisper" in statuses
+    finally:
+        for worker in workers:
+            worker.join(5)
 
 
 def test_live_engine_events_bridge_segments_preview_digest_and_capture(runtime):
