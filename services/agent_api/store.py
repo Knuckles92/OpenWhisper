@@ -41,6 +41,12 @@ from services.agent_api.models import (
     Transcription,
     TranscriptionSummary,
 )
+from services.history_refs import (
+    format_transcription_ref,
+    load_local_transcription_numbers,
+    parse_transcription_ref,
+    resolve_transcription_id_in_conn,
+)
 from services.models import MeetingSegment, MeetingSession, TranscriptionHistory
 
 H = TranscriptionHistory.__table__
@@ -247,22 +253,59 @@ class HistoryStore:
         ]
         return Page[model](items=items, next_cursor=next_cursor)
 
+    def _enrich_transcription_rows(self, conn, rows: list[dict]) -> list[dict]:
+        if not rows:
+            return rows
+        needs_fallback = any(
+            r.get("origin_device_id") is None
+            and r.get("record_number") is None
+            and r.get("entry_kind") != "walkthrough"
+            for r in rows
+        )
+        fallback_numbers = (
+            load_local_transcription_numbers(conn, H) if needs_fallback else {}
+        )
+        enriched: list[dict] = []
+        for row in rows:
+            item = dict(row)
+            if item.get("origin_device_id") is None:
+                raw_prefix = item.get("ref_prefix")
+                raw_num = item.get("record_number")
+                if isinstance(raw_prefix, str) and type(raw_num) is int and raw_num >= 1:
+                    prefix, num = raw_prefix, raw_num
+                else:
+                    pair = fallback_numbers.get(item["id"])
+                    prefix, num = pair if pair is not None else (None, None)
+                item["number"] = num
+                item["ref"] = format_transcription_ref(prefix, num) or None
+            else:
+                item["number"] = None
+                item["ref"] = None
+            enriched.append(item)
+        return enriched
+
     def transcriptions(self, *, q=None, limit=20, cursor=None, **filters):
         statement = select(
             *_columns(H, TranscriptionSummary),
+            H.c.ref_prefix,
+            H.c.record_number,
             func.substr(H.c.text, 1, 320).label("preview"),
             _time(H.c.timestamp).label("sort_time"),
         )
         statement = statement.where(*_filters(H, H.c.timestamp, **filters))
         if q:
-            statement = statement.where(
-                or_(
-                    *(
-                        _match(H.c[field], q)
-                        for field in ("text", "raw_text", "source_name", "title")
+            clauses = [
+                _match(H.c[field], q)
+                for field in ("text", "raw_text", "source_name", "title")
+            ]
+            if parse_transcription_ref(q) is not None:
+                with self.engine.connect() as conn:
+                    matched_id = resolve_transcription_id_in_conn(
+                        conn, H, q, include_remote=False
                     )
-                )
-            )
+                if matched_id is not None:
+                    clauses.append(H.c.id == matched_id)
+            statement = statement.where(or_(*clauses))
         return self._page(
             statement,
             TranscriptionSummary,
@@ -271,16 +314,35 @@ class HistoryStore:
             descending=[True, False],
             limit=limit,
             cursor=cursor,
+            enrich_rows=self._enrich_transcription_rows,
         )
 
     def transcription(self, record_id, *, include_remote=False):
-        row = self._one(
-            select(
-                *_columns(H, Transcription),
-                func.substr(H.c.text, 1, 320).label("preview"),
-            ).where(H.c.id == record_id, *_filters(H, H.c.timestamp, include_remote))
-        )
-        return Transcription.model_validate(row)
+        with self.engine.connect() as conn:
+            canonical = resolve_transcription_id_in_conn(
+                conn, H, record_id, include_remote=include_remote
+            )
+            if canonical is None:
+                raise NotFound("Record not found.")
+            row = (
+                conn.execute(
+                    select(
+                        *_columns(H, Transcription),
+                        H.c.ref_prefix,
+                        H.c.record_number,
+                        func.substr(H.c.text, 1, 320).label("preview"),
+                    ).where(
+                        H.c.id == canonical,
+                        *_filters(H, H.c.timestamp, include_remote),
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if row is None:
+                raise NotFound("Record not found.")
+            enriched = self._enrich_transcription_rows(conn, [dict(row)])[0]
+        return Transcription.model_validate(enriched)
 
     def _resolve_meeting_id(self, meeting_id: str, *, include_remote: bool = False) -> str:
         with self.engine.connect() as conn:
@@ -560,19 +622,41 @@ class HistoryStore:
             raise InvalidQuery("q must contain between 1 and 500 characters.")
         if kind not in {"all", "transcription", "meeting"}:
             raise InvalidQuery("Unknown search kind.")
+        matched_tid = None
+        matched_mid = None
+        want_t_ref = kind in {"all", "transcription"} and parse_transcription_ref(q) is not None
+        want_m_ref = kind in {"all", "meeting"} and parse_meeting_ref(q) is not None
+        if want_t_ref or want_m_ref:
+            with self.engine.connect() as conn:
+                if want_t_ref:
+                    matched_tid = resolve_transcription_id_in_conn(
+                        conn, H, q, include_remote=False
+                    )
+                if want_m_ref:
+                    matched_mid = resolve_meeting_id_in_conn(
+                        conn, M, q, include_remote=False
+                    )
         statements = []
         if kind in {"all", "transcription"}:
+            t_where = [
+                _match(H.c[name], q)
+                for name in ("text", "raw_text", "source_name", "title")
+            ]
+            if matched_tid is not None:
+                t_where.append(H.c.id == matched_tid)
             field = case(
                 (_match(H.c.text, q), literal("text")),
                 (_match(H.c.raw_text, q), literal("raw_text")),
                 (_match(H.c.title, q), literal("title")),
-                else_=literal("source_name"),
+                (_match(H.c.source_name, q), literal("source_name")),
+                else_=literal("ref"),
             )
             content = case(
-                (_match(H.c.text, q), H.c.text),
-                (_match(H.c.raw_text, q), H.c.raw_text),
-                (_match(H.c.title, q), H.c.title),
-                else_=H.c.source_name,
+                (_match(H.c.text, q), _excerpt(H.c.text, q)),
+                (_match(H.c.raw_text, q), _excerpt(H.c.raw_text, q)),
+                (_match(H.c.title, q), _excerpt(H.c.title, q)),
+                (_match(H.c.source_name, q), _excerpt(H.c.source_name, q)),
+                else_=func.substr(H.c.text, 1, 320),
             )
             statements.append(
                 select(
@@ -583,23 +667,29 @@ class HistoryStore:
                         "title"
                     ),
                     H.c.timestamp,
-                    _excerpt(content, q).label("excerpt"),
+                    content.label("excerpt"),
                     field.label("matched_field"),
                     literal(None).label("start_s"),
                     literal(None).label("end_s"),
                     H.c.origin_device_id,
                     _time(H.c.timestamp).label("sort_time"),
                 ).where(
-                    or_(
-                        *(
-                            _match(H.c[name], q)
-                            for name in ("text", "raw_text", "source_name", "title")
-                        )
-                    ),
+                    or_(*t_where),
                     *_filters(H, H.c.timestamp, **filters),
                 )
             )
         if kind in {"all", "meeting"}:
+            m_where = [_match(M.c.title, q)]
+            if matched_mid is not None:
+                m_where.append(M.c.id == matched_mid)
+            m_field = case(
+                (_match(M.c.title, q), literal("title")),
+                else_=literal("ref"),
+            )
+            m_excerpt = case(
+                (_match(M.c.title, q), _excerpt(M.c.title, q)),
+                else_=func.coalesce(M.c.title, literal("")),
+            )
             statements.append(
                 select(
                     literal("meeting").label("kind"),
@@ -607,13 +697,13 @@ class HistoryStore:
                     M.c.id.label("meeting_id"),
                     M.c.title,
                     M.c.started_at.label("timestamp"),
-                    _excerpt(M.c.title, q).label("excerpt"),
-                    literal("title").label("matched_field"),
+                    m_excerpt.label("excerpt"),
+                    m_field.label("matched_field"),
                     literal(None).label("start_s"),
                     literal(None).label("end_s"),
                     M.c.origin_device_id,
                     _time(M.c.started_at).label("sort_time"),
-                ).where(_match(M.c.title, q), *_filters(M, M.c.started_at, **filters))
+                ).where(or_(*m_where), *_filters(M, M.c.started_at, **filters))
             )
             statements.append(
                 select(
@@ -632,6 +722,68 @@ class HistoryStore:
                 .select_from(S.join(M))
                 .where(_match(S.c.text, q), *_filters(M, M.c.started_at, **filters))
             )
+
+        def enrich_search_rows(conn, rows: list[dict]) -> list[dict]:
+            t_ids = [
+                r["id"]
+                for r in rows
+                if r["kind"] == "transcription" and r.get("origin_device_id") is None
+            ]
+            m_ids = list({
+                r["meeting_id"]
+                for r in rows
+                if r["kind"] in {"meeting", "segment"}
+                and r.get("origin_device_id") is None
+                and r.get("meeting_id")
+            })
+            t_refs: dict[str, str | None] = {}
+            if t_ids:
+                t_rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        select(
+                            H.c.id,
+                            H.c.ref_prefix,
+                            H.c.record_number,
+                            H.c.entry_kind,
+                            H.c.origin_device_id,
+                        ).where(H.c.id.in_(t_ids))
+                    ).mappings()
+                ]
+                for enriched_t in self._enrich_transcription_rows(conn, t_rows):
+                    t_refs[enriched_t["id"]] = enriched_t.get("ref")
+            m_refs: dict[str, str | None] = {}
+            if m_ids:
+                m_rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        select(M.c.id, M.c.meeting_number, M.c.origin_device_id).where(
+                            M.c.id.in_(m_ids)
+                        )
+                    ).mappings()
+                ]
+                needs_m_fallback = any(
+                    r.get("origin_device_id") is None and r.get("meeting_number") is None
+                    for r in m_rows
+                )
+                m_fallback = load_local_meeting_numbers(conn, M) if needs_m_fallback else {}
+                for mr in m_rows:
+                    if mr.get("origin_device_id") is None:
+                        raw_num = mr.get("meeting_number")
+                        num = (
+                            raw_num
+                            if type(raw_num) is int and raw_num >= 1
+                            else m_fallback.get(mr["id"])
+                        )
+                        m_refs[mr["id"]] = format_meeting_ref(num) or None
+            for row in rows:
+                if row.get("origin_device_id") is not None:
+                    row["ref"] = None
+                elif row["kind"] == "transcription":
+                    row["ref"] = t_refs.get(row["id"])
+                else:
+                    row["ref"] = m_refs.get(row.get("meeting_id") or "")
+            return rows
 
         def with_resource(row):
             record_id = quote(row["id"], safe="")
@@ -654,5 +806,6 @@ class HistoryStore:
             descending=[True, False, False],
             limit=limit,
             cursor=cursor,
+            enrich_rows=enrich_search_rows,
             transform=with_resource,
         )

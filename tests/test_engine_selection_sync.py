@@ -208,8 +208,8 @@ def test_the_main_window_tabs_follow_a_choice_once_it_is_saved(qapp):
     with patch("ui_qt.dialogs.meeting_intro_dialog.maybe_show_meeting_mode_intro"):
         window = MainWindow()
     try:
-        window._ensure_screen("upload")
-        record, upload = window.existing_transcription_tabs()
+        (record,) = window.existing_transcription_tabs()
+        assert window.upload_file_tab is record
         # The controller saves a choice it accepts; stand in for it.
         from config import config
 
@@ -218,7 +218,7 @@ def test_the_main_window_tabs_follow_a_choice_once_it_is_saved(qapp):
 
         record.choose_backend("Moonshine")
 
-        assert upload.current_backend() == "Moonshine"
-        assert not upload.local_engine.isHidden()
+        assert record.current_backend() == "Moonshine"
+        assert not record.local_engine.isHidden()
     finally:
         window.close()

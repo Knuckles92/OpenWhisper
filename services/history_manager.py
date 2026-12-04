@@ -167,6 +167,8 @@ class HistoryManager:
         cleanup_provider: Optional[str] = None,
         cleanup_model: Optional[str] = None,
         source_name: Optional[str] = None,
+        ref_prefix: Optional[str] = None,
+        record_number: Optional[int] = None,
         **columns,
     ) -> HistoryEntry:
         """Persist a transcription and optionally retain its source audio.
@@ -200,10 +202,12 @@ class HistoryManager:
             cleanup_provider=cleanup_provider,
             cleanup_model=cleanup_model,
             source_name=source_name,
+            ref_prefix=ref_prefix,
+            record_number=record_number,
             **context,
         )
 
-        db.add_history_entry(
+        assigned = db.add_history_entry(
             entry_id=entry.id,
             text=entry.text,
             timestamp=entry.timestamp,
@@ -216,8 +220,12 @@ class HistoryManager:
             cleanup_provider=entry.cleanup_provider,
             cleanup_model=entry.cleanup_model,
             source_name=entry.source_name,
+            ref_prefix=ref_prefix,
+            record_number=record_number,
             **context,
         )
+        if isinstance(assigned, tuple) and len(assigned) == 2:
+            entry.ref_prefix, entry.record_number = assigned
 
         logger.info(f"Added history entry: {entry.id[:8]}...")
         if entry.entry_kind == FAILED_RECORDING_KIND:

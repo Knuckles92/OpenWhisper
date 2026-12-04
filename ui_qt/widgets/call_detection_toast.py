@@ -37,6 +37,7 @@ from PyQt6.QtGui import QColor, QCursor, QPainter
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
+    QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QToolButton,
@@ -175,22 +176,31 @@ class CallDetectionCard(QWidget):
 
         self._build()
 
+        # Fade at paint time instead of animating QWidget.windowOpacity:
+        # on Windows, setting windowOpacity to 0 / animating it on a
+        # WA_TranslucentBackground (WS_EX_LAYERED) window leaves Win32
+        # hit-testing click-through so hovers and clicks pass straight through.
+        self._fade: float = 1.0
+
         self._enter_pos = QPropertyAnimation(self, b"pos", self)
         self._enter_pos.setDuration(ENTER_MS)
         self._enter_pos.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._enter_fade = QPropertyAnimation(self, b"windowOpacity", self)
+        self._enter_fade = QVariantAnimation(self)
         self._enter_fade.setDuration(ENTER_MS)
         self._enter_fade.setStartValue(0.0)
         self._enter_fade.setEndValue(1.0)
         self._enter_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._enter_fade.valueChanged.connect(self._set_fade)
         self._enter = QParallelAnimationGroup(self)
         self._enter.addAnimation(self._enter_pos)
         self._enter.addAnimation(self._enter_fade)
+        self._enter.finished.connect(self._finish_enter)
 
-        self._exit = QPropertyAnimation(self, b"windowOpacity", self)
+        self._exit = QVariantAnimation(self)
         self._exit.setDuration(EXIT_MS)
         self._exit.setEndValue(0.0)
         self._exit.setEasingCurve(QEasingCurve.Type.InCubic)
+        self._exit.valueChanged.connect(self._set_fade)
         self._exit.finished.connect(self._finish_exit)
 
     @property
@@ -458,34 +468,54 @@ class CallDetectionCard(QWidget):
         # Compositor-managed desktops place and fade windows themselves.
         return not compositor_managed()
 
+    def _set_fade(self, value: float) -> None:
+        fade = max(0.0, min(1.0, float(value)))
+        self._fade = fade
+        if fade >= 1.0:
+            if self._surface.graphicsEffect() is not None:
+                self._surface.setGraphicsEffect(None)
+        else:
+            effect = self._surface.graphicsEffect()
+            if not isinstance(effect, QGraphicsOpacityEffect):
+                effect = QGraphicsOpacityEffect(self._surface)
+                self._surface.setGraphicsEffect(effect)
+            effect.setOpacity(fade)
+        self.update()
+
+    def _finish_enter(self) -> None:
+        self._set_fade(1.0)
+
     def _show_in_corner(self) -> None:
         # Hidden cards can still have the previous mode's surface size hint.
         self._surface_layout.activate()
         self.adjustSize()
         target = self._corner_pos()
-        exiting = self._exit.state() == QPropertyAnimation.State.Running
+        exiting = self._exit.state() == QVariantAnimation.State.Running
         self._exit.stop()
         if self.isVisible() and not exiting:
             # Switching modes on a card already on screen: just re-seat it.
             self._enter.stop()
-            self.setWindowOpacity(1.0)
+            self._set_fade(1.0)
             if target is not None:
                 self.move(target)
             self.raise_()
             return
         if target is None:
-            self.setWindowOpacity(1.0)
+            self._enter.stop()
+            self._set_fade(1.0)
             self.show()
             self.raise_()
             return
         if not self._animates():
-            self.setWindowOpacity(1.0)
+            self._enter.stop()
+            self._set_fade(1.0)
             self.move(target)
             self.show()
             self.raise_()
             return
+        self._enter.stop()
         start = target + QPoint(0, ENTER_RISE_PX)
-        self.setWindowOpacity(0.0)
+        self._set_fade(0.0)
         self.move(start)
         self.show()
         self.raise_()
@@ -496,20 +526,23 @@ class CallDetectionCard(QWidget):
     def _animate_out(self) -> None:
         self._enter.stop()
         if not self.isVisible():
+            self._set_fade(1.0)
             return
         if not self._animates():
             self.hide()
+            self._set_fade(1.0)
             return
-        if self._exit.state() == QPropertyAnimation.State.Running:
+        if self._exit.state() == QVariantAnimation.State.Running:
             return
-        self._exit.setStartValue(self.windowOpacity())
+        self._exit.setStartValue(self._fade)
+        self._exit.setEndValue(0.0)
         self._exit.start()
 
     def _finish_exit(self) -> None:
         # A new presentation during the fade stops it before this runs.
         if self._mode == "idle":
             self.hide()
-        self.setWindowOpacity(1.0)
+        self._set_fade(1.0)
 
     def _corner_pos(self) -> Optional[QPoint]:
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
@@ -525,6 +558,8 @@ class CallDetectionCard(QWidget):
         )
 
     def paintEvent(self, event) -> None:
+        if self._fade <= 0.0:
+            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -533,7 +568,10 @@ class CallDetectionCard(QWidget):
         # the dark theme. Same recipe as the walkthrough panel.
         strength = 12 if current_palette().is_dark else 7
         for i in range(SHADOW, 0, -2):
-            painter.setBrush(QColor(0, 0, 0, int(strength * (1 - i / SHADOW) + 2)))
+            alpha = int((strength * (1 - i / SHADOW) + 2) * self._fade)
+            if alpha <= 0:
+                continue
+            painter.setBrush(QColor(0, 0, 0, alpha))
             painter.drawRoundedRect(
                 card.adjusted(-i, -i + SHADOW_DROP, i, i + SHADOW_DROP),
                 SURFACE_RADIUS + i,

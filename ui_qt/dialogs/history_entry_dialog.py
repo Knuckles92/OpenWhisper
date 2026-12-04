@@ -18,12 +18,14 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from services import annotations as record_annotations
 from services.format_utils import format_audio_duration, format_file_size
+from services.history_refs import entry_ref
 from services.history_manager import (
     AI_VERSION,
     ORIGINAL_VERSION,
@@ -58,6 +60,18 @@ _DIALOG_STYLE = """
     }
     QWidget#historyEntryVersionToggle {
         background-color: transparent;
+    }
+    QToolButton#historyEntryRef {
+        color: @accent-soft;
+        background-color: rgba(@accent-rgb, 0.14);
+        border: 1px solid @accent-tint-border;
+        border-radius: 6px;
+        padding: 1px 7px;
+        font-size: 11px;
+        font-weight: 700;
+    }
+    QToolButton#historyEntryRef:hover {
+        background-color: rgba(@accent-rgb, 0.24);
     }
     QLabel#historyEntryTitle {
         color: @text;
@@ -150,6 +164,7 @@ class HistoryEntryDialog(QDialog):
         """
         super().__init__(parent)
         self.entry = entry
+        self.entry_ref = entry_ref(entry)
         self._failed_recording = getattr(entry, "entry_kind", None) == FAILED_RECORDING_KIND
         self._read_versions(entry)
         self._showing_raw = self._version == ORIGINAL_VERSION
@@ -173,6 +188,13 @@ class HistoryEntryDialog(QDialog):
         self._setup_ui()
         self._setup_shortcuts()
 
+    def _copy_ref(self) -> None:
+        if not self.entry_ref:
+            return
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self.entry_ref)
+
     def _setup_ui(self) -> None:
         """Build header, metadata, transcript body, and action footer."""
         outer = QVBoxLayout(self)
@@ -181,6 +203,18 @@ class HistoryEntryDialog(QDialog):
 
         header = QHBoxLayout()
         header.setSpacing(10)
+        if self.entry_ref:
+            self.ref_badge = QToolButton()
+            self.ref_badge.setObjectName("historyEntryRef")
+            self.ref_badge.setText(self.entry_ref)
+            self.ref_badge.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.ref_badge.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self.ref_badge.setToolTip(f"Click to copy reference {self.entry_ref} (usable in MCP/chat)")
+            self.ref_badge.setAccessibleName(f"Copy reference {self.entry_ref}")
+            self.ref_badge.clicked.connect(self._copy_ref)
+            header.addWidget(self.ref_badge)
+        else:
+            self.ref_badge = None
         title = QLabel(self.entry.formatted_timestamp)
         title.setObjectName("historyEntryTitle")
         title.setAccessibleName("Transcription timestamp")

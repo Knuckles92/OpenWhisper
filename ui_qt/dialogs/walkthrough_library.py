@@ -99,6 +99,15 @@ _STYLE = """
         color: @text-secondary;
         font-size: 12px;
     }
+    QLabel#wlEntryRef {
+        color: @accent-soft;
+        background-color: rgba(@accent-rgb, 0.12);
+        border: 1px solid @accent-tint-border;
+        border-radius: 5px;
+        padding: 0px 5px;
+        font-size: 11px;
+        font-weight: 700;
+    }
     QLabel#wlPill {
         color: @accent-soft;
         background-color: rgba(@accent-rgb, 0.12);
@@ -149,6 +158,13 @@ class _Entry(QWidget):
         column.addWidget(title)
         top = QHBoxLayout()
         top.setSpacing(6)
+        if summary.ref:
+            self.ref_label = QLabel(summary.ref)
+            self.ref_label.setObjectName("wlEntryRef")
+            self.ref_label.setToolTip(f"Walkthrough reference {summary.ref} (usable in MCP/chat)")
+            top.addWidget(self.ref_label)
+        else:
+            self.ref_label = None
         day = QLabel(_day(when, today) if when else summary.folder.name)
         day.setObjectName("wlEntryTime")
         top.addWidget(day)
@@ -167,7 +183,7 @@ class _Entry(QWidget):
         if summary.pill:
             bottom.addWidget(_pill(summary.pill, summary.pill_tone))
         column.addLayout(bottom)
-        self.summary = ", ".join(filter(None, (summary.title, day.text(),
+        self.summary = ", ".join(filter(None, (summary.ref, summary.title, day.text(),
                                                 _time(when) if when else "",
                                                 summary.meta, summary.pill)))
 

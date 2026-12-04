@@ -389,17 +389,19 @@ def test_walkthrough_numbering_monotonic_and_resolution(tmp_path):
     f1 = _make_walkthrough(root, "2026-11-20_10-00-00", "Legacy one", number=None)
     f2 = _make_walkthrough(root, "2026-11-20_10-05-00", "Legacy two", number=None)
     assert library.folder_numbers(root) == {f1: 1, f2: 2}
-    assert library.format_number(1) == "#001"
+    assert library.format_number(1) == "W-001"
+    assert library.parse_ref_number("W-001") == 1
     assert library.parse_ref_number("#001") == 1
     assert library.parse_ref_number("wt-002") == 2
 
     n3 = library.allocate_number(root)
     assert n3 == 3
     f3 = _make_walkthrough(root, "2026-11-20_10-10-00", "Numbered three", number=n3)
+    assert library.resolve_folder(root, "W-003") == f3
     assert library.resolve_folder(root, "#003") == f3
     assert library.resolve_folder(root, "latest") == f3
 
-    # Deleting #003 still allocates #004 next (never collides/reuses)
+    # Deleting W-003 still allocates W-004 next (never collides/reuses)
     library.delete_entry(f3)
     assert library.allocate_number(root) == 4
 
@@ -426,15 +428,15 @@ def test_walkthrough_ready_card_shows_and_copies_ref_badge(tmp_path, monkeypatch
         first_shot=folder / "shot-1.png",
         number=7,
     )
-    assert result.ref == "#007"
+    assert result.ref == "W-007"
     card = WalkthroughReadyCard()
     try:
         card.present(result, copied=True)
         assert not card.ref_badge.isHidden()
-        assert card.ref_badge.text() == "#007"
+        assert card.ref_badge.text() == "W-007"
         card.ref_badge.click()
-        assert app.clipboard().text() == "#007"
-        assert "#007" in card.subtitle.text()
+        assert app.clipboard().text() == "W-007"
+        assert "W-007" in card.subtitle.text()
     finally:
         card.close()
         card.deleteLater()
@@ -499,16 +501,17 @@ def test_full_app_control_tools_when_permitted(env):
     assert _data(_call(client, "manage_recovered_meeting", {"meeting_id": "m1", "action": "finalize"}))["action"] == "finalize"
     assert _data(_call(client, "open_meeting_view", {"view": "report"}))["opened"] is True
 
-    # Walkthroughs: read by #001, #002, latest, and include_images
+    # Walkthroughs: read by W-001, #001, #002, latest, and include_images
     listed = _data(_call(client, "list_walkthroughs", {"q": "#002"}))
     assert len(listed["walkthroughs"]) == 1
-    assert listed["walkthroughs"][0]["ref"] == "#002"
-    wt = _data(_call(client, "get_walkthrough", {"ref": "#001", "include_images": True}))
-    assert wt["ref"] == "#001"
+    assert listed["walkthroughs"][0]["ref"] == "W-002"
+    wt = _data(_call(client, "get_walkthrough", {"ref": "W-001", "include_images": True}))
+    assert wt["ref"] == "W-001"
     assert wt["shots"] == 1
     assert len(wt["images"]) == 1
     assert wt["images"][0]["mime_type"] == "image/png"
-    assert _data(_call(client, "get_walkthrough", {"ref": "latest"}))["ref"] == "#002"
+    assert _data(_call(client, "get_walkthrough", {"ref": "#001"}))["ref"] == "W-001"
+    assert _data(_call(client, "get_walkthrough", {"ref": "latest"}))["ref"] == "W-002"
 
     # Walkthrough control
     assert _data(_call(client, "start_walkthrough", {"snap_mode": "screen", "auto_mode": True}))["started"] is True

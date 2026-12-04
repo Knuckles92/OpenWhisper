@@ -126,26 +126,20 @@ def test_long_messages_keep_details_and_download_action(tab):
 
 def test_engine_messages_after_an_upload_reach_the_visible_status(tab):
     from ui_qt.ui_controller import UIController
-    from ui_qt.widgets import TabbedContentWidget
-    upload = MagicMock()
-    window = SimpleNamespace(quick_record_tab=tab, upload_file_tab=upload,
-                             set_status=tab.set_status)
-    controller = SimpleNamespace(main_window=window, _transcription_source_tab=TabbedContentWidget.TAB_UPLOAD_FILE)
+    window = SimpleNamespace(quick_record_tab=tab, set_status=tab.set_status)
+    controller = SimpleNamespace(main_window=window, _transcription_source_tab="upload")
     tab.set_engine_busy(True)
     UIController._apply_status_to_main_window(controller, "Downloading model...")
     assert tab.resolved_label.text() == "Downloading model..."
-    upload.set_engine_message.assert_called_once_with("Downloading model...")
 
 
 def test_upload_job_messages_stay_in_the_upload_panel(tab):
     from ui_qt.ui_controller import UIController
-    from ui_qt.widgets import TabbedContentWidget
-    upload = MagicMock()
-    window = SimpleNamespace(quick_record_tab=tab, upload_file_tab=upload,
-                             set_status=MagicMock())
-    controller = SimpleNamespace(main_window=window, _transcription_source_tab=TabbedContentWidget.TAB_UPLOAD_FILE)
+    tab_mock = MagicMock(engine_loading=False)
+    window = SimpleNamespace(quick_record_tab=tab_mock, set_status=MagicMock())
+    controller = SimpleNamespace(main_window=window, _transcription_source_tab="upload")
     UIController._apply_status_to_main_window(controller, "Transcribing chunk 2/3...")
-    upload.set_status.assert_called_once_with("Transcribing chunk 2/3...")
+    tab_mock.set_status.assert_called_once_with("Transcribing chunk 2/3...")
     window.set_status.assert_not_called()
 
 

@@ -195,6 +195,15 @@ _STYLE = """
         border-right: 1px solid rgba(@accent-rgb, 0.35);
         border-bottom: 1px solid rgba(@accent-rgb, 0.35);
     }
+    QLabel#calendarCardRef {
+        color: @accent-soft;
+        background-color: rgba(@accent-rgb, 0.12);
+        border: 1px solid @accent-tint-border;
+        border-radius: 5px;
+        padding: 0px 5px;
+        font-size: 11px;
+        font-weight: 700;
+    }
     QLabel#calendarCardTime {
         color: @text-secondary-strong;
         background: transparent;

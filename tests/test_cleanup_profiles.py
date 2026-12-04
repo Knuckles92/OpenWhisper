@@ -262,7 +262,7 @@ def test_capture_suspends_only_until_release_or_cancel():
 def test_hotkey_dictation_routes_back_from_upload_to_quick_record():
     tab = QuickRecordTab()
     ui = SimpleNamespace(
-        _transcription_source_tab=TabbedContentWidget.TAB_UPLOAD_FILE,
+        _transcription_source_tab="upload",
         main_window=SimpleNamespace(quick_record_tab=tab),
     )
     UIController.on_dictation_started(ui, STARTER_PROFILES[1])

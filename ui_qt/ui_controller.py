@@ -758,11 +758,10 @@ class UIController(QObject):
             self.overlay.set_state(self.overlay.STATE_PROCESSING)
 
     def _display_transcript(self, text: str, raw=None):
-        if self._transcription_source_tab == TabbedContentWidget.TAB_UPLOAD_FILE:
-            tab = self.main_window.upload_file_tab
-            tab.set_transcript(text, raw=raw)
+        tab = self.main_window.quick_record_tab
+        if self._transcription_source_tab == "upload":
+            tab.set_upload_transcript(text, raw=raw)
         else:
-            tab = self.main_window.quick_record_tab
             self.main_window.set_transcript(text, raw=raw)
         tab.expand_transcription()
         self.hide_overlay()
@@ -770,8 +769,8 @@ class UIController(QObject):
     def _display_transcription_error(self, message: str) -> None:
         # The status line says why. The transcript box stays empty, because
         # Copy would copy an error there as if it were a transcript.
-        if self._transcription_source_tab == TabbedContentWidget.TAB_UPLOAD_FILE:
-            self.main_window.upload_file_tab.show_job_error(message)
+        if self._transcription_source_tab == "upload":
+            self.main_window.quick_record_tab.show_job_error(message)
         else:
             self.main_window.clear_transcription()
         self.hide_overlay()
@@ -780,9 +779,8 @@ class UIController(QObject):
     def _apply_status_to_main_window(self, status: str):
         if self.main_window.quick_record_tab.engine_loading:
             self.main_window.set_status(status)
-            self.main_window.upload_file_tab.set_engine_message(status)
-        elif self._transcription_source_tab == TabbedContentWidget.TAB_UPLOAD_FILE:
-            self.main_window.upload_file_tab.set_status(status)
+        elif self._transcription_source_tab == "upload":
+            self.main_window.quick_record_tab.set_status(status)
         else:
             self.main_window.set_status(status)
 
@@ -909,7 +907,6 @@ class UIController(QObject):
             busy: True to disable combos while the engine reloads, else False.
         """
         self.main_window.quick_record_tab.set_engine_busy(busy)
-        self._update_screen("upload", "set_engine_busy", busy)
         self._update_screen("host", "set_engine_busy", busy)
         if not busy:
             self.refresh_model_views()
@@ -923,8 +920,8 @@ class UIController(QObject):
         remote=None,
     ):
         """``remote`` is where a remote engine spent the time (a RemoteTiming)."""
-        if self._transcription_source_tab == TabbedContentWidget.TAB_UPLOAD_FILE:
-            self.main_window.upload_file_tab.set_transcription_stats(
+        if self._transcription_source_tab == "upload":
+            self.main_window.quick_record_tab.set_upload_transcription_stats(
                 transcription_time, audio_duration, file_size, cleanup_time, remote=remote
             )
         else:
@@ -934,10 +931,7 @@ class UIController(QObject):
 
     def clear_transcription_stats(self):
         self.main_window.clear_transcription_stats()
-        # The Upload tab is built on first visit; a recording must not build it.
-        upload = self.main_window._screen_widgets.get("upload")
-        if upload is not None:
-            upload.clear_transcription_stats()
+        self.main_window.quick_record_tab.file_info_card.clear_result()
 
     def set_status(self, status: str):
         self.status_changed.emit(status)
@@ -1015,21 +1009,19 @@ class UIController(QObject):
 
     def _upload_job_active(self) -> bool:
         return (
-            self._transcription_source_tab == TabbedContentWidget.TAB_UPLOAD_FILE
-            and (not isinstance(getattr(self.main_window, "_screen_widgets", None), dict)
-                 or "upload" in self.main_window._screen_widgets)
-            and self.main_window.upload_file_tab.is_transcribing
+            self._transcription_source_tab == "upload"
+            and self.main_window.quick_record_tab.is_transcribing
         )
 
     def _route_upload_progress(self, state: OverlayState) -> bool:
-        """Send an upload job's stage to the Upload File card.
+        """Send an upload job's stage to the Quick Record file card.
 
         Returns:
             True when the state was handled inline and the overlay must stay
             out of it. ``NONE`` is passed to the card as well but returns
             False so the shared teardown still runs.
         """
-        tab = self.main_window.upload_file_tab
+        tab = self.main_window.quick_record_tab
         if state is OverlayState.NONE:
             tab.set_progress_state(state)
             return False
@@ -1046,7 +1038,7 @@ class UIController(QObject):
         ``large_file_detected`` only fires for files the backend splits.
         """
         if self._upload_job_active():
-            self.main_window.upload_file_tab.set_large_file_stage(file_size_mb)
+            self.main_window.quick_record_tab.set_large_file_stage(file_size_mb)
             return
         self.overlay.set_large_file_info(file_size_mb)
         self.overlay.show_at_cursor(self.overlay.STATE_LARGE_FILE_SPLITTING)
@@ -1495,7 +1487,7 @@ class UIController(QObject):
 
         tabs = {
             "meetings": TabbedContentWidget.TAB_MEETING_MODE,
-            "files": TabbedContentWidget.TAB_UPLOAD_FILE,
+            "files": TabbedContentWidget.TAB_QUICK_RECORD,
             "walkthroughs": TabbedContentWidget.TAB_WALKTHROUGH,
         }
         pages = {
@@ -1854,7 +1846,6 @@ class UIController(QObject):
 
     def refresh_cleanup_controls(self):
         self.main_window.quick_record_tab.load_cleanup_setting()
-        self._update_screen("upload", "load_cleanup_setting")
 
     def refresh_live_preview_controls(self):
         self.main_window.refresh_live_preview_controls()
@@ -1863,8 +1854,17 @@ class UIController(QObject):
         self.main_window.refresh_echo_cancel_controls()
 
     def _apply_ui_font_scale(self, percent: int) -> None:
-        apply_ui_font_scale(percent)
-        self._redraw_rendered_text()
+        priority = (
+            self._settings_dialog
+            if self._settings_dialog is not None and self._settings_dialog.isVisible()
+            else None
+        )
+        apply_ui_font_scale(
+            percent,
+            defer_background=True,
+            priority_window=priority,
+            on_complete=self._redraw_rendered_text,
+        )
 
     def _apply_ui_theme(self, preference: str) -> None:
         if apply_ui_theme(preference):
@@ -2035,7 +2035,6 @@ class UIController(QObject):
 
     def on_model_download_started(self, model_name: str):
         self.main_window.quick_record_tab.set_model_downloading(model_name, True)
-        self._update_screen("upload", "set_model_downloading", model_name, True)
         models, downloads = self._settings_parts()
         if downloads is not None:
             downloads.set_downloading(model_name)
@@ -2061,7 +2060,6 @@ class UIController(QObject):
 
     def on_model_download_finished(self, model_name: str, success: bool):
         self.main_window.quick_record_tab.set_model_downloading(model_name, False)
-        self._update_screen("upload", "set_model_downloading", model_name, False)
         models, downloads = self._settings_parts()
         if downloads is not None:
             downloads.finish_download(model_name, success)
@@ -2772,15 +2770,15 @@ class UIController(QObject):
     def _on_upload_file_transcribe(
         self, audio_path: str, duration_seconds: float = 0.0
     ):
-        self._transcription_source_tab = TabbedContentWidget.TAB_UPLOAD_FILE
-        logger.info(f"Upload tab transcription started: {audio_path}")
+        self._transcription_source_tab = "upload"
+        logger.info(f"File upload transcription started: {audio_path}")
         if self.on_upload_audio:
             self.on_upload_audio(audio_path, duration_seconds)
 
     def _on_upload_files_transcribe(self, request) -> None:
-        self._transcription_source_tab = TabbedContentWidget.TAB_UPLOAD_FILE
+        self._transcription_source_tab = "upload"
         logger.info(
-            "Upload tab batch transcription started: %d files", len(request.items)
+            "File upload batch transcription started: %d files", len(request.items)
         )
         if self.on_upload_audio_files:
             self.on_upload_audio_files(request)
@@ -2788,8 +2786,8 @@ class UIController(QObject):
     def _on_upload_cancel(self) -> None:
         """Stop an upload job without touching the recording state.
 
-        ``cancel_recording`` is for the Quick Record tab: it flips the recording
-        flag and clears that tab's transcript, neither of which an upload owns.
+        ``cancel_recording`` is for mic recordings: it flips the recording
+        flag and clears that transcript, neither of which an upload owns.
         """
         if not self._upload_job_active():
             return
@@ -2799,7 +2797,7 @@ class UIController(QObject):
 
     def set_batch_progress(self, position: int, total: int, source_name: str) -> None:
         if self._upload_job_active():
-            self.main_window.upload_file_tab.set_batch_progress(
+            self.main_window.quick_record_tab.set_batch_progress(
                 position, total, source_name
             )
 
@@ -2807,26 +2805,26 @@ class UIController(QObject):
         self, position: int, success: bool, transcript: str = ""
     ) -> None:
         if self._upload_job_active():
-            self.main_window.upload_file_tab.set_batch_item_finished(
+            self.main_window.quick_record_tab.set_batch_item_finished(
                 position, success, transcript
             )
 
     def set_batch_result(self, result) -> None:
-        """Pass completed batch structure to the Upload File reading window."""
-        if self._transcription_source_tab == TabbedContentWidget.TAB_UPLOAD_FILE:
-            self.main_window.upload_file_tab.set_batch_result(result)
+        """Pass completed batch structure to the reading window."""
+        if self._transcription_source_tab == "upload":
+            self.main_window.quick_record_tab.set_batch_result(result)
 
     def _on_quick_record_copy(self, text: str):
         succeeded = self.copy_to_clipboard(text)
         self.main_window.quick_record_tab.show_copy_result(succeeded)
 
     def _on_upload_copy(self, text: str):
-        """Copy Upload File transcript text through the shared clipboard path."""
+        """Copy uploaded file transcript text through the shared clipboard path."""
         if self.copy_to_clipboard(text):
-            self.main_window.upload_file_tab.set_status("Copied to clipboard")
+            self.main_window.quick_record_tab.set_status("Copied to clipboard")
             self.show_copied_animation()
         else:
-            self.main_window.upload_file_tab.set_status("Copy failed")
+            self.main_window.quick_record_tab.set_status("Copy failed")
 
     def switch_to_tab(self, index: int):
         # A meeting starting here needs its tab, even on a host.

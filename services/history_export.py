@@ -48,6 +48,8 @@ _JSON_FIELDS = (
     "entry_kind",
     "cleaned_text",
     "language",
+    "ref_prefix",
+    "record_number",
 )
 
 
@@ -80,6 +82,8 @@ def serialize_history_entry(entry: Any) -> Dict[str, Any]:
         "entry_kind": getattr(entry, "entry_kind", None),
         "cleaned_text": getattr(entry, "cleaned_text", None),
         "language": getattr(entry, "language", None),
+        "ref_prefix": getattr(entry, "ref_prefix", None),
+        "record_number": getattr(entry, "record_number", None),
         "formatted_timestamp": format_timestamp(timestamp) if timestamp else "",
         "preview_text": _preview_text(text),
         "has_audio": bool(audio_file),

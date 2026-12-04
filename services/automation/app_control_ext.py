@@ -1589,6 +1589,7 @@ def list_walkthroughs(*, q: str = "", limit: int = 20, root: Optional[Path] = No
     folders = library.entries(base)
     numbers = library.folder_numbers(base)
     needle = (q or "").strip().casefold()
+    wanted_num = library.parse_ref_number(needle) if needle else None
     items: list[dict[str, Any]] = []
     for folder in folders:
         num = numbers.get(folder)
@@ -1601,7 +1602,7 @@ def list_walkthroughs(*, q: str = "", limit: int = 20, root: Optional[Path] = No
         if doc is None:
             title = "Interrupted walkthrough" if draft else "Unreadable walkthrough"
             haystack = f"{ref} {folder.name} {title}".casefold()
-            if needle and needle not in haystack:
+            if needle and needle not in haystack and not (wanted_num is not None and num == wanted_num):
                 continue
             items.append({
                 "ref": ref,
@@ -1620,7 +1621,7 @@ def list_walkthroughs(*, q: str = "", limit: int = 20, root: Optional[Path] = No
             written_up = library.written_up(folder)
             if needle:
                 haystack = " ".join([ref, folder.name, title, *(s.text for s in doc.sections)]).casefold()
-                if needle not in haystack:
+                if needle not in haystack and not (wanted_num is not None and num == wanted_num):
                     continue
             items.append({
                 "ref": ref,
