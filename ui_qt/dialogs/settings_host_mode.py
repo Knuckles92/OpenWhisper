@@ -17,8 +17,8 @@ import time
 from datetime import datetime, timezone
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from PyQt6.QtCore import QEvent, QObject, QRectF, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QDesktopServices, QPainter, QPainterPath, QPen
+from PyQt6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices, QMouseEvent, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -56,7 +57,6 @@ from ui_qt.utils.palette import current_palette
 from ui_qt.utils.restyle import set_style_property
 from ui_qt.widgets import (
     Button,
-    DangerButton,
     ElidingComboBox,
     InfoTile,
     NoWheelSpinBox,
@@ -66,6 +66,7 @@ from ui_qt.widgets import (
 from ui_qt.widgets.buttons import compact_primary_button, neutral_button
 from ui_qt.widgets.eliding_label import ElidingLabel
 from ui_qt.widgets.engine_field import EngineStatus, StatusDot
+from ui_qt.widgets.flow_layout import FlowLayout
 from ui_qt.widgets.settings_switch import SettingsSwitch
 
 logger = logging.getLogger(__name__)
@@ -210,6 +211,82 @@ def _default_folder_specs() -> Tuple[StoredFolderSummary, ...]:
 # ---- Adaptive & Custom Painted Widgets ----
 
 
+_FOLDER_ICONS: Dict[str, str] = {
+    "dictation_audio": "microphone-blue.svg",
+    "meeting_spools": "users-amber.svg",
+    "walkthrough_captures": "file-text-blue.svg",
+    "staging_exports": "cloud-upload-blue.svg",
+    "invite_cache": "download-blue.svg",
+    "database": "stack-purple.svg",
+}
+
+
+def _host_row_button(
+    text: str,
+    *,
+    object_name: str,
+    danger: bool = False,
+) -> QPushButton:
+    """Compact secondary/danger action button sized cleanly for framed list rows."""
+    btn = QPushButton(text)
+    btn.setObjectName(object_name)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    set_style_property(btn, "hostRowAction", "danger" if danger else "neutral")
+    return btn
+
+
+class _FlowBox(QWidget):
+    """Height-for-width container wrapping children with ``FlowLayout``."""
+
+    def __init__(
+        self,
+        *,
+        object_name: str = "hostFlowRow",
+        spacing: int = 6,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName(object_name)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.flow = FlowLayout(self, spacing=spacing)
+
+    def add_widget(self, widget: QWidget) -> None:
+        self.flow.addWidget(widget)
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self.flow.heightForWidth(max(1, width))
+
+    def sizeHint(self) -> QSize:
+        width = self.width() if self.width() > 0 else round(420 * current_ui_font_scale() / 100)
+        return QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self) -> QSize:
+        width = self.width() if self.width() > 0 else round(420 * current_ui_font_scale() / 100)
+        return QSize(0, self.heightForWidth(max(width, 1)))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if event.oldSize().width() != event.size().width():
+            self.updateGeometry()
+
+
+def _row_actions_strip(buttons: Sequence[QWidget], *, spacing: int = 6) -> QWidget:
+    """Inline action button cluster that stays transparent on framed rows."""
+    strip = QWidget()
+    strip.setObjectName("hostRowActions")
+    strip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+    row = QHBoxLayout(strip)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(spacing)
+    for btn in buttons:
+        row.addWidget(btn)
+    return strip
+
+
 class _AdaptiveRow(QWidget):
     """Horizontal row when children fit within available width, vertical stack when narrow."""
 
@@ -218,6 +295,7 @@ class _AdaptiveRow(QWidget):
         items: Sequence[Optional[Tuple[QWidget, int]]],
         *,
         spacing: int = 8,
+        align_vcenter: bool = True,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -225,6 +303,7 @@ class _AdaptiveRow(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._entries = list(items)
         self._widget_entries = [entry for entry in self._entries if entry is not None]
+        self._align_vcenter = align_vcenter
         self._box = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
         self._box.setContentsMargins(0, 0, 0, 0)
         self._box.setSpacing(spacing)
@@ -234,18 +313,69 @@ class _AdaptiveRow(QWidget):
             else:
                 self._box.addWidget(entry[0], entry[1])
 
-    def reflow(self) -> None:
-        visible = [w for w, _stretch in self._widget_entries if not w.isHidden()]
-        needed = sum(max(w.sizeHint().width(), w.minimumWidth()) for w in visible)
+    @staticmethod
+    def _entry_needed_width(widget: QWidget, stretch: int) -> int:
+        if stretch > 0:
+            if isinstance(widget, ElidingLabel):
+                return max(widget.minimumSizeHint().width(), widget.minimumWidth(), 160)
+            if isinstance(widget, WrappedLabel):
+                return max(widget.minimumSizeHint().width(), widget.minimumWidth(), 140)
+            return max(widget.minimumSizeHint().width(), widget.minimumWidth(), 140)
+        return max(widget.sizeHint().width(), widget.minimumWidth())
+
+    def _is_narrow_for(self, avail: int) -> bool:
+        visible = [(w, stretch) for w, stretch in self._widget_entries if not w.isHidden()]
+        needed = sum(self._entry_needed_width(w, stretch) for w, stretch in visible)
         needed += self._box.spacing() * max(0, len(visible) - 1)
+        return avail > 0 and avail < needed + 6
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        visible = [(w, stretch) for w, stretch in self._widget_entries if not w.isHidden()]
+        if not visible:
+            return 0
+        spacing = self._box.spacing()
+        if self._is_narrow_for(width):
+            total = 0
+            for w, _stretch in visible:
+                h = w.heightForWidth(width) if w.hasHeightForWidth() else w.sizeHint().height()
+                total += max(h, w.minimumSizeHint().height())
+            return total + spacing * max(0, len(visible) - 1)
+        fixed_w = sum(
+            max(w.sizeHint().width(), w.minimumWidth())
+            for w, stretch in visible
+            if stretch == 0
+        )
+        flex_count = sum(1 for _w, stretch in visible if stretch > 0)
+        rem_w = max(1, width - fixed_w - spacing * max(0, len(visible) - 1))
+        per_flex = max(1, rem_w // flex_count) if flex_count else rem_w
+        max_h = 0
+        for w, stretch in visible:
+            w_alloc = per_flex if stretch > 0 else max(w.sizeHint().width(), w.minimumWidth())
+            h = w.heightForWidth(w_alloc) if w.hasHeightForWidth() else w.sizeHint().height()
+            max_h = max(max_h, h, w.minimumSizeHint().height())
+        return max_h
+
+    def sizeHint(self) -> QSize:
+        width = self.width() if self.width() > 0 else round(460 * current_ui_font_scale() / 100)
+        return QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self) -> QSize:
+        width = self.width() if self.width() > 0 else round(460 * current_ui_font_scale() / 100)
+        return QSize(0, self.heightForWidth(max(width, 1)))
+
+    def reflow(self) -> None:
         avail = self.width()
-        narrow = avail > 0 and avail < needed + 6
+        narrow = self._is_narrow_for(avail)
         target_dir = (
             QBoxLayout.Direction.TopToBottom
             if narrow
             else QBoxLayout.Direction.LeftToRight
         )
-        if self._box.direction() != target_dir:
+        direction_changed = self._box.direction() != target_dir
+        if direction_changed:
             self._box.setDirection(target_dir)
         for idx, entry in enumerate(self._entries):
             if entry is None:
@@ -257,8 +387,13 @@ class _AdaptiveRow(QWidget):
                 if item is not None:
                     if narrow and stretch == 0:
                         item.setAlignment(Qt.AlignmentFlag.AlignLeft)
+                    elif not narrow and self._align_vcenter and stretch == 0:
+                        item.setAlignment(Qt.AlignmentFlag.AlignVCenter)
                     else:
                         item.setAlignment(Qt.AlignmentFlag(0))
+        if direction_changed:
+            self._box.invalidate()
+            self.updateGeometry()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -284,8 +419,8 @@ class HostCapacityBar(QWidget):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("hostCapacityBar")
-        self.setMinimumHeight(14)
-        self.setMaximumHeight(14)
+        self.setMinimumHeight(10)
+        self.setMaximumHeight(10)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._total = 0
         self._client = 0
@@ -327,7 +462,7 @@ class HostCapacityBar(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         palette = current_palette()
         rect = QRectF(0.5, 0.5, max(1.0, self.width() - 1.0), max(1.0, self.height() - 1.0))
-        radius = min(6.0, rect.height() / 2.0)
+        radius = min(5.0, rect.height() / 2.0)
 
         clip = QPainterPath()
         clip.addRoundedRect(rect, radius, radius)
@@ -342,7 +477,7 @@ class HostCapacityBar(QWidget):
                 (self._client, palette.color("accent")),
                 (self._temp, palette.color("purple")),
                 (self._other_used, palette.color("slate-border-strong")),
-                (self._reserve, palette.color("warning", 110)),
+                (self._reserve, palette.color("warning", 140)),
             )
             for byte_count, color in segments:
                 if byte_count <= 0:
@@ -370,8 +505,8 @@ class _MiniUsageBar(QWidget):
     def __init__(self, *, tone: str = "accent", parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("hostMiniUsageBar")
-        self.setMinimumHeight(6)
-        self.setMaximumHeight(6)
+        self.setMinimumHeight(4)
+        self.setMaximumHeight(4)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self._ratio = 0.0
         self._tone = tone
@@ -396,12 +531,69 @@ class _MiniUsageBar(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(rect, radius, radius)
         painter.setClipPath(clip)
-        painter.fillRect(rect, palette.color("slate-field"))
+        painter.fillRect(rect, palette.color("slate-border"))
 
         if self._ratio > 0.0:
             token = self._tone if self._tone in ("accent", "warning", "danger", "purple", "success") else "accent"
             fill_w = max(4.0, rect.width() * self._ratio)
             painter.fillRect(QRectF(0.0, 0.0, min(rect.width(), fill_w), rect.height()), palette.color(token))
+
+
+class _HostControlRow(QFrame):
+    """One framed setting row inside ``Disk fullness & storage limits``."""
+
+    def __init__(
+        self,
+        title: str,
+        description: str,
+        control: QWidget,
+        *,
+        switch: Optional[SettingsSwitch] = None,
+        first: bool = False,
+        last: bool = False,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("hostControlRow")
+        self.setProperty("first", first)
+        self.setProperty("last", last)
+        self._switch = switch
+        clickable = switch is not None
+        self.setProperty("clickable", clickable)
+        if clickable:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(14, 11, 14, 11)
+        outer.setSpacing(0)
+
+        text_box = QWidget()
+        text_box.setObjectName("hostControlText")
+        text_box.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        text_col = QVBoxLayout(text_box)
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(2)
+
+        title_lbl = WrappedLabel(title)
+        title_lbl.setObjectName("hostSubcardTitle")
+        desc_lbl = WrappedLabel(description)
+        desc_lbl.setObjectName("hostSubcardDescription")
+        text_col.addWidget(title_lbl)
+        text_col.addWidget(desc_lbl)
+
+        outer.addWidget(_AdaptiveRow([(text_box, 1), (control, 0)], spacing=12))
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if (
+            self._switch is not None
+            and event.button() == Qt.MouseButton.LeftButton
+            and self._switch.isEnabled()
+        ):
+            self._switch.toggle()
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
 
 class _StatMiniCard(QFrame):
@@ -413,7 +605,7 @@ class _StatMiniCard(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         col = QVBoxLayout(self)
         col.setContentsMargins(12, 10, 12, 10)
-        col.setSpacing(2)
+        col.setSpacing(3)
         self.title_label = WrappedLabel(label)
         self.title_label.setObjectName("hostStatLabel")
         self.value_label = ElidingLabel(value)
@@ -448,7 +640,7 @@ class _StatGrid(QWidget):
 
     def reflow(self) -> None:
         scale = current_ui_font_scale()
-        threshold = 680 if scale <= 100 else (760 if scale <= 115 else 860)
+        threshold = 580 if scale <= 100 else (660 if scale <= 115 else 760)
         cols = 4 if self.width() >= threshold else 2
         if cols == self._columns:
             return
@@ -475,7 +667,9 @@ class _StatGrid(QWidget):
 
 
 class _FolderSubcard(QFrame):
-    """One host folder row inside ``folders_tile``."""
+    """One framed host folder row inside ``folders_list``."""
+
+    ICON_SIZE = 18
 
     def __init__(
         self,
@@ -485,91 +679,125 @@ class _FolderSubcard(QFrame):
         on_copy: Callable[[str], None],
         on_clean_temp: Optional[Callable[[], None]] = None,
         on_clear_cache: Optional[Callable[[], None]] = None,
+        first: bool = False,
+        last: bool = False,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setObjectName("hostModeSubcard")
+        self.setObjectName("hostFolderRow")
         self.setProperty("folderKey", spec.key)
+        self.setProperty("first", first)
+        self.setProperty("last", last)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.folder_key = spec.key
         self._current_path = spec.path
 
-        col = QVBoxLayout(self)
-        col.setContentsMargins(12, 10, 12, 10)
-        col.setSpacing(6)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(14, 11, 14, 11)
+        outer.setSpacing(12)
+
+        self.icon_label = QLabel()
+        self.icon_label.setObjectName("hostFolderIcon")
+        self.icon_label.setFixedSize(self.ICON_SIZE, self.ICON_SIZE)
+        icon_name = _FOLDER_ICONS.get(spec.key, "file-music-blue.svg")
+        self.icon_label.setPixmap(design_icon(icon_name).pixmap(self.ICON_SIZE, self.ICON_SIZE))
+        outer.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignTop)
+
+        body = QWidget()
+        body.setObjectName("hostFolderBody")
+        body.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        col = QVBoxLayout(body)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(4)
 
         self.name_label = WrappedLabel(spec.label)
         self.name_label.setObjectName("hostSubcardTitle")
-        self.count_label = WrappedLabel(spec.item_summary)
-        self.count_label.setObjectName("hostSubcardMeta")
-        self.size_label = QLabel(format_file_size(spec.bytes))
-        self.size_label.setObjectName("hostSubcardSize")
-        header = _AdaptiveRow(
-            [(self.name_label, 0), (self.count_label, 1), (self.size_label, 0)],
-            spacing=8,
-        )
-        col.addWidget(header)
 
-        tone = "purple" if spec.cleanable else "accent"
-        self.bar = _MiniUsageBar(tone=tone)
-        col.addWidget(self.bar)
+        self.count_label = QLabel(spec.item_summary)
+        self.count_label.setObjectName("hostFolderCount")
+        self.count_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+        self.size_label = QLabel(format_file_size(spec.bytes))
+        self.size_label.setObjectName("hostFolderSizeBadge")
+        self.size_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+        right_meta = QWidget()
+        right_meta.setObjectName("hostFolderRightMeta")
+        right_meta.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        right_meta_row = QHBoxLayout(right_meta)
+        right_meta_row.setContentsMargins(0, 0, 0, 0)
+        right_meta_row.setSpacing(8)
+        right_meta_row.addWidget(self.count_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        right_meta_row.addWidget(self.size_label, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        header = _AdaptiveRow([(self.name_label, 1), (right_meta, 0)], spacing=8)
+        col.addWidget(header)
 
         self.desc_label = WrappedLabel(spec.description)
         self.desc_label.setObjectName("hostSubcardDescription")
         col.addWidget(self.desc_label)
 
+        tone = "purple" if spec.cleanable else "accent"
+        self.bar = _MiniUsageBar(tone=tone)
+        self.bar.hide()
+        col.addWidget(self.bar)
+
         self.path_label = ElidingLabel(spec.path, mode=Qt.TextElideMode.ElideMiddle)
         self.path_label.setObjectName("hostFolderPath")
         self.path_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.path_label.setToolTip(spec.path)
-        col.addWidget(self.path_label)
 
-        self.open_button = neutral_button(Button("Open folder"))
-        self.open_button.setObjectName(f"hostOpenFolder_{spec.key}")
+        self.open_button = _host_row_button(
+            "Open folder", object_name=f"hostOpenFolder_{spec.key}"
+        )
         self.open_button.clicked.connect(
             lambda _checked=False: on_open(self._current_path, self.folder_key == "database")
         )
-        self.copy_button = neutral_button(Button("Copy path"))
-        self.copy_button.setObjectName(f"hostCopyPath_{spec.key}")
+        self.copy_button = _host_row_button(
+            "Copy path", object_name=f"hostCopyPath_{spec.key}"
+        )
         self.copy_button.clicked.connect(lambda _checked=False: on_copy(self._current_path))
 
-        action_items: List[Optional[Tuple[QWidget, int]]] = [
-            (self.open_button, 0),
-            (self.copy_button, 0),
-        ]
-        self.clean_button: Optional[Button] = None
+        action_buttons: List[QWidget] = [self.open_button, self.copy_button]
+        self.clean_button: Optional[QPushButton] = None
         if spec.key == "staging_exports" and on_clean_temp is not None:
-            btn = neutral_button(Button("Clean temporary"))
-            btn.setObjectName("hostCleanTempButton")
+            btn = _host_row_button("Clean temporary", object_name="hostCleanTempButton")
             btn.setEnabled(False)
             btn.clicked.connect(lambda _checked=False: on_clean_temp())
             self.clean_button = btn
-            action_items.append((btn, 0))
+            action_buttons.append(btn)
         elif spec.key == "invite_cache" and on_clear_cache is not None:
-            btn = neutral_button(Button("Clear cache"))
-            btn.setObjectName("hostClearCacheButton")
+            btn = _host_row_button("Clear cache", object_name="hostClearCacheButton")
             btn.setEnabled(False)
             btn.clicked.connect(lambda _checked=False: on_clear_cache())
             self.clean_button = btn
-            action_items.append((btn, 0))
-        action_items.append(None)
+            action_buttons.append(btn)
 
-        self.actions_row = _AdaptiveRow(action_items, spacing=8)
+        actions_strip = _row_actions_strip(action_buttons, spacing=6)
+        self.actions_row = _AdaptiveRow(
+            [(self.path_label, 1), (actions_strip, 0)],
+            spacing=8,
+        )
         col.addWidget(self.actions_row)
+
+        outer.addWidget(body, 1)
         self.apply_summary(spec, busy=False)
 
     def apply_summary(self, spec: StoredFolderSummary, *, busy: bool = False) -> None:
         self._current_path = spec.path
         self.name_label.setText(spec.label)
         self.count_label.setText(spec.item_summary)
+        has_data = spec.bytes > 0 or spec.item_count > 0
+        set_style_property(self.count_label, "populated", has_data)
         self.size_label.setText(format_file_size(spec.bytes))
+        set_style_property(self.size_label, "populated", spec.bytes > 0)
         self.desc_label.setText(spec.description)
         self.path_label.setText(spec.path)
         self.path_label.setToolTip(spec.path)
         self.bar.set_usage(spec.share_ratio)
+        self.bar.setVisible(spec.share_ratio > 0.0)
         if self.clean_button is not None:
-            has_cleanable = spec.bytes > 0 or spec.item_count > 0
-            self.clean_button.setEnabled(has_cleanable and not busy)
+            self.clean_button.setEnabled(has_data and not busy)
 
 
 def _format_client_breakdown(client: ClientStorageDetail) -> str:
@@ -608,7 +836,7 @@ def _client_paths_tooltip(client: ClientStorageDetail) -> str:
 
 
 class _ClientSubcard(QFrame):
-    """Per-client storage card inside ``clients_tile``."""
+    """Per-client storage row inside ``clients_list``."""
 
     def __init__(
         self,
@@ -618,16 +846,20 @@ class _ClientSubcard(QFrame):
         on_open: Callable[[str], None],
         on_rename: Callable[[ClientStorageDetail], None],
         on_remove: Callable[[ClientStorageDetail], None],
+        first: bool = False,
+        last: bool = False,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setObjectName("hostModeSubcard")
+        self.setObjectName("hostClientRow")
         self.setProperty("deviceId", client.device_id)
+        self.setProperty("first", first)
+        self.setProperty("last", last)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.client = client
 
         col = QVBoxLayout(self)
-        col.setContentsMargins(12, 10, 12, 10)
+        col.setContentsMargins(14, 11, 14, 11)
         col.setSpacing(6)
 
         title_text = (
@@ -641,20 +873,30 @@ class _ClientSubcard(QFrame):
         status_text, status_prop = self._status_info(client)
         self.badge_label = QLabel(status_text)
         self.badge_label.setObjectName("hostClientBadge")
+        self.badge_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         set_style_property(self.badge_label, "status", status_prop)
 
         self.size_label = QLabel(format_file_size(client.total_bytes))
-        self.size_label.setObjectName("hostSubcardSize")
+        self.size_label.setObjectName("hostFolderSizeBadge")
+        self.size_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        set_style_property(self.size_label, "populated", client.total_bytes > 0)
 
-        header = _AdaptiveRow(
-            [(self.name_label, 1), (self.badge_label, 0), (self.size_label, 0)],
-            spacing=8,
-        )
+        right_meta = QWidget()
+        right_meta.setObjectName("hostFolderRightMeta")
+        right_meta.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        right_meta_row = QHBoxLayout(right_meta)
+        right_meta_row.setContentsMargins(0, 0, 0, 0)
+        right_meta_row.setSpacing(8)
+        right_meta_row.addWidget(self.badge_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        right_meta_row.addWidget(self.size_label, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        header = _AdaptiveRow([(self.name_label, 1), (right_meta, 0)], spacing=8)
         col.addWidget(header)
 
         ratio, tone, quota_note = self._bar_info(client, client_quota_bytes)
         self.bar = _MiniUsageBar(tone=tone)
         self.bar.set_usage(ratio, tone=tone)
+        self.bar.setVisible(ratio > 0.0 or client_quota_bytes > 0)
         col.addWidget(self.bar)
 
         self.quota_label = WrappedLabel(quota_note)
@@ -669,30 +911,26 @@ class _ClientSubcard(QFrame):
         self.path_label.setObjectName("hostFolderPath")
         self.path_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.path_label.setToolTip(_client_paths_tooltip(client))
-        col.addWidget(self.path_label)
 
-        self.open_button = neutral_button(Button("Open folder"))
-        self.open_button.setObjectName(f"hostClientOpen_{client.device_id}")
+        self.open_button = _host_row_button(
+            "Open folder", object_name=f"hostClientOpen_{client.device_id}"
+        )
         self.open_button.clicked.connect(lambda _checked=False: on_open(self.client.primary_folder))
 
-        self.rename_button = neutral_button(Button("Rename"))
-        self.rename_button.setObjectName(f"hostClientRename_{client.device_id}")
+        self.rename_button = _host_row_button(
+            "Rename", object_name=f"hostClientRename_{client.device_id}"
+        )
         self.rename_button.clicked.connect(lambda _checked=False: on_rename(self.client))
 
-        self.remove_button = DangerButton("Remove")
-        self.remove_button.setObjectName(f"hostClientRemove_{client.device_id}")
-        self.remove_button.set_base_minimum_size(88, 34)
+        self.remove_button = _host_row_button(
+            "Remove", object_name=f"hostClientRemove_{client.device_id}", danger=True
+        )
         self.remove_button.clicked.connect(lambda _checked=False: on_remove(self.client))
 
-        self.actions_row = _AdaptiveRow(
-            [
-                (self.open_button, 0),
-                (self.rename_button, 0),
-                (self.remove_button, 0),
-                None,
-            ],
-            spacing=8,
+        actions_strip = _row_actions_strip(
+            (self.open_button, self.rename_button, self.remove_button), spacing=6
         )
+        self.actions_row = _AdaptiveRow([(self.path_label, 1), (actions_strip, 0)], spacing=8)
         col.addWidget(self.actions_row)
 
     @staticmethod
@@ -732,7 +970,7 @@ class _ClientSubcard(QFrame):
 
 
 class _OrphanSubcard(QFrame):
-    """Unpaired record owner subcard with Recover and Delete actions."""
+    """Unpaired record owner row with Recover and Delete actions."""
 
     def __init__(
         self,
@@ -743,30 +981,43 @@ class _OrphanSubcard(QFrame):
         on_open: Callable[[str], None],
         on_recover: Callable[[ClientStorageDetail], None],
         on_delete: Callable[[ClientStorageDetail], None],
+        first: bool = False,
+        last: bool = False,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setObjectName("hostModeSubcard")
+        self.setObjectName("hostClientRow")
         self.setProperty("orphanId", orphan.device_id)
+        self.setProperty("first", first)
+        self.setProperty("last", last)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.orphan = orphan
 
         col = QVBoxLayout(self)
-        col.setContentsMargins(12, 10, 12, 10)
+        col.setContentsMargins(14, 11, 14, 11)
         col.setSpacing(6)
 
         self.name_label = WrappedLabel(f"{orphan.name} ({orphan.device_id[:8]})")
         self.name_label.setObjectName("hostSubcardTitle")
         self.badge_label = QLabel("Unpaired")
         self.badge_label.setObjectName("hostClientBadge")
+        self.badge_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         set_style_property(self.badge_label, "status", "orphan")
         self.size_label = QLabel(format_file_size(orphan.total_bytes))
-        self.size_label.setObjectName("hostSubcardSize")
+        self.size_label.setObjectName("hostFolderSizeBadge")
+        self.size_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        set_style_property(self.size_label, "populated", orphan.total_bytes > 0)
 
-        header = _AdaptiveRow(
-            [(self.name_label, 1), (self.badge_label, 0), (self.size_label, 0)],
-            spacing=8,
-        )
+        right_meta = QWidget()
+        right_meta.setObjectName("hostFolderRightMeta")
+        right_meta.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        right_meta_row = QHBoxLayout(right_meta)
+        right_meta_row.setContentsMargins(0, 0, 0, 0)
+        right_meta_row.setSpacing(8)
+        right_meta_row.addWidget(self.badge_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        right_meta_row.addWidget(self.size_label, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        header = _AdaptiveRow([(self.name_label, 1), (right_meta, 0)], spacing=8)
         col.addWidget(header)
 
         self.breakdown_label = WrappedLabel(_format_client_breakdown(orphan))
@@ -777,14 +1028,16 @@ class _OrphanSubcard(QFrame):
         self.path_label.setObjectName("hostFolderPath")
         self.path_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.path_label.setToolTip(_client_paths_tooltip(orphan))
-        col.addWidget(self.path_label)
 
-        self.open_button = neutral_button(Button("Open folder"))
-        self.open_button.setObjectName(f"hostOrphanOpen_{orphan.device_id}")
+        self.open_button = _host_row_button(
+            "Open folder", object_name=f"hostOrphanOpen_{orphan.device_id}"
+        )
         self.open_button.clicked.connect(lambda _checked=False: on_open(self.orphan.primary_folder))
 
-        self.recover_button = neutral_button(Button("Recover to paired client…"))
-        self.recover_button.setObjectName(f"hostOrphanRecover_{orphan.device_id}")
+        self.recover_button = _host_row_button(
+            "Recover to paired client…",
+            object_name=f"hostOrphanRecover_{orphan.device_id}",
+        )
         self.recover_button.setEnabled(can_recover and not busy)
         self.recover_button.setToolTip(
             "Pair the computer first before recovering its records"
@@ -793,21 +1046,20 @@ class _OrphanSubcard(QFrame):
         )
         self.recover_button.clicked.connect(lambda _checked=False: on_recover(self.orphan))
 
-        self.delete_button = DangerButton("Delete records")
-        self.delete_button.setObjectName(f"hostOrphanDelete_{orphan.device_id}")
-        self.delete_button.set_base_minimum_size(110, 34)
+        self.delete_button = _host_row_button(
+            "Delete records",
+            object_name=f"hostOrphanDelete_{orphan.device_id}",
+            danger=True,
+        )
         self.delete_button.setEnabled(not busy)
         self.delete_button.clicked.connect(lambda _checked=False: on_delete(self.orphan))
 
-        self.actions_row = _AdaptiveRow(
-            [
-                (self.open_button, 0),
-                (self.recover_button, 0),
-                (self.delete_button, 0),
-                None,
-            ],
-            spacing=8,
-        )
+        actions_strip = _FlowBox(object_name="hostFlowRow", spacing=6)
+        actions_strip.add_widget(self.open_button)
+        actions_strip.add_widget(self.recover_button)
+        actions_strip.add_widget(self.delete_button)
+        col.addWidget(self.path_label)
+        self.actions_row = actions_strip
         col.addWidget(self.actions_row)
 
 
@@ -870,29 +1122,61 @@ class HostModeSettingsPage(QWidget):
         self.overview_tile.setProperty("tileId", "hostOverviewTile")
         self.overview_tile.set_body_indented(False)
 
+        self.overview_banner = QFrame()
+        self.overview_banner.setObjectName("hostOverviewBanner")
+        self.overview_banner.setProperty("status", "off")
+        self.overview_banner.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        banner_col = QVBoxLayout(self.overview_banner)
+        banner_col.setContentsMargins(12, 10, 12, 10)
+        banner_col.setSpacing(4)
+
         status_row_widget = QWidget()
+        status_row_widget.setObjectName("hostOverviewStatusRow")
         status_row_widget.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         status_row = QHBoxLayout(status_row_widget)
         status_row.setContentsMargins(0, 0, 0, 0)
         status_row.setSpacing(8)
         self.status_dot = StatusDot(diameter=10)
         self.status_dot.set_status(EngineStatus.UNKNOWN)
-        status_row.addWidget(self.status_dot, 0, Qt.AlignmentFlag.AlignTop)
+        status_row.addWidget(self.status_dot, 0, Qt.AlignmentFlag.AlignVCenter)
         self.sharing_status_label = WrappedLabel("Sharing is off")
         self.sharing_status_label.setObjectName("hostOverviewStatus")
-        status_row.addWidget(self.sharing_status_label, 1)
-        self.overview_tile.add_body(status_row_widget)
+        status_row.addWidget(self.sharing_status_label, 1, Qt.AlignmentFlag.AlignVCenter)
+        self.status_badge = QLabel("Off")
+        self.status_badge.setObjectName("hostOverviewBadge")
+        self.status_badge.setProperty("status", "off")
+        self.status_badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        status_row.addWidget(self.status_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        banner_col.addWidget(status_row_widget)
 
         self.address_label = WrappedLabel(
             "Turn on sharing to let paired computers use this computer's speech engine and storage."
         )
         self.address_label.setObjectName("hostOverviewMeta")
         self.address_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.overview_tile.add_body(self.address_label)
+        banner_col.addWidget(self.address_label)
+        self.overview_tile.add_body(self.overview_banner)
 
         self.capabilities_label = WrappedLabel("")
         self.capabilities_label.setObjectName("hostCapabilitiesSummary")
-        self.overview_tile.add_body(self.capabilities_label)
+        self.capabilities_label.hide()
+
+        self.cap_chips_row = _FlowBox(object_name="hostCapChipsRow", spacing=6)
+        self.cap_chips: Dict[str, QLabel] = {}
+        for cap_key, default_text in (
+            ("keep_records", "Record storage · Off"),
+            ("model_management", "Model downloads · Off"),
+            ("shared_ai", "Shared AI · Off"),
+            ("manage_mcp", "MCP control · Off"),
+            ("invite_active", "Invite link · Off"),
+        ):
+            chip = QLabel(default_text)
+            chip.setObjectName("hostCapChip")
+            chip.setProperty("active", False)
+            chip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            self.cap_chips[cap_key] = chip
+            self.cap_chips_row.add_widget(chip)
+        self.overview_tile.add_body(self.cap_chips_row)
 
         self.paired_stat = _StatMiniCard("Paired clients", "0", "none connected")
         self.records_stat = _StatMiniCard("Stored records", "0", "across paired clients")
@@ -916,7 +1200,7 @@ class HostModeSettingsPage(QWidget):
         self.open_dashboard_button.setObjectName("hostOpenDashboardButton")
         self.open_dashboard_button.clicked.connect(self.open_host_dashboard_requested.emit)
 
-        self.all_sharing_button = neutral_button(Button("Sharing & AI settings…"))
+        self.all_sharing_button = neutral_button(Button("Sharing && AI settings…"))
         self.all_sharing_button.setObjectName("hostAllSharingButton")
         self.all_sharing_button.clicked.connect(lambda: self.navigate_requested.emit(REMOTE_ENGINE))
 
@@ -924,16 +1208,11 @@ class HostModeSettingsPage(QWidget):
         self.refresh_button.setObjectName("hostRefreshButton")
         self.refresh_button.clicked.connect(self.refresh)
 
-        self.overview_actions_row = _AdaptiveRow(
-            [
-                (self.share_toggle_button, 0),
-                (self.open_dashboard_button, 0),
-                (self.all_sharing_button, 0),
-                (self.refresh_button, 0),
-                None,
-            ],
-            spacing=8,
-        )
+        self.overview_actions_row = _FlowBox(object_name="hostFlowRow", spacing=8)
+        self.overview_actions_row.add_widget(self.share_toggle_button)
+        self.overview_actions_row.add_widget(self.open_dashboard_button)
+        self.overview_actions_row.add_widget(self.all_sharing_button)
+        self.overview_actions_row.add_widget(self.refresh_button)
         self.overview_tile.add_body(self.overview_actions_row)
 
         self.action_status_label = WrappedLabel("")
@@ -953,6 +1232,30 @@ class HostModeSettingsPage(QWidget):
 
         self.capacity_bar = HostCapacityBar()
         self.storage_tile.add_body(self.capacity_bar)
+
+        legend_row = _FlowBox(object_name="hostDiskLegendRow", spacing=12)
+        for swatch_key, swatch_text in (
+            ("client", "Client records"),
+            ("temp", "Temp & cache"),
+            ("other", "Other disk use"),
+            ("reserve", "Safety reserve"),
+        ):
+            item_w = QWidget()
+            item_w.setObjectName("hostLegendItem")
+            item_w.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+            item_row = QHBoxLayout(item_w)
+            item_row.setContentsMargins(0, 0, 0, 0)
+            item_row.setSpacing(5)
+            swatch = QFrame()
+            swatch.setObjectName("hostLegendSwatch")
+            swatch.setProperty("swatch", swatch_key)
+            swatch.setFixedSize(8, 8)
+            lbl = QLabel(swatch_text)
+            lbl.setObjectName("hostLegendText")
+            item_row.addWidget(swatch, 0, Qt.AlignmentFlag.AlignVCenter)
+            item_row.addWidget(lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+            legend_row.add_widget(item_w)
+        self.storage_tile.add_body(legend_row)
 
         self.capacity_legend_label = WrappedLabel("Inspecting disk capacity…")
         self.capacity_legend_label.setObjectName("hostCapacityLegend")
@@ -978,87 +1281,63 @@ class HostModeSettingsPage(QWidget):
         self.quota_bar_box.hide()
         self.storage_tile.add_body(self.quota_bar_box)
 
-        # Inline control subcard inside storage_tile
+        # Framed control list inside storage_tile (PR #172 framed-row style)
         controls_frame = QFrame()
-        controls_frame.setObjectName("hostModeSubcard")
+        controls_frame.setObjectName("hostControlsList")
         controls_frame.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         controls_col = QVBoxLayout(controls_frame)
-        controls_col.setContentsMargins(12, 10, 12, 10)
-        controls_col.setSpacing(10)
+        controls_col.setContentsMargins(0, 0, 0, 0)
+        controls_col.setSpacing(0)
 
-        keep_text_box = QWidget()
-        keep_text_box.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        keep_text_col = QVBoxLayout(keep_text_box)
-        keep_text_col.setContentsMargins(0, 0, 0, 0)
-        keep_text_col.setSpacing(2)
-        keep_title = WrappedLabel("Keep records for paired computers")
-        keep_title.setObjectName("hostSubcardTitle")
-        keep_desc = WrappedLabel(
-            "Allow paired computers to store dictations, meetings, and walkthroughs on this host."
-        )
-        keep_desc.setObjectName("hostSubcardDescription")
-        keep_text_col.addWidget(keep_title)
-        keep_text_col.addWidget(keep_desc)
         self.keep_records_switch = SettingsSwitch()
         self.keep_records_switch.setObjectName("hostKeepRecordsSwitch")
         self.keep_records_switch.setAccessibleName("Keep records for paired computers")
         self.keep_records_switch.toggled.connect(self._on_keep_records_toggled)
         controls_col.addWidget(
-            _AdaptiveRow([(keep_text_box, 1), (self.keep_records_switch, 0)], spacing=12)
+            _HostControlRow(
+                "Keep records for paired computers",
+                "Allow paired computers to store dictations, meetings, and walkthroughs on this host.",
+                self.keep_records_switch,
+                switch=self.keep_records_switch,
+                first=True,
+            )
         )
 
-        total_quota_text = QWidget()
-        total_quota_text.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        tq_col = QVBoxLayout(total_quota_text)
-        tq_col.setContentsMargins(0, 0, 0, 0)
-        tq_col.setSpacing(2)
-        tq_title = WrappedLabel("Total client storage limit")
-        tq_title.setObjectName("hostSubcardTitle")
-        tq_desc = WrappedLabel(
-            "Cap total disk space across all paired clients combined (0 = Unlimited)."
-        )
-        tq_desc.setObjectName("hostSubcardDescription")
-        tq_col.addWidget(tq_title)
-        tq_col.addWidget(tq_desc)
         self.max_storage_spin = NoWheelSpinBox()
         self.max_storage_spin.setObjectName("hostMaxStorageSpin")
         self.max_storage_spin.setAccessibleName("Total client storage limit")
         self.max_storage_spin.setRange(0, 100_000)
         self.max_storage_spin.setSpecialValueText("Unlimited")
         self.max_storage_spin.setSuffix(" GB")
-        self.max_storage_spin.setMinimumHeight(36)
+        self.max_storage_spin.setMinimumHeight(34)
         self.max_storage_spin.setMinimumWidth(136)
         self.max_storage_spin.setMaximumWidth(176)
         self.max_storage_spin.valueChanged.connect(self._on_max_storage_changed)
         controls_col.addWidget(
-            _AdaptiveRow([(total_quota_text, 1), (self.max_storage_spin, 0)], spacing=12)
+            _HostControlRow(
+                "Total client storage limit",
+                "Cap total disk space across all paired clients combined (0 = Unlimited).",
+                self.max_storage_spin,
+            )
         )
 
-        client_quota_text = QWidget()
-        client_quota_text.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        cq_col = QVBoxLayout(client_quota_text)
-        cq_col.setContentsMargins(0, 0, 0, 0)
-        cq_col.setSpacing(2)
-        cq_title = WrappedLabel("Per-client storage limit")
-        cq_title.setObjectName("hostSubcardTitle")
-        cq_desc = WrappedLabel(
-            "Cap disk space any single paired computer may store on this host (0 = Unlimited)."
-        )
-        cq_desc.setObjectName("hostSubcardDescription")
-        cq_col.addWidget(cq_title)
-        cq_col.addWidget(cq_desc)
         self.max_client_storage_spin = NoWheelSpinBox()
         self.max_client_storage_spin.setObjectName("hostMaxClientStorageSpin")
         self.max_client_storage_spin.setAccessibleName("Per-client storage limit")
         self.max_client_storage_spin.setRange(0, 100_000)
         self.max_client_storage_spin.setSpecialValueText("Unlimited")
         self.max_client_storage_spin.setSuffix(" GB")
-        self.max_client_storage_spin.setMinimumHeight(36)
+        self.max_client_storage_spin.setMinimumHeight(34)
         self.max_client_storage_spin.setMinimumWidth(136)
         self.max_client_storage_spin.setMaximumWidth(176)
         self.max_client_storage_spin.valueChanged.connect(self._on_max_client_storage_changed)
         controls_col.addWidget(
-            _AdaptiveRow([(client_quota_text, 1), (self.max_client_storage_spin, 0)], spacing=12)
+            _HostControlRow(
+                "Per-client storage limit",
+                "Cap disk space any single paired computer may store on this host (0 = Unlimited).",
+                self.max_client_storage_spin,
+                last=True,
+            )
         )
 
         self.storage_tile.add_body(controls_frame)
@@ -1073,23 +1352,26 @@ class HostModeSettingsPage(QWidget):
         self.folders_tile.setProperty("tileId", "hostFoldersTile")
         self.folders_tile.set_body_indented(False)
 
-        self.folders_list = QWidget()
+        self.folders_list = QFrame()
         self.folders_list.setObjectName("hostFoldersList")
         self.folders_list.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._folders_layout = QVBoxLayout(self.folders_list)
         self._folders_layout.setContentsMargins(0, 0, 0, 0)
-        self._folders_layout.setSpacing(8)
+        self._folders_layout.setSpacing(0)
 
         self.folder_rows: Dict[str, _FolderSubcard] = {}
-        self.clean_temp_button: Optional[Button] = None
-        self.clear_cache_button: Optional[Button] = None
-        for spec in _default_folder_specs():
+        self.clean_temp_button: Optional[QPushButton] = None
+        self.clear_cache_button: Optional[QPushButton] = None
+        default_specs = _default_folder_specs()
+        for idx, spec in enumerate(default_specs):
             row = _FolderSubcard(
                 spec,
                 on_open=self._open_local_folder,
                 on_copy=self._copy_to_clipboard,
                 on_clean_temp=self._clean_temporary_files if spec.key == "staging_exports" else None,
                 on_clear_cache=self._clear_invite_cache if spec.key == "invite_cache" else None,
+                first=(idx == 0),
+                last=(idx == len(default_specs) - 1),
             )
             self.folder_rows[spec.key] = row
             self._folders_layout.addWidget(row)
@@ -1114,7 +1396,7 @@ class HostModeSettingsPage(QWidget):
         self.clients_empty_box.setObjectName("hostModeSubcard")
         self.clients_empty_box.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         empty_col = QVBoxLayout(self.clients_empty_box)
-        empty_col.setContentsMargins(12, 10, 12, 10)
+        empty_col.setContentsMargins(14, 12, 14, 12)
         empty_col.setSpacing(8)
         self.clients_empty_label = WrappedLabel(
             "No computers are paired with this host yet. Share this computer's engine and pair a client to see its folders and usage here."
@@ -1127,12 +1409,12 @@ class HostModeSettingsPage(QWidget):
         empty_col.addWidget(_AdaptiveRow([(self.pair_client_button, 0), None], spacing=8))
         self.clients_tile.add_body(self.clients_empty_box)
 
-        self.clients_list = QWidget()
+        self.clients_list = QFrame()
         self.clients_list.setObjectName("hostClientsList")
         self.clients_list.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._clients_layout = QVBoxLayout(self.clients_list)
         self._clients_layout.setContentsMargins(0, 0, 0, 0)
-        self._clients_layout.setSpacing(8)
+        self._clients_layout.setSpacing(0)
         self.clients_list.hide()
         self.clients_tile.add_body(self.clients_list)
         self.client_cards: Dict[str, _ClientSubcard] = {}
@@ -1141,7 +1423,7 @@ class HostModeSettingsPage(QWidget):
         self.orphaned_box.setObjectName("hostOrphanedBox")
         self.orphaned_box.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         orph_col = QVBoxLayout(self.orphaned_box)
-        orph_col.setContentsMargins(0, 6, 0, 0)
+        orph_col.setContentsMargins(0, 8, 0, 0)
         orph_col.setSpacing(6)
         self.orphaned_heading = WrappedLabel("Unpaired computers with records still stored on this host")
         self.orphaned_heading.setObjectName("hostOrphanHeading")
@@ -1152,11 +1434,12 @@ class HostModeSettingsPage(QWidget):
         orph_col.addWidget(self.orphaned_heading)
         orph_col.addWidget(self.orphaned_caption)
 
-        self.orphaned_list = QWidget()
+        self.orphaned_list = QFrame()
+        self.orphaned_list.setObjectName("hostOrphanedList")
         self.orphaned_list.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._orphaned_layout = QVBoxLayout(self.orphaned_list)
         self._orphaned_layout.setContentsMargins(0, 0, 0, 0)
-        self._orphaned_layout.setSpacing(8)
+        self._orphaned_layout.setSpacing(0)
         orph_col.addWidget(self.orphaned_list)
         self.orphaned_box.hide()
         self.clients_tile.add_body(self.orphaned_box)
@@ -1226,6 +1509,9 @@ class HostModeSettingsPage(QWidget):
         if client_only:
             self.status_dot.set_status(EngineStatus.UNKNOWN)
             self.sharing_status_label.setText("Client-Only edition")
+            self.status_badge.setText("Client only")
+            set_style_property(self.overview_banner, "status", "off")
+            set_style_property(self.status_badge, "status", "off")
             self.address_label.setText(
                 "Host sharing and client storage are available in the full OpenWhisper desktop app."
             )
@@ -1233,6 +1519,9 @@ class HostModeSettingsPage(QWidget):
         if service is None:
             self.status_dot.set_status(EngineStatus.UNKNOWN)
             self.sharing_status_label.setText("Host service unavailable")
+            self.status_badge.setText("Unavailable")
+            set_style_property(self.overview_banner, "status", "off")
+            set_style_property(self.status_badge, "status", "off")
             return
 
         self._req_seq += 1
@@ -1312,6 +1601,8 @@ class HostModeSettingsPage(QWidget):
         if snap.sharing_error:
             self.status_dot.set_status(EngineStatus.ATTENTION)
             self.sharing_status_label.setText(f"Sharing error — {snap.sharing_error}")
+            self.status_badge.setText("Error")
+            banner_status = "error"
         elif snap.sharing_running:
             self.status_dot.set_status(
                 EngineStatus.READY if snap.engine_available else EngineStatus.ATTENTION
@@ -1319,15 +1610,23 @@ class HostModeSettingsPage(QWidget):
             eng = snap.engine_label or "speech engine"
             dev_note = f" ({snap.engine_device})" if snap.engine_device else ""
             self.sharing_status_label.setText(f"Sharing {eng}{dev_note} on {snap.host_name or 'this computer'}")
+            self.status_badge.setText("Running" if snap.engine_available else "Attention")
+            banner_status = "running" if snap.engine_available else "attention"
         elif snap.sharing_enabled:
             self.status_dot.set_status(EngineStatus.ATTENTION)
             self.sharing_status_label.setText("Starting host sharing…")
+            self.status_badge.setText("Starting…")
+            banner_status = "attention"
         else:
             self.status_dot.set_status(EngineStatus.UNKNOWN)
             eng = snap.engine_label
             self.sharing_status_label.setText(
                 f"Sharing is off · Ready to serve {eng}" if eng else "Sharing is off"
             )
+            self.status_badge.setText("Off")
+            banner_status = "off"
+        set_style_property(self.overview_banner, "status", banner_status)
+        set_style_property(self.status_badge, "status", banner_status)
 
         meta_parts = []
         if snap.sharing_running and snap.address:
@@ -1355,6 +1654,19 @@ class HostModeSettingsPage(QWidget):
             f"Invite link {'Active' if caps.get('invite_active') else 'Off'}",
         ]
         self.capabilities_label.setText("Capabilities: " + " · ".join(cap_parts))
+
+        chip_states = (
+            ("keep_records", f"Record storage · {'On' if caps.get('keep_records') else 'Off'}", bool(caps.get("keep_records"))),
+            ("model_management", f"Model downloads · {'On' if caps.get('model_management') else 'Off'}", bool(caps.get("model_management"))),
+            ("shared_ai", f"Shared AI · {ai_enabled_count} on" if ai_enabled_count else "Shared AI · Off", ai_enabled_count > 0),
+            ("manage_mcp", f"MCP control · {'On' if caps.get('manage_mcp') else 'Off'}", bool(caps.get("manage_mcp"))),
+            ("invite_active", f"Invite link · {'Active' if caps.get('invite_active') else 'Off'}", bool(caps.get("invite_active"))),
+        )
+        for cap_key, chip_text, is_active in chip_states:
+            chip = self.cap_chips.get(cap_key)
+            if chip is not None:
+                chip.setText(chip_text)
+                set_style_property(chip, "active", is_active)
 
         self.share_toggle_button.setText(
             "Stop sharing" if (snap.sharing_running or snap.sharing_enabled) else "Start sharing"
@@ -1467,13 +1779,16 @@ class HostModeSettingsPage(QWidget):
             self.clients_list.hide()
         else:
             self.clients_empty_box.hide()
-            for client in snap.clients:
+            total_clients = len(snap.clients)
+            for idx, client in enumerate(snap.clients):
                 card = _ClientSubcard(
                     client,
                     client_quota_bytes=snap.disk.client_quota_bytes,
                     on_open=lambda path: self._open_local_folder(path, False),
                     on_rename=self._rename_client,
                     on_remove=self._remove_client,
+                    first=(idx == 0),
+                    last=(idx == total_clients - 1),
                 )
                 self.client_cards[client.device_id] = card
                 self._clients_layout.addWidget(card)
@@ -1491,7 +1806,8 @@ class HostModeSettingsPage(QWidget):
             self.orphaned_box.hide()
         else:
             can_recover = snap.paired_count > 0
-            for orphan in snap.orphaned_clients:
+            total_orphans = len(snap.orphaned_clients)
+            for idx, orphan in enumerate(snap.orphaned_clients):
                 card = _OrphanSubcard(
                     orphan,
                     can_recover=can_recover,
@@ -1499,6 +1815,8 @@ class HostModeSettingsPage(QWidget):
                     on_open=lambda path: self._open_local_folder(path, False),
                     on_recover=self._recover_orphan_records,
                     on_delete=self._delete_orphan_records,
+                    first=(idx == 0),
+                    last=(idx == total_orphans - 1),
                 )
                 self.orphan_cards[orphan.device_id] = card
                 self._orphaned_layout.addWidget(card)

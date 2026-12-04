@@ -7160,20 +7160,171 @@ QPushButton#logsExportBtn:disabled {
    Settings -> Models & storage -> Host Mode (#hostModeSettingsPage)
    ========================================================================== */
 
-QWidget#hostModeSettingsPage {
+QWidget#hostModeSettingsPage,
+QWidget#hostAdaptiveRow,
+QWidget#hostFlowRow,
+QWidget#hostRowActions,
+QWidget#hostStatGrid,
+QWidget#hostOverviewStatusRow,
+QWidget#hostCapChipsRow,
+QWidget#hostDiskLegendRow,
+QWidget#hostLegendItem,
+QWidget#hostQuotaBarBox,
+QWidget#hostControlText,
+QWidget#hostFolderBody,
+QWidget#hostFolderRightMeta,
+QWidget#hostOrphanedBox,
+QLabel#hostFolderIcon {
     background-color: transparent;
 }
 
-QFrame#hostModeSubcard {
+QLabel#hostFolderIcon {
+    border: none;
+}
+
+QFrame#hostOverviewBanner {
     background-color: @slate-field;
     border: 1px solid @slate-border;
     border-radius: 10px;
 }
 
+QFrame#hostOverviewBanner[status="running"] {
+    background-color: rgba(@success-rgb, 0.08);
+    border: 1px solid rgba(@success-rgb, 0.28);
+}
+
+QFrame#hostOverviewBanner[status="attention"] {
+    background-color: rgba(@warning-rgb, 0.08);
+    border: 1px solid rgba(@warning-rgb, 0.30);
+}
+
+QFrame#hostOverviewBanner[status="error"] {
+    background-color: rgba(@danger-rgb, 0.09);
+    border: 1px solid rgba(@danger-rgb, 0.32);
+}
+
+QLabel#hostOverviewBadge {
+    border-radius: 7px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    color: @slate-text-3;
+    background-color: rgba(@slate-text-3-rgb, 0.12);
+    border: 1px solid @slate-border;
+}
+
+QLabel#hostOverviewBadge[status="running"] {
+    color: @success-text-strong;
+    background-color: rgba(@success-rgb, 0.14);
+    border: 1px solid rgba(@success-rgb, 0.30);
+}
+
+QLabel#hostOverviewBadge[status="attention"] {
+    color: @warning-text;
+    background-color: rgba(@warning-rgb, 0.14);
+    border: 1px solid rgba(@warning-rgb, 0.30);
+}
+
+QLabel#hostOverviewBadge[status="error"] {
+    color: @danger-text-soft;
+    background-color: rgba(@danger-rgb, 0.14);
+    border: 1px solid rgba(@danger-rgb, 0.30);
+}
+
+QLabel#hostCapChip {
+    border-radius: 7px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    color: @slate-text-3;
+    background-color: @slate-field;
+    border: 1px solid @slate-border;
+}
+
+QLabel#hostCapChip[active="true"] {
+    color: @success-text-strong;
+    background-color: rgba(@success-rgb, 0.12);
+    border: 1px solid rgba(@success-rgb, 0.28);
+}
+
+QFrame#hostLegendSwatch {
+    border-radius: 4px;
+    border: none;
+    background-color: @slate-border-strong;
+}
+
+QFrame#hostLegendSwatch[swatch="client"] {
+    background-color: @accent;
+}
+
+QFrame#hostLegendSwatch[swatch="temp"] {
+    background-color: @purple;
+}
+
+QFrame#hostLegendSwatch[swatch="other"] {
+    background-color: @slate-border-strong;
+}
+
+QFrame#hostLegendSwatch[swatch="reserve"] {
+    background-color: @warning;
+}
+
+QLabel#hostLegendText {
+    color: @slate-text-3;
+    background-color: transparent;
+    font-size: 11px;
+    font-weight: 500;
+}
+
+QFrame#hostModeSubcard,
+QFrame#hostControlsList,
+QFrame#hostFoldersList,
+QFrame#hostClientsList,
+QFrame#hostOrphanedList {
+    background-color: @slate-field;
+    border: 1px solid @slate-border;
+    border-radius: 10px;
+}
+
+QFrame#hostControlRow,
+QFrame#hostFolderRow,
+QFrame#hostClientRow {
+    background-color: transparent;
+    border: none;
+    border-bottom: 1px solid @slate-border;
+    border-radius: 0;
+}
+
+QFrame#hostControlRow[last="true"],
+QFrame#hostFolderRow[last="true"],
+QFrame#hostClientRow[last="true"] {
+    border-bottom: none;
+}
+
+QFrame#hostControlRow[clickable="true"]:hover,
+QFrame#hostFolderRow:hover,
+QFrame#hostClientRow:hover {
+    background-color: rgba(@overlay-rgb, 0.035);
+}
+
+QFrame#hostControlRow[first="true"][clickable="true"]:hover,
+QFrame#hostFolderRow[first="true"]:hover,
+QFrame#hostClientRow[first="true"]:hover {
+    border-top-left-radius: 9px;
+    border-top-right-radius: 9px;
+}
+
+QFrame#hostControlRow[last="true"][clickable="true"]:hover,
+QFrame#hostFolderRow[last="true"]:hover,
+QFrame#hostClientRow[last="true"]:hover {
+    border-bottom-left-radius: 9px;
+    border-bottom-right-radius: 9px;
+}
+
 QFrame#hostStatCard {
     background-color: @slate-field;
     border: 1px solid @slate-border;
-    border-radius: 9px;
+    border-radius: 10px;
 }
 
 QLabel#hostStatLabel {
@@ -7186,7 +7337,7 @@ QLabel#hostStatLabel {
 QLabel#hostStatValue {
     color: @slate-text;
     background-color: transparent;
-    font-size: 16px;
+    font-size: 17px;
     font-weight: 700;
 }
 
@@ -7252,6 +7403,33 @@ QLabel#hostSubcardSize {
     font-weight: 700;
 }
 
+QLabel#hostFolderCount {
+    color: @slate-text-3;
+    background-color: transparent;
+    font-size: 11px;
+    font-weight: 500;
+}
+
+QLabel#hostFolderCount[populated="true"] {
+    color: @slate-text-2;
+}
+
+QLabel#hostFolderSizeBadge {
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    color: @slate-text-3;
+    background-color: rgba(@slate-text-3-rgb, 0.12);
+    border: 1px solid @slate-border;
+}
+
+QLabel#hostFolderSizeBadge[populated="true"] {
+    color: @slate-text;
+    background-color: @slate-surface;
+    border: 1px solid @slate-border-strong;
+}
+
 QLabel#hostSubcardMeta,
 QLabel#hostSubcardDescription {
     color: @slate-text-3;
@@ -7272,27 +7450,85 @@ QLabel#hostFolderPath {
     font-size: 11px;
 }
 
+QPushButton[hostRowAction="neutral"] {
+    color: @slate-text-2;
+    background-color: @slate-surface;
+    border: 1px solid @slate-border-strong;
+    border-radius: 7px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QPushButton[hostRowAction="neutral"]:hover {
+    color: @slate-text;
+    background-color: @slate-raised;
+    border-color: @slate-border-hover;
+}
+
+QPushButton[hostRowAction="neutral"]:pressed {
+    background-color: @slate-border;
+}
+
+QPushButton[hostRowAction="neutral"]:disabled {
+    color: @slate-text-disabled;
+    background-color: transparent;
+    border-color: @slate-border-subtle;
+}
+
+QPushButton[hostRowAction="danger"] {
+    color: @danger-text-soft;
+    background-color: rgba(@danger-rgb, 0.10);
+    border: 1px solid rgba(@danger-rgb, 0.28);
+    border-radius: 7px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QPushButton[hostRowAction="danger"]:hover {
+    color: @on-accent;
+    background-color: @danger;
+    border-color: @danger;
+}
+
+QPushButton[hostRowAction="danger"]:pressed {
+    color: @on-accent;
+    background-color: @danger-pressed;
+    border-color: @danger-pressed;
+}
+
+QPushButton[hostRowAction="danger"]:disabled {
+    color: @slate-text-disabled;
+    background-color: transparent;
+    border-color: @slate-border-subtle;
+}
+
 QLabel#hostClientBadge {
-    border-radius: 6px;
+    border-radius: 7px;
     padding: 2px 8px;
     font-size: 11px;
     font-weight: 600;
     color: @slate-text-3;
-    background-color: rgba(@slate-text-3-rgb, 0.14);
+    background-color: rgba(@slate-text-3-rgb, 0.12);
+    border: 1px solid @slate-border;
 }
 
 QLabel#hostClientBadge[status="connected"] {
-    color: @success-text;
-    background-color: rgba(@success-rgb, 0.15);
+    color: @success-text-strong;
+    background-color: rgba(@success-rgb, 0.14);
+    border: 1px solid rgba(@success-rgb, 0.30);
 }
 
 QLabel#hostClientBadge[status="busy"] {
-    color: @accent;
-    background-color: rgba(@accent-rgb, 0.16);
+    color: @accent-soft;
+    background-color: rgba(@accent-rgb, 0.15);
+    border: 1px solid rgba(@accent-rgb, 0.30);
 }
 
 QLabel#hostClientBadge[status="orphan"] {
     color: @warning-text;
-    background-color: rgba(@warning-rgb, 0.16);
+    background-color: rgba(@warning-rgb, 0.15);
+    border: 1px solid rgba(@warning-rgb, 0.30);
 }
 
