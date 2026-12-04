@@ -15,7 +15,6 @@ from services.settings import (
     resolve_meeting_call_detection_apps,
     resolve_meeting_call_detection_policy,
 )
-from ui_qt.dialogs.settings_fields import settings_caption
 from ui_qt.utils.icons import design_icon
 from ui_qt.widgets import ElidingComboBox, FieldTile, SettingTile
 
@@ -122,14 +121,16 @@ class MeetingCallsSection(QObject):
         self._apps_layout.setContentsMargins(0, 0, 0, 0)
         self._apps_layout.setSpacing(6)
 
-        apps_hint = settings_caption(
-            "Override the default behavior for individual call apps or websites. "
-            "Apps detected on this computer are added here automatically."
-        )
+        # The hint is the group's intro line: as a tile it took the left
+        # column and pushed every app row into the right half of the page.
         tile_group(
             layout,
             "Apps & call sites",
-            [apps_hint, self.meeting_call_apps_container],
+            [self.meeting_call_apps_container],
+            intro=(
+                "Override the default behavior for individual call apps or websites. "
+                "Apps detected on this computer are added here automatically."
+            ),
         )
         self._rebuild_app_rows({})
 

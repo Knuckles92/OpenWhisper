@@ -37,6 +37,7 @@ from ui_qt.widgets.engine_field import (
 )
 from ui_qt.widgets.stats_display import TranscriptionStatsWidget
 from ui_qt.widgets.local_engine_controls import LocalEngineControls
+from ui_qt.widgets.reflow import Reflow
 from ui_qt.widgets.remote_link import RemoteLinkGlyph
 from ui_qt.widgets.remote_engine_controls import RemoteEngineControls
 from ui_qt.widgets.remote_model_notice import RemoteModelNotice
@@ -54,6 +55,10 @@ logger = logging.getLogger(__name__)
 
 #: Engine-wide busy lines the Remote engine's link replaces with its own.
 _LINK_SAYS_IT_BETTER = ("Loading speech engine...", "Reloading speech engine...")
+
+#: Narrowest the status line gets beside the options (dot, a short status and
+#: the runtime badge), in pixels at 100% font scale.
+_STATUS_LEAD_WIDTH = 190
 
 _LIVE_PREVIEW_TIP = (
     "Show draft text near your cursor as you speak.\n"
@@ -362,21 +367,35 @@ class TranscriptionTabBase(QWidget):
         if not self.ECHO_CANCEL_CONTROL:
             self.echo_cancel_check.hide()
 
-        footer_row = QHBoxLayout()
-        footer_row.setContentsMargins(0, 0, 0, 0)
-        footer_row.setSpacing(6)
-        footer_row.addWidget(self.status_dot)
-        footer_row.addWidget(self.link_glyph)
-        footer_row.addWidget(self.resolved_label, stretch=1)
-        footer_row.addWidget(self.runtime_badge)
-        footer_row.addWidget(self.remote_manage_button)
-        footer_row.addSpacing(6)
-        footer_row.addWidget(self.cleanup_check)
-        footer_row.addSpacing(6)
-        footer_row.addWidget(self.live_preview_check)
-        footer_row.addSpacing(6)
-        footer_row.addWidget(self.echo_cancel_check)
-        engine_layout.addLayout(footer_row)
+        status = QWidget()
+        status.setObjectName("engineFooterStatus")
+        status_row = QHBoxLayout(status)
+        status_row.setContentsMargins(0, 0, 0, 0)
+        status_row.setSpacing(6)
+        status_row.addWidget(self.status_dot)
+        status_row.addWidget(self.link_glyph)
+        status_row.addWidget(self.resolved_label, stretch=1)
+        status_row.addWidget(self.runtime_badge)
+        status_row.addWidget(self.remote_manage_button)
+
+        options = QWidget()
+        options.setObjectName("engineFooterOptions")
+        options_row = QHBoxLayout(options)
+        options_row.setContentsMargins(0, 0, 0, 0)
+        options_row.setSpacing(12)
+        options_row.addWidget(self.cleanup_check)
+        options_row.addWidget(self.live_preview_check)
+        options_row.addWidget(self.echo_cancel_check)
+
+        # Three options beside the status no longer fit a narrow window or a
+        # large font; squeezed together, every label lost its last letters.
+        self.engine_footer = Reflow(
+            status,
+            options,
+            _STATUS_LEAD_WIDTH,
+            stacked_alignment=Qt.AlignmentFlag.AlignLeft,
+        )
+        engine_layout.addWidget(self.engine_footer)
 
         # Host side: which paired computers use this one's engine, slid in
         # below the footer while any is connected.

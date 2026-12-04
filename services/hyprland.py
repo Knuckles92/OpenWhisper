@@ -43,6 +43,69 @@ def evaluate(code: str) -> None:
         raise RuntimeError(result.stdout.strip() or result.stderr.strip())
 
 
+def off_screen_windows(clients: list, monitors: list, pid: int) -> list:
+    """Addresses of ``pid``'s floating windows that hang off their monitor.
+
+    Hyprland centres a dialog over its parent and does not keep it on the
+    monitor. Beside a main window tiled into a half or a corner, a dialog
+    larger than that tile opens with an edge, sometimes its title, out of
+    reach.
+    """
+    areas = {}
+    for monitor in monitors:
+        scale = monitor.get("scale") or 1
+        width, height = monitor["width"] / scale, monitor["height"] / scale
+        if monitor.get("transform", 0) % 2:
+            width, height = height, width
+        left, top, right, bottom = monitor.get("reserved") or (0, 0, 0, 0)
+        x, y = monitor["x"], monitor["y"]
+        areas[monitor["id"]] = (
+            x + left,
+            y + top,
+            x + width - right,
+            y + height - bottom,
+        )
+    hanging = []
+    for client in clients:
+        area = areas.get(client.get("monitor"))
+        if (
+            area is None
+            or client.get("pid") != pid
+            or not client.get("floating")
+            or client.get("fullscreen")
+        ):
+            continue
+        (x, y), (width, height) = client["at"], client["size"]
+        if x < area[0] or y < area[1] or x + width > area[2] or y + height > area[3]:
+            hanging.append(client["address"])
+    return hanging
+
+
+def keep_windows_on_screen(pid: int, attempts: int = 4, pause: float = 0.12) -> None:
+    """Centre ``pid``'s floating windows that open hanging off their monitor.
+
+    Called as a window is first drawn, which is a moment before the
+    compositor lists it, so this looks again until it has seen one.
+    Blocking: run it off the UI thread.
+    """
+    import time
+
+    for _ in range(attempts):
+        clients = query("clients")
+        hanging = off_screen_windows(clients, query("monitors"), pid)
+        for address in hanging:
+            evaluate(
+                "hl.dispatch(hl.dsp.window.center({window="
+                + json.dumps("address:" + address)
+                + "}))"
+            )
+        if hanging or any(
+            c.get("pid") == pid and c.get("floating") for c in clients
+        ):
+            return
+        time.sleep(pause)
+
+
 def _send_shortcut(key: str, *, no_window: str, own_window: str) -> None:
     """Send Ctrl+``key`` (Ctrl+Shift in terminals) to the focused window."""
     client = query("activewindow")

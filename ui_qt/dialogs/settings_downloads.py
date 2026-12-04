@@ -1123,7 +1123,7 @@ class DownloadsPage(QWidget):
         text_col.addWidget(self.import_banner_note)
         row.addLayout(text_col, stretch=1)
 
-        self.import_review_button = QPushButton("Review & import…")
+        self.import_review_button = QPushButton("Review && import…")
         self.import_review_button.setObjectName("downloadsBannerAction")
         set_style_property(self.import_review_button, "tone", "primary")
         self.import_review_button.setCursor(Qt.CursorShape.PointingHandCursor)

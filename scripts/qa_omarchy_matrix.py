@@ -13,15 +13,22 @@ from PyQt6.QtWidgets import QComboBox, QFileDialog, QMessageBox, QPushButton
 
 
 def exercise_ui(runtime, window, settings, settle, capture, report, keepalive):
+    from meeting.call_detection import ActiveAudioProcess, candidate_from_microphone
     from services.settings import UiTheme
     from ui_qt.dialogs.batch_relation_dialog import BatchRelationDialog
     from ui_qt.dialogs.cleanup_prompt_dialog import CleanupPromptDialog
     from ui_qt.dialogs.cleanup_rule_dialog import CleanupRuleDialog
+    from ui_qt.dialogs.custom_speech_dialog import CustomSpeechModelDialog
     from ui_qt.dialogs.history_export_dialog import HistoryExportDialog
+    from ui_qt.dialogs.import_models_dialog import ImportModelsDialog
+    from ui_qt.dialogs.logs_dialog import LogsDialog
+    from ui_qt.dialogs.meeting_agent_setup import MeetingAgentSetupDialog
     from ui_qt.dialogs.meeting_delete_dialog import MeetingDeleteDialog
     from ui_qt.dialogs.meeting_export_dialog import MeetingExportDialog
+    from ui_qt.dialogs.record_notes_dialog import RecordNotesDialog
     from ui_qt.dialogs.transcript_viewer_dialog import TranscriptViewerDialog
     from ui_qt.overlays import WaveformOverlay
+    from ui_qt.widgets.call_detection_toast import CallDetectionCard
     from ui_qt.widgets.field_help import FieldHelp
 
     native = runtime.app.platformName().startswith("wayland")
@@ -162,6 +169,11 @@ def exercise_ui(runtime, window, settings, settle, capture, report, keepalive):
         ("history-export", HistoryExportDialog(window, entry_provider=lambda: [])),
         ("meeting-export", MeetingExportDialog(window, meeting_provider=lambda: [])),
         ("meeting-delete", MeetingDeleteDialog(window, has_audio=True)),
+        ("logs", LogsDialog(window)),
+        ("record-notes", RecordNotesDialog("transcription", "qa", parent=window)),
+        ("custom-speech", CustomSpeechModelDialog(parent=window)),
+        ("import-models", ImportModelsDialog([], window, run_async=False)),
+        ("meeting-agent", MeetingAgentSetupDialog(window)),
         (
             "message",
             QMessageBox(
@@ -239,7 +251,35 @@ def exercise_ui(runtime, window, settings, settle, capture, report, keepalive):
         capture(f"indicator-{state}")
         overlay.hide()
 
-    if native:
+    call = candidate_from_microphone(
+        ActiveAudioProcess(pid=1, bundle_id="zoom.exe", name="Zoom")
+    )
+    card = CallDetectionCard(window)
+    keepalive.append(card)
+    for name, present in (
+        ("offer", lambda: card.present_offer(call, 1)),
+        ("auto-started", lambda: card.present_auto_started(call)),
+        ("ended", lambda: card.present_call_ended("Zoom", 30)),
+    ):
+        present()
+        settle(0.5)
+        check(
+            f"call {name} card inside window",
+            not card.isWindow() and window.rect().contains(card.geometry()),
+        )
+        capture(f"call-{name}")
+    card.withdraw_offer(1)
+    card.cancel_call_ended()
+
+    # A locked session gives no window keyboard focus.
+    locked = native and (
+        subprocess.check_output(["hyprctl", "locked"], text=True, timeout=5).strip()
+        == "true"
+    )
+    if locked:
+        report["skipped"] = ["keyboard shortcut delivery: the session is locked"]
+        print("Skipping keyboard shortcut delivery: the session is locked", flush=True)
+    if native and not locked:
         from services._hotkey_pynput import HotkeyManager
         from services.runtime.hotkeys import ActiveWindowHotkeyFilter
 

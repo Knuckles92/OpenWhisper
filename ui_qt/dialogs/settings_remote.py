@@ -1002,7 +1002,7 @@ class RemoteEngineSection(QObject):
         )
         self.pair_device_button.setObjectName("remotePairDeviceButton")
         self.pair_device_button.clicked.connect(self._open_pairing)
-        self.open_host_mode_button = Button("Host storage & folders…")
+        self.open_host_mode_button = Button("Host storage && folders…")
         self.open_host_mode_button.setObjectName("remoteOpenHostModeButton")
         self.open_host_mode_button.setToolTip(
             "Inspect client folders, disk fullness, and storage quotas in Host Mode settings"

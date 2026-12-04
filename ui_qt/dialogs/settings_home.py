@@ -71,7 +71,12 @@ from ui_qt.dialogs.settings_destinations import (
 from ui_qt.utils.font_scale import current_ui_font_scale
 from ui_qt.utils.icons import design_icon
 from ui_qt.utils.palette import token_color
-from ui_qt.widgets.buttons import Button, fit_compact_button, neutral_button
+from ui_qt.widgets.buttons import (
+    Button,
+    fit_compact_button,
+    literal_ampersands,
+    neutral_button,
+)
 from ui_qt.widgets.command_settings import INPUT_MIN_WIDTH
 from ui_qt.widgets.hotkey_capture import mouse_shortcut_note
 from ui_qt.widgets.no_wheel import ElidingComboBox
@@ -428,7 +433,7 @@ class HomePage(QWidget):
         self._refresh_hooks.append(hook)
 
     def _link(self, layout, text, destination):
-        link = QPushButton(text + "  →")
+        link = QPushButton(literal_ampersands(text) + "  →")
         link.setObjectName("homeLink")
         link.setCursor(Qt.CursorShape.PointingHandCursor)
         link.clicked.connect(lambda: self.dialog.select_destination(destination))

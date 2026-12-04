@@ -2,7 +2,10 @@
 
 Sits in the corner of the screen without stealing keyboard focus (using
 ``WA_ShowWithoutActivating`` and ``WindowDoesNotAcceptFocus``), matching the
-design language of ``WalkthroughReadyCard``. Supports three modes:
+design language of ``WalkthroughReadyCard``. Given a parent, it sits in that
+window's corner instead: a compositor-managed desktop (Wayland, Omarchy) places
+top-level windows itself, so a toast there cannot choose the screen corner.
+Supports three modes:
 
 1. **Offer**: "<App> call detected" with Start Meeting Mode, Not now, and
    per-app Always record / Don't offer choices (auto-times out after 20 s).
@@ -23,6 +26,7 @@ from typing import Optional
 
 from PyQt6.QtCore import (
     QEasingCurve,
+    QEvent,
     QParallelAnimationGroup,
     QPoint,
     QPropertyAnimation,
@@ -45,13 +49,17 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from ui_qt.utils.desktop import compositor_managed
+from services.desktop_session import use_omarchy_ui
 from ui_qt.utils.icons import design_icon
 from ui_qt.utils.palette import current_palette, token_color
 from ui_qt.widgets.context_menu import context_menu
 
 #: Gap between the visible card and the screen's work-area edge.
 SCREEN_MARGIN = 18
+#: Gap between the visible card and its window's edge when it sits inside one.
+WINDOW_MARGIN = 12
+#: Room left for the main window's footer buttons below an in-window card.
+WINDOW_FOOTER = 52
 OFFER_TIMEOUT_MS = 20_000
 #: Time left after the pointer leaves an offer or notice it was holding open.
 LINGER_MS = 5_000
@@ -63,7 +71,11 @@ SHADOW = 12
 SHADOW_DROP = 4
 #: Matches ``QFrame#callDetectionSurface`` border-radius in theme.qss.
 SURFACE_RADIUS = 14
+#: Omarchy's stylesheet squares every surface (omarchy_theme.desktop_stylesheet).
+OMARCHY_SURFACE_RADIUS = 2
 SUBTITLE_MAX_WIDTH = 310
+#: Narrowest the subtitle wraps to inside a small tiled window.
+SUBTITLE_MIN_WIDTH = 140
 
 ENTER_MS = 200
 ENTER_RISE_PX = 10
@@ -133,7 +145,11 @@ class _TimeoutBar(QWidget):
 
 
 class CallDetectionCard(QWidget):
-    """Focus-free corner toast for call detection offers and auto-stop countdowns."""
+    """Focus-free corner card for call detection offers and auto-stop countdowns.
+
+    Args:
+        parent: The window to sit inside. None makes it a screen-corner toast.
+    """
 
     start_requested = pyqtSignal(object, int)          # (CallCandidate, offer_id)
     not_now_requested = pyqtSignal(int)                # (offer_id)
@@ -146,19 +162,23 @@ class CallDetectionCard(QWidget):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("callDetectionCard")
-        self.setWindowTitle("Meeting Mode")
-        self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self._embedded = parent is not None
         self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setWindowFlags(
-            Qt.WindowType.Tool
-            | Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.WindowDoesNotAcceptFocus
-        )
-        if sys.platform == "darwin":
-            self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
+        if self._embedded:
+            parent.installEventFilter(self)
+        else:
+            self.setWindowTitle("Meeting Mode")
+            self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+            self.setWindowFlags(
+                Qt.WindowType.Tool
+                | Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.WindowStaysOnTopHint
+                | Qt.WindowType.WindowDoesNotAcceptFocus
+            )
+            if sys.platform == "darwin":
+                self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
 
         self._mode: str = "idle"  # "idle" | "offer" | "auto_started" | "call_ended"
         self._candidate = None
@@ -211,6 +231,11 @@ class CallDetectionCard(QWidget):
     def current_offer_id(self) -> Optional[int]:
         return self._offer_id
 
+    @property
+    def embedded(self) -> bool:
+        """Whether the card sits inside a window rather than on the screen."""
+        return self._embedded
+
     def _build(self) -> None:
         outer = QVBoxLayout(self)
         outer.setContentsMargins(
@@ -230,6 +255,7 @@ class CallDetectionCard(QWidget):
         icon_label = QLabel()
         icon_label.setObjectName("callDetectionIcon")
         icon_label.setPixmap(design_icon("microphone-blue.svg").pixmap(20, 20))
+        self._icon_label = icon_label
         root.addWidget(icon_label, 0, Qt.AlignmentFlag.AlignTop)
 
         col = QVBoxLayout()
@@ -348,6 +374,7 @@ class CallDetectionCard(QWidget):
         close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         close_btn.setAccessibleName("Close")
         close_btn.clicked.connect(self._on_close_clicked)
+        self._close_btn = close_btn
         root.addWidget(close_btn, 0, Qt.AlignmentFlag.AlignTop)
 
     # ------------------------------------------------------------------
@@ -455,7 +482,25 @@ class CallDetectionCard(QWidget):
         self.subtitle_label.setText(text)
         self.subtitle_label.ensurePolished()
         natural = self.subtitle_label.fontMetrics().horizontalAdvance(text) + 2
-        self.subtitle_label.setMinimumWidth(min(natural, SUBTITLE_MAX_WIDTH))
+        cap = self._subtitle_cap()
+        self.subtitle_label.setMaximumWidth(cap)
+        self.subtitle_label.setMinimumWidth(min(natural, cap))
+
+    def _subtitle_cap(self) -> int:
+        """Widest the subtitle runs: the design width, or what its window leaves."""
+        if not self._embedded:
+            return SUBTITLE_MAX_WIDTH
+        margins = self._surface_layout.contentsMargins()
+        around = (
+            2 * SHADOW
+            + margins.left()
+            + margins.right()
+            + 2 * self._surface_layout.spacing()
+            + self._icon_label.sizeHint().width()
+            + self._close_btn.sizeHint().width()
+        )
+        room = self.parentWidget().width() - around
+        return max(SUBTITLE_MIN_WIDTH, min(SUBTITLE_MAX_WIDTH, room))
 
     def _reset_and_hide(self) -> None:
         self._stop_timers()
@@ -463,10 +508,6 @@ class CallDetectionCard(QWidget):
         self._candidate = None
         self._offer_id = None
         self._animate_out()
-
-    def _animates(self) -> bool:
-        # Compositor-managed desktops place and fade windows themselves.
-        return not compositor_managed()
 
     def _set_fade(self, value: float) -> None:
         fade = max(0.0, min(1.0, float(value)))
@@ -506,13 +547,6 @@ class CallDetectionCard(QWidget):
             self.show()
             self.raise_()
             return
-        if not self._animates():
-            self._enter.stop()
-            self._set_fade(1.0)
-            self.move(target)
-            self.show()
-            self.raise_()
-            return
         self._enter.stop()
         start = target + QPoint(0, ENTER_RISE_PX)
         self._set_fade(0.0)
@@ -528,10 +562,6 @@ class CallDetectionCard(QWidget):
         if not self.isVisible():
             self._set_fade(1.0)
             return
-        if not self._animates():
-            self.hide()
-            self._set_fade(1.0)
-            return
         if self._exit.state() == QVariantAnimation.State.Running:
             return
         self._exit.setStartValue(self._fade)
@@ -545,17 +575,44 @@ class CallDetectionCard(QWidget):
         self._set_fade(1.0)
 
     def _corner_pos(self) -> Optional[QPoint]:
+        size = self.sizeHint()
+        if self._embedded:
+            area = self.parentWidget().rect()
+            # Never past the top-left corner: a window smaller than the card
+            # still shows its title and first button.
+            return QPoint(
+                max(0, area.right() - size.width() - WINDOW_MARGIN + SHADOW + 1),
+                max(
+                    0,
+                    area.bottom()
+                    - size.height()
+                    - WINDOW_FOOTER
+                    + SHADOW
+                    + SHADOW_DROP
+                    + 1,
+                ),
+            )
         screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         if screen is None:
             return None
         area = screen.availableGeometry()
-        size = self.sizeHint()
         # The window carries transparent shadow room; the surface itself sits
         # SCREEN_MARGIN from the work-area edge.
         return QPoint(
             area.right() - size.width() - SCREEN_MARGIN + SHADOW + 1,
             area.bottom() - size.height() - SCREEN_MARGIN + SHADOW + SHADOW_DROP + 1,
         )
+
+    def eventFilter(self, obj, event) -> bool:
+        if (
+            self._embedded
+            and obj is self.parentWidget()
+            and event.type() == QEvent.Type.Resize
+            and self._mode != "idle"
+            and self._enter.state() != QParallelAnimationGroup.State.Running
+        ):
+            self.move(self._corner_pos())
+        return super().eventFilter(obj, event)
 
     def paintEvent(self, event) -> None:
         if self._fade <= 0.0:
@@ -567,6 +624,7 @@ class CallDetectionCard(QWidget):
         # Stepped soft shadow, lifted off dark call apps by a stronger base in
         # the dark theme. Same recipe as the walkthrough panel.
         strength = 12 if current_palette().is_dark else 7
+        radius = OMARCHY_SURFACE_RADIUS if use_omarchy_ui() else SURFACE_RADIUS
         for i in range(SHADOW, 0, -2):
             alpha = int((strength * (1 - i / SHADOW) + 2) * self._fade)
             if alpha <= 0:
@@ -574,8 +632,8 @@ class CallDetectionCard(QWidget):
             painter.setBrush(QColor(0, 0, 0, alpha))
             painter.drawRoundedRect(
                 card.adjusted(-i, -i + SHADOW_DROP, i, i + SHADOW_DROP),
-                SURFACE_RADIUS + i,
-                SURFACE_RADIUS + i,
+                radius + i,
+                radius + i,
             )
         painter.end()
 

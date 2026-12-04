@@ -7,6 +7,16 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Fixed
+
+- **On Omarchy, a detected call is offered inside the OpenWhisper window.** A tiling desktop does not let an app place a corner card, so the "Record this call?" offer, the "Recording…" notice and the end-of-call countdown now sit in the bottom-right corner of the main window with every button they have elsewhere, and wrap to fit a narrow tile. When the window is not in front, a desktop notification says so, and clicking it brings the window up.
+- **On Omarchy, large dialogs open on screen.** Hyprland centres a dialog over its parent window; next to a main window tiled into a half or a corner, a large dialog such as Settings or a saved transcript could open with its title or an edge off the monitor. OpenWhisper now moves such a dialog back onto the monitor as it opens.
+- **Labels with an ampersand show as written.** "Models & engines", "Notes & Insights", "Storage & folders", "Skip & finish now" and other buttons and menu items drew as "Models _engines" on Linux and lost the "&" on Windows.
+- **Quick Record's AI cleanup, Live preview and Echo cancel stay readable in a narrow window.** They move to their own line under the engine status when the window or a large font leaves no room beside it, where their labels used to be cut short.
+- **Logs, paths and code keep a fixed-width font on Omarchy.**
+- **Choosing a project folder from Send to opens over the window it was asked from** on a tiling desktop, not as a separate tile.
+- **Call detection's app list uses the full width of its Settings page.** Its hint sat beside it as a tile of its own and left the list half the page.
+
 ## [2.9.05] - 2026-12-02
 
 ### Added

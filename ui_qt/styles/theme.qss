@@ -2633,7 +2633,9 @@ QFrame#engineCard {
     border-radius: 12px;
 }
 
-QWidget#engineFieldGroup {
+QWidget#engineFieldGroup,
+QWidget#engineFooterStatus,
+QWidget#engineFooterOptions {
     background-color: transparent;
 }
 

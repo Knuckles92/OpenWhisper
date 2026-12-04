@@ -286,6 +286,16 @@ class Button(QPushButton):
             return
         super().keyPressEvent(event)
 
+
+def literal_ampersands(text: str) -> str:
+    """``text`` for a button or menu item that should show its ``&`` as written.
+
+    Qt reads a lone ``&`` there as the mnemonic marker: "Models & engines"
+    draws as "Models _engines" on Linux and loses the ``&`` on Windows.
+    """
+    return text.replace("&", "&&")
+
+
 def fit_compact_button(button: Button, width: Optional[int] = None) -> None:
     """Size a shared button for compact dialog chrome, at least 34 px tall.
 
