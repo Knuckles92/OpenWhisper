@@ -10,6 +10,7 @@ from typing import Callable, Dict, List, Optional
 from PyQt6.QtCore import QEvent, QRect, QSize, Qt, QTimer
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
+    QApplication,
     QDialog,
     QFileDialog,
     QFormLayout,
@@ -574,6 +575,13 @@ class SettingsDialog(QDialog):
         self._retention_commit_timer.setInterval(800)
         self._retention_commit_timer.timeout.connect(self._commit_retention)
         self._confirming_retention = False
+        # Lets the font-size combo popup close cleanly before restyling and
+        # coalesces rapid keyboard/wheel steps into a single transition.
+        self._font_scale_timer = QTimer(self)
+        self._font_scale_timer.setSingleShot(True)
+        self._font_scale_timer.setInterval(0)
+        self._font_scale_timer.timeout.connect(self._apply_pending_font_scale)
+        self._pending_font_scale: Optional[int] = None
         # Controls whose change only saves their key. _load_settings loads the
         # first group and _load_meeting_settings the second.
         self._bindings = SettingsBinder(self._persist)
@@ -679,6 +687,7 @@ class SettingsDialog(QDialog):
         handle.setToolTip("Drag to resize the settings sidebar")
         self.setMinimumSize(self.MINIMUM_SIZE)
         self.resize(self.DEFAULT_SIZE)
+        self._sync_responsive_chrome()
 
         lookup_relay().looked_up.connect(self._on_agent_looked_up)
         self.finished.connect(self.cleanup_rules.release_recorder)
@@ -3023,8 +3032,21 @@ class SettingsDialog(QDialog):
         if area is not None and self.rail.current_key() == OVERVIEW:
             area.verticalScrollBar().setValue(0)
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
+    def _sync_responsive_chrome(self) -> None:
+        # QDialog.__init__ can deliver events before the header exists, and
+        # staged _build() yields after _build_view_header() before rail_pane
+        # is created.
+        if not all(
+            name in self.__dict__
+            for name in (
+                "settings_brand",
+                "settings_label",
+                "search_text",
+                "rail_pane",
+                "page_menu_button",
+            )
+        ):
+            return
         scale = current_ui_font_scale()
         self.settings_brand.setVisible(self.width() >= round(560 * scale))
         self.settings_label.setVisible(self.width() >= round(700 * scale))
@@ -3034,6 +3056,10 @@ class SettingsDialog(QDialog):
             self._narrow = narrow
             self.rail_pane.setVisible(not narrow)
             self.page_menu_button.setVisible(narrow)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._sync_responsive_chrome()
 
     def select_destination(self, key: str) -> None:
         """Show one destination by stable key or legacy alias."""
@@ -3342,6 +3368,9 @@ class SettingsDialog(QDialog):
             self._persist_cleanup_prompt()
         if self._retention_commit_timer.isActive():
             self._commit_retention()
+        if self._font_scale_timer.isActive():
+            self._font_scale_timer.stop()
+            self._apply_pending_font_scale()
         self.cleanup_rules.release_recorder()
         super().reject()
 
@@ -3349,14 +3378,17 @@ class SettingsDialog(QDialog):
         self.reject()
         event.setAccepted(not self.isVisible())
 
-    def _persist(self, key: str, value, *, message: str = "") -> bool:
+    def _persist(
+        self, key: str, value, *, message: str = "", refresh_rail: bool = True
+    ) -> bool:
         if self._loading:
             return False
         try:
             # Deliberately the raw stored value: this asks whether the file
             # already holds exactly ``value``, not what the setting means.
             if settings_manager.get(key, object()) == value:
-                self._refresh_rail_values()
+                if refresh_rail:
+                    self._refresh_rail_values()
                 return True
             settings_manager.save_setting(key, value)
         except Exception as exc:
@@ -3364,7 +3396,8 @@ class SettingsDialog(QDialog):
             self.message_label.setText(format_action_error("Couldn't save setting", exc))
             return False
         self.message_label.setText(message)
-        self._refresh_rail_values()
+        if refresh_rail:
+            self._refresh_rail_values()
         return True
 
     def _persist_many(self, updates: dict, drops: tuple = ()) -> bool:
@@ -3745,10 +3778,28 @@ class SettingsDialog(QDialog):
         percent = self.ui_font_scale_combo.currentData()
         if percent is None:
             return
-        if not self._persist(SettingsKey.UI_FONT_SCALE, int(percent)):
+        percent = int(percent)
+        # Font size is not displayed in any rail caption, so skip the rail rebuild.
+        if not self._persist(SettingsKey.UI_FONT_SCALE, percent, refresh_rail=False):
             return
-        if self.on_ui_font_scale_changed:
-            self.on_ui_font_scale_changed(int(percent))
+        if not self.on_ui_font_scale_changed:
+            return
+        if not self.isVisible():
+            self.on_ui_font_scale_changed(percent)
+            return
+        # Close the combo popup first and apply on the next event-loop tick so
+        # the menu never freezes open and rapid changes coalesce cleanly.
+        self._pending_font_scale = percent
+        popup = QApplication.activePopupWidget()
+        if popup is not None:
+            popup.hide()
+        self._font_scale_timer.start(0)
+
+    def _apply_pending_font_scale(self) -> None:
+        percent = self._pending_font_scale
+        self._pending_font_scale = None
+        if percent is not None and self.on_ui_font_scale_changed:
+            self.on_ui_font_scale_changed(percent)
 
     def _on_ui_theme_changed(self, _index: int = 0) -> None:
         theme = self.ui_theme_combo.currentData()
@@ -3977,10 +4028,13 @@ class SettingsDialog(QDialog):
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
-        # A theme switch restyles the window. QDialog.__init__ already
-        # delivers events, so the button may not exist yet.
+        # A theme switch restyles the window. QDialog.__init__ and staged
+        # construction already deliver events, so chrome widgets may not
+        # exist yet.
         if event.type() == QEvent.Type.StyleChange and "page_menu_button" in self.__dict__:
             self._apply_page_menu_icon()
+        elif event.type() == QEvent.Type.FontChange:
+            self._sync_responsive_chrome()
 
     def event(self, event):
         # While a global capture is waiting, Esc must not reject Settings.

@@ -1327,10 +1327,19 @@ class ApplicationController(QObject):
         self._preview_events.offer(self.transcription_runtime._job, text, is_final)
 
     def _on_recording_state_changed(self, is_recording: bool) -> None:
+        job = getattr(self.transcription_runtime, "current_job", None)
+        is_walkthrough = is_recording and getattr(job, "mode", None) == JobMode.WALKTHROUGH
         if is_recording:
             self.ui_controller.on_dictation_started(self.transcription_runtime._recording_profile)
         self.ui_controller.is_recording = is_recording
         self.ui_controller.main_window.is_recording = is_recording
+        if is_walkthrough:
+            # WalkthroughRuntime activates the walkthrough chrome right after
+            # start_walkthrough() returns; mark it before _update_recording_state()
+            # so the window does not briefly jump to Quick Record and shrink.
+            self.ui_controller.main_window.walkthrough_active = True
+        elif not is_recording:
+            self.ui_controller.main_window.walkthrough_active = False
         self.ui_controller.main_window._update_recording_state()
 
     def _on_transcription_complete(

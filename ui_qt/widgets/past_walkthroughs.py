@@ -19,6 +19,7 @@ from pathlib import Path
 from PyQt6.QtCore import QObject, QRect, QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QImage, QImageReader, QPainter, QPainterPath, QPixmap
 from PyQt6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -66,7 +67,7 @@ class Summary:
     #: Everything a search matches against, lowercased.
     words: str
     thumb: QImage | None
-    #: User-facing reference number such as "#001", or "".
+    #: User-facing reference number such as "W-001", or "".
     ref: str = ""
     #: Attached agent/user annotation summary, if any.
     annotation: object = None
@@ -225,6 +226,7 @@ class WalkthroughCard(QFrame):
         if summary.ref:
             self.ref_label = QLabel(summary.ref)
             self.ref_label.setObjectName("walkthroughCardRef")
+            self.ref_label.setToolTip(f"Walkthrough reference {summary.ref} (usable in MCP/chat)")
             top.addWidget(self.ref_label)
         else:
             self.ref_label = None
@@ -268,7 +270,15 @@ class WalkthroughCard(QFrame):
         meta = QLabel(summary.meta)
         meta.setObjectName("walkthroughCardMeta")
         column.addWidget(meta)
-        self.setAccessibleName(f"{summary.title}. {self.when_label.text()}, {summary.meta}")
+        ref_prefix = f"{summary.ref}. " if summary.ref else ""
+        self.setAccessibleName(f"{ref_prefix}{summary.title}. {self.when_label.text()}, {summary.meta}")
+
+    def _copy_ref(self) -> None:
+        if not self.summary.ref:
+            return
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self.summary.ref)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(
@@ -283,6 +293,8 @@ class WalkthroughCard(QFrame):
     def contextMenuEvent(self, event):
         menu = context_menu(self)
         menu.addAction("Open walkthrough", lambda: self.clicked.emit(self.summary.folder))
+        if self.summary.ref:
+            menu.addAction(f"Copy reference ({self.summary.ref})", self._copy_ref)
         notes_label = (
             "Agent Notes…"
             if self.summary.annotation is not None and self.summary.annotation.has_content
@@ -535,10 +547,16 @@ class PastWalkthroughsPanel(QWidget):
 
     def _filter(self, *_args) -> None:
         """Show the cards whose title or words hold every word searched for."""
-        terms = self.search_input.text().lower().split()
+        raw_query = self.search_input.text().strip()
+        terms = raw_query.lower().split()
+        wanted_num = library.parse_ref_number(raw_query) if raw_query else None
+        wanted_ref = library.format_number(wanted_num).lower() if wanted_num is not None else ""
         shown = 0
         for card in self.cards:
-            match = all(term in card.summary.words for term in terms)
+            match = (
+                bool(wanted_ref and card.summary.ref.lower() == wanted_ref)
+                or all(term in card.summary.words for term in terms)
+            )
             card.setVisible(match)
             shown += match
         total = self._total

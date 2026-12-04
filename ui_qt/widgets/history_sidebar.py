@@ -24,6 +24,7 @@ from config import config
 from services import annotations as record_annotations
 from services.format_utils import format_file_size
 from services.history_calendar import LABELLED_KINDS, classify_source
+from services.history_refs import entry_ref
 from services.history_manager import (
     AI_VERSION,
     ORIGINAL_VERSION,
@@ -410,6 +411,7 @@ class HistoryItemWidget(QFrame):
     ):
         super().__init__(parent)
         self.entry = entry
+        self.entry_ref = entry_ref(entry)
         self._annotation = annotation
         self._failed_recording = getattr(entry, "entry_kind", None) == FAILED_RECORDING_KIND
         self._settings = settings
@@ -449,8 +451,16 @@ class HistoryItemWidget(QFrame):
         layout.setSpacing(10)
 
         top_row = QHBoxLayout()
-        top_row.setSpacing(8)
+        top_row.setSpacing(6)
         top_row.setContentsMargins(0, 0, 0, 0)
+
+        if self.entry_ref:
+            self.ref_label = QLabel(self.entry_ref)
+            self.ref_label.setObjectName("historyEntryRef")
+            self.ref_label.setToolTip(f"Reference {self.entry_ref} (usable in MCP/chat)")
+            top_row.addWidget(self.ref_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            self.ref_label = None
 
         self.timestamp_label = QLabel(self.entry.formatted_timestamp)
         self.timestamp_label.setObjectName("historyTimestamp")
@@ -461,20 +471,6 @@ class HistoryItemWidget(QFrame):
         top_row.addWidget(
             self.timestamp_label, 0, Qt.AlignmentFlag.AlignVCenter
         )
-
-        if self._has_audio:
-            chip_text = (
-                format_file_size(self.entry.file_size)
-                if self.entry.file_size
-                else "Audio"
-            )
-            audio_chip = QLabel(chip_text)
-            audio_chip.setObjectName("historyAudioChip")
-            apply_scaled_font(audio_chip, 9)
-            audio_chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            audio_chip.setToolTip("Recording available — play it or transcribe it again")
-            audio_chip.setFixedHeight(20)
-            top_row.addWidget(audio_chip, 0, Qt.AlignmentFlag.AlignVCenter)
 
         top_row.addStretch()
 
@@ -496,9 +492,9 @@ class HistoryItemWidget(QFrame):
 
         layout.addLayout(top_row)
 
-        # What kind of entry, how AI cleanup changed it, the app it went into
-        # and where it is kept share their own row (the top row is already
-        # full), wrapping to another when they don't fit.
+        # What kind of entry, audio size, how AI cleanup changed it, the app it
+        # went into and where it is kept share their own row (the top row holds
+        # the ref pill, timestamp and model badge), wrapping when they don't fit.
         kind_text = _kind_label(self.entry)
         chips = self._make_chips(kind_text)
         if chips:
@@ -543,6 +539,16 @@ class HistoryItemWidget(QFrame):
         if kind_text:
             self.kind_chip = self._chip("historyKindChip", kind_text)
             chips.append(self.kind_chip)
+        if self._has_audio:
+            chip_text = (
+                format_file_size(self.entry.file_size)
+                if self.entry.file_size
+                else "Audio"
+            )
+            audio_chip = self._chip("historyAudioChip", chip_text)
+            audio_chip.setToolTip("Recording available — play it or transcribe it again")
+            self.audio_chip = audio_chip
+            chips.append(audio_chip)
         if _entry_was_cleaned(self.entry):
             self.cleanup_chip = self._chip("historyCleanupChip", f"✦ {self._cleanup_info}")
             self.cleanup_chip.setToolTip(_cleanup_tooltip(self.entry, settings=self._settings))
@@ -670,6 +676,10 @@ class HistoryItemWidget(QFrame):
                 lambda: self.copy_requested.emit(self.entry.id)
             )
 
+        if self.entry_ref:
+            copy_ref_action = menu.addAction(f"Copy reference ({self.entry_ref})")
+            copy_ref_action.triggered.connect(self._copy_ref)
+
         version = entry_version(self.entry)
         if version and is_local_entry(self.entry):
             if version == AI_VERSION:
@@ -709,6 +719,13 @@ class HistoryItemWidget(QFrame):
         )
 
         menu.exec(self.mapToGlobal(pos))
+
+    def _copy_ref(self):
+        if not self.entry_ref:
+            return
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self.entry_ref)
 
     def _on_show_in_folder(self):
         """Reveal this entry's recording; the path can go stale after deletion."""
@@ -1003,6 +1020,15 @@ class HistorySidebar(QWidget):
             QFrame#historyItem:hover {
                 background-color: rgba(@surface-hover-rgb, 0.6);
                 border: 1px solid rgba(@accent-rgb, 0.35);
+            }
+            QLabel#historyEntryRef {
+                color: @accent-soft;
+                background-color: rgba(@accent-rgb, 0.12);
+                border: 1px solid @accent-tint-border;
+                border-radius: 5px;
+                padding: 0px 5px;
+                font-size: 11px;
+                font-weight: 700;
             }
             QLabel#historyTimestamp {
                 color: @text-secondary-strong;
@@ -1477,10 +1503,12 @@ class HistorySidebar(QWidget):
             or getattr(entry, "source_name", None)
             or entry.formatted_timestamp
         )
+        ref = entry_ref(entry)
+        heading = f"{ref} · {title}" if ref else title
         dialog = RecordNotesDialog(
             "transcription",
             entry.id,
-            record_title=title,
+            record_title=heading,
             parent=self.window(),
         )
         try:

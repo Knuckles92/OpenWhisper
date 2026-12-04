@@ -29,6 +29,11 @@ database and live desktop app.
      transform gets a stable UUID `id`, UTC `timestamp`, `text` (shown version),
      optional `raw_text` (pre-AI-cleanup speech), optional `title`,
      `source_name`, `model`, and `app_name`.
+   - Local entries carry stable human-friendly references: **`R-001`, `R-002`, …**
+     for quick records/dictations and **`U-001`, `U-002`, …** for uploaded/transcribed
+     files (shown in History, `list_transcriptions`, `search_history`, and
+     `get_history_digest`). Pass `'R-001'`, `'U-001'`, `'latest'`, or a canonical
+     UUID to `get_transcription`, `retitle_transcription`, and annotations.
    - Retitling changes `title` only — `source_name`, `text`, and `raw_text` are
      never overwritten.
    - With permissions, agents can also start/stop/cancel live dictation
@@ -56,8 +61,9 @@ database and live desktop app.
      See `references/meeting-intelligence.md`.
 3. **Walkthroughs & Screenshots** (`walkthrough`)
    - Narrated screenshot guides stored in capture folders (`YYYY-MM-DD_HH-MM-SS`)
-     and numbered for easy reference (`#001`, `#002`, …, or `latest`).
-   - Read with `list_walkthroughs` and `get_walkthrough(ref="#001")`
+     and numbered for easy reference (`W-001`, `W-002`, …, or `latest`; `#001`
+     also accepted).
+   - Read with `list_walkthroughs` and `get_walkthrough(ref="W-001")`
      (`read_walkthroughs`), or drive live capture, shot editing, standalone
      screenshots, and AI write-ups (`control_walkthroughs`).
 4. **Agent Notes, Tags & External Links (Annotations)**

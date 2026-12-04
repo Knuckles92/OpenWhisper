@@ -464,7 +464,7 @@ class MainWindow(QMainWindow):
         self._tray_available = True
         self._initial_show_complete = False
         self._screen_widgets = {}
-        self._screen_updates = {"upload": {}, "walkthrough": {}, "meeting": {}, "host": {}}
+        self._screen_updates = {"walkthrough": {}, "meeting": {}, "host": {}}
         self._shared_tab_updates = {}
         self._host_service = None
         self._compact_mode = False
@@ -602,7 +602,6 @@ class MainWindow(QMainWindow):
 
         self._screen_placeholders = {}
         for key, label in (
-            ("upload", "Upload File"),
             ("walkthrough", "Walkthrough"),
             ("meeting", "Meeting Mode"),
         ):
@@ -634,6 +633,10 @@ class MainWindow(QMainWindow):
         self.quick_record_tab.record_toggled.connect(self._on_quick_record_toggled)
         self.quick_record_tab.record_canceled.connect(self._on_quick_record_canceled)
         self.quick_record_tab.copy_requested.connect(self.quick_record_copy_requested)
+        self.quick_record_tab.upload_requested.connect(self._on_upload_file_transcribe)
+        self.quick_record_tab.upload_files_requested.connect(self.upload_files_requested.emit)
+        self.quick_record_tab.upload_cancel_requested.connect(self.upload_cancel_requested.emit)
+        self.quick_record_tab.upload_copy_requested.connect(self.upload_copy_requested.emit)
 
         main_area_layout.addWidget(self.tabbed_content)
         main_area_layout.addWidget(self.compact_controller)
@@ -704,19 +707,16 @@ class MainWindow(QMainWindow):
         tab.stats_widget.visibility_changed.connect(self._on_stats_visibility_changed)
 
     def existing_transcription_tabs(self):
-        if not isinstance(getattr(self, "_screen_widgets", None), dict):
-            return getattr(self, "transcription_tabs", ())
-        upload = self._screen_widgets.get("upload")
-        return (self.quick_record_tab, upload) if upload is not None else (self.quick_record_tab,)
+        return (self.quick_record_tab,)
 
     @property
     def transcription_tabs(self):
-        """Explicit callers retain access to both recording surfaces."""
-        return self.quick_record_tab, self.upload_file_tab
+        """Explicit callers retain access to the transcription surface."""
+        return (self.quick_record_tab,)
 
     @property
     def upload_file_tab(self):
-        return self._ensure_screen("upload")
+        return self.quick_record_tab
 
     @property
     def walkthrough_tab(self):
@@ -733,11 +733,7 @@ class MainWindow(QMainWindow):
     def _ensure_screen(self, key):
         if key in self._screen_widgets:
             return self._screen_widgets[key]
-        if key == "upload":
-            from ui_qt.widgets.upload_file_tab import UploadFileTab
-
-            widget = UploadFileTab()
-        elif key == "walkthrough":
+        if key == "walkthrough":
             from ui_qt.widgets.walkthrough_tab import WalkthroughTab
 
             widget = WalkthroughTab()
@@ -767,16 +763,7 @@ class MainWindow(QMainWindow):
             stack.setCurrentIndex(current)
             placeholder.deleteLater()
             widget.scroll_area.widget().installEventFilter(self._page_watcher)
-            if key == "upload":
-                self._connect_transcription_tab(widget)
-                widget.upload_requested.connect(self._on_upload_file_transcribe)
-                widget.upload_files_requested.connect(self.upload_files_requested.emit)
-                widget.cancel_requested.connect(self.upload_cancel_requested.emit)
-                widget.copy_requested.connect(self.upload_copy_requested.emit)
-                widget.sync_engine_selection()
-                for method, (args, kwargs) in self._shared_tab_updates.items():
-                    getattr(widget, method)(*args, **kwargs)
-            elif key == "walkthrough":
+            if key == "walkthrough":
                 widget.walkthrough_requested.connect(self.walkthrough_requested)
                 widget.cancel_requested.connect(self._on_quick_record_canceled)
                 widget.settings_requested.connect(self.settings_destination_requested)
@@ -1091,9 +1078,7 @@ class MainWindow(QMainWindow):
 
     def _on_tab_changed(self, index: int):
         logger.debug(f"Tab changed to index {index}")
-        if index == TabbedContentWidget.TAB_UPLOAD_FILE:
-            self._ensure_screen("upload")
-        elif index == TabbedContentWidget.TAB_WALKTHROUGH:
+        if index == TabbedContentWidget.TAB_WALKTHROUGH:
             self._ensure_screen("walkthrough")
         elif index == TabbedContentWidget.TAB_MEETING_MODE:
             self._ensure_screen("meeting")
@@ -1227,7 +1212,6 @@ class MainWindow(QMainWindow):
         self.update_screen(
             "walkthrough", "set_recording_state", self.is_recording, self.walkthrough_active
         )
-        self.update_screen("upload", "set_recording_active", self.is_recording)
         self.update_screen("meeting", "set_recording_active", self.is_recording)
         if started and (not self.walkthrough_active or self._compact_mode):
             self.tabbed_content.set_current_index(TabbedContentWidget.TAB_QUICK_RECORD)

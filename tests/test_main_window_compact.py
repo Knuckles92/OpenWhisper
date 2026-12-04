@@ -55,7 +55,7 @@ class TestMainWindowCompactMode:
         self.get_setting.stop()
         self.load_settings.stop()
 
-    @pytest.mark.parametrize("last_tab", [0, 1, 2, 3])
+    @pytest.mark.parametrize("last_tab", [0, 1, 2])
     def test_launch_restores_last_tab_and_reshow_keeps_current_tab(self, last_tab):
         from ui_qt.widgets.tabbed_content import TabbedContentWidget
 
@@ -296,7 +296,7 @@ class TestMainWindowCompactMode:
         tabs = self.window.tabbed_content
         tabs.unlock_meeting_tab()
         self.window.show()
-        tabs.set_current_index(TabbedContentWidget.TAB_UPLOAD_FILE)
+        tabs.set_current_index(TabbedContentWidget.TAB_WALKTHROUGH)
         self.window.is_recording = True
         self.window._update_recording_state()
         assert tabs.current_index() == TabbedContentWidget.TAB_QUICK_RECORD
@@ -310,7 +310,6 @@ class TestMainWindowCompactMode:
             TabbedContentWidget.TAB_WALKTHROUGH,
             TabbedContentWidget.TAB_QUICK_RECORD,
             TabbedContentWidget.TAB_MEETING_MODE,
-            TabbedContentWidget.TAB_UPLOAD_FILE,
         ):
             QTest.mouseClick(
                 tabs.tab_bar, Qt.MouseButton.LeftButton,
@@ -320,14 +319,14 @@ class TestMainWindowCompactMode:
             assert self.window.is_recording
 
         assert not self.window.meeting_mode_tab.start_button.isEnabled()
-        assert not self.window.upload_file_tab.model_combo.isEnabled()
+        assert not self.window.quick_record_tab.model_combo.isEnabled()
         if walkthrough:
             self.window.set_walkthrough_active(False)
         self.window.is_recording = False
         self.window._update_recording_state()
-        assert tabs.current_index() == TabbedContentWidget.TAB_UPLOAD_FILE
+        assert tabs.current_index() == TabbedContentWidget.TAB_MEETING_MODE
         assert self.window.meeting_mode_tab.start_button.isEnabled()
-        assert self.window.upload_file_tab.model_combo.isEnabled()
+        assert self.window.quick_record_tab.model_combo.isEnabled()
         assert self.window.walkthrough_tab.walkthrough_button.text() == "Start Walkthrough"
 
     def test_a_walkthrough_ended_in_the_tray_reopens_on_its_tab(self):

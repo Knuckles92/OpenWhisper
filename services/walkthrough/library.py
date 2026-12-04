@@ -31,7 +31,7 @@ COUNTER_NAME = "counter.json"
 _FOLDER = re.compile(r"\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(?:-\d+)?\Z")
 _SHOT = re.compile(r"shot-[1-9]\d*\.png\Z")
 _RESUMED_AUDIO = re.compile(r"audio-[0-9a-f]{32}\.wav\Z")
-_REF_NUMBER = re.compile(r"^(?:#|wt[-_]?|walkthrough[-_\s]*)?0*([1-9]\d*)$", re.IGNORECASE)
+_REF_NUMBER = re.compile(r"^(?:#?w(?:alkthrough|t)?[-_\s#]?|#)?0*([1-9]\d{0,8})$", re.IGNORECASE)
 #: An earlier write-up, kept when a newer one took its place: write-up-1.md is the first.
 _EARLIER = re.compile(r"write-up-([1-9]\d*)\.(?:md|pdf|docx)\Z")
 _FIXED = {DRAFT_NAME, AUDIO_NAME, "walkthrough.json", "walkthrough.md", "walkthrough.pdf",
@@ -148,14 +148,14 @@ def load_document(folder: Path) -> Walkthrough:
 
 
 def format_number(number: int | None) -> str:
-    """User-facing reference label for a walkthrough number, e.g. ``#001``."""
+    """User-facing reference label for a walkthrough number, e.g. ``W-001``."""
     if type(number) is not int or number < 1:
         return ""
-    return f"#{number:03d}"
+    return f"W-{number:03d}"
 
 
 def parse_ref_number(ref: str) -> int | None:
-    """Parse ``#001``, ``001``, ``1``, or ``wt-001`` into its positive integer."""
+    """Parse ``W-001``, ``#001``, ``001``, ``1``, or ``wt-001`` into its positive integer."""
     if not isinstance(ref, str):
         return None
     match = _REF_NUMBER.fullmatch(ref.strip())

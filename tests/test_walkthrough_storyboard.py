@@ -631,6 +631,107 @@ def test_the_window_keeps_one_size_whatever_the_stage_shows(window):
     assert tab.column.geometry() == column
 
 
+def test_starting_a_walkthrough_never_bounces_through_quick_record(window):
+    """recording_state_changed(True) fires before set_walkthrough_active(True);
+    the window must not jump to Quick Record and shrink before snapping back."""
+    from types import SimpleNamespace
+    from services.application_controller import ApplicationController
+    from services.dictation_pipeline import JobMode
+    from ui_qt.widgets.tabbed_content import TabbedContentWidget
+
+    _open_tab(window, TabbedContentWidget.TAB_WALKTHROUGH)
+    size = window.size()
+
+    tabs_visited = []
+    window.tabbed_content.tab_changed.connect(tabs_visited.append)
+    moves = []
+    animate = window._animate_resize
+    window._animate_resize = lambda width, height: (
+        moves.append((width, height)), animate(width, height))
+
+    controller = SimpleNamespace(
+        transcription_runtime=SimpleNamespace(
+            _recording_profile=None,
+            current_job=SimpleNamespace(mode=JobMode.WALKTHROUGH),
+        ),
+        ui_controller=SimpleNamespace(
+            is_recording=False,
+            main_window=window,
+            on_dictation_started=lambda _profile: None,
+        ),
+    )
+
+    ApplicationController._on_recording_state_changed(controller, True)
+    window.set_walkthrough_active(True)
+    _settle(window)
+
+    assert tabs_visited == []
+    assert moves == []
+    assert window.tabbed_content.current_index() == TabbedContentWidget.TAB_WALKTHROUGH
+    assert window.size() == size
+    assert window.walkthrough_tab.stage_state == "recording"
+
+    # Stopping (even before/without set_walkthrough_active(False)) clears walkthrough_active
+    # and keeps the window steady on the Walkthrough tab.
+    ApplicationController._on_recording_state_changed(controller, False)
+    _settle(window)
+
+    assert not window.walkthrough_active
+    assert tabs_visited == []
+    assert moves == []
+    assert window.size() == size
+
+
+def test_starting_a_walkthrough_from_another_tab_moves_once_and_dictation_still_uses_quick_record(window):
+    from types import SimpleNamespace
+    from services.application_controller import ApplicationController
+    from services.dictation_pipeline import JobMode
+    from ui_qt.widgets.tabbed_content import TabbedContentWidget
+
+    _open_tab(window, TabbedContentWidget.TAB_MEETING_MODE)
+
+    tabs_visited = []
+    window.tabbed_content.tab_changed.connect(tabs_visited.append)
+    moves = []
+    animate = window._animate_resize
+    window._animate_resize = lambda width, height: (
+        moves.append((width, height)), animate(width, height))
+
+    runtime = SimpleNamespace(
+        _recording_profile=None,
+        current_job=SimpleNamespace(mode=JobMode.WALKTHROUGH),
+    )
+    controller = SimpleNamespace(
+        transcription_runtime=runtime,
+        ui_controller=SimpleNamespace(
+            is_recording=False,
+            main_window=window,
+            on_dictation_started=lambda _profile: None,
+        ),
+    )
+
+    ApplicationController._on_recording_state_changed(controller, True)
+    assert tabs_visited == []
+    assert moves == []
+
+    window.set_walkthrough_active(True)
+    _settle(window)
+    assert tabs_visited == [TabbedContentWidget.TAB_WALKTHROUGH]
+    assert moves == [(window.width(), window.height())]
+
+    window.set_walkthrough_active(False)
+    ApplicationController._on_recording_state_changed(controller, False)
+    _settle(window)
+
+    # A normal dictation started from the Walkthrough tab still switches to Quick Record.
+    tabs_visited.clear()
+    runtime.current_job = SimpleNamespace(mode=JobMode.DICTATION)
+    ApplicationController._on_recording_state_changed(controller, True)
+    _settle(window)
+    assert tabs_visited == [TabbedContentWidget.TAB_QUICK_RECORD]
+    assert not window.walkthrough_active
+
+
 def test_a_window_already_wide_enough_keeps_its_width(window):
     from ui_qt.widgets.tabbed_content import TabbedContentWidget
 

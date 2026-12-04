@@ -18,8 +18,8 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import (
-    QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QStyle,
-    QStyleOptionButton, QToolTip, QVBoxLayout, QWidget,
+    QApplication, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QMenu, QPushButton,
+    QSizePolicy, QStyle, QStyleOptionButton, QToolTip, QVBoxLayout, QWidget,
 )
 
 from services.format_utils import format_audio_duration
@@ -1649,6 +1649,13 @@ class AgendaCard(QFrame):
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(6)
+        if item.ref:
+            self.ref_label = QLabel(item.ref)
+            self.ref_label.setObjectName("calendarCardRef")
+            self.ref_label.setToolTip(f"Reference {item.ref} (usable in MCP/chat)")
+            top.addWidget(self.ref_label)
+        else:
+            self.ref_label = None
         self.time_label = QLabel(clock(item.when))
         self.time_label.setObjectName("calendarCardTime")
         top.addWidget(self.time_label)
@@ -1693,10 +1700,19 @@ class AgendaCard(QFrame):
         self.progress_label.setText(text)
         self.progress_label.setVisible(bool(text))
 
+    def _copy_ref(self) -> None:
+        if not self.item.ref:
+            return
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self.item.ref)
+
     def _show_menu(self, pos) -> None:
         menu = QMenu(self)
         menu.setStyleSheet(MENU_STYLESHEET)
         menu.addAction("Open").triggered.connect(lambda: self.activated.emit(self.item))
+        if self.item.ref:
+            menu.addAction(f"Copy reference ({self.item.ref})").triggered.connect(self._copy_ref)
         copy = menu.addAction("Copy transcript" if self.item.kind == MEETING else "Copy text")
         copy.triggered.connect(lambda: self.copy_requested.emit(self.item))
         menu.exec(self.mapToGlobal(pos))

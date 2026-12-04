@@ -1034,7 +1034,7 @@ LIVE_ENDPOINTS = (
     ("POST", "/v1/recording/start", "Start dictating; also /stop and /cancel"),
     ("POST", "/v1/meetings/start", "Control Meeting Mode (/pause, /resume, /end, /live)"),
     ("POST", "/v1/meetings/intelligence/patch", "External MCP meeting intelligence (/context, /finalize, /reports/submit)"),
-    ("GET", "/v1/walkthroughs", "List/read walkthroughs (#001), or /start, /snap, /finish, /cancel"),
+    ("GET", "/v1/walkthroughs", "List/read walkthroughs (W-001), or /start, /snap, /finish, /cancel"),
     ("POST", "/v1/filters", "Change the words for a minute; renew or DELETE /v1/filters/{id}"),
     ("POST", "/v1/window", "Show/minimize window, Scratchpad, Compact Mode, or switch tabs"),
     ("POST", "/v1/notify", "Show a short notice"),
@@ -1178,7 +1178,7 @@ class LiveAutomationSection(QWidget):
             (
                 SettingsKey.API_READ_WALKTHROUGHS,
                 "Read saved walkthroughs",
-                "List and read saved walkthrough transcripts, write-ups (#001) and screenshots.",
+                "List and read saved walkthrough transcripts, write-ups (W-001) and screenshots.",
                 "file-music-blue.svg",
             ),
             (

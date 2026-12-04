@@ -829,6 +829,78 @@ class TestCallDetectionUIAndSettings:
         finally:
             card.close()
 
+    def test_fade_animations_preserve_full_window_opacity_and_clear_effect(self):
+        from PyQt6.QtCore import QEventLoop, QTimer
+
+        from ui_qt.widgets.call_detection_toast import (
+            ENTER_MS,
+            EXIT_MS,
+            CallDetectionCard,
+        )
+
+        def _wait(ms: int) -> None:
+            loop = QEventLoop()
+            QTimer.singleShot(ms, loop.quit)
+            loop.exec()
+
+        zoom = candidate_from_microphone(
+            ActiveAudioProcess(pid=1, bundle_id="zoom.exe", name="Zoom")
+        )
+        card = CallDetectionCard()
+        try:
+            with (
+                patch.object(card, "_animates", return_value=True),
+                patch.object(
+                    card, "setWindowOpacity", wraps=card.setWindowOpacity
+                ) as set_opacity,
+            ):
+                card.present_offer(zoom, offer_id=11)
+                assert card.windowOpacity() == 1.0
+                assert card._fade == 0.0
+                assert card._surface.graphicsEffect() is not None
+
+                _wait(ENTER_MS + 150)
+                assert card.isVisible()
+                assert card.windowOpacity() == 1.0
+                assert card._fade == 1.0
+                assert card._surface.graphicsEffect() is None
+
+                # Switching modes while already on screen stays settled cleanly.
+                card.present_auto_started(zoom)
+                assert card.windowOpacity() == 1.0
+                assert card._fade == 1.0
+                assert card._surface.graphicsEffect() is None
+
+                # Dismiss fades out at paint level and detaches the effect on hide.
+                card.stop_recording_btn.click()
+                assert card.mode == "idle"
+                assert card.windowOpacity() == 1.0
+
+                _wait(EXIT_MS + 150)
+                assert not card.isVisible()
+                assert card.windowOpacity() == 1.0
+                assert card._fade == 1.0
+                assert card._surface.graphicsEffect() is None
+
+                # Interrupting an exit mid-fade settles cleanly back to clickable state.
+                started = []
+                card.start_requested.connect(lambda c, oid: started.append((c, oid)))
+                card.present_offer(zoom, offer_id=12)
+                _wait(ENTER_MS + 150)
+                card.withdraw_offer(12)
+                _wait(EXIT_MS // 2)
+                card.present_offer(zoom, offer_id=13)
+                _wait(ENTER_MS + 150)
+                assert card.isVisible()
+                assert card._fade == 1.0
+                assert card._surface.graphicsEffect() is None
+                card.start_btn.click()
+                assert started == [(zoom, 13)]
+
+                set_opacity.assert_not_called()
+        finally:
+            card.close()
+
     def test_settings_meeting_calls_page_persists_and_reloads(self):
         from services.settings import (
             MeetingCallDetectionPolicy,

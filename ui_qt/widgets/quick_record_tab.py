@@ -1,5 +1,6 @@
 import logging
 from math import ceil
+from typing import Optional
 
 from PyQt6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QPushButton, QTextEdit, QVBoxLayout, QWidget,
@@ -9,9 +10,13 @@ from PyQt6.QtCore import QEvent, Qt, QSize, QTimer, pyqtSignal
 from ui_qt.dialogs.settings_destinations import COMMANDS
 from ui_qt.utils.agent_lookup import lookup_relay
 from ui_qt.utils.icons import tabler_icon
-from ui_qt.widgets.cards import ControlPanel
-from ui_qt.widgets.buttons import SuccessButton, DangerButton, WarningButton, fit_start_width
+from ui_qt.widgets.buttons import SuccessButton, DangerButton, WarningButton
 from ui_qt.widgets.transcription_tab_base import TranscriptionTabBase
+from ui_qt.widgets.upload_file_tab import (
+    DropZoneWidget,
+    FileInfoCard,
+    FileUploadMixin,
+)
 from ui_qt.widgets.wrapped_label import WrappedLabel
 from ui_qt.widgets.engine_field import engine_combo
 from services import text_rewrite
@@ -57,12 +62,16 @@ class _QuickRecordTranscript(QTextEdit):
         return ceil(text_height + margins) + padding
 
 
-class QuickRecordTab(TranscriptionTabBase):
+class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
     record_toggled = pyqtSignal(bool)
     record_canceled = pyqtSignal()
     copy_requested = pyqtSignal(str)
     profiles_requested = pyqtSignal()
     settings_requested = pyqtSignal(str)
+    upload_requested = pyqtSignal(str, float)
+    upload_files_requested = pyqtSignal(object)
+    upload_cancel_requested = pyqtSignal()
+    upload_copy_requested = pyqtSignal(str)
 
     CONTENT_OBJECT_NAME = "quickRecordContent"
     INITIAL_STATUS = "Ready to record"
@@ -70,10 +79,15 @@ class QuickRecordTab(TranscriptionTabBase):
     TRANSCRIPT_MIN_HEIGHT = 0
     TRANSCRIPT_PLACEHOLDER = (
         "Transcription will appear here...\n"
-        "Start recording to begin."
+        "Start recording or drop an audio file to begin."
     )
 
+    @property
+    def TRANSCRIPT_MARKDOWN(self) -> bool:
+        return getattr(self, "_last_job_was_upload", False)
+
     def __init__(self, parent=None):
+        self._last_job_was_upload = False
         super().__init__(parent)
         self.transcription_card.layout.setContentsMargins(16, 8, 16, 8)
 
@@ -82,6 +96,8 @@ class QuickRecordTab(TranscriptionTabBase):
         self.is_recording = False
 
         self._partial_buffer = []
+
+        self._init_upload_state()
 
         self._copy_icon = tabler_icon("copy-gray.svg")
         self._copied_icon = tabler_icon("check-green.svg")
@@ -95,7 +111,16 @@ class QuickRecordTab(TranscriptionTabBase):
             button.setAccessibleName("Copy transcript")
             button.clicked.connect(self._request_copy)
         self.copy_button.setFixedWidth(26)
-        self.transcript_pane.set_corner_widget(self.copy_button)
+
+        self._corner_actions = QWidget()
+        corner_layout = QHBoxLayout(self._corner_actions)
+        corner_layout.setContentsMargins(0, 0, 0, 0)
+        corner_layout.setSpacing(4)
+        corner_layout.addWidget(self.expand_btn)
+        corner_layout.addWidget(self.copy_button)
+        self._corner_actions.adjustSize()
+        self.transcript_pane.set_corner_widget(self._corner_actions)
+
         self.transcription_card.header_layout.insertWidget(
             2, self.collapsed_copy_button
         )
@@ -281,52 +306,129 @@ class QuickRecordTab(TranscriptionTabBase):
         self.profile_card.setVisible(self.cleanup_check.isChecked())
 
     def _build_content_after_status(self, layout: QVBoxLayout):
-        control_panel = ControlPanel()
-        # The content layout supplies vertical separation between the profile
-        # card, buttons, and transcript; keep the minimum-height window usable.
-        control_panel.layout.setContentsMargins(16, 0, 16, 0)
-        control_panel.layout.setSpacing(12)
-
         self.record_button = SuccessButton("Start Recording")
         self.cancel_button = WarningButton("Cancel")
+        self.cancel_button.set_base_minimum_size(110, 48)
         self.cancel_button.set_active(False)
         self.stop_button = DangerButton("Stop")
+        self.stop_button.set_base_minimum_size(110, 48)
         self.stop_button.set_active(False)
 
         buttons_widget = QWidget()
         buttons_layout = QVBoxLayout(buttons_widget)
         buttons_layout.setContentsMargins(0, 0, 0, 0)
-        buttons_layout.setSpacing(12)
+        buttons_layout.setSpacing(10)
 
         top_row = QHBoxLayout()
-        top_row.setSpacing(12)
+        top_row.setSpacing(10)
         top_row.addWidget(self.record_button, stretch=1)
 
         bottom_row = QHBoxLayout()
-        bottom_row.setSpacing(12)
+        bottom_row.setSpacing(10)
         bottom_row.addWidget(self.stop_button, stretch=1)
         bottom_row.addWidget(self.cancel_button, stretch=1)
 
         buttons_layout.addLayout(top_row)
         buttons_layout.addLayout(bottom_row)
-        buttons_layout.addWidget(self.command_row)
-        fit_start_width(buttons_widget)
 
-        control_panel.layout.addStretch()
-        control_panel.layout.addWidget(buttons_widget, 1)
-        control_panel.layout.addStretch()
+        self.drop_zone = DropZoneWidget(compact=True)
 
-        layout.addWidget(control_panel)
+        self.record_deck = QWidget()
+        self.record_deck.setObjectName("quickRecordDeck")
+        deck_layout = QHBoxLayout(self.record_deck)
+        deck_layout.setContentsMargins(0, 0, 0, 0)
+        deck_layout.setSpacing(12)
+        deck_layout.addWidget(buttons_widget, stretch=3)
+        deck_layout.addWidget(self.drop_zone, stretch=2)
+
+        layout.addWidget(self.record_deck)
+        layout.addWidget(self.command_row)
+
+        self.file_info_card = FileInfoCard()
+        self.file_info_card.hide()
+        layout.addWidget(self.file_info_card)
 
     def _connect_signals(self):
         super()._connect_signals()
+        self._connect_upload_signals()
         self.cleanup_check.toggled.connect(self.profile_card.setVisible)
         self.record_button.clicked.connect(self._on_record_clicked)
         self.stop_button.clicked.connect(self._on_stop_clicked)
         self.cancel_button.clicked.connect(self._on_cancel_clicked)
 
+    def _set_upload_queue_visible(self, visible: bool) -> None:
+        self.record_deck.setVisible(not visible)
+        self.command_row.setVisible(not visible)
+        self.drop_zone.setVisible(not visible)
+        self.file_info_card.setVisible(visible)
+
+    def _emit_upload_cancel(self) -> None:
+        self.upload_cancel_requested.emit()
+
+    def _emit_upload_copy(self, text: str) -> None:
+        self.upload_copy_requested.emit(text)
+
+    def _reposition_corner_actions(self) -> None:
+        if hasattr(self, "_corner_actions"):
+            self._corner_actions.adjustSize()
+            self.transcript_pane._place_corner_widget()
+
+    def set_status(self, status_text: str):
+        if self.file_info_card.is_progress_shown:
+            self.file_info_card.progress.set_detail(status_text)
+        super().set_status(status_text)
+
+    def set_transcript(self, text: str, raw=None):
+        self._last_job_was_upload = False
+        self._batch_result = None
+        super().set_transcript(text, raw=raw)
+        self.expand_btn.hide()
+        self._reposition_corner_actions()
+        self._sync_viewer()
+
+    def set_upload_transcript(self, text: str, raw=None):
+        self._last_job_was_upload = True
+        self._batch_result = None
+        super().set_transcript(text, raw=raw)
+        self._finish_upload_transcript(text)
+        self._reposition_corner_actions()
+
+    def clear_transcription(self):
+        self._batch_result = None
+        super().clear_transcription()
+        if hasattr(self, "expand_btn"):
+            self.expand_btn.hide()
+            self._reposition_corner_actions()
+            self._sync_viewer()
+
+    def set_upload_transcription_stats(
+        self,
+        transcription_time: float,
+        audio_duration: float,
+        file_size: int,
+        cleanup_time: Optional[float] = None,
+        remote=None,
+    ):
+        self.stats_widget.clear()
+        self.file_info_card.set_result(
+            transcription_time, audio_duration, cleanup_time, remote=remote
+        )
+
+    def _update_engine_lock(self):
+        busy = self.is_transcribing or self.is_recording or self._recording_active
+        self.set_backend_enabled(not busy)
+        self.local_engine.set_busy(busy)
+        self.set_live_preview_locked(busy)
+        self.set_echo_cancel_locked(busy)
+        self.profile_combo.setEnabled(not busy)
+        if not self.is_recording:
+            self.record_button.set_active(not self.is_transcribing)
+        self.drop_zone.setEnabled(not self.is_recording and not self.is_transcribing)
+
     def _on_record_clicked(self):
         """Request a start; Recording chrome waits for a successful stream."""
+        if self.is_transcribing:
+            return
         self.record_button.set_active(False)
         self.record_toggled.emit(True)
 
@@ -339,31 +441,22 @@ class QuickRecordTab(TranscriptionTabBase):
         self.record_canceled.emit()
 
     def _update_recording_state(self):
+        self._recording_active = self.is_recording
         self.refresh_cleanup_profiles()
-        self.profile_combo.setEnabled(not self.is_recording)
         if self.is_recording:
             self.record_button.set_active(False)
             self.record_button.setText("Recording...")
             self.stop_button.set_active(True)
             self.cancel_button.set_active(True)
-            self.set_backend_enabled(False)
-            self.local_engine.set_busy(True)
-            # The streaming runtime refuses to reconfigure mid-recording, so
-            # the toggle would persist without taking effect until the next
-            # recording. Lock it with the backend choice instead.
-            self.set_live_preview_locked(True)
-            self.set_echo_cancel_locked(True)
             self.set_status("Recording in progress...")
         else:
-            self.record_button.set_active(True)
+            self.record_button.set_active(not self.is_transcribing)
             self.record_button.setText("Start Recording")
             self.stop_button.set_active(False)
             self.cancel_button.set_active(False)
-            self.set_backend_enabled(True)
-            self.local_engine.set_busy(False)
-            self.set_live_preview_locked(False)
-            self.set_echo_cancel_locked(False)
             self.set_status("Ready to record")
+        self._refresh_ready()
+        self._update_engine_lock()
 
     def set_partial_transcription(self, text: str, is_final: bool):
         if is_final:

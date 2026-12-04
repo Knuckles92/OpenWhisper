@@ -31,16 +31,15 @@ class TabbedContentWidget(QWidget):
     tab_changed = pyqtSignal(int)
 
     TAB_QUICK_RECORD = 0
-    TAB_UPLOAD_FILE = 1
-    TAB_WALKTHROUGH = 2
+    TAB_WALKTHROUGH = 1
     # Last, so the theme's ::tab:last rules grey it on unsupported platforms.
-    TAB_MEETING_MODE = 3
+    TAB_MEETING_MODE = 2
 
-    #: What ``LAST_TAB_INDEX`` stores for each tab: the positions the tabs
-    #: had before Walkthrough joined, so a saved tab still opens the same one.
+    #: What ``LAST_TAB_INDEX`` stores for each tab: the historical IDs so a
+    #: saved tab still opens the same one (saved Upload File = 1 falls back to
+    #: Quick Record, where file upload now lives).
     SAVED_TAB_IDS = {
         TAB_QUICK_RECORD: 0,
-        TAB_UPLOAD_FILE: 1,
         TAB_MEETING_MODE: 2,
         TAB_WALKTHROUGH: 3,
     }
@@ -76,7 +75,6 @@ class TabbedContentWidget(QWidget):
         self.tab_bar.setUsesScrollButtons(False)
 
         self.tab_bar.addTab("Quick Record")
-        self.tab_bar.addTab("Upload File")
         self.tab_bar.addTab("Walkthrough")
         self.tab_bar.addTab("Meeting Mode")
 

@@ -13,29 +13,24 @@ def test_controller_startup_keeps_inactive_views_unbuilt():
         controller.set_engine_busy(True)
         window.set_device_info("CPU", True)
         controller.on_meeting_state_changed({"active": False, "status": "idle"})
-        window.update_screen("upload", "set_model_downloading", "tiny", True)
-        window.update_screen("upload", "set_model_downloading", "base", True)
-        window.update_screen("upload", "set_model_downloading", "tiny", False)
         window.update_screen("meeting", "set_dashboard_available", True)
         controller.on_meeting_state_changed({"active": False, "dashboard_available": False})
         assert window._screen_widgets == {}
 
-        window.tabbed_content.set_current_index(TabbedContentWidget.TAB_UPLOAD_FILE)
+        # File upload lives directly on Quick Record and is wired immediately.
         upload = window.upload_file_tab
+        assert upload is window.quick_record_tab
         assert upload._engine_busy
         assert upload._device_info == "CPU"
-        assert upload._model_downloads == {"base"}
-        assert set(window._screen_widgets) == {"upload"}
         forwarded = QSignalSpy(window.upload_file_requested)
         upload.upload_requested.emit("clip.wav", 2.0)
         assert list(forwarded) == [["clip.wav", 2.0]]
-        assert window.upload_file_tab is upload
         controller.set_engine_busy(False)
 
         window.tabbed_content.set_current_index(TabbedContentWidget.TAB_MEETING_MODE)
         meeting = window.meeting_mode_tab
         assert not meeting.is_meeting_active
-        assert set(window._screen_widgets) == {"upload", "meeting"}
+        assert set(window._screen_widgets) == {"meeting"}
         started = []
         # The established signal connection is checked by a callback that the
         # original handler reads at invocation, not by reconnecting the view.
