@@ -248,7 +248,9 @@ class _FlowBox(QWidget):
     ) -> None:
         super().__init__(parent)
         self.setObjectName(object_name)
-        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
         self.flow = FlowLayout(self, spacing=spacing)
 
     def add_widget(self, widget: QWidget) -> None:
@@ -328,43 +330,6 @@ class _AdaptiveRow(QWidget):
         needed = sum(self._entry_needed_width(w, stretch) for w, stretch in visible)
         needed += self._box.spacing() * max(0, len(visible) - 1)
         return avail > 0 and avail < needed + 6
-
-    def hasHeightForWidth(self) -> bool:
-        return True
-
-    def heightForWidth(self, width: int) -> int:
-        visible = [(w, stretch) for w, stretch in self._widget_entries if not w.isHidden()]
-        if not visible:
-            return 0
-        spacing = self._box.spacing()
-        if self._is_narrow_for(width):
-            total = 0
-            for w, _stretch in visible:
-                h = w.heightForWidth(width) if w.hasHeightForWidth() else w.sizeHint().height()
-                total += max(h, w.minimumSizeHint().height())
-            return total + spacing * max(0, len(visible) - 1)
-        fixed_w = sum(
-            max(w.sizeHint().width(), w.minimumWidth())
-            for w, stretch in visible
-            if stretch == 0
-        )
-        flex_count = sum(1 for _w, stretch in visible if stretch > 0)
-        rem_w = max(1, width - fixed_w - spacing * max(0, len(visible) - 1))
-        per_flex = max(1, rem_w // flex_count) if flex_count else rem_w
-        max_h = 0
-        for w, stretch in visible:
-            w_alloc = per_flex if stretch > 0 else max(w.sizeHint().width(), w.minimumWidth())
-            h = w.heightForWidth(w_alloc) if w.hasHeightForWidth() else w.sizeHint().height()
-            max_h = max(max_h, h, w.minimumSizeHint().height())
-        return max_h
-
-    def sizeHint(self) -> QSize:
-        width = self.width() if self.width() > 0 else round(460 * current_ui_font_scale() / 100)
-        return QSize(width, self.heightForWidth(width))
-
-    def minimumSizeHint(self) -> QSize:
-        width = self.width() if self.width() > 0 else round(460 * current_ui_font_scale() / 100)
-        return QSize(0, self.heightForWidth(max(width, 1)))
 
     def reflow(self) -> None:
         avail = self.width()
@@ -564,14 +529,11 @@ class _HostControlRow(QFrame):
             self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(14, 11, 14, 11)
-        outer.setSpacing(0)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(14, 11, 14, 11)
+        row.setSpacing(12)
 
-        text_box = QWidget()
-        text_box.setObjectName("hostControlText")
-        text_box.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        text_col = QVBoxLayout(text_box)
+        text_col = QVBoxLayout()
         text_col.setContentsMargins(0, 0, 0, 0)
         text_col.setSpacing(2)
 
@@ -582,7 +544,8 @@ class _HostControlRow(QFrame):
         text_col.addWidget(title_lbl)
         text_col.addWidget(desc_lbl)
 
-        outer.addWidget(_AdaptiveRow([(text_box, 1), (control, 0)], spacing=12))
+        row.addLayout(text_col, 1)
+        row.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if (
@@ -654,6 +617,8 @@ class _StatGrid(QWidget):
             self._grid.addWidget(card, row, col)
         for c in range(cols):
             self._grid.setColumnStretch(c, 1)
+        self._grid.activate()
+        self.updateGeometry()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -703,10 +668,7 @@ class _FolderSubcard(QFrame):
         self.icon_label.setPixmap(design_icon(icon_name).pixmap(self.ICON_SIZE, self.ICON_SIZE))
         outer.addWidget(self.icon_label, 0, Qt.AlignmentFlag.AlignTop)
 
-        body = QWidget()
-        body.setObjectName("hostFolderBody")
-        body.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        col = QVBoxLayout(body)
+        col = QVBoxLayout()
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(4)
 
@@ -780,7 +742,7 @@ class _FolderSubcard(QFrame):
         )
         col.addWidget(self.actions_row)
 
-        outer.addWidget(body, 1)
+        outer.addLayout(col, 1)
         self.apply_summary(spec, busy=False)
 
     def apply_summary(self, spec: StoredFolderSummary, *, busy: bool = False) -> None:

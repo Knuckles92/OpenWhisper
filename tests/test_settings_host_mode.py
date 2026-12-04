@@ -598,7 +598,7 @@ def test_host_mode_polish_framed_rows_badges_and_theme_tokens(qapp, host_env):
         assert rows[0].bar.isHidden()
 
         # Clicking the clickable "Keep records for paired computers" control row toggles the switch.
-        keep_row = page.keep_records_switch.parentWidget().parentWidget()
+        keep_row = page.keep_records_switch.parentWidget()
         assert keep_row.objectName() == "hostControlRow"
         assert keep_row.property("clickable") is True
         assert not page.keep_records_switch.isChecked()
