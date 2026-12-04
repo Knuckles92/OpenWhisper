@@ -545,3 +545,79 @@ def test_host_mode_populated_cards_fit_across_font_scales_and_widths(
     finally:
         dialog.close()
 
+
+def test_host_mode_polish_framed_rows_badges_and_theme_tokens(qapp, host_env):
+    from PyQt6.QtCore import QPointF, Qt
+    from PyQt6.QtGui import QMouseEvent
+
+    theme_path = Path(__file__).resolve().parents[1] / "ui_qt" / "styles" / "theme.qss"
+    theme = theme_path.read_text(encoding="utf-8")
+    for selector in (
+        "QFrame#hostOverviewBanner",
+        "QLabel#hostOverviewBadge",
+        "QLabel#hostCapChip",
+        "QFrame#hostControlsList",
+        "QFrame#hostControlRow",
+        "QFrame#hostFoldersList",
+        "QFrame#hostFolderRow",
+        "QFrame#hostClientsList",
+        "QFrame#hostClientRow",
+        "QLabel#hostFolderSizeBadge",
+        'QPushButton[hostRowAction="neutral"]',
+        'QPushButton[hostRowAction="danger"]',
+        "QWidget#hostOverviewStatusRow",
+        "QWidget#hostAdaptiveRow",
+    ):
+        assert selector in theme
+    # Both dark and light palettes must resolve every token cleanly.
+    DARK_PALETTE.resolve(theme)
+    LIGHT_PALETTE.resolve(theme)
+
+    service = host_env.service
+    page = HostModeSettingsPage()
+    page.run_in_background = lambda work: work()
+    try:
+        page.bind(service)
+        page.refresh_now()
+        _pump(qapp)
+
+        # Escaped ampersand so Qt renders literal '&' instead of a mnemonic space.
+        assert page.all_sharing_button.text() == "Sharing && AI settings…"
+
+        # Overview banner and badge reflect off -> running transitions.
+        assert page.overview_banner.property("status") == "off"
+        assert page.status_badge.text() == "Off"
+        assert page.cap_chips["keep_records"].property("active") is False
+
+        # Folder rows carry first/last framing properties and hide empty mini bars.
+        rows = list(page.folder_rows.values())
+        assert rows[0].property("first") is True
+        assert rows[0].property("last") is False
+        assert rows[-1].property("first") is False
+        assert rows[-1].property("last") is True
+        assert rows[0].bar.isHidden()
+
+        # Clicking the clickable "Keep records for paired computers" control row toggles the switch.
+        keep_row = page.keep_records_switch.parentWidget()
+        assert keep_row.objectName() == "hostControlRow"
+        assert keep_row.property("clickable") is True
+        assert not page.keep_records_switch.isChecked()
+        press = QMouseEvent(
+            QMouseEvent.Type.MouseButtonPress,
+            QPointF(8.0, 8.0),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        keep_row.mousePressEvent(press)
+        assert page.keep_records_switch.isChecked()
+
+        service.set_host_enabled(True)
+        page.refresh_now()
+        _pump(qapp)
+        assert page.overview_banner.property("status") == "running"
+        assert page.status_badge.text() == "Running"
+        assert page.cap_chips["keep_records"].property("active") is True
+    finally:
+        page.close()
+
