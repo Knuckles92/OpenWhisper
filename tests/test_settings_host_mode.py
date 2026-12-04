@@ -441,7 +441,7 @@ def test_host_mode_page_renders_clients_folders_quotas_cleanup_and_orphans(
         page.folder_rows["database"].copy_button.click()
         assert QApplication.clipboard().text() == str(host_env.db_path)
         page.folder_rows["database"].open_button.click()
-        assert opened_urls == [str(host_env.root)]
+        assert [Path(p) for p in opened_urls] == [host_env.root]
 
         # Delete orphaned records after confirmation.
         monkeypatch.setattr(
