@@ -1301,7 +1301,14 @@ QWidget#remoteStorageProgressBox,
 QLabel#remoteStorageProgressTitle,
 QLabel#remoteStorageProgressMeta,
 QLabel#remoteStorageProgressDetail,
-QLabel#remoteStorageStatus {
+QLabel#remoteStorageStatus,
+QWidget#remoteInviteLinkRow,
+QLabel#remoteInviteUrlLabel,
+QLabel#remoteCapabilitiesStatus,
+QWidget#remoteCapText,
+QLabel#remoteCapIcon,
+QLabel#remoteCapName,
+QLabel#remoteCapState {
     background-color: transparent;
 }
 
@@ -2298,9 +2305,98 @@ QLabel#remoteStorageProgressDetail {
     font-size: 11px;
 }
 
-QLabel#remoteStorageStatus {
-    color: @text-secondary;
+QLabel#remoteStorageStatus,
+QLabel#remoteCapabilitiesStatus,
+QLabel#remoteInviteUrlLabel {
+    color: @slate-text-2;
     font-size: 12px;
+}
+
+/* Settings → Remote engine: paired host services & AI capabilities list. */
+QFrame#remoteCapabilitiesList {
+    background-color: @slate-field;
+    border: 1px solid @slate-border;
+    border-radius: 10px;
+}
+
+QFrame#remoteCapRow {
+    background-color: transparent;
+    border: none;
+    border-bottom: 1px solid @slate-border;
+    border-radius: 0;
+}
+
+QFrame#remoteCapRow[last="true"] {
+    border-bottom: none;
+}
+
+QFrame#remoteCapRow[clickable="true"]:hover {
+    background-color: rgba(@overlay-rgb, 0.04);
+}
+
+QFrame#remoteCapRow[first="true"][clickable="true"]:hover {
+    border-top-left-radius: 9px;
+    border-top-right-radius: 9px;
+}
+
+QFrame#remoteCapRow[last="true"][clickable="true"]:hover {
+    border-bottom-left-radius: 9px;
+    border-bottom-right-radius: 9px;
+}
+
+QLabel#remoteCapIcon {
+    border: none;
+}
+
+QLabel#remoteCapName {
+    color: @slate-text;
+    border: none;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QLabel#remoteCapName[state="off"] {
+    color: @slate-text-2;
+}
+
+QLabel#remoteCapState {
+    color: @slate-text-3;
+    border: none;
+    font-size: 12px;
+}
+
+QLabel#remoteCapState[state="active"] {
+    color: @accent-soft;
+}
+
+QLabel#remoteCapState[state="available"] {
+    color: @success-text;
+}
+
+QLabel#remoteCapState[state="warning"] {
+    color: @warning-text;
+}
+
+QLabel#remoteCapBadge {
+    border-radius: 7px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 600;
+    color: @slate-text-3;
+    background-color: rgba(@slate-text-3-rgb, 0.12);
+    border: 1px solid @slate-border;
+}
+
+QLabel#remoteCapBadge[tone="available"] {
+    color: @success-text-strong;
+    background-color: rgba(@success-rgb, 0.12);
+    border: 1px solid rgba(@success-rgb, 0.28);
+}
+
+QLabel#remoteCapBadge[tone="off"] {
+    color: @slate-text-3;
+    background-color: rgba(@slate-text-3-rgb, 0.10);
+    border: 1px solid @slate-border;
 }
 
 QPushButton#transcriptExpandButton,

@@ -396,3 +396,149 @@ def test_mcp_retry_button_matches_mcp_secondary_button_style():
     finally:
         view.close()
         view.deleteLater()
+
+
+def test_remote_capabilities_rows_use_framed_list_badges_and_transparent_labels(monkeypatch):
+    from PyQt6.QtCore import QPoint
+    from services.remote_asr.settings import ClientPairing
+    from services.remote_records.sync import SyncStatus
+    from ui_qt.dialogs.settings_remote import RemoteEngineSection
+    from ui_qt.utils.icons import design_icon
+    from ui_qt.utils.palette import DARK_PALETTE, LIGHT_PALETTE
+
+    theme = THEME.read_text(encoding="utf-8")
+    for selector in (
+        "QFrame#remoteCapabilitiesList",
+        "QFrame#remoteCapRow",
+        "QLabel#remoteCapName",
+        "QLabel#remoteCapState",
+        "QLabel#remoteCapBadge",
+        "QLabel#remoteCapabilitiesStatus",
+        "QWidget#remoteInviteLinkRow",
+        "QLabel#remoteInviteUrlLabel",
+    ):
+        assert selector in theme
+    # Both dark and light palettes must resolve every token in theme.qss cleanly.
+    DARK_PALETTE.resolve(theme)
+    LIGHT_PALETTE.resolve(theme)
+
+    store = {}
+    monkeypatch.setattr(settings_manager, "load_all_settings", lambda: dict(store))
+    monkeypatch.setattr(settings_manager, "save_setting", lambda k, v: store.__setitem__(k, v))
+    monkeypatch.setattr(settings_manager, "update_settings", lambda d: store.update(d))
+
+    class _Rail:
+        def set_value(self, *_a, **_k):
+            pass
+
+    class _Dialog:
+        rail = _Rail()
+
+        def _tile_group(self, col, _title, tiles, columns=1, intro=""):
+            for tile in tiles:
+                col.addWidget(tile)
+
+    class _Records:
+        def add_listener(self, _fn):
+            pass
+
+        def remove_listener(self, _fn):
+            pass
+
+        def status(self):
+            return SyncStatus(paired=True, host_name="jed", location="local")
+
+        def location(self):
+            return "local"
+
+    class _Service:
+        def __init__(self, pairing):
+            self._pairing = pairing
+
+        def add_listener(self, _fn):
+            pass
+
+        def remove_listener(self, _fn):
+            pass
+
+        def client_pairing(self):
+            return self._pairing
+
+        def host_state(self):
+            return {
+                "enabled": False,
+                "running": False,
+                "error": "",
+                "engine": None,
+                "devices": [],
+                "clients": [],
+                "pairing": None,
+                "address": "",
+                "port": 47821,
+                "host_name": "me",
+                "fingerprint": "",
+                "model_management": False,
+                "keep_records": False,
+                "manage_mcp": False,
+                "tailscale_trust": False,
+                "tailscale": None,
+            }
+
+        def pending_pairing_save(self):
+            return None
+
+    pairing = ClientPairing(host="192.168.1.30", port=47821, fingerprint="AA" * 16, host_name="jed")
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    section = RemoteEngineSection(records=_Records())
+    try:
+        section.build(_Dialog(), layout, design_icon)
+        section.bind(_Service(pairing))
+        page.show()
+        QApplication.processEvents()
+
+        assert section.capabilities_list.objectName() == "remoteCapabilitiesList"
+        section._on_capabilities_loaded(
+            section._token,
+            {
+                "fingerprint": pairing.fingerprint,
+                "capabilities": {
+                    "text_cleanup": True,
+                    "fast_judgments": False,
+                    "walkthrough_writeup": False,
+                    "meeting_ai": False,
+                    "agent_ask": False,
+                    "records": True,
+                },
+                "ai": {"text_cleanup": {"label": "OpenAI gpt-4o-mini"}},
+            },
+        )
+
+        speech_row, _, speech_sw = section._client_cap_rows["speech"]
+        assert speech_sw is None and speech_row.badge.text() == "Available"
+        assert speech_row.badge.property("tone") == "available"
+
+        agent_row, _, agent_sw = section._client_cap_rows["agent_ask"]
+        assert agent_sw is None and agent_row.badge.text() == "Off on host"
+        assert agent_row.badge.property("tone") == "off"
+
+        cleanup_row, cleanup_state, cleanup_sw = section._client_cap_rows["text_cleanup"]
+        assert cleanup_row.objectName() == "remoteCapRow"
+        assert cleanup_row.property("clickable") is True
+        assert cleanup_state.text() == "Available on host · OpenAI gpt-4o-mini"
+        assert cleanup_state.property("state") == "available"
+
+        QTest.mouseClick(cleanup_row, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
+        assert cleanup_sw.isChecked()
+        assert cleanup_state.text() == "Using host · OpenAI gpt-4o-mini"
+        assert cleanup_state.property("state") == "active"
+
+        fj_row, fj_state, fj_sw = section._client_cap_rows["fast_judgments"]
+        assert fj_row.property("clickable") is False
+        assert fj_state.text() == "Off on host"
+        assert fj_state.property("state") == "off"
+        QTest.mouseClick(fj_row, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
+        assert not fj_sw.isChecked()
+    finally:
+        page.close()
+        page.deleteLater()
