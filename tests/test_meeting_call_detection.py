@@ -848,12 +848,9 @@ class TestCallDetectionUIAndSettings:
         )
         card = CallDetectionCard()
         try:
-            with (
-                patch.object(card, "_animates", return_value=True),
-                patch.object(
-                    card, "setWindowOpacity", wraps=card.setWindowOpacity
-                ) as set_opacity,
-            ):
+            with patch.object(
+                card, "setWindowOpacity", wraps=card.setWindowOpacity
+            ) as set_opacity:
                 card.present_offer(zoom, offer_id=11)
                 assert card.windowOpacity() == 1.0
                 assert card._fade == 0.0
@@ -900,6 +897,184 @@ class TestCallDetectionUIAndSettings:
                 set_opacity.assert_not_called()
         finally:
             card.close()
+
+    def test_card_inside_a_window_keeps_its_corner_and_every_action(self):
+        """Compositor-managed desktops get the card as part of the main window."""
+        from PyQt6.QtCore import QEventLoop, QTimer
+        from PyQt6.QtWidgets import QWidget
+
+        from ui_qt.widgets.call_detection_toast import ENTER_MS, CallDetectionCard
+
+        def _wait(ms: int) -> None:
+            loop = QEventLoop()
+            QTimer.singleShot(ms, loop.quit)
+            loop.exec()
+
+        zoom = candidate_from_microphone(
+            ActiveAudioProcess(pid=1, bundle_id="zoom.exe", name="Zoom")
+        )
+        host = QWidget()
+        host.resize(620, 480)
+        host.show()
+        card = CallDetectionCard(host)
+        try:
+            events = []
+            card.start_requested.connect(lambda c, oid: events.append(("start", oid)))
+            card.not_now_requested.connect(lambda oid: events.append(("not now", oid)))
+            card.keep_recording_requested.connect(lambda: events.append("keep"))
+            card.stop_now_requested.connect(lambda: events.append("stop"))
+
+            card.present_offer(zoom, offer_id=5)
+            _wait(ENTER_MS + 150)
+            assert card.embedded and not card.isWindow()
+            assert card.isVisible()
+            assert host.rect().contains(card.geometry())
+            assert card.more_btn.isVisibleTo(card)
+
+            # A narrower tile keeps the whole card, wrapping the subtitle.
+            for size in ((420, 360), (900, 700)):
+                host.resize(*size)
+                self.app.processEvents()
+                assert host.rect().contains(card.geometry()), size
+                assert card.geometry().right() > host.width() - 40, size
+
+            card.start_btn.click()
+            card.present_offer(zoom, offer_id=6)
+            card.not_now_btn.click()
+            card.present_call_ended("Zoom", grace_s=30)
+            assert host.rect().contains(card.geometry())
+            card.keep_recording_btn.click()
+            card.present_auto_started(zoom)
+            card.stop_recording_btn.click()
+            assert events == [("start", 5), ("not now", 6), "keep", "stop"]
+        finally:
+            card.close()
+            host.close()
+
+    def test_card_opened_in_a_small_tile_wraps_its_subtitle_to_fit(self):
+        from PyQt6.QtWidgets import QWidget
+
+        from ui_qt.widgets.call_detection_toast import (
+            SUBTITLE_MAX_WIDTH,
+            CallDetectionCard,
+        )
+
+        zoom = candidate_from_microphone(
+            ActiveAudioProcess(pid=1, bundle_id="zoom.exe", name="Zoom")
+        )
+        host = QWidget()
+        host.resize(360, 320)
+        host.show()
+        card = CallDetectionCard(host)
+        try:
+            card.present_offer(zoom, offer_id=1)
+            assert card.subtitle_label.maximumWidth() < SUBTITLE_MAX_WIDTH
+            assert card.sizeHint().width() <= host.width()
+        finally:
+            card.close()
+            host.close()
+
+    @pytest.mark.parametrize("managed", [True, False], ids=["compositor", "classic"])
+    def test_controller_presents_every_call_event_on_both_desktops(self, managed):
+        """The same card and actions either way; only its home and the notice differ."""
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from PyQt6.QtWidgets import QWidget
+
+        from ui_qt.ui_controller import UIController
+
+        class Window(QWidget):
+            active = False
+
+            def isActiveWindow(self):
+                return self.active
+
+        zoom = candidate_from_microphone(
+            ActiveAudioProcess(pid=1, bundle_id="zoom.exe", name="Zoom")
+        )
+        window = Window()
+        window.resize(620, 480)
+        window.show()
+        ui = SimpleNamespace(
+            main_window=window,
+            tray_manager=Mock(),
+            _call_detection_card=None,
+            set_meeting_status=Mock(),
+            on_meeting_call_offer_accept=Mock(),
+            on_meeting_call_offer_dismiss=Mock(),
+            on_meeting_call_provider_policy=Mock(),
+            on_meeting_call_offer_timeout=Mock(),
+            on_meeting_call_keep_recording=Mock(),
+            on_meeting_call_stop_now=Mock(),
+        )
+        ui._ensure_call_detection_card = lambda: (
+            UIController._ensure_call_detection_card(ui)
+        )
+        ui._announce_call_card = lambda title, body: (
+            UIController._announce_call_card(ui, title, body)
+        )
+        notify = ui.tray_manager.show_message
+        try:
+            with patch("ui_qt.utils.desktop.compositor_managed", return_value=managed):
+                UIController.on_meeting_call_detected(ui, zoom, 7)
+            card = ui._call_detection_card
+            assert card.mode == "offer"
+            assert card.embedded is managed
+            assert (card.parentWidget() is window) is managed
+            if managed:
+                notify.assert_called_once_with(
+                    "Zoom call detected", zoom.offer_subtitle()
+                )
+            else:
+                notify.assert_not_called()
+            card.start_btn.click()
+            ui.on_meeting_call_offer_accept.assert_called_once_with(zoom, 7)
+
+            # A focused window already shows the card: no second announcement.
+            notify.reset_mock()
+            window.active = True
+            UIController.on_meeting_call_auto_started(ui, zoom)
+            assert card.mode == "auto_started"
+            notify.assert_not_called()
+            card.stop_recording_btn.click()
+            ui.on_meeting_call_stop_now.assert_called_once_with()
+
+            window.active = False
+            UIController.on_meeting_call_end_grace_started(ui, "Zoom", 30)
+            assert card.mode == "call_ended"
+            assert notify.call_count == (1 if managed else 0)
+            card.keep_recording_btn.click()
+            ui.on_meeting_call_keep_recording.assert_called_once_with()
+        finally:
+            if ui._call_detection_card is not None:
+                ui._call_detection_card.close()
+            window.close()
+
+    def test_tray_notification_brings_the_main_window_up_when_clicked(self):
+        from unittest.mock import Mock
+
+        from ui_qt.system_tray import SystemTrayManager
+
+        window = Mock()
+        tray = SystemTrayManager(window)
+        try:
+            tray.available = True
+            with (
+                patch.object(tray, "supportsMessages", return_value=True),
+                patch.object(tray, "showMessage") as shown,
+            ):
+                tray.show_message("Zoom call detected", "Start Meeting Mode?")
+            assert shown.call_args[0][:2] == ("Zoom call detected", "Start Meeting Mode?")
+            tray.messageClicked.emit()
+            window.restore_from_tray.assert_called_once_with()
+
+            tray.available = False
+            with patch.object(tray, "showMessage") as shown:
+                tray.show_message("Zoom call detected", "Start Meeting Mode?")
+            shown.assert_not_called()
+        finally:
+            tray.hide()
 
     def test_settings_meeting_calls_page_persists_and_reloads(self):
         from services.settings import (
@@ -948,3 +1123,28 @@ class TestCallDetectionUIAndSettings:
                     )
                 finally:
                     dialog2.close()
+
+    def test_settings_call_app_rows_have_their_group_to_themselves(self):
+        from PyQt6.QtWidgets import QGridLayout
+
+        from services.settings import SettingsManager
+        from ui_qt.dialogs import settings_dialog as module
+        from ui_qt.dialogs.settings_destinations import MEETING_CALLS
+
+        with tempfile.TemporaryDirectory() as folder:
+            manager = SettingsManager(os.path.join(folder, "settings.json"))
+            with patch.object(module, "settings_manager", manager):
+                dialog = module.SettingsDialog()
+                try:
+                    dialog.ensure_page(MEETING_CALLS)
+                    rows = dialog.meeting_calls.meeting_call_apps_container
+                    grids = [
+                        grid
+                        for grid in dialog.findChildren(QGridLayout)
+                        if grid.indexOf(rows) >= 0
+                    ]
+                    # The hint once sat in this grid as a tile of its own, so
+                    # in two columns the rows got the right half of the page.
+                    assert len(grids) == 1 and grids[0].count() == 1
+                finally:
+                    dialog.close()

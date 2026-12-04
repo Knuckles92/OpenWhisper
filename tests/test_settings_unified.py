@@ -7,6 +7,7 @@ the Downloads rail value, and the Ctrl+K palette across every page.
 import builtins
 import gc
 import os
+import re
 import tempfile
 import threading
 import weakref
@@ -604,17 +605,53 @@ class TestChapters:
         dialog._show_page_menu()
         menu = dialog._page_menu
         try:
-            texts = [action.text() for action in menu.actions() if not action.isSeparator()]
+            # As drawn: a doubled ampersand is how a menu shows one.
+            texts = [
+                action.text().replace("&&", "&")
+                for action in menu.actions()
+                if not action.isSeparator()
+            ]
+            assert not any(
+                "&" in action.text().replace("&&", "") for action in menu.actions()
+            )
             assert texts[0] == "Home"
             assert texts[texts.index("Automate") + 1:texts.index("Automate") + 4] == ["Actions", "Hooks", "API & MCP"]
             checked = [action.text() for action in menu.actions() if action.isChecked()]
             assert checked == ["Hooks"]
-            headings = [action for action in menu.actions() if action.text() in dialog.rail.chapters()]
+            headings = [
+                action
+                for action in menu.actions()
+                if action.text().replace("&&", "&") in dialog.rail.chapters()
+            ]
+            assert len(headings) == len(dialog.rail.chapters())
             assert headings and not any(action.isEnabled() for action in headings)
-            next(action for action in menu.actions() if action.text() == "Models & engines").trigger()
+            next(action for action in menu.actions() if action.text() == "Models && engines").trigger()
             assert dialog.rail.current_key() == DOWNLOADS
         finally:
             menu.close()
+
+    def test_no_button_on_any_page_loses_its_ampersand(self, make_dialog):
+        # Qt reads a lone "&" in button text as the mnemonic marker: Linux
+        # underlines the next letter and Windows drops the "&".
+        from PyQt6.QtWidgets import QAbstractButton
+
+        from ui_qt.widgets.segmented_bar import SegmentButton
+
+        dialog, _store = make_dialog()
+        # A page is built when first opened; one of them lists a provider's models.
+        with patch("services.transcript_cleanup.list_cleanup_models", return_value=[]):
+            for key in list(dialog._pages):
+                dialog.select_destination(key)
+            QTest.qWait(50)
+        texts = [
+            button.text()
+            for button in dialog.findChildren(QAbstractButton)
+            # A segment draws its lines itself, in labels.
+            if not isinstance(button, SegmentButton)
+        ]
+        assert len(texts) > 200
+        assert [text for text in texts if re.search(r"(?<!&)&(?!&)\s", text)] == []
+
 
 class TestStagedBuild:
     """Settings built a piece at a time, ahead of its first opening."""

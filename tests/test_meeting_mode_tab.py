@@ -1645,7 +1645,7 @@ class TestMeetingModeLightweightQtWorkspace(unittest.TestCase):
         })
 
         self.assertEqual(self.tab.live_title_input.text(), "Architecture Sync")
-        self.assertEqual(self.tab.live_notes_tab_button.text(), "Notes & Insights (5)")
+        self.assertEqual(self.tab.live_notes_tab_button.text(), "Notes && Insights (5)")
         insights_text = self.tab.live_insights_view.toPlainText()
         self.assertIn("Storage migration", insights_text)
         self.assertIn("SQLite WAL mode", insights_text)

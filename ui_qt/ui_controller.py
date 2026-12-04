@@ -2551,9 +2551,14 @@ class UIController(QObject):
 
     def _ensure_call_detection_card(self):
         if self._call_detection_card is None:
+            from ui_qt.utils.desktop import compositor_managed
             from ui_qt.widgets.call_detection_toast import CallDetectionCard
 
-            card = CallDetectionCard()
+            # A compositor-managed desktop gives a toast no say over where it
+            # opens, so there the card sits inside the main window.
+            card = CallDetectionCard(
+                self.main_window if compositor_managed() else None
+            )
             card.start_requested.connect(
                 lambda cand, oid: self.on_meeting_call_offer_accept
                 and self.on_meeting_call_offer_accept(cand, oid)
@@ -2585,18 +2590,21 @@ class UIController(QObject):
             self._call_detection_card = card
         return self._call_detection_card
 
-    def on_meeting_call_detected(self, candidate: Any, offer_id: int) -> None:
-        """Show the non-intrusive offer toast for a detected call."""
-        from ui_qt.utils.desktop import compositor_managed
+    def _announce_call_card(self, title: str, body: str) -> None:
+        """Post a notification for a card shown inside an unfocused main window.
 
-        if compositor_managed():
-            self.set_meeting_status(candidate.offer_title())
-            if hasattr(self.tray_manager, "show_message"):
-                self.tray_manager.show_message(
-                    candidate.offer_title(), candidate.offer_subtitle()
-                )
-            return
+        A screen-corner toast is seen wherever the user is working. The
+        in-window card is not, so a notification points to it; clicking it
+        brings the window up.
+        """
+        card = self._call_detection_card
+        if card is not None and card.embedded and not self.main_window.isActiveWindow():
+            self.tray_manager.show_message(title, body)
+
+    def on_meeting_call_detected(self, candidate: Any, offer_id: int) -> None:
+        """Show the non-intrusive offer card for a detected call."""
         self._ensure_call_detection_card().present_offer(candidate, offer_id)
+        self._announce_call_card(candidate.offer_title(), candidate.offer_subtitle())
 
     def on_meeting_call_offer_withdrawn(self, offer_id: int) -> None:
         if self._call_detection_card is not None:
@@ -2604,31 +2612,18 @@ class UIController(QObject):
 
     def on_meeting_call_auto_started(self, candidate: Any) -> None:
         """Notify the user that Meeting Mode started automatically."""
-        from ui_qt.utils.desktop import compositor_managed
-
         title = f"Recording {candidate.app_label()} call"
         self.set_meeting_status(f"{title} — Meeting Mode started automatically")
-        if compositor_managed():
-            if hasattr(self.tray_manager, "show_message"):
-                self.tray_manager.show_message(
-                    title, "Meeting Mode started automatically"
-                )
-            return
         self._ensure_call_detection_card().present_auto_started(candidate)
+        self._announce_call_card(title, "Meeting Mode started automatically")
 
     def on_meeting_call_end_grace_started(self, app_label: str, grace_s: int) -> None:
-        """Show the call-ended auto-stop grace countdown toast."""
-        from ui_qt.utils.desktop import compositor_managed
-
+        """Show the call-ended auto-stop grace countdown card."""
         self.set_meeting_status(f"{app_label} call ended — stopping in {grace_s} s")
-        if compositor_managed():
-            if hasattr(self.tray_manager, "show_message"):
-                self.tray_manager.show_message(
-                    f"{app_label} call ended",
-                    f"Stopping Meeting Mode in {grace_s} s",
-                )
-            return
         self._ensure_call_detection_card().present_call_ended(app_label, grace_s)
+        self._announce_call_card(
+            f"{app_label} call ended", f"Stopping Meeting Mode in {grace_s} s"
+        )
 
     def on_meeting_call_end_grace_cancelled(self, _reason: str) -> None:
         if self._call_detection_card is not None:
