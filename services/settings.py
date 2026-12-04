@@ -859,6 +859,13 @@ class SettingsKey:
     REMOTE_HOST_INVITE_CACHE: Final = BoolSetting(
         "remote_host_invite_cache", False, in_table=False,
     )
+    # Host storage quotas (0 = unlimited, bounded only by disk space).
+    REMOTE_HOST_MAX_STORAGE_GB: Final = IntSetting(
+        "remote_host_max_storage_gb", 0, valid=(0, 100_000), in_table=False,
+    )
+    REMOTE_HOST_MAX_CLIENT_STORAGE_GB: Final = IntSetting(
+        "remote_host_max_client_storage_gb", 0, valid=(0, 100_000), in_table=False,
+    )
     # Client: where this computer's records are kept while paired:
     # "local" (default), "host" (moved there), or "both" (copied there).
     REMOTE_RECORDS_LOCATION: Final = ChoiceSetting(

@@ -394,6 +394,20 @@ def host_tailscale_trust(settings: Optional[Dict[str, Any]] = None) -> bool:
     return SettingsKey.REMOTE_HOST_TAILSCALE_TRUST.read(_settings(settings))
 
 
+def host_max_storage_gb(settings: Optional[Dict[str, Any]] = None) -> int:
+    """Total host storage quota for client records in GiB; 0 means unlimited."""
+    from services.settings import SettingsKey
+
+    return SettingsKey.REMOTE_HOST_MAX_STORAGE_GB.read(_settings(settings))
+
+
+def host_max_client_storage_gb(settings: Optional[Dict[str, Any]] = None) -> int:
+    """Per-client storage quota on this host in GiB; 0 means unlimited."""
+    from services.settings import SettingsKey
+
+    return SettingsKey.REMOTE_HOST_MAX_CLIENT_STORAGE_GB.read(_settings(settings))
+
+
 def load_host_devices() -> list:
     from services.settings import SettingsKey, settings_manager
 

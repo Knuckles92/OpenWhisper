@@ -1690,6 +1690,14 @@ class UIController(QObject):
         if self.on_profile_hotkey_capture:
             self.on_profile_hotkey_capture(suspended)
 
+    def _open_host_dashboard_from_settings(self) -> None:
+        if self.main_window is None:
+            return
+        self.main_window.set_host_mode(True)
+        self.main_window.show()
+        self.main_window.raise_()
+        self.main_window.activateWindow()
+
     def _prepare_settings_dialog(self) -> SettingsDialog:
         dialog = self._ensure_settings_dialog()
         if self.get_current_backend is not None:
@@ -1724,6 +1732,7 @@ class UIController(QObject):
         dialog.on_settings_changed = self._on_settings_page_changed
         dialog.on_try_action = self._try_action
         dialog.on_cancel_try_runs = self._cancel_try_runs
+        dialog.on_open_host_dashboard = self._open_host_dashboard_from_settings
         dialog.remote_section.bind(self.remote_engine, self.select_transcription_backend)
         dialog.bind_remote_service(self.remote_engine)
         models = dialog.models

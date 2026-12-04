@@ -46,6 +46,13 @@ fastapi>=0.110.0
 uvicorn[standard]>=0.29.0
 # Agent access to saved history via the official MCP SDK.
 mcp>=2.2,<3
+# FastAPI's native OpenTelemetry ASGI middleware calls the pre-1.46
+# opentelemetry._logs.get_logger(...) positional signature; mcp pulls in
+# opentelemetry-api>=1.28.0, so an unconstrained source install resolves
+# opentelemetry-api>=1.46.0 and fails FastAPI requests with TypeError.
+# Keep source installs below 1.46.0, matching the packaged release
+# (opentelemetry-api==1.45.0), until FastAPI updates for 1.46+.
+opentelemetry-api>=1.28.0,<1.46.0
 httpx>=0.28.1
 # Remote engine: the host serves its speech engine to paired computers over
 # a TLS WebSocket (websockets' threaded server and client). cryptography

@@ -10,6 +10,11 @@ CONTROL_DESTINATIONS = {'mcp_page': 'mcp',
  'backup_create_tile': 'backup',
  'backup_restore_tile': 'backup',
  'backup_schedule_tile': 'backup',
+ 'host_mode_page': 'host_mode',
+ 'host_overview_tile': 'host_mode',
+ 'host_storage_tile': 'host_mode',
+ 'host_folders_tile': 'host_mode',
+ 'host_clients_tile': 'host_mode',
  'hf_policy_combo': 'downloads',
  'auto_paste_tile': 'general',
  'auto_paste_check': 'general',
@@ -429,6 +434,22 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_history_tile',
                ('engine_compute_combo',
                 'Quantization',
                 'Precision for Local Whisper (auto, float16, int8). Shared by Dictation and Meeting Mode.')],
+ 'host_mode': [('host_overview_tile',
+                'Host overview',
+                'Live sharing status, network addresses, active capabilities, paired clients, '
+                'and remote engine host telemetry.'),
+               ('host_storage_tile',
+                'Disk fullness & storage limits',
+                'Disk fullness bar, client storage limit quota, per-client storage limit, '
+                'keep records for paired computers, and low disk space reserve.'),
+               ('host_folders_tile',
+                'Folders stored on this host',
+                'Client folders for dictation audio, meeting spools, walkthrough captures, '
+                'staging cache, temporary uploads, LAN installer cache, and SQLite database.'),
+               ('host_clients_tile',
+                'Paired clients & per-client storage',
+                'Paired clients, connected status, per-client usage, orphaned records recovery, '
+                'and delete unpaired client records.')],
  'backup': [('backup_create_tile', 'Back up local data',
              'Save local settings, transcription history, meeting data, and optionally recordings.'),
             ('backup_restore_tile', 'Inspect and restore',
@@ -439,7 +460,9 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_history_tile',
 PAGE_HELP_TEXT = {'voice_model': ['For dictation previews, Nemotron uses native streaming; Parakeet transcribes '
                  'short audio chunks with the loaded model; Local Whisper uses a separate tiny.en '
                  'model. The final transcript uses your selected model. Nemotron and Moonshine '
-                 'provide native live previews in Meeting Mode.']}
+                 'provide native live previews in Meeting Mode.'],
+ 'host_mode': ['Paired computers store dictation audio, meeting spools, and walkthroughs in '
+               'isolated device folders on this host, with optional total and per-client GB quotas.']}
 
 
 def merge_page_module(key: str, module) -> None:

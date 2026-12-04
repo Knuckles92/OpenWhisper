@@ -115,6 +115,7 @@ from ui_qt.dialogs.settings_destinations import (
     DOWNLOADS,
     GENERAL,
     HOOKS,
+    HOST_MODE,
     HOTKEYS,
     MCP,
     MEETING_AFTER,
@@ -141,6 +142,7 @@ from ui_qt.dialogs import (
     settings_meeting_calls,
 )
 from ui_qt.dialogs.settings_backup import BackupSettingsPage
+from ui_qt.dialogs.settings_host_mode import HostModeSettingsPage
 from ui_qt.dialogs.settings_fields import (
     group_title,
     settings_caption,
@@ -290,6 +292,12 @@ _SEARCH_ALIASES = {
         "Now AI insights; choose its model on Meeting Mode › Intelligence",
         "cloud insights ai insights meeting model llm",
     ),
+    HOST_MODE: (
+        "Host Mode and client storage",
+        "Models & storage › Host Mode",
+        "host mode client storage folders disk fullness quota limit paired clients "
+        "staging cache invite cache orphaned records",
+    ),
 }
 
 
@@ -341,6 +349,7 @@ _CHAPTERS = (
     )),
     ("Models & storage", "download-blue.svg", (
         (DOWNLOADS, "Models & engines", "download-blue.svg"),
+        (HOST_MODE, "Host Mode", "server-blue.svg"),
         (BACKUP, "Backup & restore", "box-blue.svg"),
     )),
     ("App", "adjustments-slate.svg", (
@@ -488,6 +497,7 @@ class SettingsDialog(QDialog):
     on_try_action: Optional[Callable] = None
     # (): cancel the Actions page's "Try it" runs still going (Settings closed).
     on_cancel_try_runs: Optional[Callable[[], None]] = None
+    on_open_host_dashboard: Optional[Callable[[], None]] = None
     get_meeting_active: Optional[Callable[[], bool]] = None
 
     def __init__(
@@ -1011,6 +1021,12 @@ class SettingsDialog(QDialog):
             scroll=False,
         )
         self._add_page(
+            HOST_MODE,
+            "Host Mode",
+            "Clients, stored folders, disk fullness, and storage limits when sharing this computer.",
+            self._build_host_mode_page,
+        )
+        self._add_page(
             BACKUP,
             "Backup & restore",
             "Save a local copy of your data or inspect a backup before restoring it.",
@@ -1286,6 +1302,56 @@ class SettingsDialog(QDialog):
         downloads = self.__dict__.get("downloads")
         if downloads is not None:
             downloads.bind_remote_service(service)
+        host_mode = self.__dict__.get("host_mode_page")
+        if host_mode is not None:
+            host_mode.bind(service)
+        if self._pages_ready:
+            self._refresh_rail_values()
+
+    def _build_host_mode_page(self, layout: QVBoxLayout) -> None:
+        self.host_mode_page = HostModeSettingsPage(self)
+        self.host_overview_tile = self.host_mode_page.overview_tile
+        self.host_storage_tile = self.host_mode_page.storage_tile
+        self.host_folders_tile = self.host_mode_page.folders_tile
+        self.host_clients_tile = self.host_mode_page.clients_tile
+        self.host_mode_page.navigate_requested.connect(self._navigate_from_host_mode)
+        self.host_mode_page.open_host_dashboard_requested.connect(self._open_host_dashboard)
+        self.host_mode_page.state_refreshed.connect(self._refresh_rail_values)
+        if self._remote_service is not None:
+            self.host_mode_page.bind(self._remote_service)
+        layout.addWidget(self.host_mode_page)
+        layout.addStretch()
+
+    def _navigate_from_host_mode(self, destination: str) -> None:
+        self.select_destination(destination)
+        if destination == REMOTE_ENGINE and not _is_client_only_edition():
+            self.remote_section._tab_chosen = True
+            self.remote_section.tabs.setCurrentIndex(1)
+
+    def _open_host_dashboard(self) -> None:
+        if self.on_open_host_dashboard is not None:
+            self.on_open_host_dashboard()
+
+    def _host_mode_rail_value(self, settings: dict) -> str:
+        if _is_client_only_edition():
+            return "Client edition"
+        if self._remote_service is not None:
+            try:
+                state = self._remote_service.host_state()
+                count = len(state.get("devices") or ())
+                if state.get("running"):
+                    return f"Sharing · {count} paired" if count else "Sharing"
+                if state.get("enabled"):
+                    return "Starting…"
+                return f"{count} paired" if count else "Off"
+            except Exception:
+                logger.debug("Could not read host_state for rail value", exc_info=True)
+        enabled = SettingsKey.REMOTE_HOST_ENABLED.read(settings)
+        devices = SettingsKey.REMOTE_HOST_DEVICES.read(settings)
+        count = sum(1 for d in devices if isinstance(d, dict) and d.get("id"))
+        if enabled:
+            return f"On · {count} paired" if count else "On"
+        return f"{count} paired" if count else "Off"
 
     def _build_backup_page(self, layout: QVBoxLayout) -> None:
         self.backup_page = BackupSettingsPage(self._backup_coordinator)
@@ -3076,6 +3142,8 @@ class SettingsDialog(QDialog):
                 self.remote_section.on_shown()
             elif key == DOWNLOADS:
                 self.downloads.on_shown()
+            elif key == HOST_MODE:
+                self.host_mode_page.on_shown()
 
     # ---- search ----
 
@@ -3389,6 +3457,7 @@ class SettingsDialog(QDialog):
             WALKTHROUGHS, "AI write-up on" if resolve_walkthrough_write_up(settings) else "As spoken"
         )
         self.rail.set_value(DOWNLOADS, self.downloads.rail_value())
+        self.rail.set_value(HOST_MODE, self._host_mode_rail_value(settings))
         if BACKUP in self._built_pages:
             frequency = self.backup_page.saved_frequency
             self.rail.set_value(BACKUP, "Off" if frequency == "off" else str(frequency).title())
