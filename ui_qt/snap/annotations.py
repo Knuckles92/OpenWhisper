@@ -21,6 +21,7 @@ from PyQt6.QtGui import (
     QFontMetricsF,
     QGuiApplication,
     QImage,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPainterPathStroker,
@@ -70,9 +71,9 @@ HIGHLIGHTER_ALPHA = 120
 BOX_FILL_ALPHA = 24
 BOX_RADIUS = 6.0
 REDACTION_COLOR = "#181A20"
-REDACTION_PIXEL_SIZE = 10.0
-REDACTION_BLUR_FACTOR = 10.0
-REDACTION_BLUR_PAD = 14.0
+REDACTION_PIXEL_SIZE = 14.0
+REDACTION_BLUR_FACTOR = 18.0
+REDACTION_BLUR_PAD = 24.0
 STEP_RADIUS = 13.0
 STEP_RING = 2.0
 LABEL_PAD_X = 8.0
@@ -342,13 +343,13 @@ def _pixelate_patch(backdrop: QImage, src: QRect, dpr: float) -> QImage:
 
 
 def _blur_patch(backdrop: QImage, src: QRect, dpr: float) -> QImage:
-    pad = max(4, round(REDACTION_BLUR_PAD * dpr))
+    pad = max(6, round(REDACTION_BLUR_PAD * dpr))
     padded = src.adjusted(-pad, -pad, pad, pad).intersected(backdrop.rect())
     patch = backdrop.copy(padded)
     patch.setDevicePixelRatio(1.0)
     w, h = patch.width(), patch.height()
-    mid_w = max(1, round(w / (3.0 * dpr)))
-    mid_h = max(1, round(h / (3.0 * dpr)))
+    mid_w = max(1, round(w / (4.0 * dpr)))
+    mid_h = max(1, round(h / (4.0 * dpr)))
     low_w = max(1, round(w / (REDACTION_BLUR_FACTOR * dpr)))
     low_h = max(1, round(h / (REDACTION_BLUR_FACTOR * dpr)))
     smooth = Qt.TransformationMode.SmoothTransformation
@@ -370,7 +371,7 @@ class Redaction:
     start: QPointF
     end: QPointF
     style: RedactStyle = RedactStyle.BLACKOUT
-    _cache: tuple[int, tuple[int, int, int, int], RedactStyle, QImage] | None = field(
+    _cache: tuple[int, tuple[int, int, int, int], float, RedactStyle, QImage] | None = field(
         default=None, init=False, repr=False, compare=False
     )
 
@@ -391,9 +392,14 @@ class Redaction:
         return QRectF(self.rect().toAlignedRect().adjusted(-1, -1, 1, 1))
 
     def _processed_patch(self, backdrop: QImage, src: QRect, dpr: float) -> QImage:
-        key = (backdrop.cacheKey(), (src.x(), src.y(), src.width(), src.height()), self.style)
-        if self._cache is not None and self._cache[:3] == key:
-            return self._cache[3]
+        key = (
+            backdrop.cacheKey(),
+            (src.x(), src.y(), src.width(), src.height()),
+            dpr,
+            self.style,
+        )
+        if self._cache is not None and self._cache[:4] == key:
+            return self._cache[4]
         if self.style is RedactStyle.BLUR:
             result = _blur_patch(backdrop, src, dpr)
         else:
@@ -402,17 +408,25 @@ class Redaction:
         return result
 
     def _paint_live_preview(self, painter: QPainter, bounds: QRectF) -> None:
+        # Opaque fallback when no screen backdrop is available: still hides
+        # everything underneath rather than letting text show through.
         painter.setClipRect(bounds, Qt.ClipOperation.IntersectClip)
         if self.style is RedactStyle.BLUR:
-            painter.fillRect(bounds, QColor(24, 26, 32, 165))
+            gradient = QLinearGradient(bounds.topLeft(), bounds.bottomLeft())
+            gradient.setColorAt(0.0, QColor("#2E3340"))
+            gradient.setColorAt(1.0, QColor("#222630"))
+            painter.fillRect(bounds, gradient)
             painter.setPen(QPen(QColor(255, 255, 255, 95), 1.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(bounds.adjusted(0.5, 0.5, -0.5, -0.5))
             return
-        # Pixelate preview on the transparent live desktop before the shot is baked.
         tile = REDACTION_PIXEL_SIZE
-        dark = QColor(24, 26, 32, 185)
-        light = QColor(72, 78, 92, 165)
+        tiles = (
+            QColor("#20242D"),
+            QColor("#2F3542"),
+            QColor("#3E4656"),
+            QColor("#292E3A"),
+        )
         left, top = bounds.left(), bounds.top()
         cols = max(1, math.ceil(bounds.width() / tile))
         rows = max(1, math.ceil(bounds.height() / tile))
@@ -420,10 +434,8 @@ class Redaction:
             y = top + row * tile
             for col in range(cols):
                 x = left + col * tile
-                painter.fillRect(
-                    QRectF(x, y, tile, tile),
-                    dark if (row + col) % 2 == 0 else light,
-                )
+                idx = (row * 3 + col * 5 + (row ^ col)) % len(tiles)
+                painter.fillRect(QRectF(x, y, tile, tile), tiles[idx])
         painter.setPen(QPen(QColor(255, 255, 255, 80), 1.0))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRect(bounds.adjusted(0.5, 0.5, -0.5, -0.5))

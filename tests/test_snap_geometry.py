@@ -231,7 +231,7 @@ def test_redaction_replaces_all_covered_pixels_in_kept_crops(dpr):
     assert frozen.pixelColor(round(40 * dpr), round(30 * dpr)) == WHITE
 
 
-@pytest.mark.parametrize("dpr", [1.0, 1.5, 2.0])
+@pytest.mark.parametrize("dpr", [1.0, 1.25, 1.5, 2.0])
 @pytest.mark.parametrize("style", [RedactStyle.BLUR, RedactStyle.PIXELATE])
 def test_blur_and_pixelate_redactions_obscure_covered_pixels(dpr, style):
     from PyQt6.QtGui import QPainter
@@ -253,8 +253,8 @@ def test_blur_and_pixelate_redactions_obscure_covered_pixels(dpr, style):
     mid = image.pixelColor(round(45 * dpr), round(28 * dpr))
     assert 30 < mid.red() < 225
     assert mid != QColor(REDACTION_COLOR)
-    # Outside the redaction, the crisp stripe pattern is untouched (x=20 is black, x=22 is white).
+    # Outside the redaction, the crisp stripe pattern is untouched (x=20 is black, x=23 is white).
     assert image.pixelColor(0, 0) == QColor("#000000")
-    assert image.pixelColor(round(2 * dpr), 0) == WHITE
+    assert image.pixelColor(round(3 * dpr), 0) == WHITE
     # Frozen source image is never mutated.
     assert frozen.pixelColor(round(60 * dpr), round(40 * dpr)) == original_center

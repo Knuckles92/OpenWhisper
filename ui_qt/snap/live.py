@@ -16,7 +16,7 @@ from PyQt6.QtCore import (
     QTimer,
     pyqtSignal,
 )
-from PyQt6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QRegion, QScreen
+from PyQt6.QtGui import QColor, QCursor, QGuiApplication, QImage, QPainter, QRegion, QScreen
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from services.settings import (
@@ -27,15 +27,17 @@ from services.settings import (
     resolve_walkthrough_keep_marks,
     settings_manager,
 )
-from ui_qt.snap import affinity, capture, macos, pointed
+from ui_qt.snap import affinity, capture, macos, pointed, support
 from ui_qt.snap.annotations import (
     SWATCHES,
     Annotation,
+    Redaction,
     RedactStyle,
     Step,
     Tool,
     extend_draft,
     new_draft,
+    paint_annotation,
 )
 from ui_qt.snap.chrome import (
     badge_size,
@@ -319,7 +321,13 @@ class LiveAnnotations(QObject):
         self.selecting_region = tool == "region"
         self.selecting_window = tool == "window"
         self.tool = None if (self.selecting_region or self.selecting_window) else Tool(tool)
+        self.redact_style = RedactStyle(resolve_snap_redact_style())
+        need_backdrop = self.tool is Tool.REDACT and self.redact_style is not RedactStyle.BLACKOUT
         for canvas in self._canvases.values():
+            if need_backdrop:
+                canvas.refresh_backdrop(force=affinity.is_kept_out(canvas) or not canvas.isVisible())
+            else:
+                canvas.release_unused_backdrop()
             canvas.present()
         canvas = self._canvases.get(capture.screen_under_cursor())
         if canvas is not None:
@@ -344,6 +352,7 @@ class LiveAnnotations(QObject):
         self.selecting_window = False
         for canvas in self._canvases.values():
             canvas.cancel_draft()
+            canvas.release_unused_backdrop()
             if self._enabled:
                 canvas.present()
         self._sync_toolbar()
@@ -385,6 +394,11 @@ class LiveAnnotations(QObject):
         self.redact_style = resolved
         settings_manager.save_setting(SettingsKey.SNAP_REDACT_STYLE, resolved.value)
         self._toolbar.set_redact_style(resolved)
+        for canvas in self._canvases.values():
+            if self.tool is Tool.REDACT and resolved is not RedactStyle.BLACKOUT:
+                canvas.refresh_backdrop(force=affinity.is_kept_out(canvas))
+            else:
+                canvas.release_unused_backdrop()
 
     def toggle_keep_marks(self) -> None:
         keep_marks = not self._keep_marks
@@ -525,6 +539,8 @@ class LiveAnnotations(QObject):
             self._sync_toolbar()
             return
         canvas.add(mark, keep, persistent=not self.auto_mode)
+        if isinstance(mark, Redaction) and mark.style is not RedactStyle.BLACKOUT:
+            canvas.refresh_backdrop(force=affinity.is_kept_out(canvas) or not canvas.isVisible())
         if self._enabled:
             canvas.present()
         self._undo_stack.append((canvas, mark, keep))
@@ -632,6 +648,7 @@ class _Canvas(QWidget):
         self._marks: list[tuple[Annotation, float | None]] = []
         self._next_step = 1
         self._draft: Annotation | None = None
+        self._backdrop: QImage | None = None
         self._region_start: QPointF | None = None
         self._region_draft: QRect | None = None
         self._window_hover: QRect | None = None
@@ -653,11 +670,47 @@ class _Canvas(QWidget):
         self.setGeometry(screen.geometry())
 
     def _geometry_changed(self, rect: QRect) -> None:
+        self._backdrop = None
         self.setGeometry(rect)
         if self.live.armed:
             self.update_control_mask()
         if self.region() is not None:
             self.live.clear_region()
+
+    def _has_pixel_redaction(self) -> bool:
+        marks = [mark for mark, _ in self._marks]
+        if self._draft is not None:
+            marks.append(self._draft)
+        return any(
+            isinstance(mark, Redaction) and mark.style is not RedactStyle.BLACKOUT
+            for mark in marks
+        )
+
+    def _needs_backdrop(self) -> bool:
+        return self._has_pixel_redaction() or (
+            self.live.tool is Tool.REDACT
+            and self.live.redact_style is not RedactStyle.BLACKOUT
+        )
+
+    def refresh_backdrop(self, *, force: bool = False) -> None:
+        """Capture the screen behind this canvas so blur/pixelate previews work live."""
+        if support.uses_grim():
+            return
+        if self._backdrop is not None and not force:
+            return
+        if not (
+            affinity.is_kept_out(self)
+            or not self.isVisible()
+            or (self._backdrop is None and not self._has_pixel_redaction())
+        ):
+            return
+        grabbed = capture.grab(self.screen)
+        if grabbed is not None and not grabbed.isNull():
+            self._backdrop = grabbed
+
+    def release_unused_backdrop(self) -> None:
+        if self._backdrop is not None and not self._needs_backdrop():
+            self._backdrop = None
 
     def present(self) -> None:
         armed = self.live.armed
@@ -739,6 +792,7 @@ class _Canvas(QWidget):
             self._expire.stop()
         if not self._marks and not self.live.armed and self.region() is None:
             self.hide()
+        self.release_unused_backdrop()
         self.update()
 
     def clear(self) -> None:
@@ -802,6 +856,8 @@ class _Canvas(QWidget):
         elif tool is Tool.STEP:
             self._draft = Step(point, self._next_step, color)
         else:
+            if tool is Tool.REDACT and self.live.redact_style is not RedactStyle.BLACKOUT:
+                self.refresh_backdrop(force=affinity.is_kept_out(self))
             self._draft = new_draft(
                 tool,
                 point,
@@ -932,9 +988,9 @@ class _Canvas(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         for mark in self.items():
-            mark.paint(painter)
+            paint_annotation(mark, painter, self._backdrop)
         if self._draft is not None:
-            self._draft.paint(painter)
+            paint_annotation(self._draft, painter, self._backdrop)
         region = self._region_draft if self._region_draft is not None else self.region()
         if region is not None:
             paint_frame(painter, region)

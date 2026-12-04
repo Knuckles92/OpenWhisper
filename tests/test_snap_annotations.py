@@ -325,3 +325,21 @@ def test_marks_paint_inside_their_bounds(item):
     painter.end()
 
     assert item.bounds().adjusted(-1, -1, 1, 1).contains(QRectF(_painted_rect(image)))
+
+
+@pytest.mark.parametrize("style", [RedactStyle.BLACKOUT, RedactStyle.BLUR, RedactStyle.PIXELATE])
+def test_redaction_fallback_preview_is_fully_opaque(style):
+    # Even when no screen backdrop is available, redactions must completely
+    # obscure what sits behind them rather than letting text show through.
+    item = Redaction(QPointF(30, 30), QPointF(120, 90), style=style)
+    image = QImage(160, 120, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(image)
+    item.paint(painter)
+    painter.end()
+
+    rect = item.rect().toAlignedRect()
+    for x in range(rect.left(), rect.right() + 1, 3):
+        for y in range(rect.top(), rect.bottom() + 1, 3):
+            assert image.pixelColor(x, y).alpha() == 255
+    assert image.pixelColor(5, 5).alpha() == 0
