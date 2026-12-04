@@ -1854,8 +1854,17 @@ class UIController(QObject):
         self.main_window.refresh_echo_cancel_controls()
 
     def _apply_ui_font_scale(self, percent: int) -> None:
-        apply_ui_font_scale(percent)
-        self._redraw_rendered_text()
+        priority = (
+            self._settings_dialog
+            if self._settings_dialog is not None and self._settings_dialog.isVisible()
+            else None
+        )
+        apply_ui_font_scale(
+            percent,
+            defer_background=True,
+            priority_window=priority,
+            on_complete=self._redraw_rendered_text,
+        )
 
     def _apply_ui_theme(self, preference: str) -> None:
         if apply_ui_theme(preference):
