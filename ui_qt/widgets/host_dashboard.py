@@ -65,6 +65,7 @@ logger = logging.getLogger(__name__)
 
 #: Settings destinations the page links to (ui_qt/dialogs/settings_destinations.py).
 REMOTE_ENGINE_DESTINATION = "remote_engine"
+HOST_MODE_DESTINATION = "host_mode"
 MODELS_DESTINATION = "voice_model"
 MCP_DESTINATION = "mcp"
 
@@ -1025,9 +1026,17 @@ class HostDashboard(QWidget):
         self._devices_layout.setContentsMargins(0, 0, 0, 0)
         self._devices_layout.setSpacing(6)
         card.body.addLayout(self._devices_layout)
+        links_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        links_row.setContentsMargins(0, 0, 0, 0)
+        links_row.setSpacing(16)
         self.manage_link = _link("Manage sharing and paired computers in Settings", "hostManageLink")
         self.manage_link.clicked.connect(lambda: self.settings_requested.emit(REMOTE_ENGINE_DESTINATION))
-        card.body.addWidget(self.manage_link, 0, Qt.AlignmentFlag.AlignLeft)
+        links_row.addWidget(self.manage_link, 0, Qt.AlignmentFlag.AlignLeft)
+        self.storage_link = _link("Storage & folders", "hostStorageLink")
+        self.storage_link.clicked.connect(lambda: self.settings_requested.emit(HOST_MODE_DESTINATION))
+        links_row.addWidget(self.storage_link, 0, Qt.AlignmentFlag.AlignLeft)
+        links_row.addStretch(1)
+        card.body.addLayout(links_row)
         self._layout.addWidget(card)
 
     def _build_mcp(self) -> None:

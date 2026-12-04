@@ -750,6 +750,9 @@ class RemoteEngineService:
                         "walkthrough": WalkthroughRecords(),
                         **self._extra_record_kinds,
                     },
+                    max_total_bytes=lambda: remote_settings.host_max_storage_gb() * (1024 ** 3),
+                    max_device_bytes=lambda: remote_settings.host_max_client_storage_gb() * (1024 ** 3),
+                    device_owners=self._record_owners,
                 )
             return self._records
 
@@ -799,6 +802,67 @@ class RemoteEngineService:
                 raise ValueError("These records are no longer available for recovery.")
             self._registry.attach_record_owner(device_id, owner_id)
         self._notify("records")
+
+    def delete_orphaned_records(self, owner_id: str) -> int:
+        """Delete kept records belonging to an unpaired computer."""
+        with self._record_gate.paused():
+            recoverable_ids = {group["id"] for group in self.recoverable_record_owners()}
+            if owner_id not in recoverable_ids:
+                raise ValueError("These records are not orphaned or are no longer available.")
+            removed = self.record_store().delete_device(owner_id)
+        self._notify("records")
+        return removed
+
+    def clean_host_temporary_files(self) -> dict:
+        """Remove staged upload and export directories while record transfers are paused."""
+        with self._record_gate.paused(timeout=5):
+            result = self.record_store().clean_temporary()
+        self._notify("records")
+        return result
+
+    def clear_invite_cache(self, cache_dir: Optional[str] = None) -> dict:
+        """Delete regular files inside the LAN client installer cache directory."""
+        from services.remote_asr.invite import default_invite_cache_dir
+
+        target = os.path.abspath(str(cache_dir or default_invite_cache_dir()))
+        removed_files = 0
+        freed_bytes = 0
+        if not os.path.islink(target) and os.path.isdir(target):
+            try:
+                with os.scandir(target) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+                                continue
+                            size = entry.stat(follow_symlinks=False).st_size
+                            os.unlink(entry.path)
+                            removed_files += 1
+                            freed_bytes += size
+                        except OSError:
+                            logger.warning(
+                                "Could not remove cached invite file %s",
+                                entry.path,
+                                exc_info=True,
+                            )
+            except OSError:
+                logger.warning("Could not scan invite cache directory %s", target, exc_info=True)
+        self._notify("state")
+        return {"removed_files": removed_files, "freed_bytes": freed_bytes}
+
+    def host_storage_snapshot(
+        self,
+        *,
+        invite_cache_dir: Optional[str] = None,
+        database_path: Optional[str] = None,
+    ):
+        """Return a thread-safe ``HostStorageSnapshot`` of Host Mode and client storage."""
+        from services.remote_records.storage_inspector import inspect_host_storage
+
+        return inspect_host_storage(
+            self,
+            invite_cache_dir=invite_cache_dir,
+            database_path=database_path,
+        )
 
     def set_keep_records(self, enabled: bool) -> None:
         from services.settings import SettingsKey, settings_manager
@@ -868,6 +932,20 @@ class RemoteEngineService:
         from services.settings import SettingsKey, settings_manager
 
         settings_manager.save_setting(SettingsKey.REMOTE_HOST_INVITE_CACHE, bool(enabled))
+        self._notify("state")
+
+    def set_host_max_storage_gb(self, gb: int) -> None:
+        from services.settings import SettingsKey, settings_manager
+
+        clamped = min(100_000, max(0, int(gb)))
+        settings_manager.save_setting(SettingsKey.REMOTE_HOST_MAX_STORAGE_GB, clamped)
+        self._notify("state")
+
+    def set_host_max_client_storage_gb(self, gb: int) -> None:
+        from services.settings import SettingsKey, settings_manager
+
+        clamped = min(100_000, max(0, int(gb)))
+        settings_manager.save_setting(SettingsKey.REMOTE_HOST_MAX_CLIENT_STORAGE_GB, clamped)
         self._notify("state")
 
     def mcp_request(self, op: str, header: dict, device_name: str) -> dict:
@@ -1270,6 +1348,8 @@ class RemoteEngineService:
             "invite_enabled": remote_settings.host_invite_enabled(),
             "invite_port": remote_settings.host_invite_port(),
             "invite_cache": remote_settings.host_invite_cache(),
+            "max_storage_gb": remote_settings.host_max_storage_gb(),
+            "max_client_storage_gb": remote_settings.host_max_client_storage_gb(),
             "pair_request": host.pending_request() if running else None,
             # Why other computers may not reach this one (reachability.Note).
             "notes": [],

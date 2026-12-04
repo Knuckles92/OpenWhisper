@@ -24,9 +24,10 @@ import re
 import shutil
 import threading
 import time
-from typing import Dict, Optional, Protocol
+from typing import Callable, Dict, Optional, Protocol
 from weakref import WeakValueDictionary
 
+from services.format_utils import format_file_size
 from services.remote_asr.protocol import RECORD_CHUNK_BYTES
 
 logger = logging.getLogger(__name__)
@@ -176,6 +177,31 @@ def _append_chunk(path: str, payload: bytes, have: int, size: int) -> int:
     return have + len(payload)
 
 
+def _dir_regular_bytes(path: str) -> int:
+    """Total bytes of regular non-symlink files under ``path`` without following symlinks."""
+    if os.path.islink(path) or not os.path.isdir(path):
+        return 0
+    total = 0
+    stack = [path]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
 class HostRecordStore:
     """Staging, verification and the ``records_*`` operations for this host.
 
@@ -184,9 +210,20 @@ class HostRecordStore:
     The records themselves live wherever each kind keeps its own.
     """
 
-    def __init__(self, root: str, kinds: Dict[str, RecordKind]):
+    def __init__(
+        self,
+        root: str,
+        kinds: Dict[str, RecordKind],
+        *,
+        max_total_bytes: Optional[Callable[[], int]] = None,
+        max_device_bytes: Optional[Callable[[], int]] = None,
+        device_owners: Optional[Callable[[str], list]] = None,
+    ):
         self.root = os.path.abspath(root)
         self.kinds = dict(kinds)
+        self._max_total_bytes = max_total_bytes
+        self._max_device_bytes = max_device_bytes
+        self._device_owners = device_owners
         # One lock per upload keeps a resumed upload on a second connection
         # from interleaving with the first. Callers holding or waiting on a
         # lock keep it alive; a finished record's lock goes away with them.
@@ -303,6 +340,160 @@ class HostRecordStore:
                 logger.warning("Could not summarize %s records for a device", kind, exc_info=True)
         return result
 
+    def _area_usage(
+        self,
+        area: str,
+        device_id: Optional[str] = None,
+        *,
+        exclude_dir: Optional[str] = None,
+    ) -> tuple[int, int]:
+        base = os.path.join(self.root, area)
+        if os.path.islink(base) or not os.path.isdir(base):
+            return 0, 0
+        excluded = os.path.abspath(exclude_dir) if exclude_dir else None
+        if device_id is not None:
+            if not isinstance(device_id, str) or not _DEVICE_ID.match(device_id):
+                return 0, 0
+            device_dirs = [os.path.join(base, device_id)]
+        else:
+            try:
+                with os.scandir(base) as entries:
+                    device_dirs = [
+                        entry.path
+                        for entry in entries
+                        if not entry.is_symlink() and entry.is_dir(follow_symlinks=False)
+                    ]
+            except OSError:
+                return 0, 0
+
+        item_count = 0
+        total_bytes = 0
+        for dev_dir in device_dirs:
+            if os.path.islink(dev_dir) or not os.path.isdir(dev_dir):
+                continue
+            try:
+                with os.scandir(dev_dir) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_symlink():
+                                continue
+                            entry_abs = os.path.abspath(entry.path)
+                            if excluded is not None and entry_abs == excluded:
+                                continue
+                            if entry.is_dir(follow_symlinks=False):
+                                item_count += 1
+                                total_bytes += _dir_regular_bytes(entry_abs)
+                            elif entry.is_file(follow_symlinks=False):
+                                total_bytes += entry.stat(follow_symlinks=False).st_size
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        return item_count, total_bytes
+
+    def staged_usage(
+        self,
+        device_id: Optional[str] = None,
+        *,
+        exclude_dir: Optional[str] = None,
+    ) -> tuple[int, int]:
+        """Return ``(upload_count, total_bytes)`` under ``staging/``."""
+        return self._area_usage("staging", device_id, exclude_dir=exclude_dir)
+
+    def exports_usage(self, device_id: Optional[str] = None) -> tuple[int, int]:
+        """Return ``(export_count, total_bytes)`` under ``exports/``."""
+        return self._area_usage("exports", device_id)
+
+    def device_stored_bytes(self, device_id: str) -> int:
+        """Total stored bytes across all kinds and attached record owners for ``device_id``."""
+        raw_owners = (
+            self._device_owners(device_id)
+            if self._device_owners is not None
+            else [device_id]
+        )
+        owners = list(dict.fromkeys(raw_owners or [device_id]))
+        total = 0
+        for owner in owners:
+            for item in self.summary(owner).values():
+                total += int(item.get("bytes") or 0)
+        return total
+
+    def all_stored_bytes(self) -> int:
+        """Total stored bytes across all distinct owners and record kinds."""
+        owner_ids = set()
+        for kind, handler in self.kinds.items():
+            try:
+                for owner in handler.owners():
+                    oid = owner.get("id") if isinstance(owner, dict) else None
+                    if isinstance(oid, str) and oid:
+                        owner_ids.add(oid)
+            except Exception:
+                logger.warning("Could not list %s record owners", kind, exc_info=True)
+        total = 0
+        for owner_id in owner_ids:
+            for item in self.summary(owner_id).values():
+                total += int(item.get("bytes") or 0)
+        return total
+
+    def clean_temporary(
+        self,
+        *,
+        max_staging_age_s: float = 0.0,
+        max_export_age_s: float = 0.0,
+    ) -> dict:
+        """Remove staged upload and export directories older than the given age."""
+        removed_dirs = 0
+        freed_bytes = 0
+        now = time.time()
+        for area, max_age_s in (
+            ("staging", float(max_staging_age_s)),
+            ("exports", float(max_export_age_s)),
+        ):
+            base = os.path.join(self.root, area)
+            if os.path.islink(base) or not os.path.isdir(base):
+                continue
+            cutoff = now - max_age_s
+            try:
+                with os.scandir(base) as dev_entries:
+                    device_dirs = [
+                        entry.path
+                        for entry in dev_entries
+                        if not entry.is_symlink() and entry.is_dir(follow_symlinks=False)
+                    ]
+            except OSError:
+                continue
+            for dev_dir in device_dirs:
+                if os.path.islink(dev_dir) or not os.path.isdir(dev_dir):
+                    continue
+                try:
+                    with os.scandir(dev_dir) as sub_entries:
+                        subdirs = [
+                            entry
+                            for entry in sub_entries
+                            if not entry.is_symlink() and entry.is_dir(follow_symlinks=False)
+                        ]
+                except OSError:
+                    continue
+                for sub in subdirs:
+                    try:
+                        if max_age_s > 0.0 and sub.stat(follow_symlinks=False).st_mtime >= cutoff:
+                            continue
+                        dir_bytes = _dir_regular_bytes(sub.path)
+                        shutil.rmtree(sub.path, ignore_errors=True)
+                        if not os.path.exists(sub.path):
+                            removed_dirs += 1
+                            freed_bytes += dir_bytes
+                    except OSError:
+                        continue
+                try:
+                    with os.scandir(dev_dir) as remaining:
+                        is_empty = next(remaining, None) is None
+                    if is_empty:
+                        os.rmdir(dev_dir)
+                except OSError:
+                    pass
+        return {"removed_dirs": removed_dirs, "freed_bytes": freed_bytes}
+
     # ---- uploads ----
 
     def _manifest_path(self, upload_dir: str) -> str:
@@ -330,18 +521,15 @@ class HostRecordStore:
         self._prune("staging", STAGING_TTL_S, keep=upload_dir)
         with self._lock(device_id, kind, record_id):
             manifest = self._read_manifest(upload_dir)
-            if manifest is None or manifest.get("files") != files or manifest.get("bytes") != total:
-                # A different record under the same id (it was edited since):
-                # what was staged for the old one is useless.
-                shutil.rmtree(upload_dir, ignore_errors=True)
-                os.makedirs(os.path.join(upload_dir, "files"), exist_ok=True)
-                manifest = {"kind": kind, "record_id": record_id, "files": files,
-                            "bytes": total, "declared": {}, "done": [],
-                            "started": time.time()}
-                self._write_manifest(upload_dir, manifest)
+            reusable = (
+                manifest is not None
+                and manifest.get("files") == files
+                and manifest.get("bytes") == total
+            )
             received = {}
-            for name in manifest["declared"]:
-                received[name] = _size_or_zero(_staged_path(upload_dir, name))
+            if reusable:
+                for name in manifest["declared"]:
+                    received[name] = _size_or_zero(_staged_path(upload_dir, name))
             still_needed = total - sum(received.values())
             os.makedirs(self.root, exist_ok=True)
             free = shutil.disk_usage(self.root).free
@@ -350,6 +538,50 @@ class HostRecordStore:
                     "Not enough free space on the host to keep this record "
                     f"({still_needed // (1024 ** 2)} MB needed)."
                 )
+            if still_needed > 0:
+                device_limit = (
+                    int(self._max_device_bytes() or 0)
+                    if self._max_device_bytes is not None
+                    else 0
+                )
+                if device_limit > 0:
+                    current_device = (
+                        self.device_stored_bytes(device_id)
+                        + self.staged_usage(device_id, exclude_dir=upload_dir)[1]
+                        + sum(received.values())
+                    )
+                    if current_device + still_needed > device_limit:
+                        raise RuntimeError(
+                            "This computer has reached its storage limit on the host "
+                            f"({format_file_size(current_device)} of "
+                            f"{format_file_size(device_limit)} used)."
+                        )
+                total_limit = (
+                    int(self._max_total_bytes() or 0)
+                    if self._max_total_bytes is not None
+                    else 0
+                )
+                if total_limit > 0:
+                    current_total = (
+                        self.all_stored_bytes()
+                        + self.staged_usage(exclude_dir=upload_dir)[1]
+                        + sum(received.values())
+                    )
+                    if current_total + still_needed > total_limit:
+                        raise RuntimeError(
+                            "The host's client storage limit is full "
+                            f"({format_file_size(current_total)} of "
+                            f"{format_file_size(total_limit)} used)."
+                        )
+            if not reusable:
+                # A different record under the same id (it was edited since):
+                # what was staged for the old one is useless.
+                shutil.rmtree(upload_dir, ignore_errors=True)
+                os.makedirs(os.path.join(upload_dir, "files"), exist_ok=True)
+                manifest = {"kind": kind, "record_id": record_id, "files": files,
+                            "bytes": total, "declared": {}, "done": [],
+                            "started": time.time()}
+                self._write_manifest(upload_dir, manifest)
             return {"received": received, "done": list(manifest["done"])}
 
     def put(self, device_id: str, kind: str, record_id: str, header: dict, payload: bytes) -> dict:

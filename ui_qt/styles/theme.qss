@@ -7152,3 +7152,144 @@ QPushButton#logsExportBtn:disabled {
     background-color: @surface-disabled;
     color: @text-muted;
 }
+
+/* ==========================================================================
+   Settings -> Models & storage -> Host Mode (#hostModeSettingsPage)
+   ========================================================================== */
+
+QWidget#hostModeSettingsPage {
+    background-color: transparent;
+}
+
+QFrame#hostModeSubcard {
+    background-color: @slate-field;
+    border: 1px solid @slate-border;
+    border-radius: 10px;
+}
+
+QFrame#hostStatCard {
+    background-color: @slate-field;
+    border: 1px solid @slate-border;
+    border-radius: 9px;
+}
+
+QLabel#hostStatLabel {
+    color: @slate-text-3;
+    background-color: transparent;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QLabel#hostStatValue {
+    color: @slate-text;
+    background-color: transparent;
+    font-size: 16px;
+    font-weight: 700;
+}
+
+QLabel#hostStatDetail {
+    color: @slate-text-3;
+    background-color: transparent;
+    font-size: 11px;
+}
+
+QLabel#hostOverviewStatus {
+    color: @slate-text;
+    background-color: transparent;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QLabel#hostOverviewMeta,
+QLabel#hostCapabilitiesSummary,
+QLabel#hostCapacityLegend {
+    color: @slate-text-2;
+    background-color: transparent;
+    font-size: 12px;
+}
+
+QLabel#hostQuotaLabel {
+    color: @slate-text;
+    background-color: transparent;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QLabel#hostActionStatus {
+    color: @slate-text-2;
+    background-color: @accent-tint;
+    border: 1px solid @accent-tint-border;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+}
+
+QLabel#hostLowSpaceWarning {
+    color: @warning-text-strong;
+    background-color: @warning-tint;
+    border: 1px solid @warning-tint-border;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QLabel#hostSubcardTitle,
+QLabel#hostOrphanHeading {
+    color: @slate-text;
+    background-color: transparent;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QLabel#hostSubcardSize {
+    color: @slate-text;
+    background-color: transparent;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QLabel#hostSubcardMeta,
+QLabel#hostSubcardDescription {
+    color: @slate-text-3;
+    background-color: transparent;
+    font-size: 12px;
+}
+
+QLabel#hostClientBreakdown {
+    color: @slate-text-2;
+    background-color: transparent;
+    font-size: 12px;
+}
+
+QLabel#hostFolderPath {
+    color: @slate-text-3;
+    background-color: transparent;
+    font-family: "Cascadia Mono", "Consolas", "SF Mono", "Menlo", monospace;
+    font-size: 11px;
+}
+
+QLabel#hostClientBadge {
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: @slate-text-3;
+    background-color: rgba(@slate-text-3-rgb, 0.14);
+}
+
+QLabel#hostClientBadge[status="connected"] {
+    color: @success-text;
+    background-color: rgba(@success-rgb, 0.15);
+}
+
+QLabel#hostClientBadge[status="busy"] {
+    color: @accent;
+    background-color: rgba(@accent-rgb, 0.16);
+}
+
+QLabel#hostClientBadge[status="orphan"] {
+    color: @warning-text;
+    background-color: rgba(@warning-rgb, 0.16);
+}
+

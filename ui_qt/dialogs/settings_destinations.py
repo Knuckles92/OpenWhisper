@@ -41,6 +41,7 @@ MEETING_DASHBOARD: Final[str] = "meeting_dashboard"
 # Models & storage
 DOWNLOADS: Final[str] = "downloads"
 RUNTIME: Final[str] = "runtime"
+HOST_MODE: Final[str] = "host_mode"
 BACKUP: Final[str] = "backup"
 
 # App
@@ -60,6 +61,8 @@ LEGACY_ALIASES: Final[dict] = {
     "voice": DOWNLOADS,
     "engine_downloads": DOWNLOADS,
     "runtime": DOWNLOADS,
+    "host_storage": HOST_MODE,
+    "client_storage": HOST_MODE,
 }
 
 

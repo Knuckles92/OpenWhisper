@@ -83,7 +83,11 @@ def _stored_phrase(stored: dict) -> str:
     """``12 dictations and 3 meetings (1.2 GB)``, or "" when there are none."""
     parts = []
     total = 0
-    for kind, one, many in (("dictation", "dictation", "dictations"), ("meeting", "meeting", "meetings")):
+    for kind, one, many in (
+        ("dictation", "dictation", "dictations"),
+        ("meeting", "meeting", "meetings"),
+        ("walkthrough", "walkthrough", "walkthroughs"),
+    ):
         summary = stored.get(kind) if isinstance(stored, dict) else None
         count = int((summary or {}).get("count") or 0)
         total += int((summary or {}).get("bytes") or 0)
@@ -91,7 +95,11 @@ def _stored_phrase(stored: dict) -> str:
             parts.append(f"{count} {one if count == 1 else many}")
     if not parts:
         return ""
-    return f"{' and '.join(parts)} ({_size(total)})" if total else " and ".join(parts)
+    if len(parts) <= 2:
+        joined = " and ".join(parts)
+    else:
+        joined = f"{', '.join(parts[:-1])} and {parts[-1]}"
+    return f"{joined} ({_size(total)})" if total else joined
 
 
 def _ask_name(parent, title: str, text: str, current: str, own: str) -> Optional[str]:
@@ -899,9 +907,17 @@ class RemoteEngineSection(QObject):
         )
         self.pair_device_button.setObjectName("remotePairDeviceButton")
         self.pair_device_button.clicked.connect(self._open_pairing)
+        self.open_host_mode_button = Button("Host storage & folders…")
+        self.open_host_mode_button.setObjectName("remoteOpenHostModeButton")
+        self.open_host_mode_button.setToolTip(
+            "Inspect client folders, disk fullness, and storage quotas in Host Mode settings"
+        )
+        self.open_host_mode_button.clicked.connect(self._open_host_mode)
         button_row = QHBoxLayout()
         button_row.setContentsMargins(0, 0, 0, 0)
+        button_row.setSpacing(8)
         button_row.addWidget(self.pair_device_button)
+        button_row.addWidget(self.open_host_mode_button)
         button_row.addStretch(1)
         self.devices_tile.add_body_layout(button_row)
         self.devices_list = QWidget()
@@ -953,6 +969,7 @@ class RemoteEngineSection(QObject):
             self.send_existing_button, self.bring_back_button, self.retry_records_button,
             self.search_button, self.sweep_button, self.manual_button, self.wait_cancel_button,
             self.cancel_pairing_button, self.recover_records_button,
+            self.open_host_mode_button,
             self.invite_link_button, self.refresh_caps_button,
             self.invite_copy_button, self.invite_qr_button, self.invite_revoke_button,
         ):
@@ -1037,7 +1054,7 @@ class RemoteEngineSection(QObject):
         'walkthrough_writeup_tile', 'meeting_ai_tile', 'agent_ask_tile',
         'invite_tile', 'invite_url_label', 'invite_generate_button',
         'invite_copy_button', 'invite_qr_button', 'invite_revoke_button',
-        'invite_cache_tile',
+        'invite_cache_tile', 'open_host_mode_button',
     })
 
     def __getattr__(self, name):
@@ -2494,6 +2511,13 @@ class RemoteEngineSection(QObject):
         if self._service is not None:
             self._service.cancel_pairing()
             self.refresh()
+
+    def _open_host_mode(self) -> None:
+        host = self.parent()
+        if host is not None and hasattr(host, "select_destination"):
+            from ui_qt.dialogs.settings_destinations import HOST_MODE
+
+            host.select_destination(HOST_MODE)
 
     def _device_records(self, device_id) -> dict:
         if self._service is None or not device_id:
