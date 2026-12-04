@@ -385,3 +385,31 @@ def test_claude_code_reads_the_folder_rather_than_viewing(monkeypatch, agent):
     monkeypatch.setattr(core_module, "make_driver", lambda found: ReadingDriver(found))
     with pytest.raises(AgentUnavailable, match="run_reading_task"):
         _viewing_task("claude_code")
+
+
+def test_handing_notes_to_your_own_agent_remembers_the_builtin_note_taker():
+    from services.meeting_agent_route import (
+        builtin_core_to_restore,
+        builtin_notes_off,
+        hand_notes_to_own_agent,
+    )
+    from services.settings import settings_manager
+
+    def core():
+        return SettingsKey.MEETING_AGENT_CORE.read(settings_manager.load_all_settings())
+
+    # Nothing to go back to: taking the notes back leaves them where they are.
+    settings_manager.save_setting(SettingsKey.MEETING_AGENT_CORE, MeetingAgentCore.NONE)
+    hand_notes_to_own_agent(False)
+    assert core() == MeetingAgentCore.NONE
+
+    settings_manager.save_setting(SettingsKey.MEETING_AGENT_CORE, MeetingAgentCore.CODEX)
+    hand_notes_to_own_agent(True)
+    assert builtin_notes_off(core())
+    assert builtin_core_to_restore() == MeetingAgentCore.CODEX
+    # Handing them over twice does not forget which note taker it was.
+    hand_notes_to_own_agent(True)
+    assert builtin_core_to_restore() == MeetingAgentCore.CODEX
+
+    hand_notes_to_own_agent(False)
+    assert core() == MeetingAgentCore.CODEX

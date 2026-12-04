@@ -416,6 +416,9 @@ class ApplicationController(QObject):
             self.meeting_runtime.copy_guest_link
         )
         self.ui_controller.on_meeting_toggle_cloud = self.meeting_runtime.toggle_cloud
+        self.ui_controller.on_meeting_toggle_own_agent = (
+            self.meeting_runtime.toggle_own_agent
+        )
         self.ui_controller.on_meeting_toggle_web_ui = getattr(
             self.meeting_runtime, "toggle_web_ui", None
         )

@@ -390,10 +390,10 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_history_tile',
                     'Signal',
                     'One-screen glance. Reuses the same cards as Brief.')],
  'meeting_dashboard': [('meeting_web_ui_tile',
-                        'Launch Web UI with meetings',
-                        'Start the browser dashboard and guest link server when a meeting begins. '
-                        'Keep off for lightweight Qt-only meetings; turn on when sharing with '
-                        'guests or multiple clients.'),
+                        'Share meetings in browser',
+                        'Start a browser dashboard and guest link when a meeting begins so '
+                        'others can follow without installing OpenWhisper. Keep off for private '
+                        'in-app meetings.'),
                        ('meeting_bind_tile',
                         'Who can open the dashboard',
                         'Localhost keeps the live dashboard on this computer. Sharing serves it to '

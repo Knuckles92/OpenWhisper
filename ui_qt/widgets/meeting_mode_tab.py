@@ -1,7 +1,8 @@
 """Meeting Mode tab for the main window.
 
 Two panes, as on the Walkthrough tab (``studio.py``). The left column is what
-you set: Start Meeting, the AI insights switch with the model it will use, and
+you set: Start Meeting, who takes notes (no one, OpenWhisper with the model it
+will use, or an agent of your own; anyone but "no one" is AI insights on), and
 an optional brief saying what the host wants out of the meeting (carried into
 the engine so the agent works to it from the first checkpoint, and shown only
 while AI insights are on and the next meeting is being set up).
@@ -61,7 +62,6 @@ from ui_qt.utils.restyle import repolish, set_style_property
 from ui_qt.widgets.buttons import Button, DangerButton, SuccessButton
 from ui_qt.widgets.cards import Card
 from ui_qt.widgets.eliding_label import ElidingLabel
-from ui_qt.widgets.settings_switch import SettingsSwitch
 from ui_qt.widgets.studio import COLUMN_WIDTH, GAP, Stage, StudioSplit, scaled
 from ui_qt.widgets.wrapped_label import WrappedLabel
 from ui_qt.utils.font_scale import apply_scaled_font, current_ui_font_scale, scaled_font
@@ -102,18 +102,17 @@ def read_recent_meetings(repository=None) -> List[Dict[str, Any]]:
     return finished[:RECENT_SHOWN]
 
 
-def _compact_notes_label(where: str, core: str) -> str:
-    """Short 1-2 word subtitle for the Built-in Notes capability tile."""
-    from services.settings import MeetingAgentCore
+class NoteTaker:
+    """The Meeting tab's "Who takes notes?" choices.
 
-    if core == MeetingAgentCore.NONE:
-        return "Off"
-    if core == MeetingAgentCore.EXTERNAL_MCP:
-        return "MCP"
-    short = (where or "").split(" · ", 1)[0].strip()
-    if short.endswith(" on this PC"):
-        short = short[:-len(" on this PC")].strip()
-    return short or "Not set"
+    ``NONE`` is AI insights off. The other two have them on and differ in who
+    writes: ``BUILTIN`` is the note taker chosen in Settings, ``OWN`` leaves
+    that off so an agent the user runs writes the notes over MCP.
+    """
+
+    NONE = "none"
+    BUILTIN = "builtin"
+    OWN = "own"
 
 
 def live_pulses_tile_state(
@@ -168,7 +167,7 @@ def live_pulses_tile_state(
             f"{label} paused",
             "muted",
             "muted",
-            f"Live highlight pulses ({label}) wait for the AI switch to be turned on.",
+            f"Live highlight pulses ({label}) are paused while no one takes notes.",
         )
     except Exception:
         logger.debug("Could not resolve live pulses tile state", exc_info=True)
@@ -292,6 +291,117 @@ class _LayoutButton(QPushButton):
     def minimumSizeHint(self) -> QSize:
         layout = self.layout()
         return layout.minimumSize() if layout is not None else super().minimumSizeHint()
+
+
+class _CardLink(_LayoutButton):
+    """The action beside a note-taker card's name: a short text link.
+
+    It is its own button, so clicking it acts without choosing the card.
+    """
+
+    def __init__(self, text: str, *, icon_name: str = "", chevron: bool = False, parent=None):
+        super().__init__(parent)
+        self.setObjectName("meetingNoteTakerLink")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(5)
+        if icon_name:
+            icon = QLabel(self)
+            icon.setPixmap(design_icon(icon_name).pixmap(13, 13))
+            icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            row.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.value_label = ElidingLabel(text, parent=self)
+        self.value_label.setObjectName("meetingNoteTakerLinkText")
+        self.value_label.setProperty("tone", "default")
+        self.value_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        row.addWidget(self.value_label, 1)
+        if chevron:
+            mark = QLabel("›", self)
+            mark.setObjectName("meetingNoteTakerLinkText")
+            mark.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            row.addWidget(mark, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def set_value(self, text: str, *, tone: str = "default") -> None:
+        self.value_label.setText(text)
+        set_style_property(self.value_label, "tone", tone)
+
+    def value_text(self) -> str:
+        return self.value_label.text()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.EnabledChange:
+            # The words are child labels; their colour follows this button.
+            for label in self.findChildren(QLabel):
+                set_style_property(label, "off", not self.isEnabled())
+
+
+class _NoteTakerCard(_LayoutButton):
+    """One "Who takes notes?" choice: a radio mark, a name and what it does."""
+
+    def __init__(self, title: str, description: str, parent=None):
+        super().__init__(parent)
+        self.setObjectName("meetingNoteTakerCard")
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAccessibleName(title)
+        self.setAccessibleDescription(description)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(11, 7, 11, 7)
+        row.setSpacing(10)
+
+        self.mark = QFrame(self)
+        self.mark.setObjectName("meetingNoteTakerMark")
+        self.mark.setFixedSize(16, 16)
+        self.mark.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        row.addWidget(self.mark, 0, Qt.AlignmentFlag.AlignTop)
+
+        text_box = QVBoxLayout()
+        text_box.setContentsMargins(0, 0, 0, 0)
+        text_box.setSpacing(1)
+        self.title_row = QHBoxLayout()
+        self.title_row.setContentsMargins(0, 0, 0, 0)
+        self.title_row.setSpacing(10)
+        self.title_label = QLabel(title, self)
+        self.title_label.setObjectName("meetingTileTitle")
+        self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.title_row.addWidget(self.title_label)
+        self.title_row.addStretch(1)
+        text_box.addLayout(self.title_row)
+        self.description_label = ElidingLabel(description, parent=self)
+        self.description_label.setObjectName("meetingTileValue")
+        self.description_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        text_box.addWidget(self.description_label)
+        row.addLayout(text_box, 1)
+
+    def add_link(self, link: _CardLink) -> None:
+        """Put an action at the right of the name; it gives way to the name."""
+        link.setParent(self)
+        self.title_row.takeAt(self.title_row.count() - 1)
+        self.title_row.addWidget(link, 1, Qt.AlignmentFlag.AlignRight)
+
+    def set_locked(self, locked: bool) -> None:
+        """Show the card as one a running meeting cannot switch to."""
+        if self.property("locked") == bool(locked):
+            return
+        set_style_property(self, "locked", bool(locked))
+        # The labels' colours follow the card's property.
+        repolish(self.title_label)
+        repolish(self.description_label)
+
+    def set_chosen(self, chosen: bool) -> None:
+        """Show this card as the pick, without reporting a click."""
+        self.blockSignals(True)
+        self.setChecked(chosen)
+        self.blockSignals(False)
+        set_style_property(self.mark, "chosen", bool(chosen))
 
 
 class _RecentRelay(QObject):
@@ -441,7 +551,8 @@ def meeting_audio_support_copy(platform: Optional[str] = None) -> tuple[str, str
     platform = platform or sys.platform
     subtitle = (
         "Capture microphone audio and, when supported, system audio. Follow "
-        "the live transcript and notes right here, or turn on Web UI to share with others."
+        "the live transcript and notes right here, or switch to Share in browser "
+        "so others can join with a link."
     )
     if platform.startswith("win"):
         hint = "System audio uses Windows WASAPI loopback when available."
@@ -474,16 +585,6 @@ def meeting_audio_support_copy(platform: Optional[str] = None) -> tuple[str, str
             "capture microphone audio only and are unsupported."
         )
     return subtitle, hint
-
-
-def ai_insights_tooltip() -> str:
-    """Explain the AI insights switch in a compact, wrapped hover hint."""
-    return (
-        "On: send transcript text to the AI model chosen\n"
-        "in Settings for live insights and a final report.\n"
-        "Off: keep the recording and transcript only.\n"
-        "Audio routing is set separately in Voice & speakers."
-    )
 
 
 def ai_insights_destination(
@@ -800,7 +901,10 @@ class MeetingModeTab(QWidget):
     copy_guest_link_requested = pyqtSignal()
     copy_transcript_requested = pyqtSignal(str)
     cloud_toggled = pyqtSignal(bool)
-    #: Open Settings → Meeting Mode → Intelligence (Built-in Notes tile).
+    #: Notes handed to the user's own agent (True) or back to the built-in
+    #: note taker (False). Sent before ``cloud_toggled`` when both change.
+    own_agent_toggled = pyqtSignal(bool)
+    #: Open Settings → Meeting Mode → Intelligence (the built-in note taker).
     ai_settings_requested = pyqtSignal()
     #: Open Settings → Meeting Mode → Fast judgments (Live Pulses tile).
     fast_judgments_requested = pyqtSignal()
@@ -832,6 +936,10 @@ class MeetingModeTab(QWidget):
         )
 
         self._active = False
+        #: AI insights for the next (or running) meeting; off is "No one".
+        self._ai_on = _saved_switch(SettingsKey.MEETING_CLOUD_LAST_ENABLED)
+        #: The built-in note taker is off, so the user's own agent writes.
+        self._own_agent = False
         self._background_available = False
         self._starting = False
         # Quick Record or a walkthrough holds the microphone.
@@ -1009,7 +1117,7 @@ class MeetingModeTab(QWidget):
         body.setContentsMargins(16, 16, 16, 12)
         body.setSpacing(0)
 
-        # Header: Meeting Mode + Beta on the left, compact AI switch on the right.
+        # Header: Meeting Mode + Beta.
         heading = QHBoxLayout()
         heading.setContentsMargins(0, 0, 0, 12)
         heading.setSpacing(8)
@@ -1023,23 +1131,6 @@ class MeetingModeTab(QWidget):
         self.beta_tag.setToolTip(beta_notice)
         heading.addWidget(self.beta_tag, 0, Qt.AlignmentFlag.AlignVCenter)
         heading.addStretch(1)
-        self.ai_label = self._text("AI", "meetingHeaderAiLabel")
-        self.ai_label.setToolTip(ai_insights_tooltip())
-        heading.addWidget(self.ai_label, 0, Qt.AlignmentFlag.AlignVCenter)
-        # The switch carries the full name for screen readers; it paints no text.
-        self.cloud_checkbox = SettingsSwitch()
-        self.cloud_checkbox.setText("AI insights")
-        self.cloud_checkbox.setAccessibleName("AI insights")
-        self.cloud_checkbox.setChecked(
-            _saved_switch(SettingsKey.MEETING_CLOUD_LAST_ENABLED)
-        )
-        self.cloud_checkbox.setAccessibleDescription(
-            "When on, transcript text goes to the AI model chosen in "
-            "Settings for live insights and a final report. Speech audio routing "
-            "is configured separately in Voice & speakers."
-        )
-        self.cloud_checkbox.setToolTip(ai_insights_tooltip())
-        heading.addWidget(self.cloud_checkbox, 0, Qt.AlignmentFlag.AlignVCenter)
         body.addLayout(heading)
 
         # One slot holds Start, or the dashboard actions while a meeting
@@ -1067,10 +1158,12 @@ class MeetingModeTab(QWidget):
 
         self.live_actions = self._plain()
         live_layout = QHBoxLayout(self.live_actions)
-        live_layout.setContentsMargins(0, 0, 0, 0)
+        live_layout.setContentsMargins(0, 4, 0, 4)
         live_layout.setSpacing(8)
-        self.live_copy_button = Button("Copy transcript")
+        self.live_copy_button = QPushButton("Copy transcript")
         self.live_copy_button.setObjectName("meetingLiveCopyButton")
+        self.live_copy_button.setIcon(design_icon("copy-gray.svg"))
+        self.live_copy_button.setIconSize(QSize(14, 14))
         self.live_copy_button.setAccessibleDescription(
             "Copy the running meeting transcript to the clipboard."
         )
@@ -1080,14 +1173,18 @@ class MeetingModeTab(QWidget):
         self._live_copy_timer.timeout.connect(
             lambda: self.live_copy_button.setText("Copy transcript")
         )
-        self.dashboard_button = Button("Open dashboard")
+        self.dashboard_button = QPushButton("Open dashboard")
         self.dashboard_button.setObjectName("meetingDashboardButton")
+        self.dashboard_button.setIcon(design_icon("external-link-gray.svg"))
+        self.dashboard_button.setIconSize(QSize(14, 14))
         self.dashboard_button.setAccessibleDescription(
             "Open the live transcript and meeting insights in your web browser."
         )
         self.dashboard_button.clicked.connect(self.open_dashboard_requested)
-        self.guest_link_button = Button("Copy guest link")
+        self.guest_link_button = QPushButton("Copy guest link")
         self.guest_link_button.setObjectName("meetingGuestLinkButton")
+        self.guest_link_button.setIcon(design_icon("copy-gray.svg"))
+        self.guest_link_button.setIconSize(QSize(14, 14))
         self.guest_link_button.setAccessibleDescription(
             "Copy the guest dashboard link to the clipboard."
         )
@@ -1096,6 +1193,8 @@ class MeetingModeTab(QWidget):
         self._guest_copy_timer.setSingleShot(True)
         self._guest_copy_timer.timeout.connect(lambda: self.guest_link_button.setText("Copy guest link"))
         for button in (self.live_copy_button, self.dashboard_button, self.guest_link_button):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             button.setSizePolicy(
                 QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
             )
@@ -1152,49 +1251,119 @@ class MeetingModeTab(QWidget):
         return column
 
     def _build_web_ui_row(self) -> QFrame:
-        """Build the compact optional Web UI toggle row under the primary slot."""
+        """Build the segmented audience chooser ('Just me' vs 'Share in browser')."""
         row = self.web_ui_row = QFrame()
         row.setObjectName("meetingWebUiRow")
-        row.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        layout = QHBoxLayout(row)
-        layout.setContentsMargins(11, 6, 11, 6)
-        layout.setSpacing(8)
+        row.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        layout = QVBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
 
-        text_box = QVBoxLayout()
-        text_box.setContentsMargins(0, 0, 0, 0)
-        text_box.setSpacing(1)
-        self.web_ui_title = QLabel("Web UI", row)
-        self.web_ui_title.setObjectName("meetingWebUiTitle")
-        text_box.addWidget(self.web_ui_title)
+        tray = self.web_ui_tray = QFrame(row)
+        tray.setObjectName("meetingAudienceTray")
+        tray.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        tray_layout = QHBoxLayout(tray)
+        tray_layout.setContentsMargins(3, 3, 3, 3)
+        tray_layout.setSpacing(3)
 
-        self.web_ui_subtitle = ElidingLabel("Off · Lightweight Qt mode", parent=row)
+        solo_tip = (
+            "Just me: keep this meeting private inside OpenWhisper with no "
+            "browser tab or local server."
+        )
+        share_tip = (
+            "Share in browser: launch the browser dashboard and guest link so "
+            "others can follow without installing anything."
+        )
+        combined_tip = f"{solo_tip}\n{share_tip}"
+
+        self.web_ui_solo_button = QPushButton("Just me", tray)
+        self.web_ui_solo_button.setObjectName("meetingAudienceOption")
+        self.web_ui_solo_button.setProperty("audience", "solo")
+        self.web_ui_solo_button.setCheckable(True)
+        self.web_ui_solo_button.setIcon(design_icon("user-gray.svg"))
+        self.web_ui_solo_button.setIconSize(QSize(14, 14))
+        self.web_ui_solo_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.web_ui_solo_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.web_ui_solo_button.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.web_ui_solo_button.setMinimumWidth(0)
+        self.web_ui_solo_button.setAccessibleName("Just me")
+        self.web_ui_solo_button.setAccessibleDescription(solo_tip)
+        self.web_ui_solo_button.setToolTip(solo_tip)
+
+        self.web_ui_share_button = QPushButton("Share in browser", tray)
+        self.web_ui_share_button.setObjectName("meetingAudienceOption")
+        self.web_ui_share_button.setProperty("audience", "share")
+        self.web_ui_share_button.setCheckable(True)
+        self.web_ui_share_button.setIcon(design_icon("users-blue.svg"))
+        self.web_ui_share_button.setIconSize(QSize(14, 14))
+        self.web_ui_share_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.web_ui_share_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.web_ui_share_button.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.web_ui_share_button.setMinimumWidth(0)
+        self.web_ui_share_button.setAccessibleName("Share in browser")
+        self.web_ui_share_button.setAccessibleDescription(share_tip)
+        self.web_ui_share_button.setToolTip(share_tip)
+
+        self._web_ui_group = QButtonGroup(self)
+        self._web_ui_group.setExclusive(True)
+        self._web_ui_group.addButton(self.web_ui_solo_button, 0)
+        self._web_ui_group.addButton(self.web_ui_share_button, 1)
+
+        tray_layout.addWidget(self.web_ui_solo_button, 1)
+        tray_layout.addWidget(self.web_ui_share_button, 1)
+        layout.addWidget(tray)
+
+        self.web_ui_subtitle = WrappedLabel(
+            "Private in this app — no browser tab or server.",
+            row,
+        )
         self.web_ui_subtitle.setObjectName("meetingWebUiSubtitle")
-        text_box.addWidget(self.web_ui_subtitle)
-        layout.addLayout(text_box, 1)
+        layout.addWidget(self.web_ui_subtitle)
 
-        web_ui_tip = (
-            "Off: record lightly in OpenWhisper without starting the web server or opening a browser tab.\n"
-            "On: launch the browser dashboard and guest link for multiple clients or other people in the meeting."
+        row.setToolTip(combined_tip)
+        self._set_web_ui_checked(
+            _saved_switch(SettingsKey.MEETING_WEB_UI_ENABLED),
+            emit=False,
         )
-        self.web_ui_checkbox = SettingsSwitch(row)
-        self.web_ui_checkbox.setText("Web UI")
-        self.web_ui_checkbox.setAccessibleName("Web UI")
-        self.web_ui_checkbox.setAccessibleDescription(web_ui_tip)
-        self.web_ui_checkbox.setToolTip(web_ui_tip)
-        self.web_ui_checkbox.setChecked(
-            _saved_switch(SettingsKey.MEETING_WEB_UI_ENABLED)
-        )
-        self.web_ui_checkbox.toggled.connect(self._on_web_ui_toggled)
-        layout.addWidget(self.web_ui_checkbox, 0, Qt.AlignmentFlag.AlignVCenter)
-        row.setToolTip(web_ui_tip)
-        self._sync_web_ui_subtitle()
+        self._web_ui_group.idToggled.connect(self._on_web_ui_group_toggled)
         return row
 
+    def _set_web_ui_checked(self, enabled: bool, *, emit: bool = False) -> None:
+        enabled = bool(enabled)
+        target = self.web_ui_share_button if enabled else self.web_ui_solo_button
+        if not emit:
+            self._web_ui_group.blockSignals(True)
+            self.web_ui_solo_button.blockSignals(True)
+            self.web_ui_share_button.blockSignals(True)
+        try:
+            target.setChecked(True)
+        finally:
+            if not emit:
+                self.web_ui_solo_button.blockSignals(False)
+                self.web_ui_share_button.blockSignals(False)
+                self._web_ui_group.blockSignals(False)
+        self._sync_web_ui_subtitle()
+
     def _sync_web_ui_subtitle(self) -> None:
-        if self.web_ui_checkbox.isChecked():
-            self.web_ui_subtitle.setText("On · Browser & guest link")
+        if self.web_ui_share_button.isChecked():
+            self.web_ui_subtitle.setText(
+                "Opens a browser link — guests join with no install."
+            )
         else:
-            self.web_ui_subtitle.setText("Off · Lightweight Qt mode")
+            self.web_ui_subtitle.setText(
+                "Private in this app — no browser tab or server."
+            )
+        self.web_ui_subtitle.updateGeometry()
+        self.web_ui_row.updateGeometry()
+
+    def _on_web_ui_group_toggled(self, button_id: int, checked: bool) -> None:
+        if not checked:
+            return
+        self._on_web_ui_toggled(button_id == 1)
 
     def _on_web_ui_toggled(self, checked: bool) -> None:
         self._sync_web_ui_subtitle()
@@ -1203,7 +1372,7 @@ class MeetingModeTab(QWidget):
         self.web_ui_toggled.emit(bool(checked))
 
     def _build_ai_panel(self) -> QWidget:
-        """Build the 2x2 capability grid (Speech, Live Pulses, Built-in Notes, Own Agent)."""
+        """Build the Speech and Live Pulses tiles, then "Who takes notes?"."""
         panel = self.ai_panel = self._plain("meetingAiPanel")
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 12, 0, 0)
@@ -1241,52 +1410,158 @@ class MeetingModeTab(QWidget):
         self.pulses_tile.clicked.connect(self.fast_judgments_requested.emit)
         grid.addWidget(self.pulses_tile, 0, 1)
 
-        self.notes_tile = _CapabilityTile(
-            "Built-in Notes",
-            "Off",
-            "wand-purple.svg",
-            accent="purple",
-            indicator="badge",
-            badge_text="›",
-            object_name="meetingNotesTile",
-        )
-        self.notes_tile.clicked.connect(self.ai_settings_requested.emit)
-        # Keep alias for callers/tests that open Intelligence settings from the tab.
-        self.ai_settings_button = self.notes_tile
-        grid.addWidget(self.notes_tile, 1, 0)
+        layout.addWidget(grid_host)
+        layout.addSpacing(12)
+        layout.addWidget(self._build_note_taker_group())
+        self._speech_detail_text = ""
+        self._ai_destination_line = ""
 
+        panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.refresh_ai_destination()
+        return panel
+
+    def _build_note_taker_group(self) -> QWidget:
+        """Build "Who takes notes?": no one, OpenWhisper, or the user's own agent.
+
+        One choice stands for what used to be three controls: the AI insights
+        switch (anyone at all), the built-in note taker, and the prompt for an
+        agent the user runs. Each card's action line is its own button, so the
+        model can be changed or the prompt copied without changing the pick.
+        """
+        group = self.note_taker_group = self._plain("meetingNoteTakerGroup")
+        group.setAccessibleName("Who takes notes?")
+        group.setAccessibleDescription(
+            "Chooses whether AI insights run for the meeting, and whether "
+            "OpenWhisper or your own agent writes them. Transcript text is "
+            "shared with the note taker; audio never is."
+        )
+        box = QVBoxLayout(group)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(5)
+        self.note_taker_heading = self._text("Who takes notes?", "meetingNoteTakerHeading")
+        box.addWidget(self.note_taker_heading)
+
+        none_card = _NoteTakerCard("No one", "Recording and transcript only.")
+        none_card.setToolTip(
+            "AI insights off: the recording and transcript are kept,\n"
+            "with no live notes and no final report."
+        )
+        builtin_card = _NoteTakerCard("OpenWhisper", "Live notes and a final report.")
+        own_card = _NoteTakerCard("My own agent", "Claude Code, Codex or any MCP agent.")
+        own_hint = (
+            "An agent you run follows the meeting over MCP and posts the notes.\n"
+            "OpenWhisper's own note taker stays off. Copy the prompt and paste\n"
+            "it into your agent."
+        )
+        own_card.setToolTip(own_hint)
+        own_card.setAccessibleDescription(own_hint.replace("\n", " "))
+
+        self.ai_settings_button = _CardLink("", chevron=True)
+        self.ai_settings_button.clicked.connect(self.ai_settings_requested.emit)
+        builtin_card.add_link(self.ai_settings_button)
+
+        self.agent_prompt_button = _CardLink("Copy prompt", icon_name="copy-gray.svg")
         agent_hint = (
             "Copy a prompt so your own MCP agent can monitor this meeting "
             "and push relevant notes to the dashboard."
         )
-        self.agent_prompt_button = _CapabilityTile(
-            "Own Agent",
-            "Copy prompt",
-            "copy-gray.svg",
-            accent="neutral",
-            indicator="badge",
-            badge_text="MCP",
-            object_name="meetingAgentTile",
-        )
-        self.agent_tile = self.agent_prompt_button
+        self.agent_prompt_button.setAccessibleName("Copy prompt for your own agent")
         self.agent_prompt_button.setToolTip(agent_hint)
         self.agent_prompt_button.setAccessibleDescription(agent_hint)
         self.agent_prompt_button.clicked.connect(self._copy_or_setup_agent_prompt)
         self._agent_prompt_timer = QTimer(self)
         self._agent_prompt_timer.setSingleShot(True)
-        self._agent_prompt_timer.timeout.connect(
-            lambda: self.agent_prompt_button.set_value("Copy prompt", tone="default")
-        )
-        grid.addWidget(self.agent_prompt_button, 1, 1)
+        self._agent_prompt_timer.timeout.connect(self._reset_agent_prompt_label)
+        own_card.add_link(self.agent_prompt_button)
 
-        layout.addWidget(grid_host)
-        self._speech_detail_text = ""
-        self._ai_destination_line = ""
-        self._ai_compact_text = ""
+        self.note_taker_cards: Dict[str, _NoteTakerCard] = {
+            NoteTaker.NONE: none_card,
+            NoteTaker.BUILTIN: builtin_card,
+            NoteTaker.OWN: own_card,
+        }
+        none_card.clicked.connect(self._on_none_card_clicked)
+        builtin_card.clicked.connect(self._on_builtin_card_clicked)
+        own_card.clicked.connect(self._on_own_card_clicked)
+        for card in self.note_taker_cards.values():
+            box.addWidget(card)
+        self._sync_note_taker()
+        return group
 
-        panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
-        self.refresh_ai_destination()
-        return panel
+    def _on_none_card_clicked(self) -> None:
+        self.choose_note_taker(NoteTaker.NONE)
+
+    def _on_builtin_card_clicked(self) -> None:
+        self.choose_note_taker(NoteTaker.BUILTIN)
+
+    def _on_own_card_clicked(self) -> None:
+        self.choose_note_taker(NoteTaker.OWN)
+
+    def _reset_agent_prompt_label(self) -> None:
+        self.agent_prompt_button.set_value("Copy prompt", tone="default")
+
+    @property
+    def ai_insights_enabled(self) -> bool:
+        """True when someone takes notes: AI insights are on for the meeting."""
+        return self._ai_on
+
+    @property
+    def note_taker(self) -> str:
+        """The ``NoteTaker`` choice the column shows."""
+        if not self._ai_on:
+            return NoteTaker.NONE
+        return NoteTaker.OWN if self._own_agent else NoteTaker.BUILTIN
+
+    def choose_note_taker(self, kind: str) -> None:
+        """Act on a "Who takes notes?" pick.
+
+        Who writes (OpenWhisper or the user's own agent) is fixed once a
+        meeting starts, as its model is; whether anyone does can still change.
+        Going back to OpenWhisper with no built-in note taker to go back to
+        opens Settings to choose one instead.
+        """
+        if kind != NoteTaker.NONE:
+            own = kind == NoteTaker.OWN
+            if own != self._own_agent:
+                from services.meeting_agent_route import builtin_core_to_restore
+
+                if not self._setting_up():
+                    self._sync_note_taker()
+                    return
+                saved = settings_manager.load_all_settings()
+                if not own and not builtin_core_to_restore(saved):
+                    self._sync_note_taker()
+                    self.ai_settings_requested.emit()
+                    return
+                self._own_agent = own
+                self.own_agent_toggled.emit(own)
+                # Whoever listens has saved the choice by now; show what holds.
+                self.refresh_ai_destination()
+                if self._own_agent != own:
+                    self._sync_note_taker()
+                    return
+        self._set_ai_on(kind != NoteTaker.NONE)
+        self._sync_note_taker()
+
+    def _set_ai_on(self, enabled: bool) -> None:
+        if enabled == self._ai_on:
+            return
+        self._ai_on = enabled
+        if self._built:
+            # Show or hide the brief first, so it has already changed by the
+            # time turning AI insights on opens the consent dialog.
+            self._apply_layout_state()
+        self._refresh_pulses_status()
+        self.cloud_toggled.emit(enabled)
+
+    def _sync_note_taker(self) -> None:
+        """Mark the chosen card, and the one a running meeting cannot switch to."""
+        chosen = self.note_taker
+        locked = None
+        if not self._setting_up():
+            locked = NoteTaker.BUILTIN if self._own_agent else NoteTaker.OWN
+        for kind, card in self.note_taker_cards.items():
+            card.set_chosen(kind == chosen)
+            card.set_locked(kind == locked)
 
     def _copy_or_setup_agent_prompt(self) -> None:
         """Copy the short MCP meeting prompt directly, or enable MCP once first."""
@@ -1401,12 +1676,6 @@ class MeetingModeTab(QWidget):
 
         self.brief_input.textChanged.connect(self._update_brief_count)
         self._update_brief_count()
-
-        # Show or hide the brief first, so it has already changed by the time
-        # turning the switch on opens the consent dialog.
-        self.cloud_checkbox.toggled.connect(self._apply_layout_state)
-        self.cloud_checkbox.toggled.connect(self._refresh_pulses_status)
-        self.cloud_checkbox.toggled.connect(self.cloud_toggled)
         panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         return panel
 
@@ -1604,7 +1873,7 @@ class MeetingModeTab(QWidget):
         ws_header.addWidget(self.live_notes_tab_button)
         ws_header.addStretch(1)
 
-        self.live_mode_badge = QLabel("Lightweight · Qt only")
+        self.live_mode_badge = QLabel("Just me · In app")
         self.live_mode_badge.setObjectName("meetingLiveModeBadge")
         self.live_mode_badge.setProperty("tone", "light")
         ws_header.addWidget(self.live_mode_badge, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -1952,13 +2221,11 @@ class MeetingModeTab(QWidget):
 
         The brief exists to steer AI insights. Without them it would only
         label the meeting on the dashboard and in the export, so with the
-        switch off the panel is hidden and nothing typed there is sent. The
-        text stays for when the switch comes back on. It is a pre-meeting
+        "No one" taking notes the panel is hidden and nothing typed there is
+        sent. The text stays for when someone does again. It is a pre-meeting
         control: once a meeting starts, the dashboard owns the brief.
         """
-        self.brief_panel.setVisible(
-            self.cloud_checkbox.isChecked() and self._setting_up()
-        )
+        self.brief_panel.setVisible(self._ai_on and self._setting_up())
 
     def _setting_up(self) -> bool:
         """True while the column is setting up the next meeting.
@@ -1976,7 +2243,7 @@ class MeetingModeTab(QWidget):
         """Keep the Live Pulses tile current with Fast judgments."""
         saved = settings_manager.load_all_settings()
         subtitle, dot_tone, value_tone, tip = live_pulses_tile_state(
-            saved, cloud_enabled=self.cloud_checkbox.isChecked(),
+            saved, cloud_enabled=self._ai_on,
         )
         self.pulses_tile.set_value(subtitle, tone=value_tone)
         self.pulses_tile.set_dot_tone(dot_tone)
@@ -1994,7 +2261,7 @@ class MeetingModeTab(QWidget):
         self._refresh_pulses_status()
         if self._active:
             return
-        from services.settings import MeetingAgentCore, resolve_meeting_speech
+        from services.settings import resolve_meeting_speech
         from services.remote_asr.settings import load_client_pairing
         engine = resolve_meeting_speech()
         if engine.source == "remote":
@@ -2020,30 +2287,41 @@ class MeetingModeTab(QWidget):
         saved = settings_manager.load_all_settings()
         if not self._starting:
             web_ui_saved = SettingsKey.MEETING_WEB_UI_ENABLED.read(saved)
-            if web_ui_saved != self.web_ui_checkbox.isChecked():
-                self.web_ui_checkbox.blockSignals(True)
-                self.web_ui_checkbox.setChecked(web_ui_saved)
-                self.web_ui_checkbox.blockSignals(False)
-                self._sync_web_ui_subtitle()
+            if web_ui_saved != self.web_ui_enabled:
+                self._set_web_ui_checked(web_ui_saved, emit=False)
                 if self._built:
                     self._apply_layout_state()
-        where, privacy = ai_insights_destination(saved)
+        from services.meeting_agent_route import builtin_core_to_restore, builtin_notes_off
+
+        own = builtin_notes_off(SettingsKey.MEETING_AGENT_CORE.read(saved))
+        if own != self._own_agent:
+            self._own_agent = own
+            self._sync_note_taker()
+        if own:
+            # The OpenWhisper card names what choosing it would bring back.
+            restored = builtin_core_to_restore(saved)
+            where, privacy = (
+                ai_insights_destination({**saved, SettingsKey.MEETING_AGENT_CORE: restored})
+                if restored else
+                ("Choose a note taker", "none is set up yet")
+            )
+        else:
+            where, privacy = ai_insights_destination(saved)
         line = f"{where} — {privacy}."
         if line == self._ai_destination_line and not self._starting:
             return
         self._ai_destination_line = line
-        self._ai_compact_text = where
-        core = SettingsKey.MEETING_AGENT_CORE.read(saved)
-        compact = _compact_notes_label(where, core)
-        self.notes_tile.set_value(
-            compact,
-            tone="muted" if core == MeetingAgentCore.NONE else "default",
+        self.ai_settings_button.set_value(where)
+        self.ai_settings_button.setAccessibleName(f"Built-in note taker: {where}")
+        self.ai_settings_button.setToolTip(
+            f"{line}\nClick to configure in Settings → Meeting Mode → Intelligence."
         )
-        self.notes_tile.set_accent(
-            "muted" if core == MeetingAgentCore.NONE else "purple"
+        self.ai_settings_button.setAccessibleDescription(line)
+        builtin_card = self.note_taker_cards[NoteTaker.BUILTIN]
+        builtin_card.setToolTip(
+            f"OpenWhisper writes live notes and a final report.\n{line}"
         )
-        self.notes_tile.setToolTip(f"{line}\nClick to configure in Settings → Meeting Mode → Intelligence.")
-        self.notes_tile.setAccessibleDescription(line)
+        builtin_card.setAccessibleDescription(f"Live notes and a final report. {line}")
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -2089,7 +2367,7 @@ class MeetingModeTab(QWidget):
         Empty while AI insights are off: the field is hidden then, so text
         left in it must not reach the meeting.
         """
-        if not self.cloud_checkbox.isChecked():
+        if not self._ai_on:
             return ""
         # Imported here rather than at module scope so the validation layer
         # stays the single source of the cap without widening what the main
@@ -2105,17 +2383,15 @@ class MeetingModeTab(QWidget):
         first. A finished or incomplete one needs nothing here: the runtime
         files it in Past Meetings as part of starting.
         """
-        if self.cloud_checkbox.isChecked() and self._brief_overflow:
+        if self._ai_on and self._brief_overflow:
             return
         if self._wrapping_up() and self._background_available:
             self.background_requested.emit()
-        self.start_requested.emit(
-            self.cloud_checkbox.isChecked(), self.meeting_brief()
-        )
+        self.start_requested.emit(self._ai_on, self.meeting_brief())
 
     def _on_demo_clicked(self):
         """Emit the developer-mode demo meeting request."""
-        self.demo_requested.emit(self.cloud_checkbox.isChecked())
+        self.demo_requested.emit(self._ai_on)
 
     def _on_pause_clicked(self):
         """Route the pause/resume button to the matching signal."""
@@ -2217,10 +2493,7 @@ class MeetingModeTab(QWidget):
     def _apply_web_ui_choice(self, payload: Dict[str, Any]) -> None:
         if "web_ui_enabled" not in payload:
             return
-        self.web_ui_checkbox.blockSignals(True)
-        self.web_ui_checkbox.setChecked(bool(payload["web_ui_enabled"]))
-        self.web_ui_checkbox.blockSignals(False)
-        self._sync_web_ui_subtitle()
+        self._set_web_ui_checked(bool(payload["web_ui_enabled"]), emit=False)
 
     def _apply_capture_status(self, capture: Any) -> None:
         if not isinstance(capture, dict):
@@ -2542,11 +2815,10 @@ class MeetingModeTab(QWidget):
     def _apply_cloud_choice(self, payload: Dict[str, Any]) -> None:
         if "cloud_enabled" not in payload:
             return
-        self.cloud_checkbox.blockSignals(True)
-        self.cloud_checkbox.setChecked(bool(payload["cloud_enabled"]))
-        self.cloud_checkbox.blockSignals(False)
-        # Blocked signals skip the toggled slots, so the brief and pulses tile
-        # (for instance after a declined consent dialog) sync here instead.
+        # The runtime's word on AI insights (for instance after a declined
+        # consent dialog): shown without reporting a new choice back.
+        self._ai_on = bool(payload["cloud_enabled"])
+        self._sync_note_taker()
         self._sync_brief_availability()
         self._refresh_pulses_status()
 
@@ -2781,7 +3053,7 @@ class MeetingModeTab(QWidget):
         # meeting still holds the speech model; after that the wrap-up can
         # finish in the background.
         start_blocked = running_finalization and not self._background_available
-        brief_blocked = self.cloud_checkbox.isChecked() and bool(self._brief_overflow)
+        brief_blocked = self._ai_on and bool(self._brief_overflow)
         self.start_button.setEnabled(
             not self._recording_active and not start_blocked and not brief_blocked
         )
@@ -2809,15 +3081,16 @@ class MeetingModeTab(QWidget):
             "live" if showing_session else "result" if show_finalization else "empty"
         )
         self._sync_live_tone()
-        # Speech and Built-in Notes lock in while a meeting runs; Live Pulses
-        # and Own Agent (MCP prompt) stay active and reachable mid-meeting.
+        # Speech and the built-in note taker's model lock in while a meeting
+        # runs; Live Pulses and the own-agent prompt stay reachable.
         self.speech_tile.setEnabled(setting_up)
-        self.notes_tile.setEnabled(setting_up)
-        ai_name = "AI insights for next meeting" if show_finalization else "AI insights"
-        self.cloud_checkbox.setText(ai_name)
-        self.cloud_checkbox.setAccessibleName(ai_name)
-        self.ai_label.setText("AI")
-        self.ai_label.setToolTip(ai_insights_tooltip())
+        self.ai_settings_button.setEnabled(setting_up)
+        heading = (
+            "Who takes notes next time?" if show_finalization else "Who takes notes?"
+        )
+        self.note_taker_heading.setText(heading)
+        self.note_taker_group.setAccessibleName(heading)
+        self._sync_note_taker()
         show_demo = (
             self._developer_mode
             and not self._active
@@ -2830,34 +3103,29 @@ class MeetingModeTab(QWidget):
         )
         self.pause_button.setEnabled(self._active)
         self.end_button.setEnabled(self._active)
-        self.web_ui_checkbox.setEnabled(not self._starting)
+        self.web_ui_solo_button.setEnabled(not self._starting)
+        self.web_ui_share_button.setEnabled(not self._starting)
         self._sync_web_ui_subtitle()
 
-        web_ui_active = self._has_dashboard or self.web_ui_checkbox.isChecked()
+        web_ui_active = self._has_dashboard or self.web_ui_enabled
         if web_ui_active:
+            self.dashboard_button.setVisible(True)
             self.dashboard_button.setText("Open dashboard")
             self.dashboard_button.setToolTip(
                 "Open the live transcript and meeting insights in your web browser."
             )
-            self.dashboard_button.setEnabled(
-                self._active and self._has_dashboard
-                or (not self._active and self._has_dashboard)
-            )
+            self.dashboard_button.setEnabled(self._has_dashboard)
             self.guest_link_button.setVisible(True)
             self.guest_link_button.setEnabled(self._active and self._has_dashboard)
             self.live_copy_button.setVisible(False)
-            self.live_mode_badge.setText("Web UI active")
+            self.live_mode_badge.setText("Shared in browser")
             set_style_property(self.live_mode_badge, "tone", "web")
         else:
             self.live_copy_button.setVisible(True)
             self.live_copy_button.setEnabled(self._active)
-            self.dashboard_button.setText("Start Web UI")
-            self.dashboard_button.setToolTip(
-                "Start the local web server and open the browser dashboard to share with others."
-            )
-            self.dashboard_button.setEnabled(self._active)
+            self.dashboard_button.setVisible(False)
             self.guest_link_button.setVisible(False)
-            self.live_mode_badge.setText("Lightweight · Qt only")
+            self.live_mode_badge.setText("Just me · In app")
             set_style_property(self.live_mode_badge, "tone", "light")
 
         if show_finalization and finalization is not None:
@@ -2904,13 +3172,14 @@ class MeetingModeTab(QWidget):
             return
         self.split.set_column_width(scaled(COLUMN_WIDTH))
         self.top_slot.setMinimumHeight(scaled(TOP_SLOT_HEIGHT))
+        self.start_button.setMinimumHeight(scaled(TOP_SLOT_HEIGHT))
+        live_btn_h = scaled(TOP_SLOT_HEIGHT - 8)
         for button in (
-            self.start_button,
             self.live_copy_button,
             self.dashboard_button,
             self.guest_link_button,
         ):
-            button.setMinimumHeight(scaled(TOP_SLOT_HEIGHT))
+            button.setMinimumHeight(live_btn_h)
         self.session_card.setMaximumWidth(16777215)
         self._sync_live_tone()
 
@@ -3359,8 +3628,8 @@ class MeetingModeTab(QWidget):
 
     @property
     def web_ui_enabled(self) -> bool:
-        """True when the optional Web UI switch is checked."""
-        return bool(self.web_ui_checkbox.isChecked())
+        """True when 'Share in browser' is selected."""
+        return bool(self.web_ui_share_button.isChecked())
 
     @property
     def is_meeting_active(self) -> bool:

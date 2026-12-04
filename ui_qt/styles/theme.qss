@@ -3355,47 +3355,92 @@ QPushButton#meetingQuickNoteButton:disabled {
     color: @text-muted;
 }
 
-/* Optional Web UI switch row in the Meeting Mode control column. */
+/* Segmented audience chooser ('Just me' vs 'Share in browser') in the Meeting Mode column. */
 QFrame#meetingWebUiRow {
+    background-color: transparent;
+    border: none;
+}
+
+QFrame#meetingAudienceTray {
     background-color: @bg;
     border: 1px solid @border;
     border-radius: 10px;
 }
 
-QLabel#meetingWebUiTitle {
-    color: @text-heading;
+QPushButton#meetingAudienceOption {
+    color: @text-secondary;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    padding: 6px 8px;
     font-size: 12px;
     font-weight: 600;
-    background-color: transparent;
+    min-width: 0;
+    min-height: 0;
+}
+
+QPushButton#meetingAudienceOption:hover {
+    color: @text;
+    background-color: rgba(@overlay-rgb, 0.05);
+}
+
+QPushButton#meetingAudienceOption:checked {
+    color: @text-heading;
+    background-color: @surface;
+    border-color: @border-strong;
+}
+
+QPushButton#meetingAudienceOption[audience="share"]:checked {
+    color: @accent-soft;
+    background-color: rgba(@accent-rgb, 0.16);
+    border-color: rgba(@accent-rgb, 0.38);
+}
+
+QPushButton#meetingAudienceOption:disabled {
+    color: @text-muted;
 }
 
 QLabel#meetingWebUiSubtitle {
     color: @text-secondary;
     font-size: 11px;
+    padding: 0px 3px;
     background-color: transparent;
 }
 
-/* On the column, whose own colour is the default button fill. */
+/* Mid-meeting actions in the Meeting Mode column's top slot. */
 QPushButton#meetingLiveCopyButton,
 QPushButton#meetingDashboardButton,
 QPushButton#meetingGuestLinkButton {
-    background-color: @bg;
+    color: @text;
+    background-color: rgba(@overlay-rgb, 0.06);
     border: 1px solid @border;
-    padding: 8px 10px;
-    font-size: 13px;
+    padding: 6px 8px;
+    font-size: 12px;
+    font-weight: 600;
     border-radius: 10px;
+    min-width: 0;
 }
 
 QPushButton#meetingLiveCopyButton:hover,
 QPushButton#meetingDashboardButton:hover,
 QPushButton#meetingGuestLinkButton:hover {
+    color: @text-heading;
     background-color: @surface-hover;
+    border-color: @border-strong;
+}
+
+QPushButton#meetingLiveCopyButton:pressed,
+QPushButton#meetingDashboardButton:pressed,
+QPushButton#meetingGuestLinkButton:pressed {
+    background-color: @surface-active;
 }
 
 QPushButton#meetingLiveCopyButton:disabled,
 QPushButton#meetingDashboardButton:disabled,
 QPushButton#meetingGuestLinkButton:disabled {
     color: @text-muted;
+    background-color: @surface-sunken;
+    border-color: @border-subtle;
 }
 
 QPushButton#meetingPauseButton {
@@ -3449,11 +3494,92 @@ QWidget#meetingBriefBody {
     border: none;
 }
 
-QLabel#meetingHeaderAiLabel {
-    color: @text-secondary;
-    font-size: 12px;
-    font-weight: 500;
+/* "Who takes notes?": three radio cards under the capability tiles. */
+QWidget#meetingNoteTakerGroup {
     background-color: transparent;
+    border: none;
+}
+
+QLabel#meetingNoteTakerHeading {
+    color: @text-heading;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 0px 2px;
+    background-color: transparent;
+}
+
+QPushButton#meetingNoteTakerCard {
+    background-color: @surface;
+    border: 1px solid @border;
+    border-radius: 11px;
+    padding: 0px;
+    text-align: left;
+}
+
+QPushButton#meetingNoteTakerCard:hover {
+    background-color: @surface-hover;
+    border-color: @border-strong;
+}
+
+QPushButton#meetingNoteTakerCard:checked {
+    background-color: rgba(@accent-rgb, 0.10);
+    border-color: rgba(@accent-rgb, 0.50);
+}
+
+/* A running meeting keeps its note taker: the other one reads as unavailable. */
+QPushButton#meetingNoteTakerCard[locked="true"],
+QPushButton#meetingNoteTakerCard[locked="true"]:hover {
+    background-color: @surface-sunken;
+    border-color: @border-subtle;
+}
+
+QPushButton#meetingNoteTakerCard[locked="true"] QLabel#meetingTileTitle,
+QPushButton#meetingNoteTakerCard[locked="true"] QLabel#meetingTileValue {
+    color: @text-muted;
+}
+
+QWidget#meetingModeTab QPushButton#meetingNoteTakerCard:focus {
+    border-color: @accent-soft;
+    text-decoration: none;
+}
+
+QFrame#meetingNoteTakerMark {
+    background-color: transparent;
+    border: 2px solid @border-strong;
+    border-radius: 8px;
+}
+
+QFrame#meetingNoteTakerMark[chosen="true"] {
+    background-color: @on-accent;
+    border: 5px solid @accent;
+}
+
+QPushButton#meetingNoteTakerLink {
+    background-color: transparent;
+    border: none;
+    border-bottom: 1px solid transparent;
+    padding: 0px;
+    text-align: left;
+}
+
+QLabel#meetingNoteTakerLinkText {
+    color: @accent-soft;
+    font-size: 11px;
+    font-weight: 600;
+    background-color: transparent;
+}
+
+QLabel#meetingNoteTakerLinkText[off="true"] {
+    color: @text-secondary;
+}
+
+QLabel#meetingNoteTakerLinkText[tone="success"] {
+    color: @success-text;
+}
+
+QWidget#meetingModeTab QPushButton#meetingNoteTakerLink:focus {
+    border-bottom-color: @accent-soft;
+    text-decoration: none;
 }
 
 QPushButton[capabilityTile="true"] {
@@ -3658,6 +3784,10 @@ QWidget#meetingModeTab QPushButton[capabilityTile="true"]:focus {
 }
 
 QWidget#meetingModeTab QPushButton#meetingBriefToggle:focus,
+QWidget#meetingModeTab QPushButton#meetingAudienceOption:focus,
+QWidget#meetingModeTab QPushButton#meetingLiveCopyButton:focus,
+QWidget#meetingModeTab QPushButton#meetingDashboardButton:focus,
+QWidget#meetingModeTab QPushButton#meetingGuestLinkButton:focus,
 QWidget#meetingModeTab QPushButton#meetingLiveTabButton:focus {
     border-color: @accent-soft;
     text-decoration: none;

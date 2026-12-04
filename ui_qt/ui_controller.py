@@ -371,6 +371,7 @@ class UIController(QObject):
         self.on_meeting_open_report: Optional[Callable] = None
         self.on_meeting_copy_guest_link: Optional[Callable] = None
         self.on_meeting_toggle_cloud: Optional[Callable] = None  # (enabled: bool)
+        self.on_meeting_toggle_own_agent: Optional[Callable] = None  # (own: bool)
         self.on_meeting_toggle_web_ui: Optional[Callable] = None
         self.on_meeting_live_title: Optional[Callable] = None
         self.on_meeting_live_note: Optional[Callable] = None
@@ -585,6 +586,7 @@ class UIController(QObject):
         meeting_tab.copy_guest_link_requested.connect(
             lambda: self.on_meeting_copy_guest_link and self.on_meeting_copy_guest_link()
         )
+        meeting_tab.own_agent_toggled.connect(self._on_meeting_own_agent_toggled)
         meeting_tab.cloud_toggled.connect(self._on_meeting_cloud_toggled)
         meeting_tab.ai_settings_requested.connect(
             lambda: self.open_settings_destination(MEETING_INTELLIGENCE)
@@ -2283,6 +2285,12 @@ class UIController(QObject):
     def _on_meeting_cloud_toggled(self, enabled: bool):
         if self.on_meeting_toggle_cloud:
             self.on_meeting_toggle_cloud(enabled)
+
+    def _on_meeting_own_agent_toggled(self, own: bool) -> None:
+        if self.on_meeting_toggle_own_agent:
+            self.on_meeting_toggle_own_agent(bool(own))
+        if self._settings_dialog is not None:
+            self._settings_dialog.refresh()
 
     def _on_settings_meeting_web_ui_changed(self, enabled: bool) -> None:
         if not self._meeting_active:

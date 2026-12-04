@@ -10,13 +10,13 @@ from PyQt6.QtWidgets import (
     QApplication,
     QLabel,
     QPushButton,
-    QToolButton,
 )
 
-from services.settings import SettingsKey, settings_manager
+from services.settings import MeetingAgentCore, SettingsKey, settings_manager
 from ui_qt.main_window import MainWindow
 from ui_qt.widgets.meeting_mode_tab import (
     MeetingModeTab,
+    NoteTaker,
     ai_insights_destination,
     meeting_audio_shows_platform_warning,
     meeting_audio_support_copy,
@@ -83,14 +83,14 @@ class TestMeetingModeTabRegistration(unittest.TestCase):
 
         self.assertEqual(tab.accessibleName(), "Meeting Mode")
         self.assertTrue(tab.accessibleDescription())
-        self.assertNotEqual(
-            tab.cloud_checkbox.focusPolicy(),
-            Qt.FocusPolicy.NoFocus,
-        )
-        self.assertTrue(tab.cloud_checkbox.accessibleDescription())
+        self.assertTrue(tab.note_taker_group.accessibleDescription())
+        for card in tab.note_taker_cards.values():
+            self.assertNotEqual(card.focusPolicy(), Qt.FocusPolicy.NoFocus)
+            self.assertTrue(card.accessibleName())
+            self.assertTrue(card.accessibleDescription())
         self.assertTrue(tab.dashboard_button.accessibleDescription())
         prompt_button = tab.agent_prompt_button
-        self.assertIs(prompt_button.parentWidget(), tab.capability_grid_widget)
+        self.assertIs(prompt_button.parentWidget(), tab.note_taker_cards[NoteTaker.OWN])
         self.assertIn("MCP", prompt_button.toolTip())
         self.assertEqual(prompt_button.accessibleDescription(), prompt_button.toolTip())
 
@@ -150,7 +150,7 @@ class TestMeetingModeTabRegistration(unittest.TestCase):
 
         tab = self.window.meeting_mode_tab
         viewport = tab.scroll_area.viewport()
-        for control in (tab.cloud_checkbox, tab.start_button):
+        for control in (tab.note_taker_cards[NoteTaker.OWN], tab.start_button):
             top_left = control.mapTo(viewport, QPoint(0, 0))
             self.assertGreaterEqual(top_left.x(), 0)
             self.assertGreaterEqual(top_left.y(), 0)
@@ -491,7 +491,7 @@ class TestMeetingModeTabState(unittest.TestCase):
 
         self.assertFalse(self.tab.demo_button.isHidden())
 
-        self.tab.cloud_checkbox.setChecked(True)
+        self.tab.choose_note_taker(NoteTaker.BUILTIN)
         self.tab.demo_button.click()
         self.assertEqual(received, [True])
 
@@ -596,7 +596,7 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.tab.start_requested.connect(
             lambda cloud, brief: received.append((cloud, brief))
         )
-        self.tab.cloud_checkbox.setChecked(True)
+        self.tab.choose_note_taker(NoteTaker.BUILTIN)
         self.tab.start_button.click()
         self.assertEqual(received, [(True, "")])
 
@@ -606,7 +606,7 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.tab.start_requested.connect(
             lambda cloud, brief: received.append((cloud, brief))
         )
-        self.tab.cloud_checkbox.setChecked(True)
+        self.tab.choose_note_taker(NoteTaker.BUILTIN)
         self.tab.brief_input.setPlainText(
             "  Capture every objection to the vendor choice.  "
         )
@@ -621,11 +621,11 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.tab.start_requested.connect(
             lambda cloud, brief: received.append((cloud, brief))
         )
-        self.tab.cloud_checkbox.setChecked(True)
+        self.tab.choose_note_taker(NoteTaker.BUILTIN)
         self.tab.brief_input.setPlainText("Capture every objection.")
         self.assertFalse(self.tab.brief_panel.isHidden())
 
-        self.tab.cloud_checkbox.setChecked(False)
+        self.tab.choose_note_taker(NoteTaker.NONE)
         self.assertTrue(self.tab.brief_panel.isHidden())
         # Hidden text is kept for later but never sent.
         self.assertEqual(
@@ -634,16 +634,17 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.tab.start_button.click()
         self.assertEqual(received, [(False, "")])
 
-        self.tab.cloud_checkbox.setChecked(True)
+        self.tab.choose_note_taker(NoteTaker.BUILTIN)
         self.assertFalse(self.tab.brief_panel.isHidden())
         self.tab.start_button.click()
         self.assertEqual(received[-1], (True, "Capture every objection."))
 
-    def test_brief_follows_switch_changes_made_without_signals(self):
-        """A declined consent dialog unticks the switch with signals blocked."""
-        self.tab.cloud_checkbox.setChecked(True)
+    def test_brief_follows_choices_the_runtime_reports_back(self):
+        """A declined consent dialog puts the pick back to "No one", silently."""
+        self.tab.choose_note_taker(NoteTaker.BUILTIN)
         self.tab.set_meeting_state({"cloud_enabled": False})
-        self.assertFalse(self.tab.cloud_checkbox.isChecked())
+        self.assertFalse(self.tab.ai_insights_enabled)
+        self.assertEqual(self.tab.note_taker, NoteTaker.NONE)
         self.assertTrue(self.tab.brief_panel.isHidden())
         self.tab.set_meeting_state({"cloud_enabled": True})
         self.assertFalse(self.tab.brief_panel.isHidden())
@@ -651,17 +652,17 @@ class TestMeetingModeTabState(unittest.TestCase):
     def test_long_meeting_brief_shows_the_limit_and_blocks_start(self):
         from meeting.state.patches import MAX_INTENT_LEN
 
-        self.tab.cloud_checkbox.setChecked(True)
+        self.tab.choose_note_taker(NoteTaker.BUILTIN)
         self.tab.brief_input.setPlainText("b" * (MAX_INTENT_LEN + 500))
         self.assertEqual(len(self.tab.meeting_brief()), MAX_INTENT_LEN)
         self.assertIn("Remove 500 characters", self.tab.brief_hint.text())
         self.assertFalse(self.tab.start_button.isEnabled())
-        self.tab.cloud_checkbox.setChecked(False)
+        self.tab.choose_note_taker(NoteTaker.NONE)
         self.assertTrue(self.tab.start_button.isEnabled())
 
     def test_meeting_brief_field_is_hidden_during_a_meeting(self):
         """The brief is a pre-meeting control; the dashboard owns it after."""
-        self.tab.cloud_checkbox.setChecked(True)
+        self.tab.choose_note_taker(NoteTaker.BUILTIN)
         self.assertFalse(self.tab.brief_panel.isHidden())
         self.tab.set_meeting_state({"active": True, "status": "active"})
         self.app.processEvents()
@@ -708,21 +709,124 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.tab.set_recent_meetings([])
         self.assertTrue(self.tab.recent_box.isHidden())
 
-    def test_cloud_checkbox_presents_compact_tooltip(self):
-        """Hover help belongs to the checkbox, without a separate icon."""
-        self.assertIsNone(self.tab.findChild(QToolButton, "meetingCloudHelpIcon"))
-        tooltip = self.tab.cloud_checkbox.toolTip()
-        self.assertIn("On:", tooltip)
-        self.assertIn("Off:", tooltip)
-        self.assertIn("Audio routing", tooltip)
-        self.assertGreater(len(tooltip.splitlines()), 1)
-        self.assertLessEqual(max(map(len, tooltip.splitlines())), 52)
+    def test_note_taker_cards_explain_themselves_on_hover(self):
+        """Each card carries its own wrapped hover help; none needs an icon."""
+        for card in self.tab.note_taker_cards.values():
+            tooltip = card.toolTip()
+            self.assertTrue(tooltip)
+            self.assertLessEqual(max(map(len, tooltip.splitlines())), 80)
 
-    def test_ai_insights_switch_names_the_feature_not_the_location(self):
-        """The switch says what it produces; the Notes tile describes where."""
-        self.assertEqual(self.tab.cloud_checkbox.text(), "AI insights")
-        self.assertTrue(self.tab.notes_tile.value_text())
-        self.assertTrue(self.tab.notes_tile.accessibleDescription())
+    def test_who_takes_notes_is_one_choice_of_three(self):
+        """No one, OpenWhisper or the user's own agent: one card is marked."""
+        cards = self.tab.note_taker_cards
+        self.assertEqual(
+            [card.title_label.text() for card in cards.values()],
+            ["No one", "OpenWhisper", "My own agent"],
+        )
+        self.assertEqual(self.tab.note_taker_heading.text(), "Who takes notes?")
+        self.assertIs(
+            self.tab.capability_grid_widget.parentWidget(),
+            self.tab.note_taker_group.parentWidget(),
+        )
+        self.assertEqual(self.tab.note_taker, NoteTaker.NONE)
+        self.assertEqual(
+            [kind for kind, card in cards.items() if card.isChecked()], [NoteTaker.NONE]
+        )
+
+        toggled = []
+        self.tab.cloud_toggled.connect(toggled.append)
+        cards[NoteTaker.BUILTIN].click()
+        self.assertEqual(self.tab.note_taker, NoteTaker.BUILTIN)
+        self.assertEqual(
+            [kind for kind, card in cards.items() if card.isChecked()],
+            [NoteTaker.BUILTIN],
+        )
+        # Clicking the pick again keeps it: these are radio cards.
+        cards[NoteTaker.BUILTIN].click()
+        self.assertTrue(cards[NoteTaker.BUILTIN].isChecked())
+        cards[NoteTaker.NONE].click()
+        self.assertEqual(toggled, [True, False])
+        # The built-in note taker's model is named on its card.
+        self.assertTrue(self.tab.ai_settings_button.value_text())
+        self.assertTrue(self.tab.ai_settings_button.accessibleDescription())
+
+    def test_own_agent_turns_the_builtin_note_taker_off_and_back(self):
+        """Handing the notes to your own agent is saved, and OpenWhisper comes back."""
+        from services.meeting_agent_route import hand_notes_to_own_agent
+
+        def saved_core():
+            return SettingsKey.MEETING_AGENT_CORE.read(settings_manager.load_all_settings())
+
+        settings_manager.save_setting(
+            SettingsKey.MEETING_AGENT_CORE, MeetingAgentCore.CLAUDE_CODE
+        )
+        self.tab.refresh_ai_destination()
+        events = []
+        self.tab.own_agent_toggled.connect(lambda own: events.append(("own", own)))
+        self.tab.own_agent_toggled.connect(hand_notes_to_own_agent)
+        self.tab.cloud_toggled.connect(lambda on: events.append(("ai", on)))
+
+        self.tab.note_taker_cards[NoteTaker.OWN].click()
+        # The note taker is settled before AI insights (and its consent) turn on.
+        self.assertEqual(events, [("own", True), ("ai", True)])
+        self.assertEqual(self.tab.note_taker, NoteTaker.OWN)
+        self.assertEqual(saved_core(), MeetingAgentCore.NONE)
+        # The OpenWhisper card still names what choosing it brings back.
+        self.assertIn("Claude Code", self.tab.ai_settings_button.value_text())
+
+        self.tab.note_taker_cards[NoteTaker.BUILTIN].click()
+        self.assertEqual(events[2:], [("own", False)])
+        self.assertEqual(self.tab.note_taker, NoteTaker.BUILTIN)
+        self.assertEqual(saved_core(), MeetingAgentCore.CLAUDE_CODE)
+
+    def test_own_agent_pick_that_is_not_saved_does_not_stick(self):
+        """The cards show what Settings holds, and no other note taker steps in."""
+        toggled = []
+        self.tab.cloud_toggled.connect(toggled.append)
+        self.tab.note_taker_cards[NoteTaker.OWN].click()
+        self.assertEqual(self.tab.note_taker, NoteTaker.NONE)
+        self.assertEqual(toggled, [])
+
+    def test_openwhisper_with_no_note_taker_set_up_opens_settings(self):
+        settings_manager.save_setting(SettingsKey.MEETING_AGENT_CORE, MeetingAgentCore.NONE)
+        self.tab.refresh_ai_destination()
+        self.tab.note_taker_cards[NoteTaker.OWN].click()
+        self.assertEqual(self.tab.note_taker, NoteTaker.OWN)
+        self.assertEqual(self.tab.ai_settings_button.value_text(), "Choose a note taker")
+
+        requested = []
+        handed = []
+        self.tab.ai_settings_requested.connect(lambda: requested.append(True))
+        self.tab.own_agent_toggled.connect(handed.append)
+        builtin_card = self.tab.note_taker_cards[NoteTaker.BUILTIN]
+        builtin_card.click()
+        self.assertEqual(requested, [True])
+        self.assertEqual(handed, [])
+        self.assertEqual(self.tab.note_taker, NoteTaker.OWN)
+        self.assertFalse(builtin_card.isChecked())
+
+    def test_a_running_meeting_keeps_its_note_taker(self):
+        """Mid-meeting, notes can stop or resume but not change hands."""
+        cards = self.tab.note_taker_cards
+        cards[NoteTaker.BUILTIN].click()
+        self.tab.set_meeting_state({"active": True, "status": "active"})
+        handed = []
+        toggled = []
+        self.tab.own_agent_toggled.connect(handed.append)
+        self.tab.cloud_toggled.connect(toggled.append)
+
+        self.assertTrue(cards[NoteTaker.OWN].property("locked"))
+        cards[NoteTaker.OWN].click()
+        self.assertEqual(handed, [])
+        self.assertEqual(self.tab.note_taker, NoteTaker.BUILTIN)
+        self.assertFalse(cards[NoteTaker.OWN].isChecked())
+
+        cards[NoteTaker.NONE].click()
+        cards[NoteTaker.BUILTIN].click()
+        self.assertEqual(toggled, [False, True])
+
+        self.tab.set_meeting_state({"active": False, "status": "ended"})
+        self.assertFalse(cards[NoteTaker.OWN].property("locked"))
 
     def test_remote_speech_status_names_actual_host_and_connection(self):
         speech = {"source": "remote", "host": "devbox", "model": "base", "connected": False,
@@ -748,16 +852,16 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.assertIsNone(self.tab.column.findChild(QLabel, "meetingBetaBadge"))
 
     def test_ai_details_show_only_while_setting_up(self):
-        """Speech & Built-in Notes tiles lock during a live meeting; Own Agent stays live."""
+        """Speech and the note taker's model lock during a meeting; the prompt stays live."""
         self.assertTrue(self.tab.speech_tile.isEnabled())
-        self.assertTrue(self.tab.notes_tile.isEnabled())
+        self.assertTrue(self.tab.ai_settings_button.isEnabled())
         self.assertTrue(self.tab.agent_prompt_button.isEnabled())
 
         self.tab.set_meeting_state({"active": True, "status": "active"})
         self.app.processEvents()
         self.assertFalse(self.tab.ai_panel.isHidden())
         self.assertFalse(self.tab.speech_tile.isEnabled())
-        self.assertFalse(self.tab.notes_tile.isEnabled())
+        self.assertFalse(self.tab.ai_settings_button.isEnabled())
         self.assertTrue(self.tab.pulses_tile.isEnabled())
         self.assertTrue(self.tab.agent_prompt_button.isEnabled())
 
@@ -765,13 +869,13 @@ class TestMeetingModeTabState(unittest.TestCase):
         # A failed result is on the stage; the column still sets up the next.
         self.assertFalse(self.tab.ai_panel.isHidden())
         self.assertTrue(self.tab.speech_tile.isEnabled())
-        self.assertTrue(self.tab.notes_tile.isEnabled())
+        self.assertTrue(self.tab.ai_settings_button.isEnabled())
 
         self.tab.set_meeting_state({
             "finalization": {"status": "completed", "message": "Final insights are ready."},
         })
         self.app.processEvents()
-        self.assertTrue(self.tab.notes_tile.isEnabled())
+        self.assertTrue(self.tab.ai_settings_button.isEnabled())
 
     def test_change_link_requests_intelligence_settings(self):
         requested = []
@@ -785,7 +889,7 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.tab.pulses_tile.click()
         self.assertEqual(requested, [True])
 
-        self.tab.cloud_checkbox.setChecked(True)
+        self.tab.choose_note_taker(NoteTaker.BUILTIN)
         self.assertTrue(self.tab.brief_body.isHidden())
         self.tab.brief_toggle.click()
         self.assertFalse(self.tab.brief_body.isHidden())
@@ -799,16 +903,18 @@ class TestMeetingModeTabState(unittest.TestCase):
         with patch(target, return_value=local):
             self.tab.refresh_ai_destination()
         self.assertEqual(
-            self.tab.notes_tile.accessibleDescription(),
+            self.tab.ai_settings_button.accessibleDescription(),
             "Ollama on this PC · llama3.1 — transcript text stays on this computer.",
         )
-        self.assertEqual(self.tab.notes_tile.value_text(), "Ollama")
+        self.assertEqual(
+            self.tab.ai_settings_button.value_text(), "Ollama on this PC · llama3.1"
+        )
 
         self.tab.set_meeting_state({"active": True, "status": "active"})
         remote = ("OpenAI · gpt-5-mini", "sends transcript text, never audio")
         with patch(target, return_value=remote):
             self.tab.refresh_ai_destination()
-        self.assertIn("Ollama", self.tab.notes_tile.accessibleDescription())
+        self.assertIn("Ollama", self.tab.ai_settings_button.accessibleDescription())
 
     def test_brief_field_behaves_like_a_form_control(self):
         """Tab leaves the field, and its height is counted in text lines."""
@@ -967,14 +1073,14 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.assertLess(
             top(self.tab.finalization_message), top(self.tab.finalization_keep_later_button)
         )
-        # The result is on the stage; the next meeting's switch stays in the column.
+        # The result is on the stage; the next meeting's choice stays in the column.
         self.assertEqual(self.tab.stage_state, "result")
-        self.assertFalse(self.tab.cloud_checkbox.isHidden())
-        self.assertEqual(self.tab.cloud_checkbox.text(), "AI insights for next meeting")
+        self.assertFalse(self.tab.note_taker_group.isHidden())
+        self.assertEqual(self.tab.note_taker_heading.text(), "Who takes notes next time?")
 
         self.tab.set_meeting_state({"finalization": None})
         self.assertFalse(self.tab.intro.isHidden())
-        self.assertEqual(self.tab.cloud_checkbox.text(), "AI insights")
+        self.assertEqual(self.tab.note_taker_heading.text(), "Who takes notes?")
 
     def test_starting_clears_previous_finalization(self):
         """A subsequent start payload clears the previous result card."""
@@ -1257,7 +1363,7 @@ class TestMeetingModeTabState(unittest.TestCase):
             lambda cloud, _brief: started.append(cloud)
         )
         self.tab.background_requested.connect(lambda: backgrounded.append(True))
-        self.tab.cloud_checkbox.setChecked(True)
+        self.tab.choose_note_taker(NoteTaker.BUILTIN)
         self._show_result({
             "status": "failed",
             "message": "Final insights were interrupted.",
@@ -1456,31 +1562,38 @@ class TestMeetingModeLightweightQtWorkspace(unittest.TestCase):
         self.tab.copy_live_transcript_requested.connect(lambda: copied.append(True))
 
         self.assertFalse(self.tab.web_ui_enabled)
-        self.assertFalse(self.tab.web_ui_checkbox.isChecked())
-        self.assertEqual(self.tab.web_ui_checkbox.accessibleName(), "Web UI")
-        self.assertIn("Off:", self.tab.web_ui_checkbox.toolTip())
-        self.assertIn("On:", self.tab.web_ui_checkbox.toolTip())
-        self.assertEqual(self.tab.web_ui_subtitle.text(), "Off · Lightweight Qt mode")
-        self.assertTrue(self.tab.web_ui_checkbox.isEnabled())
+        self.assertTrue(self.tab.web_ui_solo_button.isChecked())
+        self.assertFalse(self.tab.web_ui_share_button.isChecked())
+        self.assertEqual(self.tab.web_ui_solo_button.accessibleName(), "Just me")
+        self.assertEqual(self.tab.web_ui_share_button.accessibleName(), "Share in browser")
+        self.assertIn("Just me:", self.tab.web_ui_solo_button.toolTip())
+        self.assertIn("Share in browser:", self.tab.web_ui_share_button.toolTip())
+        self.assertEqual(
+            self.tab.web_ui_subtitle.text(),
+            "Private in this app — no browser tab or server.",
+        )
+        self.assertTrue(self.tab.web_ui_solo_button.isEnabled())
+        self.assertTrue(self.tab.web_ui_share_button.isEnabled())
 
         # Disabled only while startup is in flight.
         self.tab.set_meeting_state({"active": False, "status": "starting"})
-        self.assertFalse(self.tab.web_ui_checkbox.isEnabled())
+        self.assertFalse(self.tab.web_ui_solo_button.isEnabled())
+        self.assertFalse(self.tab.web_ui_share_button.isEnabled())
 
-        # Active in Lightweight Qt mode.
+        # Active in private in-app mode.
         self.tab.set_meeting_state({
             "active": True,
             "status": "active",
             "dashboard_available": False,
         })
         self.app.processEvents()
-        self.assertTrue(self.tab.web_ui_checkbox.isEnabled())
+        self.assertTrue(self.tab.web_ui_solo_button.isEnabled())
+        self.assertTrue(self.tab.web_ui_share_button.isEnabled())
         self.assertFalse(self.tab.live_copy_button.isHidden())
         self.assertTrue(self.tab.live_copy_button.isEnabled())
-        self.assertEqual(self.tab.dashboard_button.text(), "Start Web UI")
-        self.assertTrue(self.tab.dashboard_button.isEnabled())
+        self.assertTrue(self.tab.dashboard_button.isHidden())
         self.assertTrue(self.tab.guest_link_button.isHidden())
-        self.assertEqual(self.tab.live_mode_badge.text(), "Lightweight · Qt only")
+        self.assertEqual(self.tab.live_mode_badge.text(), "Just me · In app")
 
         self.tab.live_copy_button.click()
         self.assertEqual(copied, [True])
@@ -1489,14 +1602,20 @@ class TestMeetingModeLightweightQtWorkspace(unittest.TestCase):
         self.tab.show_live_transcript_copied(False)
         self.assertEqual(self.tab.live_copy_button.text(), "No speech yet")
 
-        # Turning Web UI on mid-meeting adapts live actions and emits signal.
-        self.tab.web_ui_checkbox.setChecked(True)
+        # Switching to 'Share in browser' mid-meeting adapts live actions and emits signal.
+        self.tab.web_ui_share_button.click()
         self.app.processEvents()
         self.assertEqual(toggled, [True])
         self.assertTrue(self.tab.web_ui_enabled)
-        self.assertEqual(self.tab.web_ui_subtitle.text(), "On · Browser & guest link")
-        self.assertEqual(self.tab.live_mode_badge.text(), "Web UI active")
+        self.assertTrue(self.tab.web_ui_share_button.isChecked())
+        self.assertFalse(self.tab.web_ui_solo_button.isChecked())
+        self.assertEqual(
+            self.tab.web_ui_subtitle.text(),
+            "Opens a browser link — guests join with no install.",
+        )
+        self.assertEqual(self.tab.live_mode_badge.text(), "Shared in browser")
         self.assertTrue(self.tab.live_copy_button.isHidden())
+        self.assertFalse(self.tab.dashboard_button.isHidden())
         self.assertFalse(self.tab.guest_link_button.isHidden())
         self.assertEqual(self.tab.dashboard_button.text(), "Open dashboard")
         self.assertFalse(self.tab.dashboard_button.isEnabled())
@@ -1506,6 +1625,12 @@ class TestMeetingModeLightweightQtWorkspace(unittest.TestCase):
         self.app.processEvents()
         self.assertTrue(self.tab.dashboard_button.isEnabled())
         self.assertTrue(self.tab.guest_link_button.isEnabled())
+
+        # Switching back to 'Just me' emits False cleanly.
+        self.tab.web_ui_solo_button.click()
+        self.app.processEvents()
+        self.assertEqual(toggled, [True, False])
+        self.assertFalse(self.tab.web_ui_enabled)
 
     def test_refresh_ai_destination_syncs_web_ui_setting_when_idle(self):
         toggled = []
@@ -1517,7 +1642,11 @@ class TestMeetingModeLightweightQtWorkspace(unittest.TestCase):
         ):
             self.tab.refresh_ai_destination()
         self.assertTrue(self.tab.web_ui_enabled)
-        self.assertEqual(self.tab.web_ui_subtitle.text(), "On · Browser & guest link")
+        self.assertTrue(self.tab.web_ui_share_button.isChecked())
+        self.assertEqual(
+            self.tab.web_ui_subtitle.text(),
+            "Opens a browser link — guests join with no install.",
+        )
         self.assertEqual(toggled, [])
 
     def test_capture_badge_and_inline_live_title_editing(self):
@@ -1708,8 +1837,8 @@ class TestMeetingModeLightweightQtWorkspace(unittest.TestCase):
             "Read the meeting report and transcript",
         )
 
-        # Enabling Web UI switches report tooltip back to web dashboard copy.
-        self.tab.web_ui_checkbox.setChecked(True)
+        # Switching to 'Share in browser' switches report tooltip back to web dashboard copy.
+        self.tab.web_ui_share_button.click()
         self.app.processEvents()
         self.assertEqual(
             self.tab.finalization_report_button.toolTip(),

@@ -695,6 +695,14 @@ class SettingsKey:
     MEETING_AGENT_CORE: Final = ChoiceSetting(
         "meeting_agent_core", config.MEETING_AGENT_CORE, MeetingAgentCore.ALL,
     )
+    #: The built-in note taker in use before the Meeting tab's "Who takes
+    #: notes?" handed the notes to the user's own agent; choosing OpenWhisper
+    #: there puts it back. "" until that has happened once.
+    MEETING_BUILTIN_AGENT_LAST: Final = ChoiceSetting(
+        "meeting_builtin_agent_last", "",
+        ("", MeetingAgentCore.PI, MeetingAgentCore.OPENCODE,
+         *MeetingAgentCore.INSTALLED, MeetingAgentCore.REMOTE_HOST),
+    )
     MEETING_BACKUP_AGENT: Final = ChoiceSetting(
         "meeting_backup_agent", config.MEETING_BACKUP_AGENT, ("", *MeetingAgentCore.INSTALLED),
     )

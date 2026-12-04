@@ -2529,11 +2529,11 @@ class SettingsDialog(QDialog):
 
     def _build_meeting_dashboard_page(self, layout: QVBoxLayout) -> None:
         self.meeting_web_ui_tile = SettingTile(
-            "Launch Web UI with meetings",
-            "Start the browser dashboard and guest link server when a meeting "
-            "begins. Keep off for lightweight Qt-only meetings; turn on when "
-            "sharing with guests or multiple clients.",
-            design_icon("box-blue.svg"),
+            "Share meetings in browser",
+            "Start a browser dashboard and guest link when a meeting begins "
+            "so others can follow without installing OpenWhisper. Keep off "
+            "for private in-app meetings.",
+            design_icon("users-blue.svg"),
         )
         self.meeting_web_ui_check = self.meeting_web_ui_tile.checkbox
         self.meeting_web_ui_check.setObjectName("meetingWebUiCheck")
@@ -2543,7 +2543,7 @@ class SettingsDialog(QDialog):
             resolve_meeting_web_ui_enabled,
         )
         self.meeting_web_ui_check.toggled.connect(self._on_meeting_web_ui_changed)
-        self._tile_group(layout, "Web UI", [self.meeting_web_ui_tile], columns=1)
+        self._tile_group(layout, "Browser sharing", [self.meeting_web_ui_tile], columns=1)
 
         self.meeting_bind_combo = ElidingComboBox()
         self.meeting_bind_combo.setObjectName("meetingBindCombo")
