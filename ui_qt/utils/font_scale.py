@@ -236,6 +236,17 @@ def _sync_explicit_font_overlay(
     """
     global _resolving
     had_guard = bool(widget.property(_SCALED_FONT_OVERLAY_PROP))
+    # Widgets targeted by a specific #id or [prop=...] font-size rule in the
+    # theme stylesheet (such as PrimaryButton / downloadsFlatButton /
+    # tone="neutral" buttons) already receive their scaled font size from the
+    # ancestor overlay; attaching an inline pt font-size would override the QSS.
+    if (
+        active
+        and _theme_manager is not None
+        and getattr(_theme_manager, "has_font_size_rule", None) is not None
+        and _theme_manager.has_font_size_rule(widget)
+    ):
+        active = False
     if not active:
         if not had_guard:
             return

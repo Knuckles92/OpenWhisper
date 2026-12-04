@@ -2967,8 +2967,11 @@ class SettingsDialog(QDialog):
             area.verticalScrollBar().setValue(0)
 
     def _sync_responsive_chrome(self) -> None:
-        if any(
-            name not in self.__dict__
+        # QDialog.__init__ can deliver events before the header exists, and
+        # staged _build() yields after _build_view_header() before rail_pane
+        # is created.
+        if not all(
+            name in self.__dict__
             for name in (
                 "settings_brand",
                 "settings_label",
