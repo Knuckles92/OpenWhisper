@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 
 from services.settings import SettingsKey, settings_manager
 from ui_qt.main_window import MainWindow
+from ui_qt.widgets.meeting_mode_tab import NoteTaker
 from ui_qt.widgets.tabbed_content import TabbedContentWidget
 
 
@@ -64,7 +65,9 @@ def test_startup_only_shows_the_requested_main_window(
         assert tab.platform_hint.isVisibleTo(tab) == platform_warning
 
         # The ownership fix must preserve normal toggling inside the page.
-        tab.cloud_checkbox.setChecked(not insights_enabled)
+        tab.choose_note_taker(
+            NoteTaker.NONE if insights_enabled else NoteTaker.BUILTIN
+        )
         app.processEvents()
         assert tab.brief_panel.isVisibleTo(tab) != insights_enabled
         assert shown == [window]

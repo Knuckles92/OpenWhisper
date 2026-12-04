@@ -2205,6 +2205,20 @@ class MeetingRuntime(QObject):
             return
         self.meeting_guest_link_ready.emit(url)
 
+    def toggle_own_agent(self, own: bool) -> None:
+        """Hand the next meeting's notes to the user's own agent, or back.
+
+        A running meeting keeps the note taker it started with.
+        """
+        if self.is_active:
+            return
+        from services.meeting_agent_route import hand_notes_to_own_agent
+
+        try:
+            hand_notes_to_own_agent(bool(own))
+        except Exception as exc:
+            logger.warning(f"Could not change who takes meeting notes: {exc}", exc_info=True)
+
     def toggle_cloud(self, enabled: bool) -> None:
         enabled = bool(enabled)
         if enabled and not self._cloud_consent_given():

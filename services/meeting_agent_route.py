@@ -12,6 +12,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from services.settings import (
     MeetingAgentCore,
+    SettingsKey,
     resolve_meeting_agent_core,
     resolve_meeting_agent_model,
     resolve_meeting_llm_endpoint,
@@ -49,6 +50,36 @@ class MeetingAgentRoute:
     @property
     def disabled(self) -> bool:
         return self.kind == MeetingAgentCore.NONE
+
+
+def builtin_notes_off(kind: str) -> bool:
+    """True when no built-in note taker runs, so the notes are the user's own agent's."""
+    return kind in (MeetingAgentCore.NONE, MeetingAgentCore.EXTERNAL_MCP)
+
+
+def builtin_core_to_restore(settings: Optional[Mapping[str, Any]] = None) -> str:
+    """The built-in note taker to go back to from the user's own agent, or ""."""
+    return SettingsKey.MEETING_BUILTIN_AGENT_LAST.read(settings)
+
+
+def hand_notes_to_own_agent(own: bool) -> None:
+    """Give meeting notes to the user's own MCP agent, or back to the built-in one.
+
+    Handing them over turns the built-in note taker off and remembers which
+    one it was; taking them back restores it. With nothing remembered the
+    built-in note taker stays off, and Settings is where one is chosen.
+    """
+    settings = settings_manager.load_all_settings()
+    kind = resolve_meeting_agent_core(settings)
+    if own:
+        if builtin_notes_off(kind):
+            return
+        settings_manager.save_setting(SettingsKey.MEETING_BUILTIN_AGENT_LAST, kind)
+        settings_manager.save_setting(SettingsKey.MEETING_AGENT_CORE, MeetingAgentCore.NONE)
+        return
+    restored = builtin_core_to_restore(settings)
+    if restored and builtin_notes_off(kind):
+        settings_manager.save_setting(SettingsKey.MEETING_AGENT_CORE, restored)
 
 
 def resolve_meeting_agent_route(
