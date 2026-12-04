@@ -1483,7 +1483,10 @@ class UIController(QObject):
     def show_stats(self, *, scope: Optional[str] = None) -> None:
         from ui_qt.dialogs.stats_dialog import show_stats
 
-        show_stats(self, scope=scope)
+        if scope is None:
+            show_stats(self)
+        else:
+            show_stats(self, scope=scope)
 
     def set_host_mode(self, enabled: bool) -> None:
         if self.main_window is None:
