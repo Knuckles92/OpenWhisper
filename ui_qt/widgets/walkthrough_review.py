@@ -2136,17 +2136,19 @@ class WalkthroughReview(QWidget):
                 self._start_recovery(folder)
                 return
             from config import config
+            from services.storage_paths import recordings_dir
 
             self.run(lambda: library.find_draft_audio(
-                folder, Path(config.RECORDINGS_FOLDER), recording_file=config.RECORDED_AUDIO_FILE),
+                folder, Path(recordings_dir()), recording_file=config.RECORDED_AUDIO_FILE),
                 after_save=lambda _: self._start_recovery(folder) if not self._cancel.is_set() else None)
 
     def _resume_draft(self):
         from config import config
+        from services.storage_paths import recordings_dir
 
         folder = self._folder
         def prepare():
-            library.find_draft_audio(folder, Path(config.RECORDINGS_FOLDER),
+            library.find_draft_audio(folder, Path(recordings_dir()),
                                      recording_file=config.RECORDED_AUDIO_FILE)
             return self._prepare_resume(folder, self._cancel)
 
@@ -2161,11 +2163,11 @@ class WalkthroughReview(QWidget):
         self.run(prepare, after_save=start)
 
     def _choose_draft_audio(self):
-        from config import config
+        from services.storage_paths import recordings_dir
 
         folder = self._folder
         path, _ = QFileDialog.getOpenFileName(self, "Choose this walkthrough's recording",
-                                              config.RECORDINGS_FOLDER, "WAV recordings (*.wav)")
+                                              recordings_dir(), "WAV recordings (*.wav)")
         if path:
             self.run(lambda: library.attach_draft_audio(folder, Path(path)),
                      done="Recording attached. Resume recording or recover the draft.")

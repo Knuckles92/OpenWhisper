@@ -673,6 +673,12 @@ class SettingsKey:
     MAX_SAVED_RECORDINGS_MB: Final = IntSetting(
         "max_saved_recordings_mb", config.MAX_SAVED_RECORDINGS_MB, clamp=(1, None),
     )
+    # Optional custom save directories for local recordings, meetings, and
+    # walkthrough/screenshot captures. Empty means the default under data_root().
+    SAVE_DIRECTORY: Final = StrSetting("save_directory", "")
+    RECORDINGS_DIRECTORY: Final = StrSetting("recordings_directory", "")
+    MEETINGS_DIRECTORY: Final = StrSetting("meetings_directory", "")
+    CAPTURES_DIRECTORY: Final = StrSetting("captures_directory", "")
     # Record hotkey activation: "toggle" or "push_hold"
     RECORDING_TRIGGER_MODE: Final = ChoiceSetting(
         "recording_trigger_mode", config.RECORDING_TRIGGER_MODE, RecordingTriggerMode.ALL,
@@ -873,6 +879,14 @@ class SettingsKey:
     )
     REMOTE_HOST_MAX_CLIENT_STORAGE_GB: Final = IntSetting(
         "remote_host_max_client_storage_gb", 0, valid=(0, 100_000), in_table=False,
+    )
+    # Optional main save folder for all paired clients' stored files on this host,
+    # and per-client custom save directory overrides ({device_id: abs_dir}).
+    REMOTE_HOST_SAVE_DIRECTORY: Final = StrSetting(
+        "remote_host_save_directory", "", in_table=False,
+    )
+    REMOTE_HOST_CLIENT_DIRECTORIES: Final = DictSetting(
+        "remote_host_client_directories", in_table=False,
     )
     # Client: where this computer's records are kept while paired:
     # "local" (default), "host" (moved there), or "both" (copied there).

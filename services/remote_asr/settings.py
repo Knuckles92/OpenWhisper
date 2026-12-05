@@ -408,6 +408,27 @@ def host_max_client_storage_gb(settings: Optional[Dict[str, Any]] = None) -> int
     return SettingsKey.REMOTE_HOST_MAX_CLIENT_STORAGE_GB.read(_settings(settings))
 
 
+def host_save_directory(settings: Optional[Dict[str, Any]] = None) -> str:
+    """Main save folder housing all paired clients' stored files, or ``""``."""
+    from services.storage_paths import host_save_directory as _host_save_dir
+
+    return _host_save_dir(settings)
+
+
+def host_client_directories(settings: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
+    """Per-client custom save directory overrides ``{device_id: abs_dir}``."""
+    from services.storage_paths import host_client_directories as _client_dirs
+
+    return _client_dirs(settings)
+
+
+def host_client_directory(device_id: str, settings: Optional[Dict[str, Any]] = None) -> str:
+    """Custom save directory for ``device_id``, or ``""`` when inheriting."""
+    from services.storage_paths import client_custom_dir
+
+    return client_custom_dir(device_id, settings)
+
+
 def load_host_devices() -> list:
     from services.settings import SettingsKey, settings_manager
 

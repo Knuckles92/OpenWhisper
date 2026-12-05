@@ -810,6 +810,17 @@ class DatabaseManager:
                 TranscriptionHistory.audio_file == audio_file
             ).update({TranscriptionHistory.audio_file: None})
 
+    def update_history_audio_file(
+        self, entry_id: str, audio_file: Optional[str]
+    ) -> bool:
+        """Update the ``audio_file`` reference for one history entry."""
+        with self.get_session() as session:
+            entry = session.get(TranscriptionHistory, entry_id)
+            if entry is None:
+                return False
+            entry.audio_file = audio_file
+            return True
+
     def close(self) -> None:
         """Release all connections."""
         self.Session.remove()

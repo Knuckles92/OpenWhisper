@@ -82,7 +82,9 @@ class HistoryExportDialog(ExportDialogBase):
         return f"{stamp} — {preview}"
 
     def _export_root(self) -> str:
-        return os.path.dirname(os.path.abspath(config.RECORDINGS_FOLDER))
+        from services.storage_paths import recordings_dir
+
+        return os.path.dirname(os.path.abspath(recordings_dir()))
 
     def _filter_items(
         self,

@@ -1460,7 +1460,7 @@ class MeetingRuntime(QObject):
             ),
             server_bind=resolve_meeting_server_bind(settings),
             server_port=resolve_meeting_server_port(settings),
-            spool_root=config.MEETINGS_FOLDER,
+            spool_root=self._meetings_root(settings),
             end_redecode=(
                 False if demo else resolve_meeting_end_redecode(settings)
             ),
@@ -2147,7 +2147,7 @@ class MeetingRuntime(QObject):
                 archive = ArchivedMeetingDashboard(
                     repository,
                     meeting,
-                    spool_root=config.MEETINGS_FOLDER,
+                    spool_root=self._meetings_root(settings),
                     llm_provider=route.provider,
                     llm_model=route.model,
                     llm_endpoint=route.endpoint,
@@ -2545,8 +2545,9 @@ class MeetingRuntime(QObject):
             delete_meeting_data(
                 repository,
                 meeting_id,
-                config.MEETINGS_FOLDER,
+                self._meetings_root(),
                 delete_spool=delete_recordings,
+                allowed_roots=self._allowed_meetings_roots(),
             )
             with self._lock:
                 shown = self._card_meeting_id == meeting_id
@@ -2596,9 +2597,10 @@ class MeetingRuntime(QObject):
             repository = self._repository()
             clear_meetings(
                 repository,
-                config.MEETINGS_FOLDER,
+                self._meetings_root(),
                 delete_spools=delete_recordings,
                 skip_ids=skip_ids,
+                allowed_roots=self._allowed_meetings_roots(),
             )
             from services.remote_records.sync import record_sync
 
@@ -2634,7 +2636,10 @@ class MeetingRuntime(QObject):
 
             repository = self._repository()
             delete_meeting_data(
-                repository, meeting_id, config.MEETINGS_FOLDER
+                repository,
+                meeting_id,
+                self._meetings_root(),
+                allowed_roots=self._allowed_meetings_roots(),
             )
             with self._lock:
                 shown = self._card_meeting_id == meeting_id
@@ -3038,6 +3043,31 @@ class MeetingRuntime(QObject):
 
             self._repo = SqlMeetingRepository()
         return self._repo
+
+    @staticmethod
+    def _meetings_root(settings=None) -> str:
+        from services.storage_paths import meetings_dir
+
+        return meetings_dir(settings)
+
+    @staticmethod
+    def _allowed_meetings_roots() -> tuple[str, ...]:
+        from services.storage_paths import (
+            default_meetings_dir,
+            host_client_directories,
+            host_save_directory,
+            meetings_dir,
+        )
+
+        roots = [meetings_dir(), default_meetings_dir()]
+        host_main = host_save_directory()
+        if host_main:
+            # Individual client folders live under <host_main>/<id>/meetings
+            # and are handled separately, while local meetings live in meetings_dir/default.
+            pass
+        for custom in host_client_directories().values():
+            roots.append(os.path.join(custom, "meetings"))
+        return tuple(dict.fromkeys(roots))
 
     def _meeting_content_summary(
         self,

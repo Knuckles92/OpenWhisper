@@ -19,6 +19,7 @@ from services.format_utils import format_file_size
 from services.remote_asr import settings as remote_settings
 from services.remote_asr.invite import default_invite_cache_dir
 from services.remote_records.host_store import FREE_SPACE_MARGIN, _dir_regular_bytes
+from services import storage_paths
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,8 @@ class ClientStorageDetail:
     share_ratio: float
     quota_ratio: Optional[float]
     primary_folder: str
+    custom_folder: str = ""
+    uses_custom_folder: bool = False
 
 
 @dataclass(frozen=True)
@@ -125,6 +128,7 @@ class HostStorageSnapshot:
     folders: Tuple[StoredFolderSummary, ...]
     clients: Tuple[ClientStorageDetail, ...]
     orphaned_clients: Tuple[ClientStorageDetail, ...]
+    host_save_directory: str = ""
 
 
 # ---- Low-level symlink-safe filesystem helpers ----
@@ -194,11 +198,19 @@ def _volume_root(anchor: str) -> str:
     return curr
 
 
-def _valid_meeting_spool(meeting_root: str, raw_spool: str) -> Optional[str]:
+def _valid_meeting_spool(
+    meeting_root: str,
+    raw_spool: str,
+    extra_roots: Iterable[str] = (),
+) -> Optional[str]:
     if not raw_spool:
         return None
     spool_abs = os.path.abspath(raw_spool)
-    if os.path.dirname(spool_abs) != meeting_root or os.path.islink(spool_abs):
+    if os.path.islink(spool_abs):
+        return None
+    parent_norm = os.path.normcase(os.path.dirname(spool_abs))
+    allowed = {os.path.normcase(os.path.abspath(r)) for r in (meeting_root, *extra_roots) if r}
+    if parent_norm not in allowed:
         return None
     return spool_abs
 
@@ -395,7 +407,16 @@ def _kind_folder_usage_for_owners(
 
     primary_id = owner_ids[0]
     if kind == "dictation":
-        candidates = [os.path.join(dictation_root, "devices", oid) for oid in owner_ids]
+        candidates: List[str] = []
+        seen_cand = set()
+        for oid in owner_ids:
+            for path in storage_paths.client_known_dictation_dirs(
+                oid, default_recordings_root=dictation_root
+            ):
+                norm = os.path.normcase(os.path.abspath(path))
+                if norm not in seen_cand:
+                    seen_cand.add(norm)
+                    candidates.append(os.path.abspath(path))
         existing = [path for path in candidates if _is_real_dir(path)]
         if existing:
             return KindFolderUsage(
@@ -406,17 +427,31 @@ def _kind_folder_usage_for_owners(
                 extra_folders=tuple(existing[1:]),
                 exists=True,
             )
+        fallback = (
+            candidates[0]
+            if candidates
+            else os.path.join(dictation_root, "devices", primary_id)
+        )
         return KindFolderUsage(
             kind=kind,
             count=count,
             bytes=size_bytes,
-            folder=candidates[0],
+            folder=fallback,
             extra_folders=(),
             exists=False,
         )
 
     if kind == "walkthrough":
-        candidates = [os.path.join(walkthrough_root, "devices", oid) for oid in owner_ids]
+        candidates = []
+        seen_cand = set()
+        for oid in owner_ids:
+            for path in storage_paths.client_known_walkthrough_dirs(
+                oid, default_captures_root=walkthrough_root
+            ):
+                norm = os.path.normcase(os.path.abspath(path))
+                if norm not in seen_cand:
+                    seen_cand.add(norm)
+                    candidates.append(os.path.abspath(path))
         existing = [path for path in candidates if _is_real_dir(path)]
         if existing:
             return KindFolderUsage(
@@ -427,11 +462,16 @@ def _kind_folder_usage_for_owners(
                 extra_folders=tuple(existing[1:]),
                 exists=True,
             )
+        fallback = (
+            candidates[0]
+            if candidates
+            else os.path.join(walkthrough_root, "devices", primary_id)
+        )
         return KindFolderUsage(
             kind=kind,
             count=count,
             bytes=size_bytes,
-            folder=candidates[0],
+            folder=fallback,
             extra_folders=(),
             exists=False,
         )
@@ -440,11 +480,19 @@ def _kind_folder_usage_for_owners(
         spools: List[str] = []
         seen_spools = set()
         repo = getattr(handler, "repository", None)
+        primary_meeting_root = storage_paths.client_meetings_dir(
+            primary_id, default_meetings_root=meeting_root
+        )
         if repo is not None and hasattr(repo, "origin_spools"):
             for oid in owner_ids:
+                allowed_roots = storage_paths.client_known_meetings_dirs(
+                    oid, default_meetings_root=meeting_root
+                )
                 try:
                     for _mid, raw_spool in repo.origin_spools(oid):
-                        valid = _valid_meeting_spool(meeting_root, raw_spool)
+                        valid = _valid_meeting_spool(
+                            meeting_root, raw_spool, extra_roots=allowed_roots
+                        )
                         if valid and valid not in seen_spools and _is_real_dir(valid):
                             seen_spools.add(valid)
                             spools.append(valid)
@@ -463,9 +511,9 @@ def _kind_folder_usage_for_owners(
             kind=kind,
             count=count,
             bytes=size_bytes,
-            folder=meeting_root,
+            folder=primary_meeting_root,
             extra_folders=(),
-            exists=bool(count > 0 and _is_real_dir(meeting_root)),
+            exists=bool(count > 0 and _is_real_dir(primary_meeting_root)),
         )
 
     raw_root = getattr(handler, "root", "")
@@ -568,8 +616,12 @@ def _build_client_detail(
         if client_quota_bytes > 0
         else None
     )
-    primary_folder = _choose_primary_folder(
-        kinds_map, staging_folder, dictation_root, device_id
+    custom_folder = storage_paths.client_custom_dir(device_id)
+    unified_root = storage_paths.client_root_dir(device_id)
+    primary_folder = (
+        unified_root
+        if unified_root
+        else _choose_primary_folder(kinds_map, staging_folder, dictation_root, device_id)
     )
 
     return ClientStorageDetail(
@@ -595,6 +647,8 @@ def _build_client_detail(
         share_ratio=0.0,
         quota_ratio=quota_ratio,
         primary_folder=primary_folder,
+        custom_folder=custom_folder,
+        uses_custom_folder=bool(custom_folder),
     )
 
 
@@ -633,10 +687,10 @@ def inspect_host_storage(
     walkthrough_handler = store.kinds.get("walkthrough")
 
     dictation_root = os.path.abspath(
-        str(getattr(dictation_handler, "root", None) or config.RECORDINGS_FOLDER)
+        str(getattr(dictation_handler, "root", None) or storage_paths.recordings_dir())
     )
     meeting_root = os.path.abspath(
-        str(getattr(meeting_handler, "root", None) or config.MEETINGS_FOLDER)
+        str(getattr(meeting_handler, "root", None) or storage_paths.meetings_dir())
     )
     if walkthrough_handler is not None and getattr(walkthrough_handler, "root", None):
         walkthrough_root = os.path.abspath(str(walkthrough_handler.root))
@@ -761,12 +815,48 @@ def inspect_host_storage(
         for c in raw_orphaned
     )
 
+    host_save_dir = storage_paths.host_save_directory()
+
     # ---- Folder accounting (separating client data from host-owned data) ----
 
     dictation_devices_dir = os.path.join(dictation_root, "devices")
-    dict_folder_count, dict_wav_count, dict_disk_bytes = _scan_dictation_devices_folder(
-        dictation_devices_dir
-    )
+    # Scan all client dictation directories (default recordings/devices + main/custom client folders).
+    scanned_dict_dirs: set[str] = set()
+    dict_folder_count = 0
+    dict_wav_count = 0
+    dict_disk_bytes = 0
+    if _is_real_dir(dictation_devices_dir):
+        try:
+            with os.scandir(dictation_devices_dir) as dev_entries:
+                for dev_entry in dev_entries:
+                    if not dev_entry.is_symlink() and dev_entry.is_dir(follow_symlinks=False):
+                        scanned_dict_dirs.add(os.path.normcase(os.path.abspath(dev_entry.path)))
+        except OSError:
+            pass
+    for c in (*clients, *orphaned_clients):
+        usage = c.kinds.get("dictation")
+        if usage is None:
+            continue
+        for candidate in (usage.folder, *usage.extra_folders):
+            if _is_real_dir(candidate):
+                scanned_dict_dirs.add(os.path.normcase(os.path.abspath(candidate)))
+    for dpath in scanned_dict_dirs:
+        dict_folder_count += 1
+        try:
+            with os.scandir(dpath) as files:
+                for f in files:
+                    try:
+                        if f.is_symlink() or not f.is_file(follow_symlinks=False):
+                            continue
+                        size = f.stat(follow_symlinks=False).st_size
+                        dict_disk_bytes += size
+                        if f.name.lower().endswith(".wav"):
+                            dict_wav_count += 1
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+
     remote_dictation_records = sum(
         c.kinds["dictation"].count
         for c in (*clients, *orphaned_clients)
@@ -781,7 +871,7 @@ def inspect_host_storage(
         ),
     )
 
-    # Client vs. local meeting spools inside meeting_root.
+    # Client vs. local meeting spools (across shared meeting_root + client save folders).
     client_meeting_ids = set()
     client_spool_dirs = set()
     repo = getattr(meeting_handler, "repository", None) if meeting_handler is not None else None
@@ -796,10 +886,15 @@ def inspect_host_storage(
             except Exception:
                 pass
         for oid in dict.fromkeys([*all_client_owner_ids, *extra_meeting_owners]):
+            allowed_roots = storage_paths.client_known_meetings_dirs(
+                oid, default_meetings_root=meeting_root
+            )
             try:
                 for mid, raw_spool in repo.origin_spools(oid):
                     client_meeting_ids.add(str(mid))
-                    valid_spool = _valid_meeting_spool(meeting_root, raw_spool)
+                    valid_spool = _valid_meeting_spool(
+                        meeting_root, raw_spool, extra_roots=allowed_roots
+                    )
                     if valid_spool and _is_real_dir(valid_spool):
                         client_spool_dirs.add(valid_spool)
             except Exception:
@@ -841,6 +936,28 @@ def inspect_host_storage(
     wt_dev_folders, wt_count, wt_bytes = _scan_walkthrough_devices_folder(
         walkthrough_devices_dir, walkthrough_handler
     )
+    tracked_wt_count = sum(
+        c.kinds["walkthrough"].count
+        for c in (*clients, *orphaned_clients)
+        if "walkthrough" in c.kinds
+    )
+    tracked_wt_bytes = sum(
+        c.kinds["walkthrough"].bytes
+        for c in (*clients, *orphaned_clients)
+        if "walkthrough" in c.kinds
+    )
+    tracked_wt_folders = len(
+        {
+            os.path.normcase(os.path.abspath(p))
+            for c in (*clients, *orphaned_clients)
+            if "walkthrough" in c.kinds
+            for p in (c.kinds["walkthrough"].folder, *c.kinds["walkthrough"].extra_folders)
+            if _is_real_dir(p)
+        }
+    )
+    wt_dev_folders = max(wt_dev_folders, tracked_wt_folders)
+    wt_count = max(wt_count, tracked_wt_count)
+    wt_bytes = max(wt_bytes, tracked_wt_bytes)
 
     staging_count, staging_bytes = store.staged_usage()
     export_count, exports_bytes = store.exports_usage()
@@ -875,7 +992,7 @@ def inspect_host_storage(
 
     # ---- Disk capacity & fullness ratios ----
 
-    anchor = _existing_anchor(store.root)
+    anchor = _existing_anchor(host_save_dir or store.root)
     volume_path = _volume_root(anchor)
     try:
         usage = shutil.disk_usage(anchor)
@@ -1010,8 +1127,8 @@ def inspect_host_storage(
                 "Spoken dictation WAV files stored for paired computers, "
                 "isolated from this host's own history retention."
             ),
-            path=dictation_devices_dir,
-            exists=_is_real_dir(dictation_devices_dir),
+            path=host_save_dir or dictation_devices_dir,
+            exists=_is_real_dir(host_save_dir or dictation_devices_dir),
             bytes=dict_bytes,
             item_count=dict_wav_count,
             item_summary=dict_summary,
@@ -1022,8 +1139,8 @@ def inspect_host_storage(
             key="meeting_spools",
             label="Client meeting recordings",
             description=meeting_desc,
-            path=meeting_root,
-            exists=_is_real_dir(meeting_root),
+            path=host_save_dir or meeting_root,
+            exists=_is_real_dir(host_save_dir or meeting_root),
             bytes=client_meeting_bytes,
             item_count=remote_meeting_records,
             item_summary=meeting_summary,
@@ -1036,8 +1153,8 @@ def inspect_host_storage(
             description=(
                 "Walkthrough documents and screenshots stored per paired computer."
             ),
-            path=walkthrough_devices_dir,
-            exists=_is_real_dir(walkthrough_devices_dir),
+            path=host_save_dir or walkthrough_devices_dir,
+            exists=_is_real_dir(host_save_dir or walkthrough_devices_dir),
             bytes=wt_bytes,
             item_count=wt_count,
             item_summary=wt_summary,
@@ -1181,4 +1298,5 @@ def inspect_host_storage(
         folders=folders,
         clients=clients,
         orphaned_clients=orphaned_clients,
+        host_save_directory=host_save_dir,
     )

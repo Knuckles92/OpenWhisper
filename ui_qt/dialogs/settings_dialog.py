@@ -128,6 +128,7 @@ from ui_qt.dialogs.settings_destinations import (
     RECORDING,
     REMOTE_ENGINE,
     SNIPPETS,
+    STORAGE,
     STYLES,
     VOICE_MODEL,
     WALKTHROUGHS,
@@ -143,6 +144,7 @@ from ui_qt.dialogs import (
 )
 from ui_qt.dialogs.settings_backup import BackupSettingsPage
 from ui_qt.dialogs.settings_host_mode import HostModeSettingsPage
+from ui_qt.dialogs.settings_storage import StorageSettingsPage
 from ui_qt.dialogs.settings_fields import (
     group_title,
     settings_caption,
@@ -164,6 +166,7 @@ from ui_qt.dialogs.settings_search import (
 )
 from ui_qt.utils.agent_lookup import lookup_relay
 from ui_qt.utils.app_icon import app_icon
+from ui_qt.utils.error_messages import show_warning_dialog
 from ui_qt.utils.font_scale import current_ui_font_scale
 from ui_qt.utils.icons import design_icon
 from ui_qt.utils.palette import current_palette
@@ -184,6 +187,7 @@ from ui_qt.widgets.buttons import (
     literal_ampersands,
     neutral_button,
 )
+from ui_qt.widgets.eliding_label import ElidingLabel
 from ui_qt.widgets.hotkey_capture import (
     CAPTURE_HINT,
     HotkeyCaptureInput,
@@ -293,11 +297,17 @@ _SEARCH_ALIASES = {
         "Now AI insights; choose its model on Meeting Mode › Intelligence",
         "cloud insights ai insights meeting model llm",
     ),
+    STORAGE: (
+        "Save folders for recordings, meetings, and walkthroughs",
+        "Models & storage › Save folders",
+        "save directory save folder recordings folder meetings folder captures folder "
+        "walkthroughs folder storage location move files",
+    ),
     HOST_MODE: (
         "Host Mode and client storage",
         "Models & storage › Host Mode",
         "host mode client storage folders disk fullness quota limit paired clients "
-        "staging cache invite cache orphaned records",
+        "main client save folder per-client save location staging cache invite cache orphaned records",
     ),
 }
 
@@ -350,6 +360,7 @@ _CHAPTERS = (
     )),
     ("Models & storage", "download-blue.svg", (
         (DOWNLOADS, "Models & engines", "download-blue.svg"),
+        (STORAGE, "Save folders", "box-blue.svg"),
         (HOST_MODE, "Host Mode", "server-blue.svg"),
         (BACKUP, "Backup & restore", "box-blue.svg"),
     )),
@@ -1022,6 +1033,12 @@ class SettingsDialog(QDialog):
             scroll=False,
         )
         self._add_page(
+            STORAGE,
+            "Save folders",
+            "Choose where local recordings, meetings, and walkthroughs are saved.",
+            self._build_storage_page,
+        )
+        self._add_page(
             HOST_MODE,
             "Host Mode",
             "Clients, stored folders, disk fullness, and storage limits when sharing this computer.",
@@ -1308,6 +1325,46 @@ class SettingsDialog(QDialog):
             host_mode.bind(service)
         if self._pages_ready:
             self._refresh_rail_values()
+
+    def _build_storage_page(self, layout: QVBoxLayout) -> None:
+        self.storage_page = StorageSettingsPage(self)
+        self.storage_main_tile = self.storage_page.main_tile
+        self.storage_folders_tile = self.storage_page.folders_tile
+        self.storage_host_link_tile = self.storage_page.host_link_tile
+        self.storage_page.navigate_requested.connect(self.select_destination)
+        self.storage_page.storage_changed.connect(self._on_local_storage_changed)
+        layout.addWidget(self.storage_page)
+        layout.addStretch()
+
+    def _on_local_storage_changed(self) -> None:
+        self._refresh_rail_values()
+        self._refresh_recordings_folder_label()
+        self._refresh_recordings_usage()
+        host_mode = self.__dict__.get("host_mode_page")
+        if host_mode is not None and host_mode.isVisible():
+            host_mode.refresh()
+
+    @staticmethod
+    def _storage_rail_value(settings: dict) -> str:
+        from services import storage_paths
+
+        custom_count = sum(
+            1
+            for val in (
+                storage_paths.custom_recordings_dir(settings),
+                storage_paths.custom_meetings_dir(settings),
+                storage_paths.custom_captures_dir(settings),
+            )
+            if val
+        )
+        main = storage_paths.save_directory(settings)
+        if custom_count and main:
+            return "Custom folders"
+        if custom_count:
+            return f"{custom_count} custom"
+        if main:
+            return "Custom folder"
+        return "Default"
 
     def _build_host_mode_page(self, layout: QVBoxLayout) -> None:
         self.host_mode_page = HostModeSettingsPage(self)
@@ -2071,6 +2128,32 @@ class SettingsDialog(QDialog):
         self.recording_retention_tile.add_body_layout(retention_form)
         self.recordings_usage_label = settings_caption("")
         self.recording_retention_tile.add_body(self.recordings_usage_label)
+
+        from ui_qt.dialogs.settings_host_mode import _AdaptiveRow, _host_row_button, _row_actions_strip
+
+        self.recordings_folder_label = ElidingLabel("", mode=Qt.TextElideMode.ElideMiddle)
+        self.recordings_folder_label.setObjectName("hostFolderPath")
+        self.recordings_folder_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.change_recordings_folder_button = _host_row_button(
+            "Change folder…", object_name="recordingChangeFolderButton"
+        )
+        self.change_recordings_folder_button.clicked.connect(self._change_recordings_folder_quick)
+        self.open_storage_settings_button = _host_row_button(
+            "All save folders…", object_name="recordingAllFoldersButton"
+        )
+        self.open_storage_settings_button.clicked.connect(lambda: self.select_destination(STORAGE))
+        folder_actions = _row_actions_strip(
+            (self.change_recordings_folder_button, self.open_storage_settings_button), spacing=6
+        )
+        folder_row = _AdaptiveRow(
+            [(self.recordings_folder_label, 1), (folder_actions, 0)], spacing=8
+        )
+        folder_row.setObjectName("recordingSaveFolderRow")
+        self.recording_retention_tile.add_body(folder_row)
+        self._refresh_recordings_folder_label()
+
         self._tile_group(
             layout, "Saved recordings", [self.recording_retention_tile]
         )
@@ -3143,8 +3226,12 @@ class SettingsDialog(QDialog):
                 self.remote_section.on_shown()
             elif key == DOWNLOADS:
                 self.downloads.on_shown()
+            elif key == STORAGE:
+                self.storage_page.on_shown()
             elif key == HOST_MODE:
                 self.host_mode_page.on_shown()
+            elif key == RECORDING:
+                self._refresh_recordings_folder_label()
 
     # ---- search ----
 
@@ -3458,6 +3545,7 @@ class SettingsDialog(QDialog):
             WALKTHROUGHS, "AI write-up on" if resolve_walkthrough_write_up(settings) else "As spoken"
         )
         self.rail.set_value(DOWNLOADS, self.downloads.rail_value())
+        self.rail.set_value(STORAGE, self._storage_rail_value(settings))
         self.rail.set_value(HOST_MODE, self._host_mode_rail_value(settings))
         if BACKUP in self._built_pages:
             frequency = self.backup_page.saved_frequency
@@ -3736,6 +3824,63 @@ class SettingsDialog(QDialog):
         self.max_recordings_spinbox.setEnabled(is_count)
         self.max_recordings_mb_label.setEnabled(is_size)
         self.max_recordings_mb_spinbox.setEnabled(is_size)
+
+    def _refresh_recordings_folder_label(self) -> None:
+        label = self.__dict__.get("recordings_folder_label")
+        if label is None:
+            return
+        from services import storage_paths
+
+        folder = storage_paths.recordings_dir()
+        label.setText(f"Save folder: {folder}")
+        label.setToolTip(folder)
+
+    def _change_recordings_folder_quick(self) -> None:
+        from services import storage_paths
+        from ui_qt.dialogs.settings_storage import ask_move_existing_files
+
+        current = storage_paths.recordings_dir()
+        start = current if os.path.isdir(current) else os.path.expanduser("~")
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Choose dictation recordings folder", start
+        )
+        if not chosen:
+            return
+        try:
+            normalized = storage_paths.ensure_writable_directory(chosen)
+        except ValueError as exc:
+            show_warning_dialog(self, "Invalid save folder", exc)
+            return
+        if storage_paths.same_path(current, normalized):
+            return
+        usage = storage_paths.count_local_recordings(current)
+        move_existing = False
+        if usage.item_count > 0:
+            noun = "recording" if usage.item_count == 1 else "recordings"
+            choice = ask_move_existing_files(
+                self,
+                title="Change dictation recordings folder",
+                summary_text=(
+                    f"This folder currently has {usage.item_count} {noun} "
+                    f"({format_file_size(usage.total_bytes)})."
+                ),
+                target_path=normalized,
+            )
+            if choice is None:
+                return
+            move_existing = choice
+        try:
+            storage_paths.apply_local_category_directory(
+                "recordings", normalized, move_existing=move_existing
+            )
+        except Exception as exc:
+            logger.warning("Failed to change recordings folder", exc_info=True)
+            show_warning_dialog(self, "Could not change recordings folder", exc)
+            return
+        storage_page = self.__dict__.get("storage_page")
+        if storage_page is not None:
+            storage_page.refresh()
+        self._on_local_storage_changed()
 
     def _refresh_recordings_usage(self) -> None:
         if "recordings_usage_label" not in self.__dict__:

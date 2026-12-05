@@ -114,7 +114,7 @@ class HistoryManager:
         Passing either limit describes the whole policy, so an omitted one is
         off rather than read from settings.
         """
-        self.recordings_folder = recordings_folder or config.RECORDINGS_FOLDER
+        self._explicit_recordings_folder: Optional[str] = recordings_folder
         self._usage_lock = threading.Lock()
         self._usage_cache = None
         self._usage_signature = None
@@ -140,6 +140,28 @@ class HistoryManager:
             self.recordings_folder,
             _describe_retention(self.max_recordings, self.max_bytes),
         )
+
+    @property
+    def recordings_folder(self) -> str:
+        if self._explicit_recordings_folder is not None:
+            return self._explicit_recordings_folder
+        from services.storage_paths import recordings_dir
+
+        return recordings_dir()
+
+    @recordings_folder.setter
+    def recordings_folder(self, value: Optional[str]) -> None:
+        self._explicit_recordings_folder = value
+        self._invalidate_recordings_usage()
+
+    def refresh_recordings_folder(self) -> None:
+        """Ensure the active recordings folder exists and drop cached usage."""
+        folder = self.recordings_folder
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError:
+            logger.warning("Could not create recordings folder %s", folder, exc_info=True)
+        self._invalidate_recordings_usage()
 
     def set_retention(
         self,
@@ -266,12 +288,14 @@ class HistoryManager:
 
     def _save_recording(self, source_path: str) -> Optional[str]:
         try:
+            folder = self.recordings_folder
+            os.makedirs(folder, exist_ok=True)
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             stem = f"recording_{timestamp}"
             suffix = 1
             while True:
                 filename = f"{stem}.wav" if suffix == 1 else f"{stem}-{suffix}.wav"
-                dest_path = os.path.join(self.recordings_folder, filename)
+                dest_path = os.path.join(folder, filename)
                 try:
                     dest_fd = os.open(
                         dest_path,
@@ -602,9 +626,19 @@ class HistoryManager:
         if not filename:
             return None
 
-        file_path = os.path.join(self.recordings_folder, filename)
+        if os.path.isabs(filename):
+            if not os.path.islink(filename) and os.path.isfile(filename):
+                return filename
+            return None
+
+        parts = filename.replace("\\", "/").split("/")
+        file_path = os.path.join(self.recordings_folder, *parts)
         if os.path.exists(file_path):
             return file_path
+        if self._explicit_recordings_folder is None:
+            fallback = os.path.join(config.RECORDINGS_FOLDER, *parts)
+            if os.path.exists(fallback):
+                return fallback
         return None
 
 

@@ -27,8 +27,10 @@ MANIFEST_NAME = "walkthrough.json"
 
 
 def captures_root() -> Path:
-    """``captures`` under the data root; see ``config.data_root``."""
-    return Path(data_root()) / CAPTURES_FOLDER
+    """Active captures folder (configured override, main save folder, or ``data_root/captures``)."""
+    from services.storage_paths import captures_dir
+
+    return Path(captures_dir())
 
 
 def new_capture_folder(started_at: datetime) -> Path:

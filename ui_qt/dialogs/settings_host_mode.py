@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
     QBoxLayout,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -36,6 +37,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import config, user_data_path
+from services import storage_paths
 from services.format_utils import format_file_size
 from services.desktop_session import use_omarchy_ui
 from services.remote_asr import invite as remote_invite
@@ -127,9 +129,10 @@ def _ago_text(iso_timestamp: str, now_ts: Optional[float] = None) -> str:
 
 def _default_folder_specs() -> Tuple[StoredFolderSummary, ...]:
     """Initial folder definitions shown before a service snapshot arrives."""
-    rec_devices = os.path.abspath(os.path.join(config.RECORDINGS_FOLDER, "devices"))
-    meet_root = os.path.abspath(config.MEETINGS_FOLDER)
-    cap_devices = os.path.abspath(os.path.join(str(captures_root()), "devices"))
+    host_main = storage_paths.host_save_directory()
+    rec_devices = host_main or os.path.abspath(os.path.join(storage_paths.recordings_dir(), "devices"))
+    meet_root = host_main or os.path.abspath(storage_paths.meetings_dir())
+    cap_devices = host_main or os.path.abspath(os.path.join(str(captures_root()), "devices"))
     staging_root = os.path.abspath(user_data_path("remote_records"))
     cache_dir = os.path.abspath(str(remote_invite.default_invite_cache_dir()))
     db_file = os.path.abspath(config.DATABASE_FILE)
@@ -811,7 +814,11 @@ class _ClientSubcard(QFrame):
         client: ClientStorageDetail,
         *,
         client_quota_bytes: int,
+        host_save_directory: str = "",
+        busy: bool = False,
         on_open: Callable[[str], None],
+        on_change_folder: Optional[Callable[[ClientStorageDetail], None]] = None,
+        on_reset_folder: Optional[Callable[[ClientStorageDetail], None]] = None,
         on_rename: Callable[[ClientStorageDetail], None],
         on_remove: Callable[[ClientStorageDetail], None],
         first: bool = False,
@@ -844,6 +851,18 @@ class _ClientSubcard(QFrame):
         self.badge_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         set_style_property(self.badge_label, "status", status_prop)
 
+        self.folder_badge_label = QLabel("")
+        self.folder_badge_label.setObjectName("hostClientBadge")
+        self.folder_badge_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        if client.uses_custom_folder:
+            self.folder_badge_label.setText("Custom folder")
+            set_style_property(self.folder_badge_label, "status", "busy")
+        elif host_save_directory:
+            self.folder_badge_label.setText("Main client folder")
+            set_style_property(self.folder_badge_label, "status", "offline")
+        else:
+            self.folder_badge_label.hide()
+
         self.size_label = QLabel(format_file_size(client.total_bytes))
         self.size_label.setObjectName("hostFolderSizeBadge")
         self.size_label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -855,6 +874,8 @@ class _ClientSubcard(QFrame):
         right_meta_row = QHBoxLayout(right_meta)
         right_meta_row.setContentsMargins(0, 0, 0, 0)
         right_meta_row.setSpacing(8)
+        if not self.folder_badge_label.isHidden():
+            right_meta_row.addWidget(self.folder_badge_label, 0, Qt.AlignmentFlag.AlignVCenter)
         right_meta_row.addWidget(self.badge_label, 0, Qt.AlignmentFlag.AlignVCenter)
         right_meta_row.addWidget(self.size_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
@@ -879,11 +900,31 @@ class _ClientSubcard(QFrame):
         self.path_label.setObjectName("hostFolderPath")
         self.path_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.path_label.setToolTip(_client_paths_tooltip(client))
+        col.addWidget(self.path_label)
 
         self.open_button = _host_row_button(
             "Open folder", object_name=f"hostClientOpen_{client.device_id}"
         )
         self.open_button.clicked.connect(lambda _checked=False: on_open(self.client.primary_folder))
+
+        self.change_folder_button = _host_row_button(
+            "Change folder…", object_name=f"hostClientChangeFolder_{client.device_id}"
+        )
+        self.change_folder_button.setEnabled(on_change_folder is not None and not busy)
+        if on_change_folder is not None:
+            self.change_folder_button.clicked.connect(
+                lambda _checked=False: on_change_folder(self.client)
+            )
+
+        self.reset_folder_button: Optional[QPushButton] = None
+        if client.uses_custom_folder and on_reset_folder is not None:
+            self.reset_folder_button = _host_row_button(
+                "Reset folder", object_name=f"hostClientResetFolder_{client.device_id}"
+            )
+            self.reset_folder_button.setEnabled(not busy)
+            self.reset_folder_button.clicked.connect(
+                lambda _checked=False: on_reset_folder(self.client)
+            )
 
         self.rename_button = _host_row_button(
             "Rename", object_name=f"hostClientRename_{client.device_id}"
@@ -895,10 +936,14 @@ class _ClientSubcard(QFrame):
         )
         self.remove_button.clicked.connect(lambda _checked=False: on_remove(self.client))
 
-        actions_strip = _row_actions_strip(
-            (self.open_button, self.rename_button, self.remove_button), spacing=6
-        )
-        self.actions_row = _AdaptiveRow([(self.path_label, 1), (actions_strip, 0)], spacing=8)
+        actions_strip = _FlowBox(object_name="hostFlowRow", spacing=6)
+        actions_strip.add_widget(self.open_button)
+        actions_strip.add_widget(self.change_folder_button)
+        if self.reset_folder_button is not None:
+            actions_strip.add_widget(self.reset_folder_button)
+        actions_strip.add_widget(self.rename_button)
+        actions_strip.add_widget(self.remove_button)
+        self.actions_row = actions_strip
         col.addWidget(self.actions_row)
 
     @staticmethod
@@ -1314,11 +1359,83 @@ class HostModeSettingsPage(QWidget):
         # 3. Folders Stored on This Host Tile
         self.folders_tile = InfoTile(
             "Folders stored on this host",
-            "Where client audio, meetings, walkthroughs, temporary uploads, and cached installers live on disk.",
+            "Set a main folder for all paired clients' files, or inspect where recordings, meetings, "
+            "walkthroughs, staging, and cached installers live on disk.",
             design_icon("file-music-blue.svg"),
         )
         self.folders_tile.setProperty("tileId", "hostFoldersTile")
         self.folders_tile.set_body_indented(False)
+
+        # Main client save folder framed box
+        self.host_main_folder_box = QFrame()
+        self.host_main_folder_box.setObjectName("hostControlsList")
+        self.host_main_folder_box.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        main_box_col = QVBoxLayout(self.host_main_folder_box)
+        main_box_col.setContentsMargins(0, 0, 0, 0)
+        main_box_col.setSpacing(0)
+
+        main_folder_row = QFrame()
+        main_folder_row.setObjectName("hostFolderRow")
+        main_folder_row.setProperty("first", True)
+        main_folder_row.setProperty("last", True)
+        main_folder_row.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        mfr_col = QVBoxLayout(main_folder_row)
+        mfr_col.setContentsMargins(14, 11, 14, 11)
+        mfr_col.setSpacing(5)
+
+        self.host_main_folder_title = WrappedLabel("Main client save folder")
+        self.host_main_folder_title.setObjectName("hostSubcardTitle")
+        self.host_main_folder_badge = QLabel("Default layout")
+        self.host_main_folder_badge.setObjectName("hostClientBadge")
+        self.host_main_folder_badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        set_style_property(self.host_main_folder_badge, "status", "offline")
+        mfr_col.addWidget(
+            _AdaptiveRow([(self.host_main_folder_title, 1), (self.host_main_folder_badge, 0)], spacing=8)
+        )
+
+        self.host_main_folder_desc = WrappedLabel(
+            "Houses all paired clients' dictations, meetings, and walkthroughs in one root folder. "
+            "Clients given an individual folder below stay in their own location."
+        )
+        self.host_main_folder_desc.setObjectName("hostSubcardDescription")
+        mfr_col.addWidget(self.host_main_folder_desc)
+
+        self.host_main_folder_path = ElidingLabel(
+            "Default (inside OpenWhisper's data folders)",
+            mode=Qt.TextElideMode.ElideMiddle,
+        )
+        self.host_main_folder_path.setObjectName("hostFolderPath")
+        self.host_main_folder_path.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+        self.change_host_folder_button = _host_row_button(
+            "Change folder…", object_name="hostChangeMainFolderButton"
+        )
+        self.change_host_folder_button.clicked.connect(self._change_host_save_folder)
+
+        self.open_host_folder_button = _host_row_button(
+            "Open folder", object_name="hostOpenMainFolderButton"
+        )
+        self.open_host_folder_button.clicked.connect(self._open_host_save_folder)
+
+        self.reset_host_folder_button = _host_row_button(
+            "Reset to default", object_name="hostResetMainFolderButton"
+        )
+        self.reset_host_folder_button.clicked.connect(self._reset_host_save_folder)
+        self.reset_host_folder_button.setEnabled(False)
+
+        host_folder_actions = _row_actions_strip(
+            (
+                self.change_host_folder_button,
+                self.open_host_folder_button,
+                self.reset_host_folder_button,
+            ),
+            spacing=6,
+        )
+        mfr_col.addWidget(
+            _AdaptiveRow([(self.host_main_folder_path, 1), (host_folder_actions, 0)], spacing=8)
+        )
+        main_box_col.addWidget(main_folder_row)
+        self.folders_tile.add_body(self.host_main_folder_box)
 
         self.folders_list = QFrame()
         self.folders_list.setObjectName("hostFoldersList")
@@ -1557,8 +1674,32 @@ class HostModeSettingsPage(QWidget):
                 self.max_storage_spin.setValue(max_total)
             if self.max_client_storage_spin.value() != max_client:
                 self.max_client_storage_spin.setValue(max_client)
+            host_save_dir = (
+                str(state.get("save_directory") or "")
+                if self._service is not None
+                else remote_settings.host_save_directory()
+            )
+            self._sync_main_host_folder_ui(host_save_dir)
         finally:
             self._syncing_controls = False
+
+    def _sync_main_host_folder_ui(self, host_save_dir: str) -> None:
+        client_only = remote_invite.is_client_only_edition()
+        can_edit = self._service is not None and not client_only and not self._action_busy
+        if host_save_dir:
+            self.host_main_folder_badge.setText("Custom main folder")
+            set_style_property(self.host_main_folder_badge, "status", "connected")
+            self.host_main_folder_path.setText(host_save_dir)
+            self.host_main_folder_path.setToolTip(host_save_dir)
+        else:
+            self.host_main_folder_badge.setText("Default layout")
+            set_style_property(self.host_main_folder_badge, "status", "offline")
+            default_label = os.path.abspath(os.path.join(storage_paths.recordings_dir(), "devices"))
+            self.host_main_folder_path.setText("Default (inside OpenWhisper's data folders)")
+            self.host_main_folder_path.setToolTip(default_label)
+        self.change_host_folder_button.setEnabled(can_edit)
+        self.open_host_folder_button.setEnabled(not client_only)
+        self.reset_host_folder_button.setEnabled(bool(host_save_dir) and can_edit)
 
     def _apply_snapshot(self, snap: HostStorageSnapshot) -> None:
         self._snapshot = snap
@@ -1725,6 +1866,7 @@ class HostModeSettingsPage(QWidget):
             self.quota_bar_box.hide()
 
         # 3. Folders card
+        self._sync_main_host_folder_ui(snap.host_save_directory)
         for folder_spec in snap.folders:
             row = self.folder_rows.get(folder_spec.key)
             if row is not None:
@@ -1752,7 +1894,11 @@ class HostModeSettingsPage(QWidget):
                 card = _ClientSubcard(
                     client,
                     client_quota_bytes=snap.disk.client_quota_bytes,
+                    host_save_directory=snap.host_save_directory,
+                    busy=self._action_busy,
                     on_open=lambda path: self._open_local_folder(path, False),
+                    on_change_folder=self._change_client_save_folder,
+                    on_reset_folder=self._reset_client_save_folder,
                     on_rename=self._rename_client,
                     on_remove=self._remove_client,
                     first=(idx == 0),
@@ -1932,6 +2078,225 @@ class HostModeSettingsPage(QWidget):
             except Exception as exc:
                 logger.warning("Invite cache clear failed", exc_info=True)
                 msg = f"Could not clear installer cache: {exc}"
+            done.emit(token, msg)
+
+        self.run_in_background(work)
+
+    def _open_host_save_folder(self) -> None:
+        host_save_dir = (
+            self._snapshot.host_save_directory
+            if self._snapshot is not None
+            else remote_settings.host_save_directory()
+        )
+        target = host_save_dir or os.path.abspath(os.path.join(storage_paths.recordings_dir(), "devices"))
+        self._open_local_folder(target, False)
+
+    def _ask_move_files(
+        self,
+        *,
+        title: str,
+        summary_text: str,
+        target_path: str,
+        extra_note: str = "",
+    ) -> Optional[bool]:
+        from ui_qt.dialogs.settings_storage import ask_move_existing_files
+
+        return ask_move_existing_files(
+            self.window(),
+            title=title,
+            summary_text=summary_text,
+            target_path=target_path,
+            extra_note=extra_note,
+        )
+
+    def _change_host_save_folder(self) -> None:
+        service = self._service
+        if service is None or self._action_busy:
+            return
+        current = remote_settings.host_save_directory()
+        start = current if current and os.path.isdir(current) else os.path.expanduser("~")
+        chosen = QFileDialog.getExistingDirectory(
+            self, "Choose main client save folder", start
+        )
+        if not chosen:
+            return
+        self._apply_host_save_folder(chosen)
+
+    def _reset_host_save_folder(self) -> None:
+        service = self._service
+        if service is None or self._action_busy or not remote_settings.host_save_directory():
+            return
+        self._apply_host_save_folder("")
+
+    def _apply_host_save_folder(self, raw_path: str) -> None:
+        service = self._service
+        if service is None or self._action_busy:
+            return
+        try:
+            normalized = (
+                storage_paths.ensure_writable_directory(raw_path)
+                if raw_path.strip()
+                else ""
+            )
+        except ValueError as exc:
+            show_warning_dialog(self.window(), "Invalid client save folder", exc)
+            return
+
+        current = remote_settings.host_save_directory()
+        if storage_paths.same_path(current, normalized) or (not current and not normalized):
+            return
+
+        snap = self._snapshot
+        inheriting = [
+            c for c in ((snap.clients + snap.orphaned_clients) if snap is not None else ())
+            if not c.uses_custom_folder
+        ]
+        custom_count = len(
+            [c for c in ((snap.clients + snap.orphaned_clients) if snap is not None else ()) if c.uses_custom_folder]
+        )
+        total_records = sum(c.total_records for c in inheriting)
+        total_bytes = sum(c.total_bytes for c in inheriting)
+
+        move_existing = False
+        if total_records > 0 or total_bytes > 0:
+            extra = (
+                f"{custom_count} client(s) with an individual custom folder will not be moved."
+                if custom_count
+                else "Each paired client gets its own subfolder inside this folder."
+            )
+            choice = self._ask_move_files(
+                title="Change main client save folder",
+                summary_text=(
+                    f"{len(inheriting)} inheriting client(s) currently have {total_records} stored "
+                    f"record(s) ({format_file_size(total_bytes)})."
+                ),
+                target_path=normalized or "OpenWhisper's default folders",
+                extra_note=extra,
+            )
+            if choice is None:
+                return
+            move_existing = choice
+
+        self._action_busy = True
+        self._sync_controls_from_settings()
+        self._show_action_status(
+            "Moving client files…" if move_existing else "Updating main client save folder…"
+        )
+        token = self._token
+        done = _host_mode_relay().action_finished
+
+        def work() -> None:
+            try:
+                res = service.set_host_save_directory(normalized, move_existing=move_existing)
+                moved = res.get("moved") or {}
+                moved_total = sum(int(v or 0) for v in moved.values())
+                if not normalized:
+                    msg = (
+                        f"Reset main client save folder to default ({moved_total} file(s)/folder(s) moved)."
+                        if moved_total
+                        else "Reset main client save folder to default."
+                    )
+                elif moved_total:
+                    msg = f"Main client save folder set to {normalized} ({moved_total} moved)."
+                else:
+                    msg = f"Main client save folder set to {normalized}."
+            except Exception as exc:
+                logger.warning("Could not update host save directory", exc_info=True)
+                msg = f"Could not change main client save folder: {exc}"
+            done.emit(token, msg)
+
+        self.run_in_background(work)
+
+    def _change_client_save_folder(self, client: ClientStorageDetail) -> None:
+        service = self._service
+        if service is None or self._action_busy:
+            return
+        start = client.primary_folder if os.path.isdir(client.primary_folder) else os.path.expanduser("~")
+        chosen = QFileDialog.getExistingDirectory(
+            self, f"Choose save folder for {client.name}", start
+        )
+        if not chosen:
+            return
+        self._apply_client_save_folder(client, chosen)
+
+    def _reset_client_save_folder(self, client: ClientStorageDetail) -> None:
+        service = self._service
+        if service is None or self._action_busy or not client.uses_custom_folder:
+            return
+        self._apply_client_save_folder(client, "")
+
+    def _apply_client_save_folder(self, client: ClientStorageDetail, raw_path: str) -> None:
+        service = self._service
+        if service is None or self._action_busy:
+            return
+        try:
+            normalized = (
+                storage_paths.ensure_writable_directory(raw_path)
+                if raw_path.strip()
+                else ""
+            )
+        except ValueError as exc:
+            show_warning_dialog(self.window(), "Invalid client save folder", exc)
+            return
+
+        if normalized and storage_paths.same_path(client.custom_folder, normalized):
+            return
+
+        host_main = remote_settings.host_save_directory()
+        target_display = normalized or (
+            os.path.join(host_main, client.device_id)
+            if host_main
+            else "OpenWhisper's default folders"
+        )
+        move_existing = False
+        if client.total_records > 0 or client.total_bytes > 0:
+            choice = self._ask_move_files(
+                title=f"Change save folder for {client.name}",
+                summary_text=(
+                    f"{client.name} currently has {client.total_records} stored record(s) "
+                    f"({format_file_size(client.total_bytes)})."
+                ),
+                target_path=target_display,
+            )
+            if choice is None:
+                return
+            move_existing = choice
+
+        self._action_busy = True
+        self._sync_controls_from_settings()
+        self._show_action_status(
+            f"Moving files for {client.name}…"
+            if move_existing
+            else f"Updating save folder for {client.name}…"
+        )
+        token = self._token
+        done = _host_mode_relay().action_finished
+
+        def work() -> None:
+            try:
+                if normalized:
+                    res = service.set_client_save_directory(
+                        client.device_id, normalized, move_existing=move_existing
+                    )
+                else:
+                    res = service.clear_client_save_directory(
+                        client.device_id, move_existing=move_existing
+                    )
+                moved = res.get("moved") or {}
+                moved_total = sum(int(v or 0) for v in moved.values())
+                if not normalized:
+                    msg = (
+                        f"Reset {client.name} to main/default client folder ({moved_total} moved)."
+                        if moved_total
+                        else f"Reset {client.name} to main/default client folder."
+                    )
+                elif moved_total:
+                    msg = f"Save folder for {client.name} set to {normalized} ({moved_total} moved)."
+                else:
+                    msg = f"Save folder for {client.name} set to {normalized}."
+            except Exception as exc:
+                logger.warning("Could not update client save directory", exc_info=True)
+                msg = f"Could not change save folder for {client.name}: {exc}"
             done.emit(token, msg)
 
         self.run_in_background(work)

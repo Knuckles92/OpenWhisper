@@ -908,6 +908,26 @@ class SqlMeetingRepository:
                 ).filter(MeetingSession.origin_device_id == origin).all()
             ]
 
+    def update_meeting_spool_dir(self, meeting_id: str, new_spool_dir: str) -> bool:
+        """Update ``spool_dir`` and rebase chunk ``file_path`` values for a moved meeting."""
+        import os
+
+        target = os.path.abspath(new_spool_dir)
+        with self._db.get_session() as session:
+            row = session.get(MeetingSession, meeting_id)
+            if row is None:
+                return False
+            row.spool_dir = target
+            chunks = (
+                session.query(MeetingAudioChunk)
+                .filter(MeetingAudioChunk.meeting_id == meeting_id)
+                .all()
+            )
+            for chunk in chunks:
+                if chunk.file_path:
+                    chunk.file_path = os.path.join(target, os.path.basename(chunk.file_path))
+            return True
+
     #: Child tables in the order a whole-meeting copy writes them.
     _COPY_TABLES = (
         ("chunks", MeetingAudioChunk), ("segments", MeetingSegment),

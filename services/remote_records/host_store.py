@@ -538,6 +538,22 @@ class HostRecordStore:
                     "Not enough free space on the host to keep this record "
                     f"({still_needed // (1024 ** 2)} MB needed)."
                 )
+            try:
+                from services.storage_paths import client_root_dir
+
+                dest_root = client_root_dir(device_id)
+                if dest_root:
+                    os.makedirs(dest_root, exist_ok=True)
+                    dest_free = shutil.disk_usage(dest_root).free
+                    if still_needed + FREE_SPACE_MARGIN > dest_free:
+                        raise RuntimeError(
+                            "Not enough free space in the client's save folder to keep this record "
+                            f"({still_needed // (1024 ** 2)} MB needed)."
+                        )
+            except RuntimeError:
+                raise
+            except Exception:
+                logger.debug("Could not check client save folder free space", exc_info=True)
             if still_needed > 0:
                 device_limit = (
                     int(self._max_device_bytes() or 0)
