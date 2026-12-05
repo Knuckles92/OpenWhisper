@@ -1,4 +1,4 @@
-// Keep this contract aligned with services/titles.py; lengths are Unicode code points.
+// Keep this contract aligned with services/storage/titles.py; lengths are Unicode code points.
 export const MAX_TITLE_LENGTH = 200;
 
 export function titleError(value: string): string | null {
