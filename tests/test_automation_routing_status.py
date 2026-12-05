@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from services import credentials, typesafe
+from services.storage import credentials
+from services.ai import typesafe
 from services.actions import routing
 
 ACTION = {"id": "c1", "name": "Ask Claude", "kind": "clipboard", "spoken_names": ["Claude"]}

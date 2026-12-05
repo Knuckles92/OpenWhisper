@@ -27,7 +27,7 @@ from services.actions.model import (
     find_action,
     save_action,
 )
-from services.hotkey_manager import format_hotkey_display
+from services.input.hotkey_manager import format_hotkey_display
 from ui_qt.utils.icons import design_icon
 from ui_qt.utils.restyle import set_style_property
 from ui_qt.widgets import action_relay

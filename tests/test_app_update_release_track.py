@@ -6,8 +6,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from services import app_update
-from services.app_update import (
+from services.update import app_update
+from services.update.app_update import (
     AppUpdateError,
     ApplyMode,
     InstallChannel,

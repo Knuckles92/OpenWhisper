@@ -146,7 +146,7 @@ def _resample_to_16k(mono: np.ndarray, sample_rate: int) -> np.ndarray:
         return mono
     num = max(1, int(round(mono.size * SAMPLE_RATE / float(sample_rate))))
     try:
-        from services.streaming_transcriber import fft_resample
+        from services.speech.streaming_transcriber import fft_resample
     except ImportError:
         x_new = np.linspace(0.0, mono.size - 1, num)
         return np.interp(x_new, np.arange(mono.size), mono).astype(np.float32)
@@ -277,7 +277,7 @@ def create_diarizer(model_path: Optional[str], store, repository,
 class OnlineDiarizer:
     """Incremental cosine assignment plus periodic full re-clustering."""
 
-    def __init__(self, embedder: SpeakerEmbedder, store, repository,
+    def __init__(self, embedder: Any, store, repository,
                  meeting_id: str) -> None:
         self._embedder = embedder
         self._store = store

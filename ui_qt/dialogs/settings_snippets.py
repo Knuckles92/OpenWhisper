@@ -5,7 +5,7 @@ built, so module-level imports stay light; ``build`` imports the widgets.
 """
 
 from services.settings import SettingsKey, resolve_snippets_enabled
-from services.snippets import load_snippets
+from services.cleanup.snippets import load_snippets
 
 TITLE = "Snippets"
 SUBTITLE = "Say a short phrase to insert text you use often, exactly as written."

@@ -21,7 +21,7 @@ from PyQt6.QtCore import QObject, QPointF, Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QFileDialog, QMenu, QToolButton, QWidget
 
-from services import installed_agents, t3_code
+from services.ai import installed_agents, t3_code
 from services.actions.model import AGENT_NAMES, AGENTS
 from services.walkthrough import send
 from ui_qt.utils.icons import tabler_icon

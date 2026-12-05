@@ -9,7 +9,7 @@ import sys
 import threading
 from dataclasses import dataclass
 
-from services.asyncio_utils import quiet_connection_lost
+from services.system.asyncio_utils import quiet_connection_lost
 from services.settings import SettingsKey
 
 logger = logging.getLogger(__name__)
@@ -57,7 +57,7 @@ def _token_store_error(credentials=None):
     A missing store is not the same as a locked one: telling someone to
     unlock a keyring that is not installed or not running is useless.
     """
-    from services.credentials import store
+    from services.storage.credentials import store
 
     status = (credentials if credentials is not None else store()).status()
     reason = (status.reason or "").lower()
@@ -201,7 +201,7 @@ class McpRuntime:
         self._settings = settings
 
     def _serve(self, port, tailscale=False):
-        from services.credentials import CredentialStoreError
+        from services.storage.credentials import CredentialStoreError
 
         sockets: list[socket.socket] = []
         error = ""
@@ -275,7 +275,7 @@ class McpRuntime:
 
     def _saved_token(self):
         """The saved MCP token, creating and saving one the first time."""
-        from services.credentials import store
+        from services.storage.credentials import store
 
         credentials = (
             self._credentials if self._credentials is not None else store()

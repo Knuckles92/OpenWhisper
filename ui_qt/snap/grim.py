@@ -15,7 +15,7 @@ import subprocess
 from PyQt6.QtCore import QPoint
 from PyQt6.QtGui import QGuiApplication, QImage, QScreen
 
-from services import hyprland
+from services.system import hyprland
 
 logger = logging.getLogger(__name__)
 

@@ -16,9 +16,9 @@ os.environ["OPENWHISPER_DATA_DIR"] = tempfile.mkdtemp(prefix="ow-controls-qa-")
 from PyQt6.QtCore import QMimeData
 from PyQt6.QtWidgets import QApplication, QLineEdit, QWidget
 
-from services import hyprland
-from services._hotkey_pynput import HotkeyManager
-from services.omarchy_controls import INTERFACE, PATH, SERVICE, OmarchyControls
+from services.system import hyprland
+from services.input._hotkey_pynput import HotkeyManager
+from services.system.omarchy_controls import INTERFACE, PATH, SERVICE, OmarchyControls
 
 app = QApplication([])
 app.setDesktopFileName("openwhisper-controls-qa")

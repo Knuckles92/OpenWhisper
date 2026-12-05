@@ -26,8 +26,8 @@ from PyQt6.QtWidgets import (
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from services.format_utils import format_audio_duration
-from services.history_calendar import (
+from services.cleanup.format_utils import format_audio_duration
+from services.storage.history_calendar import (
     KINDS, MEETING, ON, CalendarIndex, CalendarItem, CalendarSource, MonthKey, Place,
     month_distance, month_key, place_label, shift_month,
 )

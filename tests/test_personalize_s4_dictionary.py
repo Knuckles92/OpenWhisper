@@ -3,8 +3,8 @@ import pytest
 
 from config import config
 from meeting.corrections import correct_text
-from services import dictionary
-from services.dictionary import DictionaryError, DictionaryTerm
+from services.cleanup import dictionary
+from services.cleanup.dictionary import DictionaryError, DictionaryTerm
 from services.settings import SettingsKey
 
 KEY = SettingsKey.DICTATION_DICTIONARY

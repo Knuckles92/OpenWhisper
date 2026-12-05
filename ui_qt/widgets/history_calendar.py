@@ -22,8 +22,8 @@ from PyQt6.QtWidgets import (
     QSizePolicy, QStyle, QStyleOptionButton, QToolTip, QVBoxLayout, QWidget,
 )
 
-from services.format_utils import format_audio_duration
-from services.history_calendar import (
+from services.cleanup.format_utils import format_audio_duration
+from services.storage.history_calendar import (
     DICTATION, FILE, KIND_LABELS, KIND_PLURALS, KINDS, MEETING, CalendarItem, DaySummary,
     MonthKey, milestone_text, month_key, month_weeks,
 )

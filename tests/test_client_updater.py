@@ -15,10 +15,10 @@ import pytest
 
 from scripts import pack_update_archive
 from scripts import windows_signing as ws
-from services import app_update
-from services import app_update_apply as apply_mod
-from services import edition as edition_mod
-from services.app_update import (
+from services.update import app_update
+from services.update import app_update_apply as apply_mod
+from services.system import edition as edition_mod
+from services.update.app_update import (
     ApplyMode,
     InstallChannel,
     UpdateStatus,
@@ -26,14 +26,14 @@ from services.app_update import (
     parse_release_payload,
     select_newest_release,
 )
-from services.edition import (
+from services.system.edition import (
     EDITION_CLIENT,
     EDITION_ENV_VAR,
     EDITION_FULL,
     write_edition_manifest,
 )
 from services.settings import SettingsManager
-from services.update_contract import (
+from services.update.update_contract import (
     APP_EXE_NAME,
     MANIFEST_NAME,
     UPDATER_EXE_NAME,
@@ -95,7 +95,7 @@ def _make_dist(root: Path, edition: str | None = None, payload: bytes = b"binary
 
 class TestUpdateContractStdlibAndNames:
     def test_update_contract_is_strictly_stdlib_only(self):
-        source = (ROOT / "services" / "update_contract.py").read_text(encoding="utf-8")
+        source = (ROOT / "services" / "update" / "update_contract.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
         stdlib = sys.stdlib_module_names
         for node in ast.walk(tree):

@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from services import typesafe
+from services.ai import typesafe
 from services.actions import routing
 from tests import test_automation_routing_decide as base
 from tests.test_automation_routing_decide import (

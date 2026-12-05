@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from meeting.state.review import REVIEW_CONSENT
 from meeting.state.schema import new_id, now_iso
 from services.settings import resolve_typesafe_enabled
-from services.typesafe import judge_from_settings, route_from_settings
+from services.ai.typesafe import judge_from_settings, route_from_settings
 
 logger = logging.getLogger(__name__)
 

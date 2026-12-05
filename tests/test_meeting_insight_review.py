@@ -13,7 +13,7 @@ from meeting.insight_review import (
 from meeting.state.schema import CardItem, FinalizationState, MeetingState
 from meeting.state.store import MeetingStateStore
 from services.settings import SettingsKey, resolve_meeting_insight_review
-from services.typesafe import TypeSafeJudge
+from services.ai.typesafe import TypeSafeJudge
 
 
 def http_reviewer(key):
@@ -108,7 +108,7 @@ def test_no_worker_or_network_without_consent(monkeypatch, kwargs):
 
 def test_http_client_rejects_missing_consent_before_network(monkeypatch):
     post = Mock()
-    monkeypatch.setattr("services.typesafe._http_post", post)
+    monkeypatch.setattr("services.ai.typesafe._http_post", post)
     with pytest.raises(ReviewUnavailable):
         http_reviewer("synthetic-key").evaluate({}, {}, consent="")
     post.assert_not_called()
@@ -118,7 +118,7 @@ def test_http_client_rejects_missing_consent_before_network(monkeypatch):
 def test_malformed_probability_is_unavailable(monkeypatch, value):
     post = Mock(return_value=(200, json.dumps({
         "answers": {"support": {"type": "noul", "noul": value}}})))
-    monkeypatch.setattr("services.typesafe._http_post", post)
+    monkeypatch.setattr("services.ai.typesafe._http_post", post)
     with pytest.raises(ReviewUnavailable):
         http_reviewer("synthetic-key").evaluate(
             {}, {"support": {"type": "noul"}}, consent=CONSENT)
@@ -127,7 +127,7 @@ def test_malformed_probability_is_unavailable(monkeypatch, value):
 
 def test_timeout_never_exposes_provider_or_key(monkeypatch):
     post = Mock(side_effect=TimeoutError("secret provider body"))
-    monkeypatch.setattr("services.typesafe._http_post", post)
+    monkeypatch.setattr("services.ai.typesafe._http_post", post)
     with pytest.raises(ReviewUnavailable) as error:
         http_reviewer("secret-key").evaluate(
             {}, {"support": {"type": "noul"}}, consent=CONSENT)
@@ -136,8 +136,8 @@ def test_timeout_never_exposes_provider_or_key(monkeypatch):
 
 
 def test_review_uses_shared_model_transport_and_tls_bundle(monkeypatch):
-    from services import typesafe
-    from services.typesafe import ENDPOINT, MODEL
+    from services.ai import typesafe
+    from services.ai.typesafe import ENDPOINT, MODEL
 
     context = object()
     tls = Mock(return_value=context)
@@ -147,7 +147,7 @@ def test_review_uses_shared_model_transport_and_tls_bundle(monkeypatch):
     connection = Mock()
     connection.getresponse.return_value = response
     https = Mock(return_value=connection)
-    monkeypatch.setattr("services.typesafe.verified_context", tls)
+    monkeypatch.setattr("services.ai.typesafe.verified_context", tls)
     monkeypatch.setattr(typesafe, "_proxied", lambda parts: False)
     monkeypatch.setattr(typesafe, "_POOL", typesafe._KeepAlivePool())
     monkeypatch.setattr(typesafe.http.client, "HTTPSConnection", https)
@@ -172,7 +172,7 @@ def test_review_uses_shared_model_transport_and_tls_bundle(monkeypatch):
 ])
 def test_shared_client_failures_are_review_unavailable(monkeypatch, status, body):
     post = Mock(return_value=(status, body))
-    monkeypatch.setattr("services.typesafe._http_post", post)
+    monkeypatch.setattr("services.ai.typesafe._http_post", post)
     with pytest.raises(ReviewUnavailable) as error:
         http_reviewer("secret-key").evaluate(
             {}, {"support": {"type": "noul"}}, consent=CONSENT)
@@ -474,24 +474,24 @@ def test_master_switch_off_blocks_review_even_with_review_consent():
 def test_master_switch_revocation_prevents_the_next_http_request(monkeypatch):
     monkeypatch.setattr("meeting.insight_review.resolve_typesafe_enabled", lambda: False)
     post = Mock()
-    monkeypatch.setattr("services.typesafe._http_post", post)
+    monkeypatch.setattr("services.ai.typesafe._http_post", post)
     with pytest.raises(ReviewUnavailable, match="off"):
         http_reviewer("synthetic-key").evaluate({}, {}, consent=CONSENT)
     post.assert_not_called()
 
 
 def test_review_runs_over_openrouter_when_that_route_is_chosen(monkeypatch):
-    from services import typesafe
+    from services.ai import typesafe
 
     store, repo = make_store()
     monkeypatch.setattr("services.settings.settings_manager.load_all_settings",
                         lambda: {"typesafe_enabled": True, "typesafe_provider": "openrouter"})
-    monkeypatch.setattr("services.typesafe.resolve_credential",
+    monkeypatch.setattr("services.ai.typesafe.resolve_credential",
                         {"OPENROUTER_API_KEY": "or-key"}.get)
     post = Mock(return_value=(200, json.dumps({"answers": {
         key: {"type": "noul", "noul": .99}
         for key in ("support", "contradiction", "asr_uncertain", "acceptance", "owner")}})))
-    monkeypatch.setattr("services.typesafe._http_post", post)
+    monkeypatch.setattr("services.ai.typesafe._http_post", post)
     assert store.apply("system", None, [{"op": "review_begin", "run_id": "r"}])[0].ok
     run_review(store, repo, "r")
     assert post.call_args.kwargs["api_key"] == "or-key"
@@ -505,10 +505,10 @@ def test_review_without_the_chosen_routes_key_names_that_key(monkeypatch):
     monkeypatch.setattr("services.settings.settings_manager.load_all_settings",
                         lambda: {"typesafe_enabled": True, "typesafe_provider": "openrouter"})
     # A TypeSafe key alone does not run the OpenRouter route.
-    monkeypatch.setattr("services.typesafe.resolve_credential",
+    monkeypatch.setattr("services.ai.typesafe.resolve_credential",
                         {"TYPESAFE_API_KEY": "ts-key"}.get)
     post = Mock()
-    monkeypatch.setattr("services.typesafe._http_post", post)
+    monkeypatch.setattr("services.ai.typesafe._http_post", post)
     assert store.apply("system", None, [{"op": "review_begin", "run_id": "r"}])[0].ok
     run_review(store, repo, "r")
     review = store.snapshot()["insight_review"]

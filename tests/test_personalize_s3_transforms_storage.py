@@ -3,10 +3,10 @@
 import pytest
 
 from config import config
-from services import text_transforms
-from services.hotkey_conflicts import hotkey_conflict
+from services.cleanup import text_transforms
+from services.input.hotkey_conflicts import hotkey_conflict
 from services.settings import SettingsKey
-from services.text_transforms import (
+from services.cleanup.text_transforms import (
     STARTER_TRANSFORMS,
     Transform,
     delete_transform,
@@ -14,7 +14,7 @@ from services.text_transforms import (
     load_transforms,
     save_transform,
 )
-from services.cleanup_profiles import save_cleanup_profile, CleanupProfile
+from services.cleanup.cleanup_profiles import save_cleanup_profile, CleanupProfile
 
 
 def _row(transform_id, name, instruction="Do it.", hotkey=""):

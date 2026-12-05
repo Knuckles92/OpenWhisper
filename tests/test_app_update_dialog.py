@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QCheckBox, QPushButton
 
-from services.app_update import (
+from services.update.app_update import (
     ApplyMode,
     InstallChannel,
     ReleaseAsset,

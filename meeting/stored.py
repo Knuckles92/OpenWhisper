@@ -42,7 +42,7 @@ def stored_endpoint(meeting: Optional[dict[str, Any]]) -> Optional[dict[str, Any
 def meeting_endpoint(meeting: dict[str, Any] | None) -> dict[str, Any] | None:
     """Return the stored non-secret endpoint snapshot, if any."""
     try:
-        from services.text_llm import snapshot_from_meeting
+        from services.ai.text_llm import snapshot_from_meeting
 
         return snapshot_from_meeting(meeting).to_dict()
     except Exception:

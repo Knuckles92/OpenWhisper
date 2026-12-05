@@ -101,7 +101,7 @@ class SystemTrayManager(QSystemTrayIcon):
         self.host_mode_action.setCheckable(True)
         self.host_mode_action.triggered.connect(self.host_mode_toggled)
         try:
-            from services.edition import is_client_only
+            from services.system.edition import is_client_only
 
             if is_client_only():
                 self.host_mode_action.setVisible(False)

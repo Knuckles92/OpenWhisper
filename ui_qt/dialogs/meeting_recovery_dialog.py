@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.history_calendar import local_wall_time
+from services.storage.history_calendar import local_wall_time
 from ui_qt.widgets import Button, DangerButton, PrimaryButton
 
 logger = logging.getLogger(__name__)

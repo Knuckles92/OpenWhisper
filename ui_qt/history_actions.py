@@ -3,7 +3,7 @@
 import logging
 import sys
 
-from services.history_manager import ORIGINAL_VERSION, entry_version, history_manager
+from services.storage.history_manager import ORIGINAL_VERSION, entry_version, history_manager
 
 logger = logging.getLogger(__name__)
 

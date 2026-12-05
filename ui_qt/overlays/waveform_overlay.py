@@ -934,12 +934,12 @@ class WaveformOverlay(QWidget):
         painter.drawPath(shackle)
 
     def _language_text(self) -> str:
-        from services.dictation_language import short_label
+        from services.speech.dictation_language import short_label
 
         return short_label(self._language)
 
     def _language_name(self) -> str:
-        from services.dictation_language import label
+        from services.speech.dictation_language import label
 
         return label(self._language)
 
@@ -1535,7 +1535,7 @@ class WaveformOverlay(QWidget):
 
     def _refresh_language(self) -> None:
         try:
-            from services import dictation_language
+            from services.speech import dictation_language
 
             settings = settings_manager.load_all_settings()
             choices = dictation_language.language_choices(settings)

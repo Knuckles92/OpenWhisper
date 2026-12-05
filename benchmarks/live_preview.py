@@ -24,7 +24,7 @@ import numpy as np
 
 from benchmarks.meeting_mode.metrics import edit_counts, normalize_tokens
 from config import config
-from services.streaming_transcriber import NativePreviewLedger, StreamingTranscriber
+from services.speech.streaming_transcriber import NativePreviewLedger, StreamingTranscriber
 
 
 def score(reference, hypothesis):
@@ -199,7 +199,7 @@ def run(args):
                   corpus=[dict(id=c.get('id', c['audio_path']), group=c.get('group', 'all'),
                                audio_sha256=sha, duration_s=len(a)/config.SAMPLE_RATE,
                                reference=c['reference']) for c, a, sha in clips], results=[])
-    tracked_sources = ['config.py', 'services/streaming_transcriber.py', 'transcriber/optional_backend.py', 'services/local_asr/worker.py', 'services/local_asr/nvidia.py', 'services/local_asr/moonshine.py', 'benchmarks/live_preview.py']
+    tracked_sources = ['config.py', 'services/speech/streaming_transcriber.py', 'transcriber/optional_backend.py', 'services/local_asr/worker.py', 'services/local_asr/nvidia.py', 'services/local_asr/moonshine.py', 'benchmarks/live_preview.py']
     report['source_sha256'] = {p: hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in tracked_sources}
     report['decoding'] = 'Window: production beam_size=1, vad_filter=False, default language; native: auto language, no overlap. Whisper tiny.en is English-only.'
     report['packages'] = {p: version(p) for p in ('faster-whisper', 'ctranslate2', 'numpy')}
@@ -209,8 +209,8 @@ def run(args):
         if args.test_root:
             root = args.test_root.resolve()
             context.enter_context(patch.object(cache, 'local_app_dir', return_value=str(root/'test-app')))
-            context.enter_context(patch('services.components.component_dir', side_effect=lambda k: str(root/'install-validated'/k)))
-            context.enter_context(patch('services.components.is_installed', side_effect=lambda k: (root/'install-validated'/k/'python.exe').is_file()))
+            context.enter_context(patch('services.update.components.component_dir', side_effect=lambda k: str(root/'install-validated'/k)))
+            context.enter_context(patch('services.update.components.is_installed', side_effect=lambda k: (root/'install-validated'/k/'python.exe').is_file()))
         for repeat in range(args.repeats):
             # Reverse alternating passes to expose order/thermal drift.
             for key in keys if repeat % 2 == 0 else list(reversed(keys)):
@@ -227,7 +227,7 @@ def run(args):
                         backend = LocalSpeechBackend(MODELS[key].backend, key, device)
                         backend.reload_model()
                         row['artifacts'] = artifacts(key)
-                        from services.components import active_component_dir
+                        from services.update.components import active_component_dir
                         installed = Path(active_component_dir(backend.runtime_component))/'manifest.json'
                         row['runtime_manifest'] = json.loads(installed.read_text()) if installed.exists() else None
                     row['load_s'] = time.perf_counter()-began

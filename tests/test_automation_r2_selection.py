@@ -21,7 +21,7 @@ from services import focus_context
 from services.actions import agents
 from services.actions import runtime as actions_runtime
 from services.actions.runtime import ActionResult
-from services.dictation_pipeline import JobMode, begin_job
+from services.speech.dictation_pipeline import JobMode, begin_job
 from services.focus_context import AppIdentity, ContextCaptureService, FocusSnapshot, TextContext
 from services.focus_context import _mac
 from services.focus_context._capture import CaptureService

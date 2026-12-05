@@ -23,10 +23,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services import annotations as record_annotations
-from services.format_utils import format_audio_duration, format_file_size
-from services.history_refs import entry_ref
-from services.history_manager import (
+from services.storage import annotations as record_annotations
+from services.cleanup.format_utils import format_audio_duration, format_file_size
+from services.storage.history_refs import entry_ref
+from services.storage.history_manager import (
     AI_VERSION,
     ORIGINAL_VERSION,
     HistoryEntry,
@@ -35,7 +35,7 @@ from services.history_manager import (
     history_manager,
     is_local_entry,
 )
-from services.models import FAILED_RECORDING_KIND
+from services.storage.models import FAILED_RECORDING_KIND
 from ui_qt.widgets import Button, DangerButton, PrimaryButton
 from ui_qt.widgets.buttons import neutral_button
 from ui_qt.widgets.history_playback import PlaybackControl

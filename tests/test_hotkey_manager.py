@@ -12,7 +12,7 @@ from unittest.mock import patch
 # installed below. The non-Windows backend imports RecordingTriggerMode from it.
 import services.settings  # noqa: F401
 
-MODULE_PATH = Path(__file__).resolve().parents[1] / "services" / "hotkey_manager.py"
+MODULE_PATH = Path(__file__).resolve().parents[1] / "services" / "input" / "hotkey_manager.py"
 MODULE_SPEC = importlib.util.spec_from_file_location("test_hotkey_manager_module", MODULE_PATH)
 hotkey_manager_module = importlib.util.module_from_spec(MODULE_SPEC)
 assert MODULE_SPEC.loader is not None

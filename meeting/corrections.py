@@ -15,7 +15,7 @@ import re
 from typing import Any, Callable, Dict, Iterable, List
 
 from meeting.state.schema import parse_state_json
-from services.vocabulary import replace_terms
+from services.cleanup.vocabulary import replace_terms
 
 logger = logging.getLogger(__name__)
 

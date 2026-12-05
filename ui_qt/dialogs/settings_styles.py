@@ -15,8 +15,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services import app_styles
-from services.app_styles import AppCategory, Tone
+from services.cleanup import app_styles
+from services.cleanup.app_styles import AppCategory, Tone
 from services.focus_context import catalog, recent_apps, text_reading_supported
 from services.settings import (
     SettingsKey,
@@ -25,7 +25,7 @@ from services.settings import (
     resolve_app_styles_enabled,
     resolve_transcript_cleanup_provider,
 )
-from services.text_llm import get_profile, profile_display_name
+from services.ai.text_llm import get_profile, profile_display_name
 from ui_qt.dialogs.settings_destinations import STYLES
 from ui_qt.dialogs.settings_fields import settings_caption
 from ui_qt.utils.font_scale import current_ui_font_scale

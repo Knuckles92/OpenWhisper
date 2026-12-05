@@ -108,7 +108,7 @@ def test_invalid_saved_theme_reports_resolver_fallback(
 
 
 def test_environment_detected_omarchy_matches_desktop_resolver(controls, monkeypatch):
-    from services import desktop_session
+    from services.system import desktop_session
 
     monkeypatch.setattr(desktop_session.sys, "platform", "linux")
     monkeypatch.setenv("OPENWHISPER_UI", "auto")
@@ -194,7 +194,7 @@ def test_theme_reset_storage_failure_preserves_file_and_skips_notification(
     def fail_replace(*args):
         raise OSError("synthetic write failure")
 
-    monkeypatch.setattr("services.settings.os.replace", fail_replace)
+    monkeypatch.setattr("services.settings.core.os.replace", fail_replace)
     with pytest.raises(OSError, match="synthetic write failure"):
         controls.update_settings(
             {SettingsKey.UI_THEME: None, SettingsKey.AUTO_PASTE: False}

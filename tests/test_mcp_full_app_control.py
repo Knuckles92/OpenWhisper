@@ -18,7 +18,7 @@ from services.agent_mcp.app import create_app
 from services.agent_mcp.controls import CONTROLS_BY_KEY
 from services.automation import app_control_ext, catalog, events
 from services.automation.control import LiveState, set_app_control
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.settings import SettingsKey
 from services.walkthrough import document, library
 from services.walkthrough.session import WalkthroughResult
@@ -565,7 +565,7 @@ def test_full_app_control_tools_when_permitted(env):
 
 
 def test_expanded_settings_catalog_and_backup_scrub():
-    from services.backup import _sanitize_settings
+    from services.storage.backup import _sanitize_settings
 
     for key in (
         SettingsKey.WALKTHROUGH_AUTO_MODE,

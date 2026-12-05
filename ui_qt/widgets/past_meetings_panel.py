@@ -15,7 +15,7 @@ from meeting.content import (
     summarize_meeting_content,
 )
 from meeting.time_utils import format_meeting_duration, format_meeting_started_at
-from services import annotations as record_annotations
+from services.storage import annotations as record_annotations
 from services.settings import SettingsKey, settings_manager
 from ui_qt.utils.file_reveal import open_folder_in_file_manager
 from ui_qt.utils.font_scale import apply_scaled_font

@@ -3,12 +3,12 @@
 import pytest
 from dataclasses import FrozenInstanceError
 
-from services.component_catalog import (
+from services.update.component_catalog import (
     COMPONENT_CATALOG,
     PI_HOME_URL,
     get_component_details,
 )
-from services.components import ComponentId, component_coordinator
+from services.update.components import ComponentId, component_coordinator
 
 
 class TestComponentCatalog:

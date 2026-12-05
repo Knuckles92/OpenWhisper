@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QMessageBox
 
 from config import config
-from services.hotkey_manager import format_hotkey_display
+from services.input.hotkey_manager import format_hotkey_display
 from services.settings import (
     RecordingTriggerMode,
     SettingsKey,

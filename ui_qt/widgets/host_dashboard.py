@@ -609,7 +609,7 @@ def _page_relay() -> _PageRelay:
     if _relay is None:
         _relay = _PageRelay()
         try:
-            from services import host_stats
+            from services.storage import host_stats
 
             host_stats.add_listener(_relay.host_stats_recorded.emit)
         except Exception:
@@ -1598,7 +1598,7 @@ class HostDashboard(QWidget):
 
         def work():
             try:
-                from services import host_stats
+                from services.storage import host_stats
 
                 summary = host_stats.load_summary()
             except Exception:

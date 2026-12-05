@@ -19,9 +19,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.component_catalog import ComponentDetails, get_component_details
-from services.components import component_coordinator
-from services.format_utils import format_size_bytes
+from services.update.component_catalog import ComponentDetails, get_component_details
+from services.update.components import component_coordinator
+from services.cleanup.format_utils import format_size_bytes
 from ui_qt.utils.app_icon import app_icon
 from ui_qt.widgets import Button
 from ui_qt.widgets.buttons import fit_compact_button

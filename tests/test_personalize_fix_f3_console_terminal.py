@@ -7,8 +7,9 @@ from types import SimpleNamespace
 import pytest
 
 from config import config
-from services import app_styles, cleanup_prompts, synthetic_keys
-from services.app_styles import Surface
+from services.cleanup import app_styles, cleanup_prompts
+from services.input import synthetic_keys
+from services.cleanup.app_styles import Surface
 from services.focus_context import FocusSnapshot, _win, catalog
 from services.focus_context._capture import CaptureService
 from services.runtime.command import CommandRuntime

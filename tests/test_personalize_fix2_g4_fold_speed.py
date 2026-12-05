@@ -6,9 +6,10 @@ import sys
 import pytest
 
 from meeting.corrections import correct_text, term_rules_from_items
-from services import dictation_pipeline, dictionary, vocabulary
+from services.speech import dictation_pipeline
+from services.cleanup import dictionary, vocabulary
 from services.settings import SettingsKey
-from services.vocabulary import replace_terms
+from services.cleanup.vocabulary import replace_terms
 
 _DOT = "\u0307"
 

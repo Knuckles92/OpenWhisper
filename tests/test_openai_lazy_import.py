@@ -19,9 +19,9 @@ import pytest
 # sys.modules; see test_engine_warmup.
 from services import application_controller
 from services.application_controller import ApplicationController
-from services.cleanup_profiles import cleanup_may_run
+from services.cleanup.cleanup_profiles import cleanup_may_run
 from services.settings import SettingsKey
-from services.transcript_cleanup import TranscriptCleanup
+from services.cleanup.transcript_cleanup import TranscriptCleanup
 from transcriber.openai_backend import OpenAIBackend
 
 REPO = Path(__file__).resolve().parents[1]
@@ -50,8 +50,8 @@ def test_startup_clients_with_saved_keys_leave_openai_unloaded():
     """The API adapter never imports the SDK into the main process."""
     assert _fresh_interpreter(
         "from transcriber.openai_backend import OpenAIBackend;"
-        "from services.transcript_cleanup import TranscriptCleanup;"
-        "from services import credentials;"
+        "from services.cleanup.transcript_cleanup import TranscriptCleanup;"
+        "from services.storage import credentials;"
         "credentials.set_store(credentials.CredentialStore(backend_factory=credentials.memory_backend));"
         "credentials.store().set('OPENAI_API_KEY', 'sk-test');"
         "backend = OpenAIBackend('api');"
@@ -63,7 +63,7 @@ def test_startup_clients_with_saved_keys_leave_openai_unloaded():
 
 
 def _save_key(name, value):
-    from services import credentials
+    from services.storage import credentials
 
     credentials.store().set(name, value)
 
@@ -83,7 +83,7 @@ def built(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr("services.isolated.IsolatedOpenAIClient", FakeOpenAI)
+    monkeypatch.setattr("services.audio.isolated.IsolatedOpenAIClient", FakeOpenAI)
     _save_key("OPENAI_API_KEY", "sk-test")
     return keys
 
@@ -118,7 +118,7 @@ class TestApiBackendClient:
         assert backend.client.api_key == "sk-new"
 
     def test_removed_key_is_unavailable(self, built):
-        from services import credentials
+        from services.storage import credentials
 
         backend = OpenAIBackend("api")
         backend.prepare_client()
@@ -126,7 +126,7 @@ class TestApiBackendClient:
         assert not backend.is_available()
 
     def test_chosen_server_reaches_the_next_request(self, built):
-        from services import speech_endpoints
+        from services.speech import speech_endpoints
 
         backend = OpenAIBackend("api")
         backend.prepare_client()
@@ -143,7 +143,7 @@ class TestApiBackendClient:
         def broken(**_connection):
             raise RuntimeError("no SDK")
 
-        monkeypatch.setattr("services.isolated.IsolatedOpenAIClient", broken)
+        monkeypatch.setattr("services.audio.isolated.IsolatedOpenAIClient", broken)
         _save_key("OPENAI_API_KEY", "sk-test")
         backend = OpenAIBackend("api")
         backend.prepare_client()
@@ -161,7 +161,7 @@ class TestApiBackendClient:
                 started.set()
                 release.wait(5)
 
-        monkeypatch.setattr("services.isolated.IsolatedOpenAIClient", SlowOpenAI)
+        monkeypatch.setattr("services.audio.isolated.IsolatedOpenAIClient", SlowOpenAI)
         _save_key("OPENAI_API_KEY", "sk-test")
         backend = OpenAIBackend("api")
         workers = [threading.Thread(target=backend.prepare_client) for _ in range(2)]
@@ -180,9 +180,9 @@ class TestApiBackendClient:
 
 def test_deferred_cleanup_builds_its_client_on_first_configure(monkeypatch):
     monkeypatch.setattr(
-        "services.transcript_cleanup.find_api_key", lambda _provider: "sk-test"
+        "services.cleanup.transcript_cleanup.find_api_key", lambda _provider: "sk-test"
     )
-    with patch("services.transcript_cleanup.create_openai_client") as create:
+    with patch("services.cleanup.transcript_cleanup.create_openai_client") as create:
         cleaner = TranscriptCleanup(provider="openai", defer_client=True)
         assert cleaner.client is None
         assert not create.called

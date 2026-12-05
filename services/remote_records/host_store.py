@@ -27,7 +27,7 @@ import time
 from typing import Callable, Dict, Optional, Protocol
 from weakref import WeakValueDictionary
 
-from services.format_utils import format_file_size
+from services.cleanup.format_utils import format_file_size
 from services.remote_asr.protocol import RECORD_CHUNK_BYTES
 
 logger = logging.getLogger(__name__)

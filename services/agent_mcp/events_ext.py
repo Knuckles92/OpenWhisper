@@ -779,7 +779,7 @@ class _Registry:
 
     @staticmethod
     def _delete_secret(sub_id: str) -> None:
-        from services.credentials import CredentialStoreError, store
+        from services.storage.credentials import CredentialStoreError, store
 
         try:
             store().delete(secret_name(sub_id))
@@ -789,7 +789,7 @@ class _Registry:
     @classmethod
     def _restore_secret(cls, sub_id: str, value: Optional[str]) -> None:
         """Put back the secret a failed save replaced; None when there was none."""
-        from services.credentials import CredentialStoreError, store
+        from services.storage.credentials import CredentialStoreError, store
 
         if value is None:
             cls._delete_secret(sub_id)
@@ -825,7 +825,7 @@ class _Registry:
         as it was, secret and rotation included: the agent hears the refresh
         failed and keeps checking signatures with the secret it had.
         """
-        from services.credentials import store
+        from services.storage.credentials import store
 
         with self._io_lock:
             with self._lock:
@@ -937,7 +937,7 @@ class _Registry:
 
     def signing_secrets(self, sub_id: str) -> list[str]:
         """The current secret, then the previous one while the rotation window lasts."""
-        from services.credentials import store
+        from services.storage.credentials import store
 
         current = store().get(secret_name(sub_id))
         if not current:
@@ -1533,7 +1533,7 @@ def subscribe(params: Mapping[str, Any], saved: Mapping[str, Any], origin: str) 
     ``origin`` is where the request came from (``ORIGIN_LOCAL`` or
     ``ORIGIN_TAILSCALE``); a refresh takes the newer request's.
     """
-    from services.credentials import CredentialStoreError
+    from services.storage.credentials import CredentialStoreError
 
     _require_access(saved)
     name = _event_name(params.get("name"))

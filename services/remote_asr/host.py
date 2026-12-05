@@ -1498,7 +1498,7 @@ class SpeechHost:
             # that clearing sends already sees it.
             if op == "transcribe":
                 self.activity.transcribed(device_id, device_name, audio_s, elapsed)
-                from services.host_stats import TRANSCRIBE_KIND, extract_transcript_words
+                from services.storage.host_stats import TRANSCRIBE_KIND, extract_transcript_words
 
                 lang = (
                     (result.get("language") if isinstance(result, dict) else None)
@@ -1525,7 +1525,7 @@ class SpeechHost:
             if decodes:
                 self.activity.failed(device_id, device_name, error)
             if op == "transcribe":
-                from services.host_stats import TRANSCRIBE_KIND
+                from services.storage.host_stats import TRANSCRIBE_KIND
 
                 self._record_stat({
                     "kind": TRANSCRIBE_KIND,
@@ -1642,7 +1642,7 @@ class SpeechHost:
             return {"id": request_id, "error": str(exc) or type(exc).__name__}
         if op in ("records_commit", "records_delete", "records_clear"):
             if op == "records_commit":
-                from services.host_stats import RECORD_STORED_KIND
+                from services.storage.host_stats import RECORD_STORED_KIND
 
                 rec_id = header.get("record_id")
                 rec_kind = header.get("kind") or (result.get("kind") if isinstance(result, dict) else "record")
@@ -1808,7 +1808,7 @@ class SpeechHost:
                 })
             return self._handler_error_reply(request_id, exc, op, str(device.get("name") or ""))
         if track:
-            from services.host_stats import extract_transcript_words
+            from services.storage.host_stats import extract_transcript_words
 
             out_dict = result if isinstance(result, dict) else {}
             self._record_stat({

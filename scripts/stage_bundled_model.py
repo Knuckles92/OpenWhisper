@@ -67,7 +67,7 @@ def _normalize_permissions(root: Path) -> None:
 
 def stage_model(dest: Path, *, model_key: str, cache_dir: Path) -> Path:
     """Download, verify, and stage ``model_key`` under ``<dest>/<model_key>``."""
-    from services.components import _download_verified
+    from services.update.components import _download_verified
     from services.local_asr.catalog import MODELS, artifacts
 
     if model_key not in MODELS:

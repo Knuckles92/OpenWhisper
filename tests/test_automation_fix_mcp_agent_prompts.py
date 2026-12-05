@@ -7,7 +7,7 @@ from services.agent_mcp.app import create_app
 from services.agent_mcp.controls import WRITE_CAPABILITIES
 from services.automation import permissions
 from services.automation.control import set_app_control
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings
 from tests.test_automation_mcp_tools import FakeAppControl

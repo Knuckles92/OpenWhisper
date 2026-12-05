@@ -51,7 +51,7 @@ def ui_font_family(app: Optional[QApplication] = None) -> str:
         family = instance.font().family()
         if family:
             return family
-    from services.desktop_session import use_omarchy_ui
+    from services.system.desktop_session import use_omarchy_ui
 
     return "Noto Sans" if use_omarchy_ui() else "Segoe UI"
 
@@ -164,7 +164,7 @@ def _is_deleted(widget: Optional[QWidget]) -> bool:
 def _current_theme_key(manager) -> Optional[tuple]:
     if manager is None:
         return None
-    from services.desktop_session import use_omarchy_ui
+    from services.system.desktop_session import use_omarchy_ui
 
     return (id(manager), manager.palette, use_omarchy_ui())
 
@@ -615,7 +615,7 @@ def apply_ui_font_scale(
     manager = _theme_manager
     theme_key = _current_theme_key(manager)
 
-    from services.desktop_session import use_omarchy_ui
+    from services.system.desktop_session import use_omarchy_ui
 
     family = "Noto Sans" if use_omarchy_ui() else "Segoe UI"
     instance.setFont(QFont(family, max(6, int(round(_BASE_APP_POINT_SIZE * scale)))))
@@ -765,7 +765,7 @@ def apply_ui_theme(
         except AttributeError:  # Qt < 6.8
             pass
 
-    from services.desktop_session import use_omarchy_ui
+    from services.system.desktop_session import use_omarchy_ui
 
     desktop_palette = preference == UiTheme.OMARCHY or (
         follow_system and use_omarchy_ui()

@@ -19,7 +19,7 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from config import config
 
 if TYPE_CHECKING:
-    from services.application_controller import ApplicationController
+    from services.runtime.protocols import UpdaterHost
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ class UpdaterRuntime(QObject):
     # (attempt, handoff_or_none, error), emitted from the download worker.
     update_download_finished = pyqtSignal(object, object, str)
 
-    def __init__(self, controller: "ApplicationController"):
+    def __init__(self, controller: "UpdaterHost"):
         super().__init__()
         self.controller = controller
         self._check_timer = QTimer()
@@ -93,7 +93,7 @@ class UpdaterRuntime(QObject):
 
         ``interval_s`` replaces the usual wait since the last successful check.
         """
-        from services.app_update import seconds_until_auto_check
+        from services.update.app_update import seconds_until_auto_check
 
         try:
             wait_s = seconds_until_auto_check(interval_s=interval_s)
@@ -106,7 +106,7 @@ class UpdaterRuntime(QObject):
         return None if wait_s is None else int(wait_s * 1000)
 
     def _check_worker(self, manual: bool) -> None:
-        from services.app_update import AppUpdateError, check_for_update
+        from services.update.app_update import AppUpdateError, check_for_update
 
         try:
             result = check_for_update()
@@ -128,7 +128,7 @@ class UpdaterRuntime(QObject):
         if wait_ms is not None:
             self._check_timer.start(max(wait_ms, UPDATE_RECHECK_FLOOR_MS))
         if error and not manual:
-            from services.app_update import update_check_failure_status
+            from services.update.app_update import update_check_failure_status
 
             # Background news: offline, it used to land two seconds after
             # "Model download failed" and hide the reason the app can't work.
@@ -183,7 +183,7 @@ class UpdaterRuntime(QObject):
             if is_current() and not token.is_set():
                 self.update_download_progress.emit(attempt, phase, done, total)
 
-        from services.app_update import AppUpdateError, apply_update
+        from services.update.app_update import AppUpdateError, apply_update
 
         try:
             with self._download_lock:
@@ -203,7 +203,7 @@ class UpdaterRuntime(QObject):
                 self.update_download_finished.emit(attempt, None, message)
             return
         if token.is_set() or not is_current():
-            from services.app_update import discard_prepared_result
+            from services.update.app_update import discard_prepared_result
 
             discard_prepared_result(handoff)
             if is_current():
@@ -212,7 +212,7 @@ class UpdaterRuntime(QObject):
         self.update_download_finished.emit(attempt, handoff, "")
 
     def discard_handoff(self, handoff: str) -> None:
-        from services.app_update import discard_prepared_result
+        from services.update.app_update import discard_prepared_result
 
         self.controller.component_executor.submit(discard_prepared_result, handoff)
 
@@ -235,8 +235,8 @@ class UpdaterRuntime(QObject):
 
     def prune_leftovers(self) -> None:
         """Collect the downloads and transactions an earlier update left behind."""
-        from services.app_update import prune_stale_downloads
-        from services.app_update_apply import prune_abandoned_transactions
+        from services.update.app_update import prune_stale_downloads
+        from services.update.app_update_apply import prune_abandoned_transactions
 
         try:
             removed = prune_stale_downloads()
@@ -248,7 +248,7 @@ class UpdaterRuntime(QObject):
                     "Removed finished update downloads: %s", ", ".join(removed)
                 )
         if sys.platform == "darwin":
-            from services.app_update_macos import prune_transactions
+            from services.update.app_update_macos import prune_transactions
 
             try:
                 removed = prune_transactions()
@@ -259,8 +259,8 @@ class UpdaterRuntime(QObject):
                     logger.info("Removed Mac update transactions: %s", ", ".join(removed))
         try:
             transactions = prune_abandoned_transactions()
-            from services.setup_update import cleanup_setup_backup
-            from services.app_update_apply import running_app_dir
+            from services.update.setup_update import cleanup_setup_backup
+            from services.update.app_update_apply import running_app_dir
             cleanup_setup_backup(running_app_dir())
         except Exception:
             logger.exception("Could not prune abandoned update transactions")

@@ -24,8 +24,8 @@ from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from services import credentials
-from services.hf_access import CachedModelInfo
+from services.storage import credentials
+from services.speech.hf_access import CachedModelInfo
 from services.settings import (
     HuggingFaceAccessPolicy,
     MeetingSpeakerIdBackend,
@@ -213,7 +213,7 @@ class TestRouting:
 
         monkeypatch.setenv("OPENWHISPER_UI", ui_mode)
         with patch.object(settings_home.sys, "platform", "darwin"), patch(
-            "services.hotkey_manager.is_accessibility_trusted", return_value=False
+            "services.input.hotkey_manager.is_accessibility_trusted", return_value=False
         ) as trusted:
             dialog, _store = make_dialog()
             dialog.show()
@@ -421,7 +421,7 @@ class TestHome:
         assert not page.controls[SettingsKey.STREAMING_ENABLED].isChecked()
 
     def test_microphone_reads_devices_once_its_menu_opens(self, make_dialog):
-        from services.audio_devices import InputDevice
+        from services.audio.audio_devices import InputDevice
         from ui_qt.dialogs.settings_microphones import SYSTEM_DEFAULT, entry_token
 
         dialog, store = make_dialog()
@@ -639,7 +639,7 @@ class TestChapters:
 
         dialog, _store = make_dialog()
         # A page is built when first opened; one of them lists a provider's models.
-        with patch("services.transcript_cleanup.list_cleanup_models", return_value=[]):
+        with patch("services.cleanup.transcript_cleanup.list_cleanup_models", return_value=[]):
             for key in list(dialog._pages):
                 dialog.select_destination(key)
             QTest.qWait(50)
@@ -1097,7 +1097,7 @@ class TestWorkers:
             dialog.fast_judgments.test_route()
         elif work == "cleanup-rule-polish":
             monkeypatch.setattr(
-                "services.transcript_cleanup.polish_cleanup_rule", blocked(("Rule.", None))
+                "services.cleanup.transcript_cleanup.polish_cleanup_rule", blocked(("Rule.", None))
             )
             dialog.select_destination(CLEANUP_RULES)
             dialog.cleanup_rules.polish_rule("capitalize kubernetes")

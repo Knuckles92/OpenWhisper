@@ -14,12 +14,12 @@ from typing import TYPE_CHECKING, List, Optional
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from services.components import (
+from services.update.components import (
     ComponentId,
     available_component_ids,
     component_coordinator,
 )
-from services.hf_access import (
+from services.speech.hf_access import (
     AccessDecision,
     ConsentAction,
     delete_model_from_cache,
@@ -38,7 +38,7 @@ from services.settings import (
 from transcriber import GpuFallbackCause, LocalWhisperBackend
 
 if TYPE_CHECKING:
-    from services.application_controller import ApplicationController
+    from services.runtime.protocols import ModelHost
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ class ModelRuntime(QObject):
     # and raises a cause-specific warning on the Qt main thread.
     gpu_fallback_detected = pyqtSignal()
 
-    def __init__(self, controller: "ApplicationController"):
+    def __init__(self, controller: "ModelHost"):
         super().__init__()
         self.controller = controller
         # Set from the Qt thread, read in the batch download worker; a plain
@@ -162,7 +162,7 @@ class ModelRuntime(QObject):
 
     def get_missing_local_runtime(self) -> Optional[str]:
         """Use the runtime resolved by the backend, including auto's CPU fallback."""
-        from services.components import is_installed
+        from services.update.components import is_installed
         from transcriber.optional_backend import LocalSpeechBackend
 
         backend = self.controller.current_backend
@@ -431,7 +431,7 @@ class ModelRuntime(QObject):
         controller = self.controller
         if controller.is_meeting_active() or controller.recorder.is_recording or controller.is_transcribing():
             return  # asked at the next load instead
-        from services.gpu_setup import plan_gpu_setup
+        from services.system.gpu_setup import plan_gpu_setup
 
         supported = getattr(backend, "_get_supported_compute_types", None)
         try:

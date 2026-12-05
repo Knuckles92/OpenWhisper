@@ -7,10 +7,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from services import credentials, isolated_worker, speech_endpoints
-from services.recognition_context import RecognitionContext
+from services.storage import credentials
+from services.audio import isolated_worker
+from services.speech import speech_endpoints
+from services.speech.recognition_context import RecognitionContext
 from services.settings import SettingsKey, settings_manager
-from services.speech_endpoints import (
+from services.speech.speech_endpoints import (
     OPENAI_ENDPOINT_ID,
     configured_endpoint,
     selected_endpoint,
@@ -539,7 +541,7 @@ class TestAssemblyAIDictation:
         self, status, expected_ok, expected_fragment,
     ):
         from dataclasses import replace
-        from services.text_llm import verify_api_key
+        from services.ai.text_llm import verify_api_key
 
         seen = []
         with serve({"/v1/transcribe": (status, {"detail": "should-not-leak"})}, seen) as url:

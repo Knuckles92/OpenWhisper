@@ -128,7 +128,7 @@ def test_linux_icon_is_committed_png_at_expected_size():
 
 
 def test_frozen_install_channel_uses_linux_copy_and_is_notify_only():
-    from services.app_update import (
+    from services.update.app_update import (
         ApplyMode,
         InstallChannel,
         ReleaseAsset,

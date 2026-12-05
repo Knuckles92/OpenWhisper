@@ -27,8 +27,8 @@ def log_cuda_preload_summary() -> None:
     if sys.platform != "linux":
         return
 
-    from services.component_runtime import PRELOADED_LIBRARIES
-    from services.native_libraries import CUDA_PRELOADED_LIBRARIES as preloaded
+    from services.update.component_runtime import PRELOADED_LIBRARIES
+    from services.system.native_libraries import CUDA_PRELOADED_LIBRARIES as preloaded
 
     if preloaded:
         logging.info(
@@ -73,7 +73,7 @@ def setup_logging() -> None:
     # carry dictated words (link actions), tokens or webhook paths.
     for name in ("httpx", "httpcore"):
         logging.getLogger(name).setLevel(logging.WARNING)
-    from services.diagnostics import install_failure_capture
+    from services.system.diagnostics import install_failure_capture
 
     install_failure_capture()
     _enable_crash_logging()
@@ -256,7 +256,7 @@ def main(*, on_qt_app_ready=None, on_main_window_shown=None) -> int:
     setup_logging()
     profiler.mark("logging_ready")
 
-    from services.ui_instance import acquire_ui_instance, release_ui_instance
+    from services.system.ui_instance import acquire_ui_instance, release_ui_instance
 
     instance = acquire_ui_instance(data_root())
     if instance is None:
@@ -308,7 +308,7 @@ def main(*, on_qt_app_ready=None, on_main_window_shown=None) -> int:
         process_qt_events()
 
         # Before the main window shows the engine an existing install uses.
-        from services.guided_setup import initialize as initialize_guided_setup
+        from services.system.guided_setup import initialize as initialize_guided_setup
         from services.settings import keep_separate_meeting_speech, keep_unchosen_engine
 
         initialize_guided_setup()
@@ -335,7 +335,7 @@ def main(*, on_qt_app_ready=None, on_main_window_shown=None) -> int:
             qt_thread_callback(ui_controller.main_window.restore_from_tray)
         )
         profiler.mark("main_window_shown")
-        from services.credentials import (
+        from services.storage.credentials import (
             UNRESPONSIVE_KEYRING_STATUS,
             keyring_did_not_respond,
         )
@@ -343,11 +343,11 @@ def main(*, on_qt_app_ready=None, on_main_window_shown=None) -> int:
         if keyring_did_not_respond():
             logging.warning(UNRESPONSIVE_KEYRING_STATUS)
             ui_controller.set_ambient_status(UNRESPONSIVE_KEYRING_STATUS)
-        from services.diagnostics import record_metrics
+        from services.system.diagnostics import record_metrics
 
         record_metrics(startup_to_window_s=profiler.events[-1][1])
 
-        from services.app_update_apply import (
+        from services.update.app_update_apply import (
             parse_health_token,
             write_health_acknowledgement,
         )

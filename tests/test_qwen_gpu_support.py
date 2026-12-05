@@ -90,8 +90,8 @@ def _unsupported_gpu():
 @pytest.fixture
 def qwen(monkeypatch, tmp_path):
     """A Qwen backend whose worker refuses CUDA; returns (make_backend, requested devices)."""
-    monkeypatch.setattr("services.components.is_installed", lambda _: True)
-    monkeypatch.setattr("services.components.component_dir", lambda key: str(tmp_path / key))
+    monkeypatch.setattr("services.update.components.is_installed", lambda _: True)
+    monkeypatch.setattr("services.update.components.component_dir", lambda key: str(tmp_path / key))
     monkeypatch.setattr(cache, "is_cached", lambda key: True)
     monkeypatch.setattr(cache, "load_path", lambda key: str(tmp_path / key))
     monkeypatch.setattr(

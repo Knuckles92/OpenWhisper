@@ -24,7 +24,7 @@ from meeting.interfaces import (
     CaptureBlock,
     TranscriptSegment,
 )
-from services import echo_cancellation as aec
+from services.audio import echo_cancellation as aec
 
 
 def _write_mono_wav(path: str, samples: np.ndarray, sample_rate: int = 16000) -> None:
@@ -155,7 +155,7 @@ def test_meeting_echo_canceller_bounds_memory_and_fails_open():
 
     # Fail-open when underlying cancel_echo raises.
     mic = np.full(4000, 1000, dtype=np.int16)
-    with patch("services.echo_cancellation.cancel_echo", side_effect=RuntimeError("boom")):
+    with patch("services.audio.echo_cancellation.cancel_echo", side_effect=RuntimeError("boom")):
         out = canceller.cancel_chunk(mic, start_s=2.0)
     assert np.array_equal(out, mic)
     assert canceller.chunks_skipped == 1
@@ -284,7 +284,7 @@ def test_meeting_capture_wires_echo_canceller_and_clears_on_flush(tmp_path):
     )
 
     with (
-        patch("services.echo_cancellation.is_available", return_value=True),
+        patch("services.audio.echo_cancellation.is_available", return_value=True),
         patch(
             "meeting.capture.devices.find_mic_device",
             return_value={"index": 1, "samplerate": 16000, "channels": 1, "name": "Mic", "hostapi": "Mock"},
@@ -337,7 +337,7 @@ def test_meeting_capture_skips_echo_canceller_when_disabled_or_demo():
             emit=lambda kind, payload: None,
         )
         cap._system_audio_disabled = opts.system_audio_policy == "disabled"
-        with patch("services.echo_cancellation.is_available", return_value=True):
+        with patch("services.audio.echo_cancellation.is_available", return_value=True):
             assert cap._init_echo_canceller() is None
 
 

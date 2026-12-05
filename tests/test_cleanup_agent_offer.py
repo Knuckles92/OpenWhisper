@@ -4,8 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from services import cleanup_agent_offer as offer
-from services.installed_agents import InstalledAgent
+from services.cleanup import cleanup_agent_offer as offer
+from services.ai.installed_agents import InstalledAgent
 from services.settings import (
     SettingsKey, SettingsManager, resolve_transcript_cleanup_model,
     resolve_transcript_cleanup_provider,

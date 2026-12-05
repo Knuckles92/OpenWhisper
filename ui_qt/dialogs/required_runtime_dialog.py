@@ -1,9 +1,9 @@
 """Explain the second required download for an optional speech model."""
 from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout
 
-from services.component_catalog import get_component_details
-from services.components import catalog_entry_for_platform
-from services.format_utils import format_size_bytes
+from services.update.component_catalog import get_component_details
+from services.update.components import catalog_entry_for_platform
+from services.cleanup.format_utils import format_size_bytes
 from services.local_asr.catalog import BACKENDS, MODELS, NVIDIA_VULKAN_RUNTIME
 from ui_qt.widgets import Button, PrimaryButton
 
@@ -75,7 +75,7 @@ class GpuRuntimeDialog(QDialog):
 
     def __init__(self, model_name: str, gpu_component: str, cpu_component: str, parent=None):
         super().__init__(parent)
-        from services.gpu_info import nvidia_gpu
+        from services.system.gpu_info import nvidia_gpu
 
         self.choice = None
         model = MODELS[model_name]

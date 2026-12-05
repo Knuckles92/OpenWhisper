@@ -29,11 +29,11 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services import cleanup_prompts
-from services.audio_devices import display_name
-from services.cleanup_prompts import CleanupLevel
-from services.credentials import resolve_credential
-from services.format_utils import format_size_bytes
+from services.cleanup import cleanup_prompts
+from services.audio.audio_devices import display_name
+from services.cleanup.cleanup_prompts import CleanupLevel
+from services.storage.credentials import resolve_credential
+from services.cleanup.format_utils import format_size_bytes
 from services.settings import (
     SETTINGS_BY_KEY,
     SettingsKey,
@@ -51,7 +51,7 @@ from services.settings import (
     resolve_update_notify_enabled,
     resolve_update_restart_prompt_enabled,
 )
-from services.text_llm import get_profile, profile_display_name
+from services.ai.text_llm import get_profile, profile_display_name
 from ui_qt import whats_new
 from ui_qt.dialogs import cleanup_levels, settings_microphones
 from ui_qt.dialogs.settings_destinations import (
@@ -805,7 +805,7 @@ class HomePage(QWidget):
     def refresh_accessibility_status(self):
         if sys.platform != "darwin":
             return
-        from services.hotkey_manager import is_accessibility_trusted
+        from services.input.hotkey_manager import is_accessibility_trusted
 
         trusted = is_accessibility_trusted()
         self.accessibility_button.setVisible(not trusted)

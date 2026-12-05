@@ -8,11 +8,11 @@ from unittest.mock import patch
 import pytest
 
 from config import config
-from services._hotkey_common import OrderedDispatcher
+from services.input._hotkey_common import OrderedDispatcher
 from services.runtime import hotkeys as runtime_module
 from services.runtime.hotkeys import HotkeyRuntime, is_hotkey_window
 from services.settings import RecordingTriggerMode, SettingsKey
-from services.text_transforms import Transform
+from services.cleanup.text_transforms import Transform
 from tests.test_push_hold_recording import (
     _key_event,
     _load_pynput_backend,

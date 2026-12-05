@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
 )
 
 from services.actions.model import Action
-from services.hotkey_manager import format_hotkey_display
+from services.input.hotkey_manager import format_hotkey_display
 from ui_qt.utils.font_scale import current_ui_font_scale
 from ui_qt.utils.icons import design_icon
 from ui_qt.utils.restyle import set_style_property

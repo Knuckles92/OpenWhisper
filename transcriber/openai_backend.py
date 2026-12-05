@@ -5,9 +5,9 @@ from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from typing import Optional, List, Tuple
 from .base import TranscriptionBackend
 from config import config
-from services import openai_retirement, speech_endpoints
+from services.speech import openai_retirement, speech_endpoints
 from services.settings import SettingsKey, serving_api_model, settings_manager
-from services.speech_endpoints import SpeechEndpoint
+from services.speech.speech_endpoints import SpeechEndpoint
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ def transcription_hints(endpoint: SpeechEndpoint, api_model: str, recognition) -
     a ``prompt``, read as preceding text, and one ``language``. A server that
     assumes a language without the field is asked to detect it.
     """
-    from services.recognition_context import (
+    from services.speech.recognition_context import (
         assemblyai_keyterms,
         keywords,
         language_code,
@@ -125,7 +125,7 @@ class OpenAIBackend(TranscriptionBackend):
         )
 
     def _build_client(self, connection: tuple):
-        from services.isolated import IsolatedOpenAIClient
+        from services.audio.isolated import IsolatedOpenAIClient
 
         base_url, api_key, timeout_s, protocol = connection
         extra = {"protocol": protocol} if protocol != speech_endpoints.PROTOCOL_OPENAI else {}
@@ -244,7 +244,7 @@ class OpenAIBackend(TranscriptionBackend):
 
     def large_file_size_mb(self, audio_path: str) -> Optional[float]:
         """Return the file's size in MiB if it is over the API's upload limit."""
-        from services.audio_processor import audio_processor
+        from services.audio.audio_processor import audio_processor
 
         needs_splitting, file_size_mb = audio_processor.check_file_size(audio_path)
         return file_size_mb if needs_splitting else None
@@ -321,7 +321,7 @@ class OpenAIBackend(TranscriptionBackend):
         The chunks are temp files shared through ``audio_processor``, so they
         are removed here however the job ends.
         """
-        from services.audio_processor import audio_processor
+        from services.audio.audio_processor import audio_processor
 
         chunk_files: List[str] = []
         try:
@@ -396,7 +396,7 @@ class OpenAIBackend(TranscriptionBackend):
                     failed.result()
                 transcriptions = [future.result() for future in futures]
 
-        from services.audio_processor import audio_processor
+        from services.audio.audio_processor import audio_processor
         return audio_processor.combine_transcriptions(transcriptions)
 
     def cleanup(self):

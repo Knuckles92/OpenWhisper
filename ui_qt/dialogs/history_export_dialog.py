@@ -13,7 +13,7 @@ from typing import Any, Callable, Dict, List, Optional
 from PyQt6.QtWidgets import QCheckBox
 
 from config import config
-from services.history_export import (
+from services.storage.history_export import (
     filter_export_entries,
     render_export_document,
     write_per_entry_files,
@@ -56,7 +56,7 @@ class HistoryExportDialog(ExportDialogBase):
     ):
         async_load = entry_provider is None
         if entry_provider is None:
-            from services.history_export import list_export_entries
+            from services.storage.history_export import list_export_entries
 
             entry_provider = list_export_entries
         super().__init__(parent, entry_provider, async_load=async_load)

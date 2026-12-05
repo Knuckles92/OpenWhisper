@@ -6,12 +6,12 @@ import time
 
 import pytest
 
-from services import diagnostics
+from services.system import diagnostics
 
 
 def test_export_allowlists_settings_and_failure_fields(tmp_path, monkeypatch):
     from config import SETTINGS_FILENAME
-    monkeypatch.setattr("services.gpu_info.nvidia_gpu", lambda: None)
+    monkeypatch.setattr("services.system.gpu_info.nvidia_gpu", lambda: None)
     private = "secret transcript sk-private-key user@example.com C:/Private/recording.wav"
     (tmp_path / SETTINGS_FILENAME).write_text(json.dumps(dict(
         selected_model="local_whisper", whisper_device="cpu", whisper_model=private,
@@ -41,7 +41,7 @@ def test_failure_handler_never_formats_message_or_exception(tmp_path):
             raise AssertionError("Log message must not be formatted")
     handler = diagnostics.FailureCapture(tmp_path / "journal.json")
     error = PrivateException()
-    record = logging.LogRecord("services.recorder", logging.ERROR, "private/path", 44,
+    record = logging.LogRecord("services.audio.recorder", logging.ERROR, "private/path", 44,
                                PrivateMessage(), (), (PrivateException, error, None))
     for _ in range(60):
         handler.handle(record)
@@ -55,7 +55,7 @@ def test_failure_handler_never_formats_message_or_exception(tmp_path):
 def test_diagnostic_write_failure_does_not_replace_original_failure(tmp_path, monkeypatch):
     handler = diagnostics.FailureCapture(tmp_path / "journal.json")
     monkeypatch.setattr(diagnostics.os, "replace", lambda *args: (_ for _ in ()).throw(OSError("disk full")))
-    handler.handle(logging.LogRecord("services.recorder", logging.ERROR, "", 1, "private", (), None))
+    handler.handle(logging.LogRecord("services.audio.recorder", logging.ERROR, "", 1, "private", (), None))
     assert handler.events[-1]["category"] == "LoggedError"
 
 
@@ -69,7 +69,7 @@ def test_export_never_overwrites_existing_file(tmp_path, monkeypatch):
 
 
 def test_metric_sample_bounds_and_export_statistics(tmp_path, monkeypatch):
-    monkeypatch.setattr("services.gpu_info.nvidia_gpu", lambda: None)
+    monkeypatch.setattr("services.system.gpu_info.nvidia_gpu", lambda: None)
     capture = diagnostics.MetricsCapture(tmp_path / diagnostics.METRICS_NAME)
     for value in range(110):
         capture.record(dict(stop_to_result_s=value, secret="private transcript", cancel_s=float("nan")))
@@ -137,7 +137,7 @@ def test_logging_close_flushes_shutdown_metric_with_bounded_wait(tmp_path):
 @pytest.mark.parametrize("content", ["not JSON", "[]", "null"])
 def test_malformed_settings_and_journal_are_safe(tmp_path, monkeypatch, content):
     from config import SETTINGS_FILENAME
-    monkeypatch.setattr("services.gpu_info.nvidia_gpu", lambda: None)
+    monkeypatch.setattr("services.system.gpu_info.nvidia_gpu", lambda: None)
     (tmp_path / SETTINGS_FILENAME).write_text(content)
     (tmp_path / diagnostics.JOURNAL_NAME).write_text(content)
     assert diagnostics.collect_report(root=tmp_path)["recent_failures"] == []

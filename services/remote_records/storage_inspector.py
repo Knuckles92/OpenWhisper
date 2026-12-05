@@ -15,7 +15,7 @@ from dataclasses import dataclass, replace
 from typing import Dict, Final, Iterable, List, Optional, Tuple
 
 from config import config
-from services.format_utils import format_file_size
+from services.cleanup.format_utils import format_file_size
 from services.remote_asr import settings as remote_settings
 from services.remote_asr.invite import default_invite_cache_dir
 from services.remote_records.host_store import FREE_SPACE_MARGIN, _dir_regular_bytes

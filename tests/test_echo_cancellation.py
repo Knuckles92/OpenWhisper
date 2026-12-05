@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from config import config
-from services import echo_cancellation as aec
+from services.audio import echo_cancellation as aec
 from services.runtime.transcription import TranscriptionRuntime
 from services.settings import SettingsKey
 
@@ -271,7 +271,7 @@ def test_transcription_runtime_off_by_default_skips_loopback(tmp_path, monkeypat
     monkeypatch.setattr("services.runtime.transcription.audio_player.stop_playback", lambda: None)
     monkeypatch.setattr("services.runtime.transcription.settings_manager.load_all_settings", lambda: {})
 
-    with patch("services.echo_cancellation.LoopbackReferenceCapture") as cap_cls, \
+    with patch("services.audio.echo_cancellation.LoopbackReferenceCapture") as cap_cls, \
          patch.object(runtime._incremental, "start") as inc_start:
         assert runtime.start_recording() is True
         cap_cls.assert_not_called()
@@ -294,8 +294,8 @@ def test_transcription_runtime_aec_runs_before_transcription_and_fails_open(tmp_
     fake_cap = MagicMock()
     fake_cap.stop.return_value = fake_ref
 
-    with patch("services.echo_cancellation.is_available", return_value=True), \
-         patch("services.echo_cancellation.LoopbackReferenceCapture", return_value=fake_cap), \
+    with patch("services.audio.echo_cancellation.is_available", return_value=True), \
+         patch("services.audio.echo_cancellation.LoopbackReferenceCapture", return_value=fake_cap), \
          patch.object(runtime._incremental, "start") as inc_start, \
          patch.object(runtime._incremental, "keep_stream_final") as keep_stream:
         assert runtime.start_recording() is True
@@ -305,7 +305,7 @@ def test_transcription_runtime_aec_runs_before_transcription_and_fails_open(tmp_
 
         # Simulate AEC raising an unexpected error: must fail open and still transcribe.
         assert runtime._claim_job(runtime._job) is True
-        with patch("services.echo_cancellation.cancel_echo_in_wav", side_effect=RuntimeError("boom")) as cancel_fn, \
+        with patch("services.audio.echo_cancellation.cancel_echo_in_wav", side_effect=RuntimeError("boom")) as cancel_fn, \
              patch.object(runtime, "_run_transcription_job") as run_tx:
             runtime.finish_recording_job()
             cancel_fn.assert_called_once()
@@ -322,8 +322,8 @@ def test_transcription_runtime_cancel_discards_loopback_capture(tmp_path, monkey
     )
     fake_cap = MagicMock()
 
-    with patch("services.echo_cancellation.is_available", return_value=True), \
-         patch("services.echo_cancellation.LoopbackReferenceCapture", return_value=fake_cap):
+    with patch("services.audio.echo_cancellation.is_available", return_value=True), \
+         patch("services.audio.echo_cancellation.LoopbackReferenceCapture", return_value=fake_cap):
         assert runtime.start_recording() is True
         controller.recorder.is_recording = True
         assert runtime.cancel() is True

@@ -34,11 +34,18 @@ from PyQt6.QtWidgets import (
 )
 
 from config import config
-from services.components import component_coordinator
-from services.format_utils import format_file_size
-from services.history_manager import history_manager
-from services.hotkey_manager import USE_PYNPUT_BACKEND, format_hotkey_display, parse_hotkey
-from services.recorder import AudioRecorder
+from services.update.components import component_coordinator
+from services.cleanup.format_utils import format_file_size
+from services.storage.history_manager import history_manager
+from services.input.hotkey_manager import USE_PYNPUT_BACKEND, format_hotkey_display, parse_hotkey
+from services.audio.recorder import AudioRecorder
+from services.ai.settings import MeetingSettings, resolve_meeting_context_folder_path
+from services.cleanup.settings import CleanupSettings
+from services.speech.settings import SpeechSettings
+from services.storage.settings import StorageSettings
+from services.system.settings import SystemSettings
+from services.update.settings import UpdateSettings
+from services.walkthrough.settings import WalkthroughSettings
 from services.settings import (
     LEGACY_STREAMING_KEYS,
     HuggingFaceAccessPolicy,
@@ -52,42 +59,13 @@ from services.settings import (
     UiTheme,
     WalkthroughCopyFormat,
     WalkthroughPageSize,
-    resolve_developer_mode,
-    resolve_max_saved_recordings,
-    resolve_max_saved_recordings_bytes,
-    resolve_meeting_context_folder_enabled,
-    resolve_meeting_context_folder_path,
-    resolve_meeting_end_polish,
-    resolve_meeting_end_redecode,
-    resolve_meeting_redecode_coverage_guard,
-    resolve_meeting_end_report,
-    resolve_meeting_past_recall_enabled,
-    resolve_recording_trigger_mode,
-    resolve_meeting_server_bind,
-    resolve_meeting_server_port,
-    resolve_meeting_web_ui_enabled,
-    resolve_recording_overlay_clock,
-    resolve_recording_overlay_dot,
-    resolve_recording_overlay_look,
-    resolve_recording_overlay_text,
-    resolve_streaming_overlay_font_size,
-    resolve_streaming_overlay_layout,
-    resolve_ui_font_scale,
-    resolve_ui_theme,
-    resolve_transcript_cleanup_level,
-    resolve_transcript_cleanup_model,
-    resolve_transcript_cleanup_rules,
-    resolve_update_beta_track_enabled,
-    resolve_update_check_enabled,
-    resolve_update_notify_enabled,
-    resolve_update_restart_prompt_enabled,
     settings_manager,
 )
-from services.text_llm import (
+from services.ai.text_llm import (
     get_profile as get_text_llm_profile,
 )
-from services import cleanup_prompts
-from services.cleanup_prompts import CleanupLevel
+from services.cleanup import cleanup_prompts
+from services.cleanup.cleanup_prompts import CleanupLevel
 from ui_qt.dialogs import cleanup_levels
 from ui_qt.dialogs.cleanup_prompt_dialog import CleanupPromptDialog
 from ui_qt.dialogs.settings_binder import SettingsBinder
@@ -194,28 +172,15 @@ from ui_qt.widgets.hotkey_capture import (
 from ui_qt.widgets.hotkey_bindings import BindingShortcuts
 from ui_qt.widgets.hotkey_row import ReflowCard
 from ui_qt.widgets.settings_switch import SettingsSwitch
-from services.hotkey_conflicts import (
+from services.input.hotkey_conflicts import (
     PROFILE,
     STANDARD,
     STANDARD_LABELS,
     TRANSFORM,
     hotkey_conflict,
 )
-from services.settings import (
-    resolve_recording_hands_free_latch,
-    resolve_walkthrough_copy_format,
-    resolve_walkthrough_page_size,
-    resolve_walkthrough_show_about,
-    resolve_walkthrough_show_captions,
-    resolve_walkthrough_show_details,
-    resolve_walkthrough_title,
-    resolve_walkthrough_write_up,
-    resolve_walkthrough_write_up_agent,
-    resolve_walkthrough_write_up_instructions,
-    resolve_walkthrough_write_up_notes,
-)
 from ui_qt.widgets.cleanup_profiles_panel import CleanupProfilesPanel
-from services.cleanup_profiles import load_cleanup_profiles, profile_hotkey_conflict
+from services.cleanup.cleanup_profiles import load_cleanup_profiles, profile_hotkey_conflict
 from ui_qt.widgets.nav_rail import NavRail
 from ui_qt.widgets.recording_look_preview import RecordingLookPreview
 from ui_qt.widgets.segmented_bar import SegmentedBar
@@ -391,23 +356,23 @@ def _general_rail_value(settings: dict) -> str:
 
 
 def _meeting_after_rail_value(settings: dict) -> str:
-    if resolve_meeting_end_report(settings):
+    meeting = MeetingSettings.from_settings(settings)
+    if meeting.end_report:
         return "Report"
-    if resolve_meeting_end_polish(settings):
+    if meeting.end_polish:
         return "Polish"
-    if resolve_meeting_end_redecode(settings):
+    if meeting.end_redecode:
         return "Re-decode"
     return "Off"
 
 
 def _meeting_dashboard_rail_value(settings: dict) -> str:
-    if not resolve_meeting_web_ui_enabled(settings):
+    meeting = MeetingSettings.from_settings(settings)
+    if not meeting.web_ui_enabled:
         return "Off"
-    bind = resolve_meeting_server_bind(settings)
-    port = resolve_meeting_server_port(settings)
-    if bind != MeetingServerBind.LAN:
+    if meeting.server_bind != MeetingServerBind.LAN:
         return "Localhost"
-    return f"LAN · {'auto' if port == 0 else port}"
+    return f"LAN · {'auto' if meeting.server_port == 0 else meeting.server_port}"
 
 
 class _SettingsPage(QWidget):
@@ -1447,7 +1412,7 @@ class SettingsDialog(QDialog):
             "the window with their own Copy buttons."
         )
         if self._native_wayland:
-            from services.hyprland import available
+            from services.system.hyprland import available
             auto_paste_description += (
                 " On Hyprland, pasting uses the desktop's shortcut dispatcher. "
                 "Keep the destination app focused when you stop recording."
@@ -1589,18 +1554,18 @@ class SettingsDialog(QDialog):
         self._bindings.checkbox(
             self.update_notify_check,
             SettingsKey.UPDATE_NOTIFY_ENABLED,
-            resolve_update_notify_enabled,
+            SettingsKey.UPDATE_NOTIFY_ENABLED.read,
         )
         self.update_notify_check.toggled.connect(self._on_update_notify_toggled)
         self._bindings.checkbox(
             self.update_restart_prompt_check,
             SettingsKey.UPDATE_RESTART_PROMPT_ENABLED,
-            resolve_update_restart_prompt_enabled,
+            SettingsKey.UPDATE_RESTART_PROMPT_ENABLED.read,
         )
         self._bindings.checkbox(
             self.update_beta_check,
             SettingsKey.UPDATE_BETA_TRACK_ENABLED,
-            resolve_update_beta_track_enabled,
+            SettingsKey.UPDATE_BETA_TRACK_ENABLED.read,
         )
         self.update_beta_check.toggled.connect(self._on_update_beta_toggled)
 
@@ -1670,7 +1635,7 @@ class SettingsDialog(QDialog):
         self._bindings.combo(
             self.walkthrough_copy_format_combo,
             SettingsKey.WALKTHROUGH_COPY_FORMAT,
-            resolve_walkthrough_copy_format,
+            SettingsKey.WALKTHROUGH_COPY_FORMAT.read,
         )
 
         self.walkthrough_title_edit = QLineEdit()
@@ -1738,27 +1703,27 @@ class SettingsDialog(QDialog):
         self._bindings.line_edit(
             self.walkthrough_title_edit,
             SettingsKey.WALKTHROUGH_TITLE,
-            resolve_walkthrough_title,
+            SettingsKey.WALKTHROUGH_TITLE.read,
         )
         self._bindings.combo(
             self.walkthrough_page_size_combo,
             SettingsKey.WALKTHROUGH_PAGE_SIZE,
-            resolve_walkthrough_page_size,
+            SettingsKey.WALKTHROUGH_PAGE_SIZE.read,
         )
         self._bindings.checkbox(
             self.walkthrough_details_check,
             SettingsKey.WALKTHROUGH_SHOW_DETAILS,
-            resolve_walkthrough_show_details,
+            SettingsKey.WALKTHROUGH_SHOW_DETAILS.read,
         )
         self._bindings.checkbox(
             self.walkthrough_about_check,
             SettingsKey.WALKTHROUGH_SHOW_ABOUT,
-            resolve_walkthrough_show_about,
+            SettingsKey.WALKTHROUGH_SHOW_ABOUT.read,
         )
         self._bindings.checkbox(
             self.walkthrough_captions_check,
             SettingsKey.WALKTHROUGH_SHOW_CAPTIONS,
-            resolve_walkthrough_show_captions,
+            SettingsKey.WALKTHROUGH_SHOW_CAPTIONS.read,
         )
         self._build_walkthrough_write_up_group(layout)
 
@@ -1833,22 +1798,22 @@ class SettingsDialog(QDialog):
         self._bindings.checkbox(
             self.walkthrough_write_up_check,
             SettingsKey.WALKTHROUGH_WRITE_UP,
-            resolve_walkthrough_write_up,
+            SettingsKey.WALKTHROUGH_WRITE_UP.read,
         )
         self._bindings.combo(
             self.walkthrough_write_up_agent_combo,
             SettingsKey.WALKTHROUGH_WRITE_UP_AGENT,
-            resolve_walkthrough_write_up_agent,
+            SettingsKey.WALKTHROUGH_WRITE_UP_AGENT.read,
         )
         self._bindings.plain_text(
             self.walkthrough_write_up_edit,
             SettingsKey.WALKTHROUGH_WRITE_UP_INSTRUCTIONS,
-            resolve_walkthrough_write_up_instructions,
+            SettingsKey.WALKTHROUGH_WRITE_UP_INSTRUCTIONS.read,
         )
         self._bindings.checkbox(
             self.walkthrough_write_up_notes_check,
             SettingsKey.WALKTHROUGH_WRITE_UP_NOTES,
-            resolve_walkthrough_write_up_notes,
+            SettingsKey.WALKTHROUGH_WRITE_UP_NOTES.read,
         )
 
     def _label_write_up_agents(self) -> None:
@@ -1877,7 +1842,7 @@ class SettingsDialog(QDialog):
             self._label_write_up_agents()
 
     def _refresh_accessibility_status(self):
-        from services.hotkey_manager import is_accessibility_trusted
+        from services.input.hotkey_manager import is_accessibility_trusted
 
         trusted = is_accessibility_trusted()
         self.accessibility_status.setText(
@@ -1910,7 +1875,7 @@ class SettingsDialog(QDialog):
         margin = 32  # Wayland reports the whole output, bars included
         room = QSize(max(1, available.width() - 2 * margin),
                      max(1, available.height() - 2 * margin))
-        from services.desktop_session import use_omarchy_ui
+        from services.system.desktop_session import use_omarchy_ui
 
         minimum = QSize(360, 240) if use_omarchy_ui() else self.MINIMUM_SIZE
         self.setMinimumSize(minimum.boundedTo(room))
@@ -2409,7 +2374,7 @@ class SettingsDialog(QDialog):
         if cleanup_prompts.custom_prompt(settings):
             name = cleanup_prompts.CUSTOM_LABEL
         else:
-            name = CleanupLevel.LABELS[resolve_transcript_cleanup_level(settings)]
+            name = CleanupLevel.LABELS[CleanupSettings.from_settings(settings).level]
         for tile, button in self._cleanup_gates:
             button.setText(f"Turn on ({name})")
             needed = self._cleanup_gate_needed.get(tile)
@@ -2468,7 +2433,7 @@ class SettingsDialog(QDialog):
         self._meeting_bindings.checkbox(
             self.meeting_past_recall_check,
             SettingsKey.MEETING_PAST_RECALL_ENABLED,
-            resolve_meeting_past_recall_enabled,
+            SettingsKey.MEETING_PAST_RECALL_ENABLED.read,
         )
 
         self.meeting_context_folder_tile = SettingTile(
@@ -2487,7 +2452,7 @@ class SettingsDialog(QDialog):
         self._meeting_bindings.checkbox(
             self.meeting_context_folder_check,
             SettingsKey.MEETING_CONTEXT_FOLDER_ENABLED,
-            resolve_meeting_context_folder_enabled,
+            SettingsKey.MEETING_CONTEXT_FOLDER_ENABLED.read,
         )
 
         folder_row = QHBoxLayout()
@@ -2555,7 +2520,7 @@ class SettingsDialog(QDialog):
         self._meeting_bindings.checkbox(
             self.meeting_web_ui_check,
             SettingsKey.MEETING_WEB_UI_ENABLED,
-            resolve_meeting_web_ui_enabled,
+            SettingsKey.MEETING_WEB_UI_ENABLED.read,
         )
         self.meeting_web_ui_check.toggled.connect(self._on_meeting_web_ui_changed)
         self._tile_group(layout, "Browser sharing", [self.meeting_web_ui_tile], columns=1)
@@ -2602,7 +2567,7 @@ class SettingsDialog(QDialog):
         self._meeting_bindings.spin(
             self.meeting_port_spinbox,
             SettingsKey.MEETING_SERVER_PORT,
-            resolve_meeting_server_port,
+            SettingsKey.MEETING_SERVER_PORT.read,
         )
         self.meeting_port_tile = FieldTile(
             "Dashboard port",
@@ -2857,9 +2822,10 @@ class SettingsDialog(QDialog):
                 self.home.refresh_shortcut()
 
     def _load_hands_free_latch(self, settings: dict) -> None:
-        mode = resolve_recording_trigger_mode(settings)
+        speech = SpeechSettings.from_settings(settings)
+        mode = speech.recording_trigger_mode
         blocker = self.hands_free_latch_switch.blockSignals(True)
-        self.hands_free_latch_switch.setChecked(resolve_recording_hands_free_latch(settings))
+        self.hands_free_latch_switch.setChecked(speech.recording_hands_free_latch)
         self.hands_free_latch_switch.blockSignals(blocker)
         self.hands_free_latch_row.setVisible(mode == RecordingTriggerMode.PUSH_HOLD)
         self._update_record_row_description(mode)
@@ -3019,7 +2985,7 @@ class SettingsDialog(QDialog):
         self._meeting_bindings.checkbox(
             self.meeting_redecode_coverage_guard_check,
             SettingsKey.MEETING_REDECODE_COVERAGE_GUARD,
-            resolve_meeting_redecode_coverage_guard,
+            SettingsKey.MEETING_REDECODE_COVERAGE_GUARD.read,
         )
         self._tile_group(
             layout, "Meeting re-transcription", [self.meeting_redecode_coverage_guard_tile],
@@ -3447,10 +3413,13 @@ class SettingsDialog(QDialog):
         profile_count = len(load_cleanup_profiles(settings))
         self.rail.set_value(CLEANUP_PROFILES, f"{profile_count} profile{'' if profile_count == 1 else 's'}")
         self.rail.set_value(GENERAL, _general_rail_value(settings))
-        self.rail.set_value(APPEARANCE, f"{UiTheme.LABELS[resolve_ui_theme(settings)]} · "
-                            f"{RecordingOverlayLook.LABELS[resolve_recording_overlay_look(settings)]}")
+        prefs = SystemSettings.from_settings(settings)
+        cleanup_cfg = CleanupSettings.from_settings(settings)
+        walkthrough_cfg = WalkthroughSettings.from_settings(settings)
+        self.rail.set_value(APPEARANCE, f"{UiTheme.LABELS[prefs.ui_theme]} · "
+                            f"{RecordingOverlayLook.LABELS[prefs.recording_overlay_look]}")
         self.rail.set_value(RECORDING, settings_microphones.rail_value(settings))
-        model = resolve_transcript_cleanup_model(settings)
+        model = cleanup_cfg.model
         cleanup = cleanup_prompts.level_label(settings)
         if cleanup_prompts.resolve_level(settings) != CleanupLevel.NONE and model:
             cleanup = f"{cleanup} · {model}"
@@ -3459,7 +3428,7 @@ class SettingsDialog(QDialog):
         if rule_list is not None:
             rule_count = rule_list.count()
         else:
-            rule_count = len(resolve_transcript_cleanup_rules(settings))
+            rule_count = len(cleanup_cfg.rules)
         self.rail.set_value(CLEANUP_RULES, settings_cleanup_rules.rule_count_label(rule_count))
         self.rail.set_value(MEETING_CALLS, settings_meeting_calls.rail_value(settings))
         self.rail.set_value(MEETING_AFTER, _meeting_after_rail_value(settings))
@@ -3469,7 +3438,7 @@ class SettingsDialog(QDialog):
         self.rail.set_value(API_KEYS, settings_api_keys.rail_value(self._settings_snapshot()))
         self.rail.set_value(HOTKEYS, self._hotkey_rail_value())
         self.rail.set_value(
-            WALKTHROUGHS, "AI write-up on" if resolve_walkthrough_write_up(settings) else "As spoken"
+            WALKTHROUGHS, "AI write-up on" if walkthrough_cfg.write_up else "As spoken"
         )
         self.rail.set_value(DOWNLOADS, self.downloads.rail_value())
         self.rail.set_value(HOST_MODE, self._host_mode_rail_value(settings))
@@ -3478,7 +3447,7 @@ class SettingsDialog(QDialog):
             self.rail.set_value(BACKUP, "Off" if frequency == "off" else str(frequency).title())
         else:
             self.rail.set_value(BACKUP, "Local backups")
-        self.rail.set_value(ADVANCED, "Developer mode on" if resolve_developer_mode(settings) else "Developer mode off")
+        self.rail.set_value(ADVANCED, "Developer mode on" if prefs.developer_mode else "Developer mode off")
         for key, module in self._page_modules.items():
             # Every save redraws the rail, so one page's bad value must not
             # turn into a failed save on another page.
@@ -3628,7 +3597,7 @@ class SettingsDialog(QDialog):
         # The binding connected first, so the choice is already saved. Check
         # again soon, so the offer matches the track just chosen.
         if not self._loading:
-            from services.app_update import release_track_changed
+            from services.update.app_update import release_track_changed
 
             release_track_changed(settings_manager)
             self.notify_changed("updates")
@@ -3665,13 +3634,15 @@ class SettingsDialog(QDialog):
         }
         saved = settings_manager.load_all_settings()
         pending = {**saved, **edits}
+        pending_storage = StorageSettings.from_settings(pending)
+        saved_storage = StorageSettings.from_settings(saved)
         limits = (
-            resolve_max_saved_recordings(pending),
-            resolve_max_saved_recordings_bytes(pending),
+            pending_storage.max_saved_recordings,
+            pending_storage.max_saved_recordings_bytes,
         )
         if limits == (
-            resolve_max_saved_recordings(saved),
-            resolve_max_saved_recordings_bytes(saved),
+            saved_storage.max_saved_recordings,
+            saved_storage.max_saved_recordings_bytes,
         ):
             return
         if not self._confirm_recording_removal(*limits):
@@ -3734,9 +3705,10 @@ class SettingsDialog(QDialog):
     def _apply_retention_limit(self) -> None:
         try:
             settings = settings_manager.load_all_settings()
+            storage = StorageSettings.from_settings(settings)
             history_manager.set_retention(
-                resolve_max_saved_recordings(settings),
-                resolve_max_saved_recordings_bytes(settings),
+                storage.max_saved_recordings,
+                storage.max_saved_recordings_bytes,
             )
         except Exception as exc:
             logger.error("Couldn't apply recording retention: %s", exc, exc_info=True)
@@ -3991,7 +3963,7 @@ class SettingsDialog(QDialog):
         if bar is None:
             return
         settings = self._settings_snapshot()
-        level = resolve_transcript_cleanup_level(settings)
+        level = CleanupSettings.from_settings(settings).level
         custom = bool(cleanup_prompts.custom_prompt(settings))
         choice = cleanup_levels.CUSTOM if custom else level
         bar.buttons[-1].setEnabled(custom)
@@ -4008,7 +3980,7 @@ class SettingsDialog(QDialog):
     def _open_cleanup_prompt_editor(self) -> None:
         # With no custom prompt yet, start from the level's instructions.
         text = self.cleanup_prompt_edit.toPlainText().strip() or cleanup_prompts.preset(
-            resolve_transcript_cleanup_level(self._settings_snapshot())
+            CleanupSettings.from_settings(self._settings_snapshot()).level
         )
         dialog = CleanupPromptDialog(text, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -4019,7 +3991,7 @@ class SettingsDialog(QDialog):
         """Remove the custom prompt, after asking, so the level applies again."""
         settings = self._settings_snapshot()
         if cleanup_prompts.custom_prompt(settings) and not self._confirm_custom_prompt_removal(
-            resolve_transcript_cleanup_level(settings)
+            CleanupSettings.from_settings(settings).level
         ):
             return
         if self._persist_many({}, drops=(SettingsKey.TRANSCRIPT_CLEANUP_PROMPT,)):
@@ -4130,13 +4102,14 @@ class SettingsDialog(QDialog):
             self.meeting_calls.load(settings)
         if self._page_is_loading(MEETING_AFTER):
             self.meeting_after.load(settings)
+        meeting = MeetingSettings.from_settings(settings)
         if self._page_is_loading(MEETING_DASHBOARD):
-            _select_combo_data(self.meeting_bind_combo, resolve_meeting_server_bind(settings))
+            _select_combo_data(self.meeting_bind_combo, meeting.server_bind)
             self._update_meeting_bind_ui()
         if self._page_is_loading(MEETING_FAST):
             self.fast_judgments.load(settings)
         if self._page_is_loading(MEETING_INTELLIGENCE):
-            self.meeting_context_folder_path.setText(resolve_meeting_context_folder_path(settings))
+            self.meeting_context_folder_path.setText(meeting.context_folder_path)
 
     def _apply_audio_devices(self, generation, outcome, devices, _error):
         """Take a device list from the enumeration worker; stale lists are dropped."""
@@ -4372,7 +4345,7 @@ class SettingsDialog(QDialog):
         self._bindings.load(settings, start=self._initial_binding_start)
         self._load_cleanup_pages(settings)
         if self._page_is_loading(GENERAL):
-            self.update_check_check.setChecked(resolve_update_check_enabled(settings))
+            self.update_check_check.setChecked(UpdateSettings.from_settings(settings).check_enabled)
             self.update_notify_tile.setEnabled(self.update_check_check.isChecked())
         if self._page_is_loading(RECORDING):
             self._load_retention_settings(settings)
@@ -4387,12 +4360,12 @@ class SettingsDialog(QDialog):
         if self._page_is_loading(API_KEYS):
             self.api_keys.load(settings)
         if self._page_is_loading(ADVANCED):
-            self.developer_mode_check.setChecked(resolve_developer_mode(settings))
+            self.developer_mode_check.setChecked(SystemSettings.from_settings(settings).developer_mode)
         if self._page_is_loading(DOWNLOADS):
             policy = settings_manager.load_hf_access_policy()
             _select_combo_data(self.hf_policy_combo, policy)
         if self._page_is_loading(HOTKEYS):
-            trigger_mode = resolve_recording_trigger_mode(settings)
+            trigger_mode = SpeechSettings.from_settings(settings).recording_trigger_mode
             _select_combo_data(self.record_mode_combo, trigger_mode)
             self._load_hands_free_latch(settings)
             self.hotkey_bindings.load(settings)
@@ -4411,18 +4384,19 @@ class SettingsDialog(QDialog):
         self._update_cleanup_prompt_ui()
 
     def _load_appearance_settings(self, settings: dict) -> None:
-        _select_combo_data(self.ui_font_scale_combo, resolve_ui_font_scale(settings))
-        _select_combo_data(self.ui_theme_combo, resolve_ui_theme(settings))
-        self.streaming_font_size_spinbox.setValue(resolve_streaming_overlay_font_size(settings))
+        prefs = SystemSettings.from_settings(settings)
+        _select_combo_data(self.ui_font_scale_combo, prefs.ui_font_scale)
+        _select_combo_data(self.ui_theme_combo, prefs.ui_theme)
+        self.streaming_font_size_spinbox.setValue(prefs.streaming_overlay_font_size)
         self.streaming_layout_bar.setCurrentIndex(
-            StreamingOverlayLayout.ALL.index(resolve_streaming_overlay_layout(settings))
+            StreamingOverlayLayout.ALL.index(prefs.streaming_overlay_layout)
         )
-        look = resolve_recording_overlay_look(settings)
+        look = prefs.recording_overlay_look
         self.recording_look_bar.setCurrentIndex(RecordingOverlayLook.ALL.index(look))
         self.recording_look_preview.set_look(look)
-        self.recording_dot_switch.setChecked(resolve_recording_overlay_dot(settings))
-        self.recording_text_switch.setChecked(resolve_recording_overlay_text(settings))
-        self.recording_clock_switch.setChecked(resolve_recording_overlay_clock(settings))
+        self.recording_dot_switch.setChecked(prefs.recording_overlay_dot)
+        self.recording_text_switch.setChecked(prefs.recording_overlay_text)
+        self.recording_clock_switch.setChecked(prefs.recording_overlay_clock)
         self._show_overlay_parts()
 
     def _load_page_modules(self, settings: dict) -> None:

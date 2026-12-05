@@ -12,8 +12,8 @@ from unittest.mock import patch
 
 import pytest
 
-from services import components
-from services.components import (
+from services.update import components
+from services.update.components import (
     ComponentCanceled,
     ComponentCoordinator,
     ComponentError,
@@ -205,7 +205,7 @@ def test_built_in_catalog_ships_no_cudnn_wheel():
 
 def test_available_component_ids_by_platform():
     """Windows and Linux x86_64 offer GPU+agent; Linux adds the NVIDIA speech runtimes."""
-    with patch("services.gpu_info.nvidia_gpu", return_value=None), patch.object(
+    with patch("services.system.gpu_info.nvidia_gpu", return_value=None), patch.object(
         components.sys, "platform", "linux"
     ), patch.object(
         components.platform_module, "machine", return_value="x86_64"
@@ -279,7 +279,7 @@ def test_available_component_ids_by_platform():
 
 
 def test_linux_offers_the_vulkan_speech_runtime_only_where_it_is_needed(monkeypatch):
-    from services import gpu_info
+    from services.system import gpu_info
 
     installed = set()
     monkeypatch.setattr(components, "current_platform_tag", lambda *args: components.PLATFORM_LINUX_X86_64)
@@ -373,7 +373,7 @@ def test_read_manifest_rejects_malformed_shapes(component_root):
 
 
 def test_boolean_manifest_cannot_activate_component(component_root):
-    from services.component_runtime import activate_component
+    from services.update.component_runtime import activate_component
 
     target = Path(components.component_dir(ComponentId.MEETING_AGENT))
     target.mkdir(parents=True, exist_ok=True)
@@ -1354,7 +1354,7 @@ def test_free_space_check_raises_when_short(component_root):
     class _Usage:
         free = 1024
 
-    with patch("services.components.shutil.disk_usage", return_value=_Usage()):
+    with patch("services.update.components.shutil.disk_usage", return_value=_Usage()):
         with pytest.raises(ComponentError, match="disk space"):
             components._check_free_space(10 * 1024 * 1024 * 1024)
 
@@ -1363,7 +1363,7 @@ def test_free_space_check_passes_when_ample(component_root):
     class _Usage:
         free = 100 * 1024 * 1024 * 1024
 
-    with patch("services.components.shutil.disk_usage", return_value=_Usage()):
+    with patch("services.update.components.shutil.disk_usage", return_value=_Usage()):
         components._check_free_space(1024)  # must not raise
 
 

@@ -80,6 +80,6 @@ assert not imports, imports
 
 
 def test_package_multiprocessing_check_spawns_a_clean_worker():
-    from services.package_checks import check_multiprocessing
+    from services.system.package_checks import check_multiprocessing
 
     check_multiprocessing()

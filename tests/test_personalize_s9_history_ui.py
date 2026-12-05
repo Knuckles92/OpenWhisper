@@ -10,11 +10,11 @@ import pytest
 from PyQt6.QtWidgets import QApplication, QWidget
 
 import tests.test_personalize_s9_audio_player as player_tests
-from services.models import TranscriptionHistory
+from services.storage.models import TranscriptionHistory
 
 
 def _history():
-    return importlib.import_module("services.history_manager")
+    return importlib.import_module("services.storage.history_manager")
 
 
 def _playback():
@@ -196,7 +196,7 @@ def test_the_dialog_toggles_original_and_ai_and_uses_the_shown_version():
 def test_a_legacy_entry_can_be_undone_from_the_dialog():
     from ui_qt.dialogs.history_entry_dialog import HistoryEntryDialog
 
-    database = importlib.import_module("services.database").db
+    database = importlib.import_module("services.storage.database").db
     database.add_history_entry(entry_id="legacy", text="Clean.", raw_text="clean um",
                                timestamp="2026-01-01T09:00:00", model="base",
                                source_name="Quick Record")

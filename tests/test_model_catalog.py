@@ -4,8 +4,8 @@ import pytest
 from dataclasses import FrozenInstanceError
 
 from config import config
-from services.hf_access import format_download_size, resolve_model_repo
-from services.model_catalog import MODEL_CATALOG, get_model_details
+from services.speech.hf_access import format_download_size, resolve_model_repo
+from services.speech.model_catalog import MODEL_CATALOG, get_model_details
 
 
 class TestModelCatalog:

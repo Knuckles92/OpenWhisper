@@ -921,7 +921,7 @@ def _preview_runtime(backend):
 
 def test_live_preview_waits_for_the_host_then_decodes_there(paired_backend, engine):
     from services.settings import SettingsKey, settings_manager
-    from services.streaming_transcriber import StreamingTranscriber
+    from services.speech.streaming_transcriber import StreamingTranscriber
 
     settings_manager.save_setting(SettingsKey.STREAMING_ENABLED, True)
     runtime, controller = _preview_runtime(paired_backend)
@@ -1060,7 +1060,8 @@ def test_a_host_that_cannot_switch_lists_nothing_and_refuses(host):
 
 
 def test_host_models_are_the_downloaded_ones_with_a_runtime_here(monkeypatch):
-    from services import components, hf_access
+    from services.update import components
+    from services.speech import hf_access
     from services.local_asr import cache
     from services.remote_asr.engines import host_models
 

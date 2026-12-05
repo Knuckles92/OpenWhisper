@@ -195,7 +195,7 @@ class MeetingCapture:
         ):
             return None
         try:
-            from services.echo_cancellation import is_available
+            from services.audio.echo_cancellation import is_available
 
             if not is_available():
                 logger.info(

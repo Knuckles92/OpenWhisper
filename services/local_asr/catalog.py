@@ -252,7 +252,7 @@ def backend_supported_here(backend: str, platform_tag: str | None = None) -> boo
         return True
     if backend not in BACKENDS:
         return False
-    from services.components import current_platform_tag
+    from services.update.components import current_platform_tag
 
     tag = platform_tag or current_platform_tag()
     if tag is None:  # a platform no runtime is published for
@@ -279,7 +279,7 @@ def model_supported_here(key: str, platform_tag: str | None = None) -> bool:
     model = MODELS.get(key)
     if model is None:
         return True
-    from services.components import current_platform_tag
+    from services.update.components import current_platform_tag
 
     tag = platform_tag or current_platform_tag()
     if model.platforms and tag not in model.platforms:
@@ -382,8 +382,8 @@ def nvidia_gpu_runtime() -> str:
     except on a card older than Turing where this platform has the Vulkan
     release. A card of unknown compute capability keeps CUDA.
     """
-    from services.components import component_is_published
-    from services.gpu_info import nvidia_gpu
+    from services.update.components import component_is_published
+    from services.system.gpu_info import nvidia_gpu
 
     gpu = nvidia_gpu()
     capability = gpu.compute_capability if gpu is not None else None
@@ -395,7 +395,7 @@ def nvidia_gpu_runtime() -> str:
 
 def apple_silicon() -> bool:
     """True on an Apple Silicon Mac, where Auto means the Apple GPU, never CUDA."""
-    from services.components import current_platform_tag
+    from services.update.components import current_platform_tag
 
     return current_platform_tag() == "darwin_arm64"
 
@@ -406,7 +406,7 @@ def uses_transcribe_cpp(backend: str) -> bool:
     if backend != "qwen_asr":
         return False
 
-    from services.components import current_platform_tag
+    from services.update.components import current_platform_tag
 
     return current_platform_tag() in ("win_amd64", "linux_x86_64")
 
@@ -426,7 +426,7 @@ def runtime_id(backend: str, device: str) -> str:
 
 
 def resolve_runtime(backend: str, requested: str) -> tuple[str, str]:
-    from services.components import is_installed
+    from services.update.components import is_installed
 
     if backend == "parakeet_mlx":
         if requested not in ("auto", "cpu"):
@@ -491,10 +491,10 @@ def gpu_runtime_offer(model_name: str, settings: dict) -> str | None:
     computer can load it. None otherwise, and for an explicit CPU or CUDA
     choice, which ``missing_runtime`` already answers.
     """
-    from services.components import (
+    from services.update.components import (
         catalog_entry_for_platform, check_compatibility, component_is_published, is_installed,
     )
-    from services.gpu_info import nvidia_gpu
+    from services.system.gpu_info import nvidia_gpu
 
     model = MODELS.get(model_name)
     if (model is None or model.backend not in ("parakeet", "nemotron") or apple_silicon()
@@ -519,7 +519,7 @@ def gpu_runtime_offer(model_name: str, settings: dict) -> str | None:
 
 
 def missing_runtime(model_name: str, settings: dict) -> str | None:
-    from services.components import (
+    from services.update.components import (
         catalog_entry_for_platform, check_compatibility, component_is_published, is_installed,
     )
 

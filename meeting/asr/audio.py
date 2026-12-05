@@ -14,7 +14,7 @@ from typing import Tuple
 
 import numpy as np
 
-from services.streaming_transcriber import fft_resample
+from services.speech.streaming_transcriber import fft_resample
 
 logger = logging.getLogger(__name__)
 

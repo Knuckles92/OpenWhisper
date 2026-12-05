@@ -9,9 +9,9 @@ from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QComboBox, QLineEdit
 
-from services import guided_setup
-from services.audio_devices import InputDevice
-from services.hotkey_manager import format_hotkey_display
+from services.system import guided_setup
+from services.audio.audio_devices import InputDevice
+from services.input.hotkey_manager import format_hotkey_display
 from services.settings import SettingsKey, SettingsManager
 from ui_qt.dialogs import guided_setup as setup_ui
 from ui_qt.dialogs import settings_dialog, settings_downloads, settings_models
@@ -101,7 +101,7 @@ def test_speech_status_is_unknown_for_engines_without_a_local_model(settings, ex
 
 def test_speech_status_counts_a_missing_runtime_as_not_downloaded():
     with patch("services.local_asr.catalog.missing_runtime", return_value="asr-nvidia-cpu"), patch(
-        "services.hf_access.is_model_cached", return_value=True
+        "services.speech.hf_access.is_model_cached", return_value=True
     ):
         assert guided_setup.speech_model_downloaded({SettingsKey.SELECTED_MODEL: "parakeet"}) is False
 
@@ -396,8 +396,8 @@ def test_missing_key_is_shown_without_network_probe():
     ("claude_code", "Claude Code"), ("codex", "Codex"), ("opencode_cli", "OpenCode"),
 ])
 def test_cleanup_agent_summary_uses_sign_in_without_probing(agent_id, name, monkeypatch):
-    monkeypatch.setattr("services.installed_agents.cached_scan", lambda: None)
-    with patch("services.installed_agents.resolve_agent") as probe:
+    monkeypatch.setattr("services.ai.installed_agents.cached_scan", lambda: None)
+    with patch("services.ai.installed_agents.resolve_agent") as probe:
         result = setup_ui.provider_summary({
             SettingsKey.TRANSCRIPT_CLEANUP_PROVIDER: agent_id,
             SettingsKey.TRANSCRIPT_CLEANUP_MODEL: "",

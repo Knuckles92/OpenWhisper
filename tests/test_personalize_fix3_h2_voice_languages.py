@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QMenu
 
-from services import dictation_language, dictation_pipeline
+from services.speech import dictation_language, dictation_pipeline
 from services.settings import SettingsKey, settings_manager
 from ui_qt.dialogs import settings_dialog as settings_dialog_module
 from ui_qt.dialogs import settings_downloads as downloads_module

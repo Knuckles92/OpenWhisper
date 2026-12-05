@@ -101,7 +101,8 @@ def test_requests_use_a_supported_language_even_before_controls_open(monkeypatch
 
 
 def test_remote_choices_validate_language_before_persisting(monkeypatch):
-    from services import components, gpu_info
+    from services.update import components
+    from services.system import gpu_info
     from services.remote_asr.runtime import runtime_state, validate_runtime
     monkeypatch.setattr(components, "is_installed", lambda _: True)
     monkeypatch.setattr(gpu_info, "nvidia_gpu", lambda: None)

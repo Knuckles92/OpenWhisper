@@ -6,8 +6,8 @@ import urllib.error
 
 import pytest
 
-from services import components
-from services.components import ComponentCanceled, ComponentError
+from services.update import components
+from services.update.components import ComponentCanceled, ComponentError
 from tests.fakes.http_response import Response
 
 BODY = b"component-payload"

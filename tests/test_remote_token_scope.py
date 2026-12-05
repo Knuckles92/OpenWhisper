@@ -6,7 +6,7 @@ credential name let each overwrite the other's token.
 from __future__ import annotations
 
 import config
-from services import credentials
+from services.storage import credentials
 from services.remote_asr import settings as remote_settings
 from services.remote_asr.client import PairingResult
 

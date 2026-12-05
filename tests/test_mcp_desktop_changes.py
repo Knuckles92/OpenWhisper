@@ -8,7 +8,7 @@ import pytest
 from PyQt6.QtCore import QObject
 from PyQt6.QtWidgets import QApplication
 
-from services.models import TranscriptionHistory
+from services.storage.models import TranscriptionHistory
 from services.settings import SettingsKey, UiTheme, settings_manager
 from ui_qt.ui_controller import UIController
 from ui_qt.widgets.history_sidebar import HistoryItemWidget

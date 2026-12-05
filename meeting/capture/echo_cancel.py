@@ -94,7 +94,7 @@ class MeetingEchoCanceller:
             nbytes = int(arr.nbytes)
             if nbytes == 0 or nbytes > self._max_bytes:
                 return
-            from services.echo_cancellation import ReferenceBlock
+            from services.audio.echo_cancellation import ReferenceBlock
 
             block = ReferenceBlock(
                 t_mono=float(t_meeting),
@@ -155,7 +155,7 @@ class MeetingEchoCanceller:
             return mic
 
         try:
-            from services.echo_cancellation import (
+            from services.audio.echo_cancellation import (
                 build_aligned_reference_16k,
                 cancel_echo,
             )
@@ -255,7 +255,7 @@ def cancel_session_echo(
         return mic, False
 
     try:
-        from services.echo_cancellation import (
+        from services.audio.echo_cancellation import (
             cancel_echo,
             is_available,
             resample_int16_mono,

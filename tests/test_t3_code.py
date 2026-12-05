@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from services import t3_code
+from services.ai import t3_code
 
 
 class _Proc:

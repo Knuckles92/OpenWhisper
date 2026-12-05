@@ -183,7 +183,7 @@ if (-not $SkipInstaller) {
 
 $OutputDir = Join-Path $RepoRoot 'installer\Output'
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
-$SetupOnlyWindows = (& $Python -c "from services.update_contract import is_setup_bridge_release; print(is_setup_bridge_release('$Version'))").Trim() -eq 'True'
+$SetupOnlyWindows = (& $Python -c "from services.update.update_contract import is_setup_bridge_release; print(is_setup_bridge_release('$Version'))").Trim() -eq 'True'
 
 $PreviousEditionEnv = $env:OPENWHISPER_EDITION
 $BuiltArtifacts = @{}

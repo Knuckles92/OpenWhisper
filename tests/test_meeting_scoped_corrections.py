@@ -8,7 +8,7 @@ from meeting.state.schema import MeetingState
 from meeting.state.store import MeetingStateStore
 from meeting.state.segment_ops import handle_segment_op, make_segment_handler
 from meeting.interfaces import OpResult
-from services.models import MeetingSegment
+from services.storage.models import MeetingSegment
 from tests.helpers import make_meeting, make_segment
 
 

@@ -16,7 +16,7 @@ import logging
 import os
 from dataclasses import dataclass
 
-from services import t3_code
+from services.ai import t3_code
 from services.actions import agents
 from services.actions.model import AGENT_NAMES
 from services.settings import SettingsKey, settings_manager

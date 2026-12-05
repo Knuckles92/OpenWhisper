@@ -17,8 +17,8 @@ from datetime import date
 from types import MappingProxyType
 from typing import Callable, Dict, Any, Final, List, Mapping, Tuple, Optional, TypeVar
 from config import config
-from services import openai_retirement
-from services.batch_upload import BatchRelation
+from services.speech import openai_retirement
+from services.speech.batch_upload import BatchRelation
 
 logger = logging.getLogger(__name__)
 SettingsMutationResult = TypeVar("SettingsMutationResult")
@@ -1278,7 +1278,7 @@ def seed_new_install_settings(manager=None) -> bool:
     is_new = getattr(manager, "is_new_install", None)
     if not callable(is_new) or not is_new():
         return False
-    from services.app_styles import NEW_INSTALL_TONES
+    from services.cleanup.app_styles import NEW_INSTALL_TONES
 
     def seed(settings: Dict[str, Any]) -> bool:
         if SettingsKey.APP_STYLE_TONES in settings:
@@ -1412,7 +1412,7 @@ resolve_recording_overlay_dot = _bool_resolver(SettingsKey.RECORDING_OVERLAY_DOT
 resolve_recording_overlay_text = _bool_resolver(SettingsKey.RECORDING_OVERLAY_TEXT)
 resolve_recording_overlay_clock = _bool_resolver(SettingsKey.RECORDING_OVERLAY_CLOCK)
 def resolve_ui_theme(settings: Optional[Mapping[str, Any]] = None) -> str:
-    from services.desktop_session import use_omarchy_ui
+    from services.system.desktop_session import use_omarchy_ui
 
     if settings is None:
         settings = settings_manager.load_all_settings()
@@ -1603,7 +1603,7 @@ def resolve_transcript_cleanup_prompt(
     if settings is None:
         settings = settings_manager.load_all_settings()
     # cleanup_prompts imports this module.
-    from services import cleanup_prompts
+    from services.cleanup import cleanup_prompts
 
     return cleanup_prompts.base_prompt(
         settings, resolve_transcript_cleanup_level(settings)
@@ -1614,7 +1614,7 @@ def _known_text_llm_profile_ids(
     settings: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, ...]:
     try:
-        from services.text_llm import known_profile_ids
+        from services.ai.text_llm import known_profile_ids
 
         return known_profile_ids(settings)
     except Exception:
@@ -1626,7 +1626,7 @@ def default_transcript_cleanup_model(provider: str) -> str:
     if provider in TranscriptCleanupProvider.INSTALLED:
         return ""
     try:
-        from services.text_llm import default_model_for_profile, get_profile
+        from services.ai.text_llm import default_model_for_profile, get_profile
 
         profile = get_profile(provider)
         if profile is not None:
@@ -1776,7 +1776,7 @@ def resolve_meeting_speech(settings: Optional[Dict[str, Any]] = None) -> Meeting
     if engine == "remote":
         return MeetingSpeech("remote", own)
     if engine == "local_whisper":
-        from services.whisper_sources import custom_models
+        from services.speech.whisper_sources import custom_models
 
         model = settings.get(SettingsKey.WHISPER_MODEL)
         if model not in [*config.WHISPER_MODEL_CHOICES, *custom_models(settings)]:
@@ -1859,7 +1859,7 @@ def _own_meeting_model(settings: Dict[str, Any]) -> str:
         return extra
     model = settings.get(SettingsKey.MEETING_WHISPER_MODEL)
     if isinstance(model, str):
-        from services.whisper_sources import custom_models
+        from services.speech.whisper_sources import custom_models
         if model in [*config.WHISPER_MODEL_CHOICES, *custom_models(settings)]:
             return model
     from config import parakeet_default_supported
@@ -1908,7 +1908,7 @@ def resolve_meeting_llm_profile(
     settings: Optional[Dict[str, Any]] = None,
 ):
     """Return the ``TextLLMProfile`` used for meeting intelligence."""
-    from services.text_llm import builtin_profile, get_profile
+    from services.ai.text_llm import builtin_profile, get_profile
 
     if settings is None:
         settings = settings_manager.load_all_settings()
@@ -1920,7 +1920,7 @@ def resolve_meeting_llm_endpoint(
     settings: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Return a non-secret meeting endpoint snapshot dict."""
-    from services.text_llm import snapshot_from_profile
+    from services.ai.text_llm import snapshot_from_profile
 
     profile = resolve_meeting_llm_profile(settings)
     return snapshot_from_profile(profile, resolve_meeting_llm_model(settings)).to_dict()

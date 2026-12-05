@@ -2,7 +2,7 @@
 import asyncio
 import logging
 
-from services.asyncio_utils import quiet_connection_lost
+from services.system.asyncio_utils import quiet_connection_lost
 
 
 def _run_callback(callback):

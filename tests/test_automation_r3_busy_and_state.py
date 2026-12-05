@@ -15,7 +15,7 @@ from config import config
 from services.actions.model import Action, ActionKind
 from services.automation.app_control import QtAppControl
 from services.automation.control import ControlError
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.runtime import transcription
 from services.settings import SettingsKey
 from tests import test_automation_fix2_pipeline as fix2

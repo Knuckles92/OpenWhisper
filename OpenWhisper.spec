@@ -25,7 +25,7 @@ REPO_ROOT = Path(SPECPATH).resolve()
 sys.path.insert(0, str(REPO_ROOT))
 
 from _version import __version__  # noqa: E402
-from services.edition import (  # noqa: E402
+from services.system.edition import (  # noqa: E402
     EDITION_CLIENT,
     EDITION_FULL,
     VALID_EDITIONS,
@@ -111,7 +111,7 @@ hiddenimports = [
     # SQLAlchemy resolves dialects by name at runtime, so static analysis
     # cannot see this one.
     "sqlalchemy.dialects.sqlite",
-    "services.models",
+    "services.storage.models",
     # Knowledge-folder extractors (imported lazily from meeting/context_folder).
     "pypdf",
     "docx",

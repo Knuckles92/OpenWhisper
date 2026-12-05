@@ -1,7 +1,7 @@
 """A restored backup brings actions back the way the app reads them, safely off."""
 
 from services.actions.model import load_actions
-from services.backup import _sanitize_settings
+from services.storage.backup import _sanitize_settings
 from services.settings import SettingsKey
 
 LINK_TEMPLATE = "https://api.example.com/x?key=LINK-KEY&q={text}"

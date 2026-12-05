@@ -13,10 +13,10 @@ from urllib.error import HTTPError
 
 import pytest
 
-from services import app_update as download
-from services import app_update_apply as apply
-from services import setup_update, update_data
-from services.update_contract import (
+from services.update import app_update as download
+from services.update import app_update_apply as apply
+from services.update import setup_update, update_data
+from services.update.update_contract import (
     APP_EXE_NAME,
     MANIFEST_NAME,
     TransactionState,
@@ -353,7 +353,7 @@ def test_new_work_at_download_completion_can_decline_restart():
 
 
 def test_bridge_policy_is_enforced_at_the_minimum_version():
-    from services.update_contract import (
+    from services.update.update_contract import (
         MINIMUM_UPDATER_VERSION,
         is_setup_bridge_release,
         parse_strict_version,

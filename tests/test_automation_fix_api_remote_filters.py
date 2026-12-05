@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from services.agent_mcp.app import create_app
 from services.automation import api, filters, permissions
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from tests.test_automation_api_routes import FakeSettings
 
 TOKEN = "remote-filters-token-" + "f" * 32

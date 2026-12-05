@@ -55,8 +55,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services import installed_agents
-from services.installed_agents import (
+from services.ai import installed_agents
+from services.ai.installed_agents import (
     AGENT_ORDER,
     AGENT_SPECS,
     AgentModel,

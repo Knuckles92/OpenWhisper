@@ -23,8 +23,8 @@ from services.actions.model import Action, ActionKind
 from services.agent_mcp.app import create_app
 from services.automation import app_control, events, permissions
 from services.automation.control import set_app_control
-from services.database import DatabaseManager
-from services.dictation_pipeline import JobMode
+from services.storage.database import DatabaseManager
+from services.speech.dictation_pipeline import JobMode
 from services.focus_context import ContextCaptureService, FocusSnapshot
 from services.runtime import command, transcription
 from services.runtime.command import CommandRuntime

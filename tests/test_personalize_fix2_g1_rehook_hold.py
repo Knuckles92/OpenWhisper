@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 
 import services.settings  # noqa: F401  (bind the real settings before stubbed configs)
-from services import _mouse_hook_win
+from services.input import _mouse_hook_win
 from services.runtime.hotkeys import HotkeyRuntime
 from services.settings import RecordingTriggerMode
 from tests.test_personalize_s6_backends import (
@@ -180,7 +180,7 @@ class _User32(_FakeUser32):
 
 
 def test_real_mouse_hook_delivers_the_release_after_a_refresh(runtime, monkeypatch):
-    monkeypatch.setattr("services.diagnostics.record_metrics", lambda **_values: None)
+    monkeypatch.setattr("services.system.diagnostics.record_metrics", lambda **_values: None)
     manager = _wired_windows_manager(runtime)
     manager._mouse_hook = _mouse_hook_win.MouseButtonHook(
         manager._claims_mouse_button, manager._on_mouse_button,

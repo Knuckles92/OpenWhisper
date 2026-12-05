@@ -9,9 +9,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from services import installed_agents
+from services.ai import installed_agents
 from services.actions import agents, launch
-from services.installed_agents import InstalledAgent
+from services.ai.installed_agents import InstalledAgent
 
 WORDS = "Fix the build & ship it? 100% #now / ünïcödé 日本 \"q\" 'x' --help\nline two"
 HOME = os.path.expanduser("~")

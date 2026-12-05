@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from services import audio_devices
-from services.audio_devices import (
+from services.audio import audio_devices
+from services.audio.audio_devices import (
     InputDevice,
     display_name,
     list_input_devices,

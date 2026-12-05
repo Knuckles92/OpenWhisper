@@ -16,7 +16,7 @@ import pytest
 from services.automation import filters
 from services.automation.channel_bridge import channel_params
 from services.automation.models import BEFORE_CLEANUP
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.settings import SettingsKey
 from tests import test_automation_hooks_filters as hooks
 from tests import test_automation_r2_program_words_pipeline as words

@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 from PyQt6.QtWidgets import QMenu
 
-from services import dictation_language
+from services.speech import dictation_language
 from services.settings import SettingsKey, settings_manager
 from ui_qt.dialogs.settings_destinations import VOICE_MODEL
 from ui_qt.overlays.waveform_overlay import WaveformOverlay

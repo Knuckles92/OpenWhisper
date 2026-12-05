@@ -6,7 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from services import component_runtime, components, gpu_info
+from services.update import component_runtime, components
+from services.system import gpu_info
 from services.remote_asr.client import RemoteEngineError
 from services.remote_asr.dependencies import HostRuntimeInstaller, dependency_options
 from services.settings import SettingsKey, settings_manager

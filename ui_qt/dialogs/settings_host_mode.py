@@ -36,8 +36,8 @@ from PyQt6.QtWidgets import (
 )
 
 from config import config, user_data_path
-from services.format_utils import format_file_size
-from services.desktop_session import use_omarchy_ui
+from services.cleanup.format_utils import format_file_size
+from services.system.desktop_session import use_omarchy_ui
 from services.remote_asr import invite as remote_invite
 from services.remote_asr import protocol
 from services.remote_asr import settings as remote_settings

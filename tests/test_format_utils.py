@@ -2,8 +2,8 @@
 
 from datetime import datetime, timezone, timedelta
 
-from services.format_utils import format_audio_duration, format_timestamp
-from services.models import TranscriptionHistory
+from services.cleanup.format_utils import format_audio_duration, format_timestamp
+from services.storage.models import TranscriptionHistory
 
 
 def test_format_audio_duration_keeps_subsecond_precision():

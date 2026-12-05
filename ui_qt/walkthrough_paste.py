@@ -47,8 +47,8 @@ class WalkthroughPaste(QObject):
         self._prompt = ""
 
     def start(self, result, target) -> None:
-        from services.hotkey_manager import is_accessibility_trusted
-        from services.synthetic_keys import modifiers_held
+        from services.input.hotkey_manager import is_accessibility_trusted
+        from services.input.synthetic_keys import modifiers_held
 
         if self.busy:
             return
@@ -95,7 +95,7 @@ class WalkthroughPaste(QObject):
                 return
             # New modifiers pressed during the PDF's read window must not turn
             # Ctrl+V into a different command. This check never waits on Qt.
-            from services.synthetic_keys import modifiers_held
+            from services.input.synthetic_keys import modifiers_held
 
             if modifiers_held():
                 self.report("PDF paste sent; instructions stopped because modifier keys are held")

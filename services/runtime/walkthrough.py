@@ -25,8 +25,8 @@ from typing import TYPE_CHECKING, Optional
 
 from PyQt6.QtCore import QObject, QRect, Qt, QTimer, pyqtSignal
 
-from services._mouse_hook_win import MouseButtonHook
-from services._mouse_monitor_mac import MouseClickMonitor
+from services.input._mouse_hook_win import MouseButtonHook
+from services.input._mouse_monitor_mac import MouseClickMonitor
 from services.settings import (
     SettingsKey,
     WalkthroughSnapMode,
@@ -40,8 +40,8 @@ from services.walkthrough.session import ScreenshotNotSaved, WalkthroughSession
 
 if TYPE_CHECKING:
     from PyQt6.QtGui import QImage
-    from services.application_controller import ApplicationController
-    from services.recording_journal import RecordingJournal
+    from services.audio.recording_journal import RecordingJournal
+    from services.runtime.protocols import WalkthroughHost
     from services.walkthrough.session import Shot
 
 logger = logging.getLogger(__name__)
@@ -85,7 +85,7 @@ class WalkthroughRuntime(QObject):
     _click_received = pyqtSignal(object, int, int, float)
     _mark_shortcut_received = pyqtSignal(object, str)
 
-    def __init__(self, controller: "ApplicationController"):
+    def __init__(self, controller: "WalkthroughHost"):
         super().__init__()
         self.controller = controller
         # The open snap overlay (a SnapSession), and the walkthrough it adds
@@ -159,7 +159,7 @@ class WalkthroughRuntime(QObject):
         """Restore the board and seed the next capture's journal off the Qt thread."""
         from PyQt6.QtGui import QImageReader
         from services.walkthrough.library import recovery_session
-        from ui_qt.widgets.walkthrough_panel import THUMB_PX
+        from services.walkthrough.session import WALKTHROUGH_THUMB_PX
 
         session = recovery_session(folder, resume=True)
         previews = []
@@ -169,7 +169,13 @@ class WalkthroughRuntime(QObject):
             reader = QImageReader(str(shot.path))
             size = reader.size()
             if size.isValid():
-                reader.setScaledSize(size.scaled(THUMB_PX, THUMB_PX, Qt.AspectRatioMode.KeepAspectRatio))
+                reader.setScaledSize(
+                    size.scaled(
+                        WALKTHROUGH_THUMB_PX,
+                        WALKTHROUGH_THUMB_PX,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                    )
+                )
             previews.append((shot, reader.read()))
         journal = self.controller.recorder.prepare_resume(folder / session.audio_name)
         if cancel.is_set():
@@ -357,8 +363,8 @@ class WalkthroughRuntime(QObject):
     def _start_live_drawing(
         self, session: WalkthroughSession, settings: dict, *, auto_mode: bool
     ):
-        from services.hotkey_conflicts import hotkey_conflict
-        from services.hotkey_manager import format_hotkey_display
+        from services.input.hotkey_conflicts import hotkey_conflict
+        from services.input.hotkey_manager import format_hotkey_display
 
         manager = self.controller.hotkey_manager
         shortcuts = {
@@ -597,10 +603,9 @@ class WalkthroughRuntime(QObject):
         if session is self._session:
             if image is not None:
                 if marks or crop is not None:
-                    from ui_qt.snap import export
-
-                    selection = crop if crop is not None else export.logical_rect(image)
-                    image = export.render(image, selection, marks)
+                    image = self._ui.render_walkthrough_snap(
+                        image, crop=crop, marks=marks
+                    )
                 self._keep_walkthrough_shot(
                     session, image, automatic=automatic, kept_at_s=kept_at_s,
                     source_rect=source_rect if source_rect is not None
@@ -757,7 +762,7 @@ class WalkthroughRuntime(QObject):
 
     @staticmethod
     def _snap_shortcut() -> str:
-        from services.hotkey_manager import format_hotkey_display
+        from services.input.hotkey_manager import format_hotkey_display
 
         return format_hotkey_display(settings_manager.load_hotkey_settings().get("screenshot") or "")
 

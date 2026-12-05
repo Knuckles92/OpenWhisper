@@ -8,7 +8,7 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-source = ROOT.parent/'source/services/components.py'
+source = ROOT.parent/'source/services/update/components.py'
 tree = ast.parse(source.read_text(encoding='utf-8'))
 spec = next(ast.literal_eval(n.value) for n in tree.body
             if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)

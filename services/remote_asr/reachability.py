@@ -117,7 +117,7 @@ def host_notes(lan, addresses: Sequence, profiles: Optional[Sequence[NetworkProf
     (None while they haven't been read), ``discovery_error`` why discovery
     isn't answering.
     """
-    from services.lan_address import LAN, VPN
+    from services.system.lan_address import LAN, VPN
 
     notes = []
     if lan is not None and lan.kind == LAN and profiles:

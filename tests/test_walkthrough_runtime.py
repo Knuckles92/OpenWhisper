@@ -13,8 +13,9 @@ import numpy as np
 import pytest
 from PyQt6.QtGui import QColor, QImage
 
-from services import dictation_pipeline, focus_context
-from services.dictation_pipeline import JobMode
+from services.speech import dictation_pipeline
+from services import focus_context
+from services.speech.dictation_pipeline import JobMode
 from services.runtime import transcription
 from services.runtime.transcription import TranscriptionRuntime
 from services.settings import SettingsKey
@@ -326,7 +327,7 @@ def test_canceling_recovery_keeps_the_original_draft_for_another_try(h, monkeypa
 
 def test_resume_button_reopens_the_same_board_and_appends_microphone_audio(h, monkeypatch):
     from PyQt6.QtWidgets import QPushButton
-    from services.recorder import AudioRecorder
+    from services.audio.recorder import AudioRecorder
     from services.runtime.walkthrough import WalkthroughRuntime
     from ui_qt.widgets.walkthrough_review import WalkthroughReview
 
@@ -348,7 +349,7 @@ def test_resume_button_reopens_the_same_board_and_appends_microphone_audio(h, mo
     runtime = WalkthroughRuntime(h.controller)
     monkeypatch.setattr(runtime, "_start_manual_drawing", Mock())
     monkeypatch.setattr(runtime, "_start_auto", Mock())
-    monkeypatch.setattr("services.recorder.sd.InputStream", Mock())
+    monkeypatch.setattr("services.audio.recorder.sd.InputStream", Mock())
     monkeypatch.setattr(transcription.config, "RECORDED_AUDIO_FILE", str(h.audio))
     review = WalkthroughReview(prepare_resume=runtime.prepare_resume, resume=runtime.resume,
                                recover=h.runtime.recover_walkthrough, submit=lambda work: work())

@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from config import config
-from services import credentials
+from services.storage import credentials
 from services.agent_mcp import events_ext
 from services.automation import catalog, events
 from services.settings import SettingsKey

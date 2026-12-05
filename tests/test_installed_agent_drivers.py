@@ -23,7 +23,7 @@ from meeting.agent.installed.drivers import (
 )
 from meeting.agent.installed.mcp_server import LoopbackMcpServer
 from meeting.agent.tool_specs import mcp_tool_definitions
-from services.installed_agents import InstalledAgent
+from services.ai.installed_agents import InstalledAgent
 
 FAKES = Path(__file__).parent / "fakes"
 PATCH_CALL = {"name": "patch_state", "arguments": {"ops": [

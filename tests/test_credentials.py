@@ -8,8 +8,8 @@ import httpx
 import openai
 import pytest
 
-from services import credentials
-from services.credentials import (
+from services.storage import credentials
+from services.storage.credentials import (
     KEYRING_NO_RESPONSE,
     UNRESPONSIVE_KEYRING_STATUS,
     CredentialSource,
@@ -24,7 +24,7 @@ from services.credentials import (
     resolve_credential,
     validate_api_key,
 )
-from services.text_llm import (
+from services.ai.text_llm import (
     builtin_profile,
     credential_status,
     lookup_env_value,
@@ -38,7 +38,7 @@ SECRET = "sk-test-secret-value-1234abcd"
 @pytest.fixture(autouse=True)
 def _no_dotenv_and_clean_env(monkeypatch, tmp_path):
     """Keep the repo's real .env and shell out of these tests."""
-    from services import process_env
+    from services.system import process_env
 
     monkeypatch.setattr(credentials, "env_file_path", lambda: str(tmp_path / ".env"))
     # Loading .env records what it set as the app's own; keep that to the test.
@@ -437,7 +437,7 @@ class TestVerifyApiKey:
     def test_success_closes_client(self, monkeypatch):
         client = _FakeClient()
         monkeypatch.setattr(
-            "services.text_llm.create_openai_client", lambda *a, **k: client
+            "services.ai.text_llm.create_openai_client", lambda *a, **k: client
         )
         ok, detail = verify_api_key(builtin_profile("openai"), SECRET)
         assert ok and detail == "api.openai.com accepted the key."
@@ -446,7 +446,7 @@ class TestVerifyApiKey:
     def test_openrouter_probes_auth_endpoint_not_public_catalog(self, monkeypatch):
         client = _FakeClient()
         monkeypatch.setattr(
-            "services.text_llm.create_openai_client", lambda *a, **k: client
+            "services.ai.text_llm.create_openai_client", lambda *a, **k: client
         )
         ok, detail = verify_api_key(builtin_profile("openrouter"), SECRET)
         assert ok
@@ -471,7 +471,7 @@ class TestVerifyApiKey:
     def test_failures_report_status_class_only(self, monkeypatch, error, expected):
         client = _FakeClient(error)
         monkeypatch.setattr(
-            "services.text_llm.create_openai_client", lambda *a, **k: client
+            "services.ai.text_llm.create_openai_client", lambda *a, **k: client
         )
         ok, detail = verify_api_key(builtin_profile("openai"), SECRET)
         assert not ok

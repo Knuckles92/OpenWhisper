@@ -9,8 +9,8 @@ from PyQt6.QtCore import QEvent, QThread, Qt, pyqtSignal
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtWidgets import QLineEdit
 
-from services._hotkey_common import MOUSE_KEYS, is_mouse_key
-from services.hotkey_manager import (
+from services.input._hotkey_common import MOUSE_KEYS, is_mouse_key
+from services.input.hotkey_manager import (
     USE_PYNPUT_BACKEND,
     format_hotkey,
     mouse_shortcuts_supported,
@@ -19,14 +19,14 @@ from services.hotkey_manager import (
 from ui_qt.utils.restyle import set_style_property
 
 if USE_PYNPUT_BACKEND:
-    from services.hotkey_manager import (
+    from services.input.hotkey_manager import (
         get_listener_class,
         key_to_name,
         modifier_of,
     )
 else:
     import keyboard
-    from services._keyboard_hook_win import KeyboardHook
+    from services.input._keyboard_hook_win import KeyboardHook
 
 logger = logging.getLogger(__name__)
 

@@ -14,7 +14,7 @@ from PyQt6.QtCore import QCoreApplication, QEvent, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from services import dictionary
+from services.cleanup import dictionary
 from services.settings import SettingsKey
 from tests import test_personalize_fix2_g2_enter_key as shared
 from ui_qt.dialogs.settings_destinations import DICTIONARY

@@ -9,7 +9,7 @@ from datetime import date
 from typing import Any, Optional
 
 from meeting.interfaces import AgentResult, CheckpointPayload
-from services import openai_retirement
+from services.speech import openai_retirement
 
 logger = logging.getLogger(__name__)
 

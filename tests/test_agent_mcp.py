@@ -14,9 +14,9 @@ from mcp.client.streamable_http import streamable_http_client
 
 from services.agent_mcp.app import create_app
 from services.agent_mcp.runtime import CREDENTIAL_NAME, McpRuntime, _token_store_error
-from services.credentials import CredentialStore, memory_backend, store
-from services.database import DatabaseManager
-from services.models import MeetingSegment, MeetingSession, TranscriptionHistory
+from services.storage.credentials import CredentialStore, memory_backend, store
+from services.storage.database import DatabaseManager
+from services.storage.models import MeetingSegment, MeetingSession, TranscriptionHistory
 from services.settings import SettingsKey, SettingsManager
 
 TOKEN = "mcp-test-token-" + "a" * 32
@@ -723,7 +723,7 @@ def test_locked_credential_store_asks_to_unlock(mcp_database):
 
 def test_retry_starts_after_the_credential_store_appears(mcp_database, linux_store):
     """A store that was missing at first probe must be seen again on Retry."""
-    from services.credentials import SERVICE_NAME
+    from services.storage.credentials import SERVICE_NAME
 
     available = {"now": False}
     values = {}

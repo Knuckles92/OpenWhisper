@@ -13,8 +13,8 @@ from unittest.mock import patch
 
 import pytest
 
-from services import app_update_apply as apply_module
-from services.app_update_apply import (
+from services.update import app_update_apply as apply_module
+from services.update.app_update_apply import (
     InstallRegistration,
     UpdateApplyError,
     UpdateCanceled,
@@ -41,7 +41,7 @@ from services.app_update_apply import (
     write_json_atomic,
     write_manifest_file,
 )
-from services.update_contract import (
+from services.update.update_contract import (
     APP_EXE_NAME,
     MANIFEST_NAME,
     TransactionState,
@@ -264,7 +264,7 @@ class TestPreserveAndEligibility:
 
     def test_missing_registered_uninstaller_is_not_native_eligible(self, tmp_path):
         app = _bundle(tmp_path / "app")
-        with patch("services.app_update_apply.is_process_elevated", return_value=False):
+        with patch("services.update.app_update_apply.is_process_elevated", return_value=False):
             assert not native_apply_eligible(
                 registration=_registration(app),
                 app_dir=str(app),
@@ -274,7 +274,7 @@ class TestPreserveAndEligibility:
     def test_elevated_process_is_not_native_eligible(self, tmp_path):
         app = _bundle(tmp_path / "app")
         (app / "unins000.exe").write_bytes(b"uninstaller")
-        with patch("services.app_update_apply.is_process_elevated", return_value=True):
+        with patch("services.update.app_update_apply.is_process_elevated", return_value=True):
             assert not native_apply_eligible(
                 registration=_registration(app),
                 app_dir=str(app),
@@ -286,12 +286,12 @@ class TestCommitAndRecover:
     @pytest.fixture(autouse=True)
     def _mock_arp_writes(self):
         with patch(
-            "services.app_update_apply.update_arp_after_success"
+            "services.update.app_update_apply.update_arp_after_success"
         ), patch(
-            "services.app_update_apply.restore_arp_after_rollback"
+            "services.update.app_update_apply.restore_arp_after_rollback"
         ), patch(
-            "services.app_update_apply._set_runonce"
-        ), patch("services.app_update_apply._clear_runonce"):
+            "services.update.app_update_apply._set_runonce"
+        ), patch("services.update.app_update_apply._clear_runonce"):
             yield
 
     def _journal(self, tmp_path: Path, app: Path, candidate: Path) -> UpdateJournal:
@@ -376,7 +376,7 @@ class TestCommitAndRecover:
 
     def test_recover_prepared_abandons_candidate(self, tmp_path):
         app, candidate, journal = self._staged(tmp_path)
-        with patch("services.app_update_apply._launch_exe"):
+        with patch("services.update.app_update_apply._launch_exe"):
             recover_transaction(
                 TX_ID, journal.appdata, registration=_registration(app)
             )
@@ -386,7 +386,7 @@ class TestCommitAndRecover:
     def test_recover_prepared_after_old_rename_restores_rollback(self, tmp_path):
         app, candidate, journal = self._staged(tmp_path)
         os.replace(journal.app_dir, journal.rollback_dir)
-        with patch("services.app_update_apply._launch_exe"):
+        with patch("services.update.app_update_apply._launch_exe"):
             state = recover_transaction(
                 TX_ID, journal.appdata, registration=_registration(app)
             )
@@ -397,7 +397,7 @@ class TestCommitAndRecover:
         app, candidate, journal = self._staged(tmp_path, state=TransactionState.OLD_MOVED)
         os.replace(journal.app_dir, journal.rollback_dir)
         os.replace(journal.candidate_dir, journal.app_dir)
-        with patch("services.app_update_apply._launch_exe"):
+        with patch("services.update.app_update_apply._launch_exe"):
             state = recover_transaction(
                 TX_ID, journal.appdata, registration=_registration(app)
             )
@@ -412,7 +412,7 @@ class TestCommitAndRecover:
             Path(journal.appdata) / "updates" / "tx" / TX_ID / "healthy"
         )
         health.write_text("", encoding="utf-8")
-        with patch("services.app_update_apply._launch_exe"):
+        with patch("services.update.app_update_apply._launch_exe"):
             state = recover_transaction(
                 TX_ID, journal.appdata, registration=_registration(app)
             )
@@ -462,7 +462,7 @@ class TestCommitAndRecover:
         (
             Path(journal.appdata) / "updates" / "tx" / TX_ID / "healthy"
         ).write_text(HEALTH_TOKEN, encoding="utf-8")
-        with patch("services.app_update_apply._launch_exe"):
+        with patch("services.update.app_update_apply._launch_exe"):
             state = recover_transaction(
                 TX_ID, journal.appdata, registration=_registration(app)
             )
@@ -473,7 +473,7 @@ class TestCommitAndRecover:
         app, candidate, journal = self._staged(tmp_path, sentinel=True, state=TransactionState.NEW_ACTIVE)
         shutil.rmtree(journal.app_dir)
         os.replace(journal.candidate_dir, journal.app_dir)
-        with patch("services.app_update_apply._clear_runonce") as clear:
+        with patch("services.update.app_update_apply._clear_runonce") as clear:
             with pytest.raises(UpdateApplyError, match="validated rollback"):
                 recover_transaction(
                     TX_ID, journal.appdata, registration=_registration(app)
@@ -487,12 +487,12 @@ class TestLiveParent:
     @pytest.fixture(autouse=True)
     def _mock_arp_writes(self):
         with patch(
-            "services.app_update_apply.update_arp_after_success"
+            "services.update.app_update_apply.update_arp_after_success"
         ), patch(
-            "services.app_update_apply.restore_arp_after_rollback"
+            "services.update.app_update_apply.restore_arp_after_rollback"
         ), patch(
-            "services.app_update_apply._set_runonce"
-        ), patch("services.app_update_apply._clear_runonce"):
+            "services.update.app_update_apply._set_runonce"
+        ), patch("services.update.app_update_apply._clear_runonce"):
             yield
 
     @pytest.mark.skipif(sys.platform != "win32", reason="Windows-only commit path")
@@ -519,15 +519,15 @@ class TestLiveParent:
                 return [1] * len(names)
 
             with patch(
-                "services.app_update_apply.acquire_named_mutexes",
+                "services.update.app_update_apply.acquire_named_mutexes",
                 side_effect=_acquire,
             ), patch(
-                "services.app_update_apply._wait_for_pid",
+                "services.update.app_update_apply._wait_for_pid",
             ), patch(
-                "services.app_update_apply._force_close_pid",
+                "services.update.app_update_apply._force_close_pid",
                 return_value=True,
             ), patch(
-                "services.app_update_apply.create_named_mutex",
+                "services.update.app_update_apply.create_named_mutex",
                 return_value=1,
             ):
                 with pytest.raises(UpdateApplyError) as caught:
@@ -653,7 +653,7 @@ class TestPrepareCandidate:
         )
 
         with patch(
-            "services.app_update_apply.native_apply_eligible", return_value=True
+            "services.update.app_update_apply.native_apply_eligible", return_value=True
         ):
             journal = prepare_candidate(
                 str(archive),
@@ -691,7 +691,7 @@ class TestPrepareCancel:
                 cancel.set()
 
         with patch(
-            "services.app_update_apply.native_apply_eligible", return_value=True
+            "services.update.app_update_apply.native_apply_eligible", return_value=True
         ):
             with pytest.raises(UpdateCanceled):
                 prepare_candidate(

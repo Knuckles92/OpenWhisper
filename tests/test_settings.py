@@ -215,7 +215,7 @@ class TestSettingsManager:
         original = {"kept": True}
         self.settings_manager.save_all_settings(original)
 
-        with patch("services.settings.os.replace", side_effect=OSError("blocked")):
+        with patch("services.settings.core.os.replace", side_effect=OSError("blocked")):
             with pytest.raises(OSError, match="blocked"):
                 self.settings_manager.save_setting("new", "value")
 
@@ -1000,7 +1000,7 @@ def test_platform_helpers_skip_the_architecture_query_off_their_platform(monkeyp
 @pytest.mark.parametrize("native,supported", [("AMD64", True), ("ARM64", False)])
 def test_windows_architecture_comes_from_the_kernel_not_wmi(monkeypatch, native, supported):
     from config import host_machine, parakeet_default_supported
-    from services.components import PLATFORM_WIN_AMD64, current_platform_tag
+    from services.update.components import PLATFORM_WIN_AMD64, current_platform_tag
 
     monkeypatch.setattr("config.sys.platform", "win32")
     monkeypatch.setattr("config.platform.machine", _platform_machine_must_not_run)

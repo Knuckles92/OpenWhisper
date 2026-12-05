@@ -8,8 +8,8 @@ import re
 
 import pytest
 
-from services import gpu_info
-from services.gpu_info import NvidiaGpu
+from services.system import gpu_info
+from services.system.gpu_info import NvidiaGpu
 
 PASCAL = gpu_info.ctranslate2_cuda_types((6, 1))
 TURING = gpu_info.ctranslate2_cuda_types((7, 5))
@@ -115,7 +115,7 @@ def test_no_nvml_means_no_gpu(monkeypatch):
 
 
 def test_catalog_no_longer_quotes_the_upstream_table():
-    from services.model_catalog import get_model_details
+    from services.speech.model_catalog import get_model_details
 
     guidance = get_model_details("turbo").memory_guidance
     assert "upstream reference table" not in guidance

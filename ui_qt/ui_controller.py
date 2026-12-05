@@ -1,5 +1,4 @@
 import logging
-import os
 import sys
 import threading
 from typing import Any, Callable, Dict, List, Optional
@@ -8,7 +7,7 @@ from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QApplication, QCheckBox, QMessageBox, QProgressDialog
 
 from config import config
-from services.app_update import (
+from services.update.app_update import (
     RELEASES_PAGE_URL,
     ApplyMode,
     DownloadPhase,
@@ -18,20 +17,22 @@ from services.app_update import (
     detect_channel,
     shows_update_notice,
 )
-from services.app_update_apply import (
-    acquire_application_mutex_or_exit,
-    consume_apply_error,
-    helper_argv,
-    helper_exe_for,
-    load_journal,
-    release_application_mutex_for_setup,
+from services.input.hotkey_manager import format_hotkey_display
+from services.lifecycle import (
+    CODE_CHANGE_POLL_MS,
+    RESTART_EXIT_CODE,
+    CodeChangeAction,
+    MacUpdateHelperPollResult,
+    MacUpdateHelperWaiter,
+    arm_handoff_watchdog,
+    busy_work_label,
+    can_offer_setup_fallback,
+    code_changed_since_launch,
+    consume_previous_apply_error,
+    decode_macos_handoff,
+    evaluate_code_change_poll,
+    execute_windows_update_handoff,
 )
-from services.update_contract import decode_native_result
-# Imported up front: a restart offer must not load anything new from a disk
-# that has changed under the app.
-from services.backup_startup import RESTART_EXIT_CODE
-from services.code_identity import changed_since_launch
-from services.hotkey_manager import format_hotkey_display
 from ui_qt.cleanup_agent_offer import CleanupAgentOffer
 from ui_qt.clipboard import ClipboardStageResult, TemporaryClipboard
 from ui_qt.overlay_state import OverlayState
@@ -56,7 +57,6 @@ from services.settings import (
     SettingsKey,
     resolve_meeting_web_ui_enabled,
     resolve_ui_theme,
-    resolve_update_restart_prompt_enabled,
     resolve_walkthrough_minimize_to_tray,
     settings_manager,
 )
@@ -64,55 +64,9 @@ from ui_qt.utils.error_messages import format_action_error
 
 logger = logging.getLogger(__name__)
 
-HANDOFF_EXIT_GRACE_S = 10.0
-#: How often to look for code that changed on disk under the running app.
-CODE_CHANGE_POLL_MS = 10_000
-
-
-def _hard_exit() -> None:
-    """Leave without running another line of Python: no atexit, no thread joins."""
-    os._exit(0)
-
-
-def arm_handoff_watchdog(grace_s: float = HANDOFF_EXIT_GRACE_S) -> threading.Timer:
-    """Hard-exit if this process is still alive ``grace_s`` after a handoff.
-
-    The updater helper waits for this exact process and abandons the update if
-    it never leaves, so leaving must not depend on every window agreeing to
-    close, on cleanup returning, or on interpreter shutdown joining every
-    thread. The timer is a daemon, so a normal exit kills it before it fires.
-    """
-
-    def _fire() -> None:
-        try:
-            logger.error(
-                "Still running %.0fs after handing off to the updater; exiting hard",
-                grace_s,
-            )
-            logging.shutdown()
-        except Exception:
-            pass  # Logging is best-effort here; the hard exit below must still run.
-        _hard_exit()
-
-    timer = threading.Timer(grace_s, _fire)
-    timer.daemon = True
-    timer.start()
-    return timer
-
 
 def _ignore_settings_change(_kind: str) -> None:
     pass
-
-
-def _start_detached(program: str, arguments: list) -> bool:
-    from services.app_update_apply import UpdateApplyError, _launch_exe
-
-    try:
-        _launch_exe(program, arguments)
-    except UpdateApplyError:
-        logger.exception("Could not launch the update")
-        return False
-    return True
 
 
 #: Stages that end any live preview and show on the waveform overlay, by the
@@ -148,19 +102,8 @@ def _fail_update(controller, message: str, **options) -> None:
         QMessageBox.warning(controller.main_window, "Update failed", message)
 
 
-def _can_offer_setup(result) -> bool:
-    """Whether a failed native update can fall back to the verified setup installer."""
-    return bool(
-        result is not None
-        and result.apply_mode == ApplyMode.NATIVE
-        and result.release is not None
-        and result.release.setup_asset is not None
-        and result.release.setup_asset.sha256
-    )
-
-
 def _report_download_error(controller, error: str) -> None:
-    offer_setup = _can_offer_setup(controller._last_update_result)
+    offer_setup = can_offer_setup_fallback(controller._last_update_result)
     if controller._update_dialog is not None:
         controller._update_dialog.set_error(error, offer_setup=offer_setup)
     elif controller._update_canceled:
@@ -182,9 +125,7 @@ def _drop_download(controller, path: str, message: str) -> None:
 
 
 def _apply_macos_download(controller, path: str) -> None:
-    from services.app_update_macos import decode_result
-
-    mac_transaction = decode_result(path)
+    mac_transaction = decode_macos_handoff(path)
     if mac_transaction:
         controller._start_macos_update(mac_transaction, path)
         return
@@ -193,53 +134,6 @@ def _apply_macos_download(controller, path: str) -> None:
             controller._update_dialog.set_error("The Mac update disk image could not be opened.")
         return
     controller.exit_for_update()
-
-
-def _native_helper_command(controller, transaction_id: str, path: str):
-    """The helper executable and its arguments, or None after reporting why not."""
-    try:
-        journal = load_journal(transaction_id)
-        exe = helper_exe_for(journal)
-        args = helper_argv(journal)
-    except Exception as exc:
-        logger.warning("Could not prepare the updater helper", exc_info=True)
-        _abandon_update(controller, path)
-        message = str(exc) or "The updater helper could not be prepared."
-        _fail_update(controller, message, offer_setup=True)
-        return None
-    if controller._update_dialog is not None:
-        controller._update_dialog.set_progress(DownloadPhase.RESTARTING, 1, 1)
-    return exe, args
-
-
-def _setup_installer_command(path: str):
-    """Run the verified setup silently over the current install."""
-    from services.app_update_apply import discover_install_registration, running_app_dir
-    from services.app_update import updates_dir
-
-    exe = path
-    registration = discover_install_registration()
-    scope = "/ALLUSERS" if registration and registration.hive == "HKLM" else "/CURRENTUSER"
-    args = [
-        "/SP-", "/SILENT", "/NORESTART", "/OPENWHISPERUPDATE=1", scope,
-        "/DIR=" + running_app_dir(),
-        "/LOG=" + os.path.join(updates_dir(), "setup.log"),
-    ]
-    release_application_mutex_for_setup()
-    return exe, args
-
-
-def _report_launch_failure(controller, path: str, transaction_id) -> None:
-    if transaction_id:
-        _abandon_update(controller, path)
-    else:
-        acquire_application_mutex_or_exit()
-    message = (
-        "The updater could not be started."
-        if transaction_id
-        else "The installer could not be started."
-    )
-    _fail_update(controller, message, offer_setup=bool(transaction_id))
 
 
 class UIController(QObject):
@@ -865,7 +759,7 @@ class UIController(QObject):
         if self.get_remote_models is not None:
             models = self.get_remote_models()
             self.main_window.set_remote_models(models)
-            from services import dictation_language
+            from services.speech import dictation_language
 
             # Dictation language choices follow what the host's engine takes.
             dictation_language.note_remote_runtime(
@@ -1114,7 +1008,7 @@ class UIController(QObject):
         when this desktop hides other apps' copies from OpenWhisper and
         nothing was copied.
         """
-        from services import synthetic_keys
+        from services.input import synthetic_keys
 
         self._temporary_clipboard.capture_selection(
             send_copy=synthetic_keys.send_copy,
@@ -1212,6 +1106,19 @@ class UIController(QObject):
             keep_out += self._walkthrough_drawing.windows()
         return start_snap(keep_out=keep_out, hint=hint, float_above=floating, parent=self,
                           take=take, front=front, click_at=click_at, screen=screen)
+
+    def render_walkthrough_snap(self, image, *, crop=None, marks=()):
+        """Render optional crop and live marks onto a captured walkthrough image."""
+        from ui_qt.snap import export
+
+        selection = crop if crop is not None else export.logical_rect(image)
+        return export.render(image, selection, marks)
+
+    def show_accessibility_setup(self, *, lost: bool = False) -> None:
+        """Show the macOS Accessibility setup dialog attached to the main window."""
+        from ui_qt.dialogs.accessibility_dialog import show_accessibility_setup
+
+        show_accessibility_setup(self.main_window, lost=lost)
 
     def keep_overlay_out_of_screenshots(self, enabled: bool) -> bool:
         """Leave the recording overlay out of every screen capture, or stop.
@@ -1350,7 +1257,7 @@ class UIController(QObject):
     def paste_walkthrough(self, result, target) -> None:
         """Shared delivery for the shortcut and Agent mode's finish auto-paste."""
         from services.focus_context import get_service
-        from services.hotkey_manager import send_paste
+        from services.input.hotkey_manager import send_paste
         from ui_qt.walkthrough_paste import WalkthroughPaste
 
         if self._walkthrough_paste is not None and self._walkthrough_paste.busy:
@@ -1472,7 +1379,7 @@ class UIController(QObject):
         self.overlay.show_caption(f"Switched to {name}")
 
     def on_dictionary_term_learned(self, term: str) -> None:
-        from services.dictionary import find_term
+        from services.cleanup.dictionary import find_term
 
         entry = find_term(settings_manager.load_all_settings(), term)
         if entry is not None and entry.protected:
@@ -1610,13 +1517,13 @@ class UIController(QObject):
 
     def offer_guided_setup(self) -> None:
         """Offer setup to a new install after first paint, yielding to startup dialogs."""
-        from services.guided_setup import should_invite
+        from services.system.guided_setup import should_invite
 
         if should_invite():
             self._guided_setup_offer_timer.start(750)
 
     def _offer_guided_setup_now(self) -> None:
-        from services.guided_setup import should_invite
+        from services.system.guided_setup import should_invite
 
         dialog = self._guided_setup_dialog
         if not should_invite() or (dialog is not None and dialog.isVisible()):
@@ -1686,7 +1593,7 @@ class UIController(QObject):
 
     def open_engine_help_destination(self, destination: str) -> None:
         if destination == "api_keys":
-            from services import speech_endpoints
+            from services.speech import speech_endpoints
 
             dialog = self._prepare_settings_dialog()
             dialog.refresh()
@@ -2160,7 +2067,7 @@ class UIController(QObject):
             return
         dialog.setRange(0, 100)
         dialog.setValue(int(done * 100 / total))
-        from services.format_utils import format_size_bytes
+        from services.cleanup.format_utils import format_size_bytes
 
         dialog.setLabelText(
             f'Downloading "{model_name}"… '
@@ -2263,7 +2170,7 @@ class UIController(QObject):
         self.main_window.tabbed_content.unlock_meeting_tab()
 
         if meeting_setup_available():
-            from services.meeting_setup import setup_complete
+            from services.ai.meeting_setup import setup_complete
 
             if self._meeting_setup_open:
                 return None
@@ -2651,7 +2558,7 @@ class UIController(QObject):
         """
         text = message or "Meeting error"
         self.set_meeting_status(text)
-        if changed_since_launch():
+        if code_changed_since_launch():
             self.offer_restart_for_code_change(failure=text)
             return
         QMessageBox.warning(self.main_window, "Meeting Error", text)
@@ -2697,7 +2604,7 @@ class UIController(QObject):
                 resolve_meeting_llm_profile,
                 settings_manager,
             )
-            from services.text_llm import (
+            from services.ai.text_llm import (
                 consent_destination,
                 destination_is_remote,
             )
@@ -2876,6 +2783,16 @@ class UIController(QObject):
             self.main_window.set_host_mode(False)
         self.main_window.tabbed_content.set_current_index(index)
 
+    def switch_to_named_tab(self, tab_key: str) -> None:
+        """Switch to a main-window tab by canonical automation key."""
+        tab_map = {
+            "quick_record": TabbedContentWidget.TAB_QUICK_RECORD,
+            "upload": TabbedContentWidget.TAB_QUICK_RECORD,
+            "walkthrough": TabbedContentWidget.TAB_WALKTHROUGH,
+            "meeting": TabbedContentWidget.TAB_MEETING_MODE,
+        }
+        self.switch_to_tab(tab_map[tab_key])
+
     def switch_to_meeting_mode(self):
         self.switch_to_tab(TabbedContentWidget.TAB_MEETING_MODE)
 
@@ -2981,15 +2898,14 @@ class UIController(QObject):
         self._on_settings_page_changed("updates")
 
     def _update_work_is_busy(self) -> Optional[str]:
-        if self.is_recording:
-            return "a recording"
-        if self.get_meeting_active and self.get_meeting_active():
-            return "a meeting"
-        if self.get_transcribing and self.get_transcribing():
-            return "transcription"
-        if self.get_component_installing and self.get_component_installing():
-            return "a component install"
-        return None
+        return busy_work_label(
+            is_recording=bool(self.is_recording),
+            meeting_active=bool(self.get_meeting_active and self.get_meeting_active()),
+            transcribing=bool(self.get_transcribing and self.get_transcribing()),
+            component_installing=bool(
+                self.get_component_installing and self.get_component_installing()
+            ),
+        )
 
     def _confirm_quit_while_busy(self) -> bool:
         busy = self._update_work_is_busy()
@@ -3065,49 +2981,42 @@ class UIController(QObject):
             _apply_macos_download(self, path)
             return
 
-        transaction_id = decode_native_result(path)
-        if transaction_id:
-            command = _native_helper_command(self, transaction_id, path)
-            if command is None:
-                return
-            exe, args = command
-        else:
-            exe, args = _setup_installer_command(path)
+        def _mark_restarting() -> None:
+            if self._update_dialog is not None:
+                self._update_dialog.set_progress(DownloadPhase.RESTARTING, 1, 1)
 
-        launched = _start_detached(exe, args)
-        if not launched:
-            _report_launch_failure(self, path, transaction_id)
+        outcome = execute_windows_update_handoff(path, on_restarting=_mark_restarting)
+        if not outcome.launched:
+            if outcome.should_abandon:
+                _abandon_update(self, path)
+            _fail_update(self, outcome.error_message, offer_setup=outcome.offer_setup)
             return
         self.exit_for_update()
 
     def _start_macos_update(self, transaction_id: str, handoff: str) -> None:
         """Start the staged app's helper, then quit once it is waiting for us."""
-        import time
-        from services.app_update_macos import READY_WAIT_S, helper_ready, start_helper
-
         def fail(message: str) -> None:
             _abandon_update(self, handoff)
             _fail_update(self, message)
 
         try:
-            process = start_helper(transaction_id)
+            waiter = MacUpdateHelperWaiter(transaction_id)
         except Exception:
             logger.exception("Could not start the Mac update helper")
             fail("The updater could not be started.")
             return
         if self._update_dialog is not None:
             self._update_dialog.set_progress(DownloadPhase.RESTARTING, 1, 1)
-        deadline = time.monotonic() + READY_WAIT_S
         timer = QTimer(self)
         timer.setInterval(100)
 
         def poll() -> None:
-            if helper_ready(transaction_id):
+            state = waiter.poll()
+            if state is MacUpdateHelperPollResult.READY:
                 timer.stop()
                 self.exit_for_update()
-            elif process.poll() is not None or time.monotonic() > deadline:
+            elif state is MacUpdateHelperPollResult.FAILED:
                 timer.stop()
-                logger.error("The Mac update helper did not start (exit %s)", process.poll())
                 fail("The updater could not be started.")
 
         timer.timeout.connect(poll)
@@ -3134,14 +3043,10 @@ class UIController(QObject):
         QApplication.instance().exit(0)
 
     def _on_code_change_poll(self) -> None:
-        if not resolve_update_restart_prompt_enabled(
-            settings_manager.load_settings(
-                [SettingsKey.UPDATE_RESTART_PROMPT_ENABLED]
-            )
-        ):
+        action = evaluate_code_change_poll(is_busy=bool(self._update_work_is_busy()))
+        if action is CodeChangeAction.STOP_POLLING:
             self._code_change_timer.stop()
-            return
-        if changed_since_launch() and not self._update_work_is_busy():
+        elif action is CodeChangeAction.OFFER_RESTART:
             self.offer_restart_for_code_change()
 
     def offer_restart_for_code_change(self, failure: str = "") -> None:
@@ -3200,7 +3105,7 @@ class UIController(QObject):
 
     def show_apply_error_if_any(self) -> None:
         """Show a leftover native-update error from the previous launch."""
-        message = consume_apply_error()
+        message = consume_previous_apply_error()
         if not message:
             return
         QMessageBox.warning(self.main_window, "Update failed", message)

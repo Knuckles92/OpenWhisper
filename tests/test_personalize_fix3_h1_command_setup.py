@@ -9,8 +9,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QEvent
 from PyQt6.QtWidgets import QApplication
 
-from services import text_rewrite
-from services.hotkey_manager import format_hotkey_display
+from services.cleanup import text_rewrite
+from services.input.hotkey_manager import format_hotkey_display
 from services.settings import SettingsKey, settings_manager
 from ui_qt.dialogs.settings_destinations import COMMANDS
 from tests.test_personalize_s1_settings_page import (  # noqa: F401  (fixtures)

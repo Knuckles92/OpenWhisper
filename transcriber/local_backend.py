@@ -16,7 +16,7 @@ WhisperModel = None
 def _whisper_model_class():
     global WhisperModel
     if WhisperModel is None:
-        from services.isolated import IsolatedWhisperModel as model_class
+        from services.audio.isolated import IsolatedWhisperModel as model_class
 
         WhisperModel = model_class
     return WhisperModel
@@ -62,7 +62,7 @@ def whisper_hints(recognition) -> dict:
 
     Only JSON values, since they cross into the isolated worker.
     """
-    from services.recognition_context import hotwords, language_code
+    from services.speech.recognition_context import hotwords, language_code
 
     if not recognition:
         return {}
@@ -201,7 +201,7 @@ class LocalWhisperBackend(TranscriptionBackend):
                 # before loading. It used to announce float16 on every card
                 # and then fall back, so a Pascal card's log claimed float16
                 # while it ran int8_float32.
-                from services import gpu_info
+                from services.system import gpu_info
 
                 gpu = gpu_info.nvidia_gpu()
                 supported = self._get_supported_compute_types("cuda")
@@ -263,8 +263,8 @@ class LocalWhisperBackend(TranscriptionBackend):
             if self.model_name == "auto":
                 self.model_name = detected_model
 
-            from services.hf_access import is_model_cached
-            from services.whisper_sources import is_custom_model, parse_source, validate_model_folder
+            from services.speech.hf_access import is_model_cached
+            from services.speech.whisper_sources import is_custom_model, parse_source, validate_model_folder
             if is_custom_model(self.model_name) and parse_source(self.model_name).local_path:
                 self._model_missing = False
                 validate_model_folder(parse_source(self.model_name).local_path)
@@ -304,7 +304,7 @@ class LocalWhisperBackend(TranscriptionBackend):
             self.model = None
 
     def _construct_model(self, generation, *, cancel_event=None):
-        from services.whisper_sources import cached_model_path, is_custom_model
+        from services.speech.whisper_sources import cached_model_path, is_custom_model
         name = cached_model_path(self.model_name) if is_custom_model(self.model_name) else self.model_name
         with self._model_lock:
             if (generation != self._model_generation or self.should_cancel
@@ -317,7 +317,7 @@ class LocalWhisperBackend(TranscriptionBackend):
             self.model = model
         # Publish the adapter before native load begins, so Quit can kill a
         # model that hangs while loading as well as during inference.
-        from services.isolated import IsolatedWhisperModel
+        from services.audio.isolated import IsolatedWhisperModel
         if isinstance(model, IsolatedWhisperModel):
             model.load(cancel=cancel_event)
         with self._model_lock:
@@ -349,7 +349,7 @@ class LocalWhisperBackend(TranscriptionBackend):
             return
 
         try:
-            from services.components import gpu_runtime_available
+            from services.update.components import gpu_runtime_available
         except Exception as exc:  # pragma: no cover - defensive import guard
             logger.debug(f"Could not probe CUDA libraries: {exc}")
             return
@@ -450,7 +450,7 @@ class LocalWhisperBackend(TranscriptionBackend):
         treated as cached and never falls back to another model.
 
         """
-        from services.hf_access import download_model_files
+        from services.speech.hf_access import download_model_files
 
         download_model_files(self.model_name, progress_callback=progress_callback)
         self._load_model()
@@ -480,7 +480,7 @@ class LocalWhisperBackend(TranscriptionBackend):
                     min_silence_duration_ms=config.FASTER_WHISPER_VAD_MIN_SILENCE_MS
                 )
 
-            from services.isolated import IsolatedWhisperModel
+            from services.audio.isolated import IsolatedWhisperModel
             model: Any = self.model
             cancel_options: dict[str, Any]
             if isinstance(model, IsolatedWhisperModel):

@@ -6,9 +6,10 @@ import os
 import pytest
 
 from config import config
-from services import app_styles, cleanup_prompts, focus_context
-from services.app_styles import NEW_INSTALL_TONES, AppCategory, Tone
-from services.cleanup_prompts import CleanupLevel
+from services.cleanup import app_styles, cleanup_prompts
+from services import focus_context
+from services.cleanup.app_styles import NEW_INSTALL_TONES, AppCategory, Tone
+from services.cleanup.cleanup_prompts import CleanupLevel
 from services.settings import (
     SETTING_DEFAULTS,
     SettingsKey,

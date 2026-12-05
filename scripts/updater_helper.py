@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from services.app_update_apply import (  # noqa: E402
+from services.update.app_update_apply import (  # noqa: E402
     UpdateApplyError,
     _wait_for_pid,
     cleanup_transaction_after_parent,
@@ -28,7 +28,7 @@ from services.app_update_apply import (  # noqa: E402
     recover_transaction,
     setup_updater_logging,
 )
-from services.update_contract import CLEANUP_ARG, RECOVER_ARG  # noqa: E402
+from services.update.update_contract import CLEANUP_ARG, RECOVER_ARG  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
 def _run_setup(args: list[str]) -> int:
     import argparse
 
-    from services.setup_update import finish_setup, prepare_setup, rollback_setup
+    from services.update.setup_update import finish_setup, prepare_setup, rollback_setup
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--setup-action", choices=("prepare", "finish", "rollback"), required=True)

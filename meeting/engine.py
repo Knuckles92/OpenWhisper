@@ -243,6 +243,8 @@ class MeetingEngine:
         self._external_bridge: Optional[Any] = None
         self._fast_features_lock = threading.RLock()
         self._fast_features_stopped = False
+        self._preview_frontiers: Dict[str, float] = {}
+        self._voice_commands: Any = None
         # Agent tool writes are allowed for live checkpoints and the active
         # final consolidation pass only. Late workers after timeout/cancel
         # must not mutate durable state.
@@ -721,6 +723,7 @@ class MeetingEngine:
             self.clock.start()
             self._start_heartbeat()
 
+            capture_note: Optional[str]
             if self.options.demo_mode:
                 capture_note = self._seed_demo_meeting()
             else:
@@ -1104,9 +1107,12 @@ class MeetingEngine:
             logger.exception("Scheduler prepare_for_end failed")
 
     def _unfinished_chunks_after_drain(self) -> Any:
+        meeting_id = self.meeting_id
+        if not meeting_id:
+            return 0
         try:
             return self.repository.count_unfinished_chunks(
-                self.meeting_id
+                meeting_id
             )
         except Exception:
             logger.exception("Could not verify unfinished ASR chunks")
@@ -1140,9 +1146,12 @@ class MeetingEngine:
         if self.store is not None:
             if not self.store.update_runtime_fields(status=status):
                 raise RuntimeError("Could not persist terminal meeting state")
+        meeting_id = self.meeting_id
+        if not meeting_id:
+            return
         try:
             self.repository.update_meeting(
-                self.meeting_id,
+                meeting_id,
                 status=status,
                 ended_at=now_iso(),
                 paused_total_s=self.clock.paused_total_s(),
@@ -1195,7 +1204,7 @@ class MeetingEngine:
             retired the diarization model.
         """
         def _openai_key() -> str:
-            from services.transcript_cleanup import find_api_key
+            from services.cleanup.transcript_cleanup import find_api_key
 
             return find_api_key("openai") or ""
 
@@ -1204,7 +1213,9 @@ class MeetingEngine:
             consent=self.options.speaker_id_audio_consent,
             find_key=None if transcribe_fn is not None else _openai_key,
         )
-        if gate.ok and (not self.meeting_id or self.store is None):
+        meeting_id = self.meeting_id
+        store = self.store
+        if gate.ok and (not meeting_id or store is None):
             return {
                 "ok": False, "skipped": False, "applied": 0,
                 "error": "Meeting is not ready for speaker identification.",
@@ -1217,7 +1228,7 @@ class MeetingEngine:
                 "ok": False, "skipped": False, "applied": 0, "error": str(exc),
             }
         return run_speaker_pass(
-            self.repository, self.meeting_id, self.store, self._spool_dir or "",
+            self.repository, meeting_id or "", store, self._spool_dir or "",  # type: ignore[arg-type]  # store is only used when gate.ok is True, which requires store is not None above
             gate=gate,
             transcribe_fn=transcribe_fn,
             progress_cb=progress_cb,
@@ -1330,7 +1341,7 @@ class MeetingEngine:
             logger.exception("Clock pause failed after a failed end")
         self._stop_heartbeat()
         status = terminal_status or "needs_recovery"
-        if terminal_status is None:
+        if terminal_status is None and self.meeting_id:
             try:
                 self.repository.update_meeting(
                     self.meeting_id, status=status, ended_at=now_iso(),
@@ -1354,7 +1365,7 @@ class MeetingEngine:
     def _record_failed_end_state(
         self, exc: Exception, terminal_status: Optional[str], status: str,
     ) -> None:
-        if terminal_status is None:
+        if terminal_status is None and self.store is not None:
             try:
                 self.store.update_runtime_fields(status=status)
             except Exception:
@@ -1595,7 +1606,8 @@ class MeetingEngine:
             # Thread loop every HEARTBEAT_INTERVAL_S: it must outlive any
             # failure, and a lasting one warns once rather than every pass.
             try:
-                self.repository.heartbeat(self.meeting_id)
+                if self.meeting_id:
+                    self.repository.heartbeat(self.meeting_id)
                 self._failures.recovered("heartbeat")
             except Exception:
                 self._failures.failed("heartbeat", "Meeting heartbeat failed")
@@ -1640,19 +1652,25 @@ class MeetingEngine:
     def _start_asr(self, *, defer_load: bool = False) -> None:
         try:
             from meeting.asr.engine import MeetingAsrEngine
+            meeting_id = self.meeting_id
+            if not meeting_id:
+                return
             language = (self.options.asr_language or "auto").strip().lower()
+            asr_kwargs: Dict[str, Any] = {}
+            if defer_load:
+                asr_kwargs["defer_load"] = True
+            if self.options.asr_remote is not None:
+                asr_kwargs["remote"] = self.options.asr_remote
+                asr_kwargs["on_connection_status"] = self._on_asr_connection_status
             asr = MeetingAsrEngine(
                 self.options.asr_model,
-                self.meeting_id,
+                meeting_id,
                 self.repository,
                 language=None if language == "auto" else language,
                 term_rules=self._active_term_rules,
                 on_backlog_status=self._on_asr_backlog_status,
                 on_chunk_failure=self._on_asr_chunk_failure,
-                **({"defer_load": True} if defer_load else {}),
-                **({"remote": self.options.asr_remote,
-                    "on_connection_status": self._on_asr_connection_status}
-                   if self.options.asr_remote is not None else {}),
+                **asr_kwargs,
             )
             if defer_load and not self._load_deferred_asr(asr):
                 return
@@ -1704,9 +1722,10 @@ class MeetingEngine:
         route = dict(asr._backend.route, language=language)
         self.options.asr_remote = route
         self.options.asr_model = route["model"]
-        self.repository.update_meeting(
-            self.meeting_id, asr_model=route["model"], asr_remote_json=json.dumps(route)
-        )
+        if self.meeting_id:
+            self.repository.update_meeting(
+                self.meeting_id, asr_model=route["model"], asr_remote_json=json.dumps(route)
+            )
         self._on_asr_connection_status(f"Transcribing on {route['host_name']}", True)
 
     def _adopt_asr(self, asr: Any) -> None:
@@ -1785,7 +1804,7 @@ class MeetingEngine:
             # Diarization is optional; the chunk still commits unlabeled.
             self._failures.failed("assign_speakers", "Speaker assignment failed")
         rows, committed = self.repository.commit_chunk_transcription(
-            self.meeting_id, chunk.chunk_id, segments
+            self.meeting_id or "", chunk.chunk_id, segments
         )
         if not committed:
             return
@@ -1964,7 +1983,7 @@ class MeetingEngine:
 
             embedder = RemoteSpeakerEmbedder()
             return OnlineDiarizer(
-                embedder, self.store, self.repository, self.meeting_id,
+                embedder, self.store, self.repository, self.meeting_id or "",
             ), ""
         except EmbedderUnavailable as exc:
             logger.warning("Remote speaker diarizer unavailable: %s", exc)
@@ -1991,7 +2010,7 @@ class MeetingEngine:
             from meeting.diarize.clustering import create_diarizer
             return create_diarizer(
                 self.options.diarization_model_path, self.store,
-                self.repository, self.meeting_id,
+                self.repository, self.meeting_id or "",
             )
         except Exception:
             logger.exception("Diarizer unavailable")
@@ -2261,7 +2280,8 @@ class MeetingEngine:
         """Whether this start attempt is still current; call under the lifecycle lock."""
         return (generation == self._intelligence_generation
                 and not self._processing_stop.is_set()
-                and self.store.with_state(lambda s: s.cloud_enabled))
+                and self.store is not None
+                and bool(self.store.with_state(lambda s: s.cloud_enabled)))
 
     @staticmethod
     def _agent_system_prompt() -> str:
@@ -2283,7 +2303,7 @@ class MeetingEngine:
             self._initializing_agent_core = created_core
         created_core.initialize(
             AgentConfig(
-                meeting_id=self.meeting_id,
+                meeting_id=self.meeting_id or "",
                 provider=self.options.llm_provider,
                 model=self.options.llm_model,
                 api_key=None,  # resolved inside the agent layer
@@ -2297,7 +2317,8 @@ class MeetingEngine:
                     generation == self._intelligence_generation
                     and self._agent_core is created_core
                     and self.agent_writes_allowed()
-                    and self.store.with_state(lambda state: state.cloud_enabled)
+                    and self.store is not None
+                    and bool(self.store.with_state(lambda state: state.cloud_enabled))
                 ),
             ),
         )
@@ -2342,7 +2363,8 @@ class MeetingEngine:
         with self._lifecycle_lock:
             if not self._intelligence_wanted(generation):
                 return
-            self.store.update_runtime_fields(intelligence_online=False)
+            if self.store is not None:
+                self.store.update_runtime_fields(intelligence_online=False)
             self._set_finalization(
                 "unavailable",
                 f"Meeting intelligence failed to start: {exc}",
@@ -2496,15 +2518,16 @@ class MeetingEngine:
             self.options.sidecar_payload_dir = None
             try:
                 # Re-runs and reports stay with the agent that wrote the record.
-                self.repository.update_meeting(
-                    self.meeting_id, agent_provider=kind,
-                    agent_model=self.options.backup_agent_model,
-                    agent_endpoint_json=None,
-                )
+                if self.meeting_id:
+                    self.repository.update_meeting(
+                        self.meeting_id, agent_provider=kind,
+                        agent_model=self.options.backup_agent_model,
+                        agent_endpoint_json=None,
+                    )
             except Exception:
                 logger.exception("Failed to record the backup agent")
             self._maybe_start_intelligence()
-            if not self.store.with_state(lambda s: s.cloud_enabled):
+            if self.store is None or not self.store.with_state(lambda s: s.cloud_enabled):
                 return
             if self._scheduler is not None:
                 self._set_finalization(
@@ -2927,10 +2950,12 @@ class MeetingEngine:
                 continue
             effect = result.effect or {}
             entity = effect.get("entity")
-            item = effect.get("item") if isinstance(effect.get("item"), dict) else {}
+            raw_item = effect.get("item")
+            item: Dict[str, Any] = raw_item if isinstance(raw_item, dict) else {}
             if entity == "intent":
                 wakes_scheduler = True
-                intent_obj = effect.get("intent") if isinstance(effect.get("intent"), dict) else {}
+                raw_intent = effect.get("intent")
+                intent_obj: Dict[str, Any] = raw_intent if isinstance(raw_intent, dict) else {}
                 guidance_event = {
                     "meeting_id": meeting_id,
                     "kind": "intent",
@@ -2973,7 +2998,7 @@ class MeetingEngine:
     # sends excerpts elsewhere waits for the meeting's AI insights switch.
 
     def _judgments_consented(self):
-        from services.typesafe import route_is_local
+        from services.ai.typesafe import route_is_local
         try:
             local = route_is_local()
             self._failures.recovered("judgment_route")
@@ -3034,7 +3059,7 @@ class MeetingEngine:
         if self._typesafe_judge() is None:
             return
         from meeting.live_signals import LiveSignals
-        from services.typesafe import FollowingJudge
+        from services.ai.typesafe import FollowingJudge
 
         worker = LiveSignals(self.store, self.repository, FollowingJudge(self._consented_judge),
                              self._fast_features_allowed)
@@ -3057,7 +3082,7 @@ class MeetingEngine:
                 return
             from meeting.live_signals import LiveSignals
             from meeting.citation_verifier import CitationVerifier
-            from services.typesafe import FollowingJudge
+            from services.ai.typesafe import FollowingJudge
             # The workers outlive this call, so they look the route up per
             # question: switching routes applies mid-meeting.
             judge = FollowingJudge(self._consented_judge)
@@ -3143,7 +3168,7 @@ class MeetingEngine:
         with self._fast_features_lock:
             try:
                 from services.settings import resolve_typesafe_enabled
-                from services.typesafe import judge_from_settings
+                from services.ai.typesafe import judge_from_settings
                 if not resolve_typesafe_enabled():
                     return None
                 judge = judge_from_settings()

@@ -17,8 +17,8 @@ from mcp.client.streamable_http import streamable_http_client
 from services.agent_mcp.runtime import McpRuntime, ServerStatus
 from services.agent_mcp.setup import meeting_notes_prompt
 from services.automation.control import ControlError, set_app_control
-from services.credentials import CredentialStore, memory_backend
-from services.database import DatabaseManager
+from services.storage.credentials import CredentialStore, memory_backend
+from services.storage.database import DatabaseManager
 from services.remote_asr import tailscale
 from services.remote_asr.client import pair_with_host
 from services.remote_asr.host import DeviceRegistry, SpeechHost

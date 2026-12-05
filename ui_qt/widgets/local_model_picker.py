@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import config
-from services.hf_access import CachedModelInfo, resolve_model_repo
+from services.speech.hf_access import CachedModelInfo, resolve_model_repo
 from ui_qt.utils.restyle import set_style_property
 from ui_qt.widgets.no_wheel import ElidingComboBox
 from ui_qt.widgets.speech_backend_picker import (
@@ -23,7 +23,7 @@ from ui_qt.widgets.speech_backend_picker import (
 def _option_label(name: str) -> str:
     """How a model reads in the picker."""
     from services.local_asr.catalog import MODELS
-    from services.whisper_sources import custom_model_label, is_custom_model
+    from services.speech.whisper_sources import custom_model_label, is_custom_model
     if name == "auto":
         return "auto — turbo on GPU · base on CPU"
     if name in MODELS:

@@ -46,7 +46,7 @@ def app_ui():
 def _language_in_effect():
     # With nothing to switch to, the menu still names the language in use,
     # or why there is none to pick (Parakeet MLX, the Apple Silicon default).
-    from services import dictation_language
+    from services.speech import dictation_language
 
     settings = settings_manager.load_all_settings()
     reason = dictation_language.single_language_reason(settings)
@@ -56,7 +56,7 @@ def _language_in_effect():
 
 
 def _language_menu_footer():
-    from services import dictation_language
+    from services.speech import dictation_language
 
     settings = settings_manager.load_all_settings()
     if dictation_language.is_english_only_engine(settings):
@@ -76,10 +76,15 @@ def _view_menu(window):
 
 
 def _install_module(monkeypatch, name, module):
-    # ``from services import x`` reads the package attribute first, so both
+    # ``from services.<pkg> import x`` reads the package attribute first, so both
     # must point at the fake whether or not the real module exists yet.
-    monkeypatch.setitem(sys.modules, f"services.{name}", module)
-    monkeypatch.setattr(services, name, module, raising=False)
+    import importlib
+
+    full_name = module.__name__ if "." in module.__name__ else f"services.{name}"
+    parent_name, _, attr_name = full_name.rpartition(".")
+    parent_pkg = importlib.import_module(parent_name) if parent_name else services
+    monkeypatch.setitem(sys.modules, full_name, module)
+    monkeypatch.setattr(parent_pkg, attr_name, module, raising=False)
 
 
 class TestClipboardHooks:
@@ -100,7 +105,7 @@ class TestClipboardHooks:
         ui._temporary_clipboard.stage_text.assert_called_once_with("hello", restore=False)
 
     def test_capture_selection_hands_over_the_copy_shortcut_and_timeout(self, ui, monkeypatch):
-        keys = types.ModuleType("services.synthetic_keys")
+        keys = types.ModuleType("services.input.synthetic_keys")
         keys.send_copy = MagicMock()
         _install_module(monkeypatch, "synthetic_keys", keys)
         monkeypatch.setattr(config, "COMMAND_SELECTION_TIMEOUT_MS", 700, raising=False)
@@ -165,7 +170,7 @@ class TestFeatureDelegation:
 class TestLanguageCycle:
     @pytest.fixture
     def languages(self, monkeypatch):
-        module = types.ModuleType("services.dictation_language")
+        module = types.ModuleType("services.speech.dictation_language")
 
         def cycle(settings):
             settings["test_active_language"] = "de"

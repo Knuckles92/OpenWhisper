@@ -17,8 +17,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 from config import config
-from services import text_rewrite
-from services.dictation_pipeline import DictationJob, JobMode
+from services.cleanup import text_rewrite
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings
 from tests.test_personalize_s3_command_delivery import FakeCleaner, command_harness, transcribe_directly

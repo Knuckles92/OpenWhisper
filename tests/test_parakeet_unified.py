@@ -13,12 +13,12 @@ import numpy as np
 import pytest
 
 from config import config
-from services import components
-from services.components import ComponentError, ComponentId
-from services.incremental_dictation import IncrementalDictation, stream_final_text
+from services.update import components
+from services.update.components import ComponentError, ComponentId
+from services.speech.incremental_dictation import IncrementalDictation, stream_final_text
 from services.local_asr import catalog, transcribe_engine, worker
 from services.local_asr.languages import language_choices, selected_language
-from services.streaming_transcriber import FinishedStream, NativeStreamingTranscriber
+from services.speech.streaming_transcriber import FinishedStream, NativeStreamingTranscriber
 
 
 def _device(description, kind="vulkan", device_type="gpu", memory=4 << 30):
@@ -542,7 +542,7 @@ def test_parakeet_110m_catalog_and_pinned_artifacts():
 
 
 def test_bundled_parakeet_110m_is_discovered_selected_and_protected(tmp_path, monkeypatch):
-    from services import guided_setup
+    from services.system import guided_setup
     from services.local_asr import cache
     from services.settings import MeetingSpeech, resolve_meeting_speech
 
@@ -583,7 +583,7 @@ def test_bundled_parakeet_110m_is_discovered_selected_and_protected(tmp_path, mo
 
 
 def test_model_row_widget_marks_bundled_models_included_and_hides_delete(qapp):
-    from services.hf_access import CachedModelInfo
+    from services.speech.hf_access import CachedModelInfo
     from ui_qt.widgets.model_row_widget import ModelRowWidget
 
     row = ModelRowWidget("parakeet-110m-en")

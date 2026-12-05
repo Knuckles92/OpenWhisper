@@ -10,8 +10,8 @@ import pytest
 from openai import OpenAI
 
 from meeting.agent import openrouter_direct as direct
-from services.text_generation import ToolCall
-from services.text_llm import builtin_profile
+from services.ai.text_generation import ToolCall
+from services.ai.text_llm import builtin_profile
 
 
 OP = {"op": "set_topic", "text": "Late budget", "evidence": ["sg_1"]}

@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.cleanup_profiles import (
+from services.cleanup.cleanup_profiles import (
     STARTER_PROFILES,
     CleanupProfile,
     delete_cleanup_profile,
@@ -29,7 +29,7 @@ from services.cleanup_profiles import (
     load_cleanup_profiles,
     save_cleanup_profile,
 )
-from services.hotkey_manager import format_hotkey_display
+from services.input.hotkey_manager import format_hotkey_display
 from services.settings import settings_manager
 from ui_qt.widgets.button_row import ButtonRow
 from ui_qt.widgets.buttons import (

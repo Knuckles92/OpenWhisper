@@ -12,8 +12,8 @@ from config import config
 from services.agent_mcp.app import create_app
 from services.automation import app_control_ext
 from services.automation.control import set_app_control
-from services.backup import _sanitize_settings
-from services.database import DatabaseManager
+from services.storage.backup import _sanitize_settings
+from services.storage.database import DatabaseManager
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings
 

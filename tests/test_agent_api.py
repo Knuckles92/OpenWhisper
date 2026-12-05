@@ -14,8 +14,8 @@ from sqlalchemy.exc import OperationalError
 
 from services.agent_api.app import create_app
 from services.agent_api.store import HistoryStore
-from services.database import DatabaseManager
-from services.models import MeetingSegment, MeetingSession, TranscriptionHistory
+from services.storage.database import DatabaseManager
+from services.storage.models import MeetingSegment, MeetingSession, TranscriptionHistory
 
 TOKEN = "test-history-token-" + "a" * 32
 DATE = "2026-09-01T12:00:00+00:00"

@@ -20,7 +20,7 @@ def controller(monkeypatch):
     monkeypatch.setattr(config, "RECORDED_AUDIO_FILE", str(Path(temp_dir.name) / "recorded.wav"))
     importlib.import_module("transcriber.optional_backend")
     importlib.import_module("services.local_asr.process")
-    importlib.import_module("services.isolated")
+    importlib.import_module("services.audio.isolated")
     speech_cache = importlib.import_module("services.local_asr.cache")
     monkeypatch.setattr(speech_cache, "model_dir",
                         lambda key: Path(temp_dir.name) / "speech-models" / key)
@@ -119,7 +119,8 @@ def test_the_recorder_comes_from_settings_and_reports_switches(controller):
 
 
 def test_cleanup_stops_playback_focus_capture_and_commands(controller, monkeypatch):
-    from services import audio_player, focus_context
+    from services.audio import audio_player
+    from services import focus_context
 
     stopped, shut = [], []
     monkeypatch.setattr(audio_player, "stop_playback", lambda: stopped.append(True))

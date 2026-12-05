@@ -7,8 +7,8 @@ from datetime import datetime
 import numpy as np
 import pytest
 
-import services.wav_metadata as wav_metadata
-from services.wav_metadata import (
+import services.audio.wav_metadata as wav_metadata
+from services.audio.wav_metadata import (
     WavMetadataError,
     append_origination,
     is_mono_pcm16,

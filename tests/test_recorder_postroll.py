@@ -13,8 +13,8 @@ import numpy as np
 import pytest
 
 from config import config
-from services import recorder as recorder_module
-from services.recorder import AudioRecorder, PostRollGate, block_level_db
+from services.audio import recorder as recorder_module
+from services.audio.recorder import AudioRecorder, PostRollGate, block_level_db
 
 BLOCK = config.CHUNK_SIZE
 RATE = config.SAMPLE_RATE
@@ -77,7 +77,7 @@ def test_speech_then_silence_ends_after_the_quiet_window(recorder, caplog):
 
     assert ended == 6 + QUIET_BLOCKS
     assert recorder._post_roll_end_reason == "quiet"
-    with caplog.at_level(logging.INFO, logger="services.recorder"):
+    with caplog.at_level(logging.INFO, logger="services.audio.recorder"):
         assert recorder.wait_for_stop_completion()
     elapsed = time.monotonic() - started
     assert elapsed < config.POST_ROLL_MS / 1000.0 / 2
@@ -115,7 +115,7 @@ def test_continued_speech_runs_to_the_cap(recorder, caplog):
         started = time.monotonic()
         assert recorder.stop_recording()
         assert _feed_until_end(recorder, [-25.0] * 80) is None
-        with caplog.at_level(logging.INFO, logger="services.recorder"):
+        with caplog.at_level(logging.INFO, logger="services.audio.recorder"):
             assert recorder.wait_for_stop_completion(timeout=2.0)
     assert time.monotonic() - started >= 0.14
     assert any(
@@ -222,7 +222,7 @@ def test_cleanup_does_not_wait_out_the_post_roll(recorder, caplog):
     assert recorder._audio_spool.finish()
     thread = recorder.recording_thread
     started = time.monotonic()
-    with caplog.at_level(logging.INFO, logger="services.recorder"):
+    with caplog.at_level(logging.INFO, logger="services.audio.recorder"):
         recorder.cleanup()
     assert time.monotonic() - started < 0.5
     assert not thread.is_alive()

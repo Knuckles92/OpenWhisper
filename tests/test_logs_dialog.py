@@ -8,7 +8,7 @@ from PyQt6.QtCore import QDate
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import QApplication, QPlainTextEdit
 
-from services.log_export import LEVEL_ERRORS, crash_log_path
+from services.system.log_export import LEVEL_ERRORS, crash_log_path
 from ui_qt.dialogs.logs_dialog import (
     PRESET_ALL,
     PRESET_CUSTOM,

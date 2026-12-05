@@ -59,7 +59,7 @@ class NoAnswer(LaunchError):
 
 def _child_env() -> Dict[str, str]:
     """The user's environment without OpenWhisper's own keys and settings."""
-    from services.installed_agents import agent_child_env
+    from services.ai.installed_agents import agent_child_env
 
     return agent_child_env()
 

@@ -18,8 +18,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from services.components import ComponentInfo, ComponentState, InstallPhase
-from services.format_utils import format_size_bytes
+from services.update.components import ComponentInfo, ComponentState, InstallPhase
+from services.cleanup.format_utils import format_size_bytes
 from ui_qt.widgets.buttons import DangerButton, PrimaryButton
 from ui_qt.widgets.download_row import DownloadRow, row_style
 from ui_qt.utils.font_scale import apply_scaled_font, scaled_font

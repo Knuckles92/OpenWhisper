@@ -8,16 +8,16 @@ import pytest
 
 from meeting import live_signals
 from meeting.agent import typesafe_signals
-from services import openai_decisions, typesafe
+from services.ai import openai_decisions, typesafe
 from services.actions import routing
 from services.actions.model import Action, ActionKind
-from services.openai_decisions import (
+from services.ai.openai_decisions import (
     OpenAIDecisionsJudge,
     build_request,
     parse_response,
 )
 from services.settings import SettingsKey, TypeSafeProvider, resolve_typesafe_provider
-from services.typesafe import ChoiceAnswer, FollowingJudge, TypeSafeError, TypeSafeJudge
+from services.ai.typesafe import ChoiceAnswer, FollowingJudge, TypeSafeError, TypeSafeJudge
 
 NOUL_Q = {"q": {"type": "noul", "instructions": "Is it?"}}
 CHOICE_Q = {
@@ -317,7 +317,7 @@ class TestOpenAIDecisionsJudge:
         clock = [0.0]
         transport = RecordingTransport(status=500, body="")
         judge = OpenAIDecisionsJudge("sk-test", transport=transport, monotonic=lambda: clock[0])
-        with caplog.at_level("WARNING", logger="services.typesafe"):
+        with caplog.at_level("WARNING", logger="services.ai.typesafe"):
             judge.noul("x", "a")
             clock[0] = 1.0
             judge.noul("x", "a")

@@ -330,7 +330,7 @@ def test_signing_preflight_prevents_silent_adhoc_fallback(missing, required, suc
 
 
 def test_frozen_macos_install_channel_is_notify_only():
-    from services.app_update import (
+    from services.update.app_update import (
         ApplyMode,
         InstallChannel,
         ReleaseAsset,

@@ -200,7 +200,7 @@ def ensure_action_secret(action_id: str) -> str:
     Raises:
         services.credentials.CredentialStoreError: It could not be saved.
     """
-    from services import credentials
+    from services.storage import credentials
     from services.automation import signing
 
     name = action_secret_name(action_id)
@@ -219,7 +219,7 @@ def delete_action_secret(action_id: str) -> None:
     Raises:
         services.credentials.CredentialStoreError: The store refused.
     """
-    from services import credentials
+    from services.storage import credentials
 
     with _secret_lock:
         credentials.store().delete(action_secret_name(action_id))
@@ -245,7 +245,7 @@ def reply_text(body) -> Optional[str]:
 
 
 def _webhook(url: str, payload: dict, action_id: str) -> ActionResult:
-    from services.credentials import CredentialStoreError
+    from services.storage.credentials import CredentialStoreError
 
     try:
         secret = ensure_action_secret(action_id)
@@ -333,7 +333,7 @@ def program_words_allowed(action, settings) -> bool:
 
 def _is_client_only_edition() -> bool:
     try:
-        from services.edition import is_client_only
+        from services.system.edition import is_client_only
 
         return bool(is_client_only())
     except Exception:
@@ -565,7 +565,7 @@ class ActionRuntime:
         ``done`` gets the answer as ``output``. A channel action only
         reports how many sessions are listening.
         """
-        from services.dictation_pipeline import DictationJob, JobMode
+        from services.speech.dictation_pipeline import DictationJob, JobMode
 
         job = DictationJob(mode=JobMode.ACTION, action_id=action.id, source="ui")
         run = _Run(job=job, action=action, text=sample_text,
@@ -882,7 +882,7 @@ class ActionRuntime:
 
         Only the user's runs get here (``_output_of``).
         """
-        from services.dictation_pipeline import PasteTarget, paste_target
+        from services.speech.dictation_pipeline import PasteTarget, paste_target
 
         name = run.action.name
         target = paste_target(run.job)
@@ -929,7 +929,7 @@ class ActionRuntime:
     @staticmethod
     def _fields(run: _Run) -> dict:
         """The job's app and language, from what its capture knows now."""
-        from services.dictation_pipeline import history_fields
+        from services.speech.dictation_pipeline import history_fields
 
         return history_fields(run.job, None, live=True, settings=run.settings)
 

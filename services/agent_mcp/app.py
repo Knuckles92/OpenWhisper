@@ -23,7 +23,7 @@ from services.automation import permissions
 from services.automation.catalog import PUBLIC_TYPES
 from services.automation.control import ControlError as LiveControlError
 from services.automation.control import require_app_control
-from services.titles import MAX_TITLE_LENGTH
+from services.storage.titles import MAX_TITLE_LENGTH
 
 logger = logging.getLogger(__name__)
 

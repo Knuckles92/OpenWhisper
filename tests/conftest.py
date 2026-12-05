@@ -201,7 +201,7 @@ def _session_data_root():
     patches and land back in this folder, never in the developer's data.
     """
     from config import config, data_root
-    from services.database import db
+    from services.storage.database import db
 
     root = data_root()
     assert config.SETTINGS_FILE.startswith(root + os.sep), (
@@ -287,7 +287,7 @@ def _isolated_data_root(_session_data_root, tmp_path):
     config's paths, resolved once at import, move to the same names here.
     """
     from config import DATA_DIR_ENV, ENV_FILE_NAME, config
-    from services import credentials
+    from services.storage import credentials
     from services.settings import settings_manager
 
     with pytest.MonkeyPatch.context() as patcher:
@@ -301,8 +301,8 @@ def _isolated_data_root(_session_data_root, tmp_path):
         patcher.setattr(settings_manager, "settings_file", config.SETTINGS_FILE)
         # Bind the real module now: some tests swap services.database in
         # sys.modules, and teardown must still reach this manager.
-        from services.database import db
-        from services.history_manager import history_manager
+        from services.storage.database import db
+        from services.storage.history_manager import history_manager
 
         patcher.setattr(db, "_instance", None)
         patcher.setattr(history_manager, "_instance", None)
@@ -320,7 +320,7 @@ def _isolated_credential_store():
     Keychain; a test must neither read a real key out of it nor leave one
     behind. Also applies to unittest.TestCase classes.
     """
-    from services import credentials
+    from services.storage import credentials
 
     previous = credentials.set_store(
         credentials.CredentialStore(backend_factory=credentials.memory_backend)
@@ -378,7 +378,7 @@ def _no_real_local_text_servers():
     """
     import httpx
 
-    from services import local_text_servers, text_model_catalog
+    from services.ai import local_text_servers, text_model_catalog
 
     def refused(request):
         raise httpx.ConnectError("no local server in tests", request=request)
@@ -402,7 +402,7 @@ def local_server(monkeypatch):
     """
     import httpx
 
-    from services import local_text_servers
+    from services.ai import local_text_servers
 
     def install(handler):
         seen = []
@@ -433,7 +433,7 @@ def _no_installed_agent_probes(request):
     if request.node.get_closest_marker("qt") is None:
         yield
         return
-    from services.installed_agents import AGENT_ORDER, AGENT_SPECS, AgentModel
+    from services.ai.installed_agents import AGENT_ORDER, AGENT_SPECS, AgentModel
     from ui_qt.widgets import agent_picker
 
     with pytest.MonkeyPatch.context() as patcher:
@@ -456,7 +456,7 @@ def _before_openai_transcription_shutdown():
     """
     from datetime import date
 
-    from services import openai_retirement
+    from services.speech import openai_retirement
 
     with pytest.MonkeyPatch.context() as patcher:
         patcher.setattr(openai_retirement, "_today", lambda: date(2026, 9, 26))
@@ -466,7 +466,7 @@ def _before_openai_transcription_shutdown():
 @pytest.fixture
 def db(tmp_path):
     """A DatabaseManager backed by a throwaway sqlite file."""
-    from services.database import DatabaseManager
+    from services.storage.database import DatabaseManager
 
     manager = DatabaseManager(db_path=str(tmp_path / "test.db"))
     yield manager

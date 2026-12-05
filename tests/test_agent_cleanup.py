@@ -5,17 +5,17 @@ from unittest.mock import Mock
 import pytest
 
 from meeting.agent.installed.drivers import PassOutcome, tool_contract
-from services.installed_agents import InstalledAgent
+from services.ai.installed_agents import InstalledAgent
 from services.settings import (
     SettingsKey, TranscriptCleanupProvider, resolve_transcript_cleanup_model,
     resolve_transcript_cleanup_provider,
 )
-from services.transcript_cleanup import CANCELED_REASON, TranscriptCleanup
+from services.cleanup.transcript_cleanup import CANCELED_REASON, TranscriptCleanup
 
 
 @pytest.fixture
 def agent_runner(monkeypatch):
-    monkeypatch.setattr("services.installed_agents.resolve_agent", lambda agent_id:
+    monkeypatch.setattr("services.ai.installed_agents.resolve_agent", lambda agent_id:
                         InstalledAgent(agent_id, "agent", "9.0.0", signed_in=True))
     runner = Mock(return_value=PassOutcome(ok=True, text="Hello world."))
     monkeypatch.setattr("meeting.agent.installed.core.run_agent_task", runner)
@@ -56,7 +56,7 @@ def test_failed_agent_preserves_raw_text(agent_runner, outcome):
 
 
 def test_missing_agent_does_not_fall_back_to_api(agent_runner, monkeypatch):
-    monkeypatch.setattr("services.installed_agents.resolve_agent", lambda _: None)
+    monkeypatch.setattr("services.ai.installed_agents.resolve_agent", lambda _: None)
     cleaner = TranscriptCleanup(provider="codex")
     assert not cleaner.is_available()
     assert cleaner.cleanup("raw") == "raw"
@@ -96,7 +96,7 @@ def test_switching_from_api_closes_client_and_uses_agent(agent_runner):
 
 
 def test_agent_is_ready_for_cleanup_based_rewrites(agent_runner):
-    from services.text_rewrite import provider_ready
+    from services.cleanup.text_rewrite import provider_ready
 
     assert provider_ready({SettingsKey.TRANSCRIPT_CLEANUP_PROVIDER: "codex",
                            SettingsKey.TRANSCRIPT_CLEANUP_MODEL: ""})

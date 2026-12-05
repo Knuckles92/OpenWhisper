@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from services import ui_instance
+from services.system import ui_instance
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -112,7 +112,7 @@ def test_lock_holder_without_a_socket_blocks_a_second_copy(tmp_path, monkeypatch
 def _peer_outcome(data_dir: Path, runtime_dir: Path) -> str:
     script = (
         "import sys\n"
-        "from services.ui_instance import acquire_ui_instance\n"
+        "from services.system.ui_instance import acquire_ui_instance\n"
         "instance = acquire_ui_instance(sys.argv[1])\n"
         "print('PRIMARY' if instance is not None else 'SECONDARY', flush=True)\n"
         "if instance is not None:\n"
@@ -134,7 +134,7 @@ def _peer_outcome(data_dir: Path, runtime_dir: Path) -> str:
 def _hold_primary(data_dir: Path, runtime_dir: Path) -> subprocess.Popen:
     script = (
         "import sys\n"
-        "from services.ui_instance import acquire_ui_instance\n"
+        "from services.system.ui_instance import acquire_ui_instance\n"
         "instance = acquire_ui_instance(sys.argv[1])\n"
         "print('PRIMARY' if instance is not None else 'SECONDARY', flush=True)\n"
         "sys.stdin.read()\n"

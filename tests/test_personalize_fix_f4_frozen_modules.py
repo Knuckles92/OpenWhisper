@@ -20,13 +20,13 @@ PACKAGES = ("services", "ui_qt", "meeting", "transcriber")
 #: Personalization modules the app reaches only inside functions or by name. The
 #: frozen self-test must import each, so a build missing one fails.
 FLOW_ON_DEMAND = {
-    "services.audio_devices",
-    "services.audio_player",
-    "services.dictation_stats",
+    "services.audio.audio_devices",
+    "services.audio.audio_player",
+    "services.storage.dictation_stats",
     "services.focus_context._capture",
-    "services.synthetic_keys",
-    "services.text_rewrite",
-    "services.vocabulary",
+    "services.input.synthetic_keys",
+    "services.cleanup.text_rewrite",
+    "services.cleanup.vocabulary",
     "ui_qt.dialogs.cleanup_levels",
     "ui_qt.dialogs.settings_commands",
     "ui_qt.dialogs.settings_dictionary",
@@ -45,11 +45,11 @@ FLOW_ON_DEMAND = {
 }
 FLOW_PLATFORM = {
     "win32": {
-        "services._mouse_hook_win",
+        "services.input._mouse_hook_win",
         "services.focus_context._win",
         "services.focus_context._win_uia",
     },
-    "darwin": {"services._mouse_monitor_mac", "services.focus_context._mac"},
+    "darwin": {"services.input._mouse_monitor_mac", "services.focus_context._mac"},
     "linux": {"services.focus_context._linux"},
 }
 
@@ -132,7 +132,7 @@ def test_spec_collects_every_settings_page_and_dialog_export():
 
 
 def test_self_test_imports_every_page_and_on_demand_flow_module():
-    from services import package_checks
+    from ui_qt import package_checks
     from ui_qt.dialogs.settings_dialog import _PAGE_MODULES
 
     for platform, expected in FLOW_PLATFORM.items():
@@ -143,7 +143,7 @@ def test_self_test_imports_every_page_and_on_demand_flow_module():
 
 
 def test_every_listed_app_module_imports():
-    from services import package_checks
+    from ui_qt import package_checks
 
     listed, _roots = _spec_coverage()
     modules = _app_modules()
@@ -156,8 +156,7 @@ def test_every_listed_app_module_imports():
 
 
 def test_import_app_modules_loads_pages_and_exports():
-    from services import package_checks
-    from ui_qt import dialogs, widgets
+    from ui_qt import dialogs, package_checks, widgets
 
     package_checks.import_app_modules()
     for package in (widgets, dialogs):

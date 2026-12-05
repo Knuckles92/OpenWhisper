@@ -12,14 +12,14 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from services.actions.model import find_action, load_actions, save_action
-from services.cleanup_profiles import (
+from services.cleanup.cleanup_profiles import (
     find_cleanup_profile,
     load_cleanup_profiles,
     save_cleanup_profile,
 )
-from services.hotkey_conflicts import ACTION, PROFILE, TRANSFORM, hotkey_conflict
-from services.hotkey_manager import format_hotkey_display
-from services.text_transforms import find_transform, load_transforms, save_transform
+from services.input.hotkey_conflicts import ACTION, PROFILE, TRANSFORM, hotkey_conflict
+from services.input.hotkey_manager import format_hotkey_display
+from services.cleanup.text_transforms import find_transform, load_transforms, save_transform
 from ui_qt.dialogs.settings_destinations import ACTIONS, CLEANUP_PROFILES, COMMANDS
 from ui_qt.utils.restyle import set_style_property
 from ui_qt.widgets.action_copy import summary

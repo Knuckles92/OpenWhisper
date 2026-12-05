@@ -11,7 +11,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QMessageBox
 
 from config import config
-from services.cleanup_profiles import (
+from services.cleanup.cleanup_profiles import (
     STARTER_PROFILES,
     CleanupProfile,
     compose_profile_prompt,

@@ -4,7 +4,7 @@ from PyQt6.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QLabel
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 
-from services.format_utils import format_audio_duration, format_file_size, format_short_duration
+from services.cleanup.format_utils import format_audio_duration, format_file_size, format_short_duration
 from ui_qt.utils.font_scale import apply_scaled_font
 
 

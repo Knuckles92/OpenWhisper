@@ -31,7 +31,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import config
-from services import text_rewrite
+from services.cleanup import text_rewrite
 from services.settings import SettingsKey, resolve_scratchpad_always_on_top, settings_manager
 from ui_qt.utils.desktop import compositor_managed, without_window_buttons
 from ui_qt.utils.font_scale import current_ui_font_scale
@@ -642,7 +642,7 @@ class ScratchpadWindow(QWidget):
     def fill_transform_menu(self) -> None:
         self.transform_menu.clear()
         try:
-            from services.text_transforms import load_transforms
+            from services.cleanup.text_transforms import load_transforms
 
             transforms = load_transforms(settings_manager.load_all_settings())
         except Exception:

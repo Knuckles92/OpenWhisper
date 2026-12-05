@@ -147,8 +147,8 @@ def test_meeting_spanning_legacy_and_utc_timestamps_exports_without_crashing():
     assert "Duration 00:30:00" in md
 
 def test_history_export_preserves_every_persisted_field_and_upload_source():
-    from services.history_export import render_entry_document, serialize_history_entry
-    from services.models import TranscriptionHistory
+    from services.storage.history_export import render_entry_document, serialize_history_entry
+    from services.storage.models import TranscriptionHistory
 
     entry = TranscriptionHistory.create(
         text="Cleaned transcript", raw_text="Raw transcript", model="parakeet",

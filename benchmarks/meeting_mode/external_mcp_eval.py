@@ -50,7 +50,7 @@ from meeting.state.store import MeetingStateStore, repository_segment_lookup
 from services.agent_mcp.app import create_app
 from services.automation import app_control_ext, meeting_events
 from services.automation.control import set_app_control
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.settings import MeetingAgentCore, SettingsKey
 
 logger = logging.getLogger(__name__)

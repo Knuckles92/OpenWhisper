@@ -12,17 +12,16 @@ from config import config
 from services.settings import SettingsKey, settings_manager
 
 if TYPE_CHECKING:
-    from services.recorder import AudioLevelCallback
+    from services.audio.recorder import AudioLevelCallback
 else:
     AudioLevelCallback = Callable[[float], None]
-from services.streaming_transcriber import (
+from services.runtime.protocols import StreamingHost
+from services.runtime.state import StreamingStateLike, resolve_streaming_state
+from services.speech.streaming_transcriber import (
     NativeStreamingTranscriber,
     StreamingTranscriber,
 )
 from transcriber import LocalWhisperBackend
-
-if TYPE_CHECKING:
-    from services.application_controller import ApplicationController
 
 logger = logging.getLogger(__name__)
 
@@ -62,9 +61,14 @@ class StreamingRuntime(QObject):
     # Hop streaming setup onto the Qt main thread after an engine load.
     streaming_setup_requested = pyqtSignal()
 
-    def __init__(self, controller: "ApplicationController"):
+    def __init__(
+        self,
+        controller: StreamingHost,
+        state: Optional[StreamingStateLike] = None,
+    ):
         super().__init__()
         self.controller = controller
+        self._state = resolve_streaming_state(controller, state)
         self._stopping = False
         #: ``_engine_identity()`` when the current preview was set up.
         self._configured_for: Optional[tuple] = None
@@ -87,7 +91,7 @@ class StreamingRuntime(QObject):
         self.controller.recorder.set_audio_level_callback(callback)
 
     def setup_streaming(self) -> None:
-        if self.controller.streaming_transcriber is not None:
+        if self._state.transcriber is not None:
             # A remote engine asks again after every reload, since the host
             # may run a different engine than when this preview was built.
             # A preview that still fits, or that a recording is using, stays.
@@ -119,23 +123,22 @@ class StreamingRuntime(QObject):
         if self._stopping:
             return
         self.partial_transcription.emit(text, is_final)
-        if self.controller._streaming_enabled and text:
+        if self._state.enabled and text:
             self.streaming_text_update.emit(text, is_final)
 
     def start_streaming_session(self, *, show_overlay: bool = True) -> None:
         """Start real-time streaming transcription for an active recording."""
-        if not self.controller.streaming_transcriber:
+        transcriber = self._state.transcriber
+        if not transcriber:
             return
 
         self._stopping = False
-        self.controller.recorder.set_streaming_callback(
-            self.controller.streaming_transcriber.feed_audio
-        )
-        self.controller.streaming_transcriber.start_streaming(
+        self.controller.recorder.set_streaming_callback(transcriber.feed_audio)
+        transcriber.start_streaming(
             sample_rate=config.SAMPLE_RATE,
             callback=self.on_partial_transcription,
         )
-        if getattr(self.controller.streaming_transcriber, "is_streaming", True) is False:
+        if getattr(transcriber, "is_streaming", True) is False:
             # The last recording's worker is still finishing a window (stop no
             # longer waits for it), so this one records without a preview;
             # showing the preview overlay would leave it empty throughout.
@@ -144,7 +147,7 @@ class StreamingRuntime(QObject):
             return
         logger.info("Streaming transcription started")
 
-        if show_overlay and self.controller._streaming_enabled:
+        if show_overlay and self._state.enabled:
             # Set synchronously so a queued RECORDING overlay update does not
             # flash the waveform before the streaming overlay show is delivered.
             self.controller.ui_controller.streaming_flow_active = True
@@ -160,13 +163,14 @@ class StreamingRuntime(QObject):
         The window preview returns at once and keeps its unfinished window for
         ``finalize_streaming_text``; the native stream still finishes here.
         """
-        if not self.controller.streaming_transcriber:
+        transcriber = self._state.transcriber
+        if not transcriber:
             return ""
 
         self._stopping = True
         self.controller.recorder.set_streaming_callback(None)
         started = time.perf_counter()
-        streaming_text = self.controller.streaming_transcriber.stop_streaming()
+        streaming_text = transcriber.stop_streaming()
         logger.info(
             "Streaming transcription stopped in "
             f"{(time.perf_counter() - started) * 1000:.0f} ms, "
@@ -180,7 +184,7 @@ class StreamingRuntime(QObject):
         Only a native stream that heard the whole recording and flushed at
         stop has one; the window preview never does.
         """
-        finished = getattr(self.controller.streaming_transcriber, "finished_stream", None)
+        finished = getattr(self._state.transcriber, "finished_stream", None)
         return finished() if callable(finished) else None
 
     def finalize_streaming_text(self) -> Optional[str]:
@@ -193,7 +197,7 @@ class StreamingRuntime(QObject):
         has nothing to finish lazily (none configured, or a native stream,
         which flushed at stop).
         """
-        finalize = getattr(self.controller.streaming_transcriber, "finalize_preview", None)
+        finalize = getattr(self._state.transcriber, "finalize_preview", None)
         if not callable(finalize):
             return None
         try:
@@ -206,16 +210,17 @@ class StreamingRuntime(QObject):
         """Cancel any active streaming session."""
         self._stopping = True
         # None stops the stream; the recorder only stores the callback.
-        self.controller.recorder.set_streaming_callback(None)  # type: ignore[arg-type]
-        if self.controller.streaming_transcriber:
-            cancel = getattr(self.controller.streaming_transcriber, "cancel_streaming", None)
+        self.controller.recorder.set_streaming_callback(None)
+        transcriber = self._state.transcriber
+        if transcriber:
+            cancel = getattr(transcriber, "cancel_streaming", None)
             if callable(cancel):
                 cancel()
             else:
-                self.controller.streaming_transcriber.stop_streaming()
+                transcriber.stop_streaming()
             logger.info("Streaming transcription canceled")
 
-        if self.controller._streaming_enabled:
+        if self._state.enabled:
             self.streaming_overlay_hide.emit()
 
     def cleanup(self) -> None:
@@ -224,8 +229,8 @@ class StreamingRuntime(QObject):
     def _configure_streaming(self, *, initial_setup: bool) -> None:
         try:
             settings = settings_manager.load_all_settings()
-            self.controller._streaming_enabled = SettingsKey.STREAMING_ENABLED.read(settings)
-            if not self.controller._streaming_enabled:
+            self._state.enabled = SettingsKey.STREAMING_ENABLED.read(settings)
+            if not self._state.enabled:
                 logger.info("Streaming transcription disabled")
                 return
 
@@ -239,7 +244,7 @@ class StreamingRuntime(QObject):
                 self._use_window_stream(streaming_backend, settings)
         except Exception as exc:
             logger.error(f"Failed to setup streaming: {exc}", exc_info=True)
-            self.controller._streaming_enabled = False
+            self._state.enabled = False
             if not initial_setup:
                 self.controller.ui_controller.set_status("Failed to reconfigure streaming")
 
@@ -249,17 +254,17 @@ class StreamingRuntime(QObject):
         if isinstance(backend, LocalWhisperBackend):
             streaming_backend = self._load_dedicated_preview_backend()
             if streaming_backend is None:
-                self.controller._streaming_enabled = False
+                self._state.enabled = False
                 return None
             return streaming_backend, False
-        if getattr(backend, "is_remote", False) and not backend.is_available():
+        if backend is not None and getattr(backend, "is_remote", False) and not backend.is_available():
             # Until it connects, a remote engine has no family to check:
             # the host says which engine it runs. The reload worker runs
             # setup again once the connection settles.
             logger.info("Streaming preview waits for the remote engine to connect")
             self._wait_for_engine()
             return None
-        if self._shares_preview_decoder(backend):
+        if backend is not None and self._shares_preview_decoder(backend):
             if not backend.is_available():
                 # The engine is still loading or waiting on a download; the
                 # reload worker runs setup again once it has finished.
@@ -272,12 +277,12 @@ class StreamingRuntime(QObject):
         logger.info("Streaming requested but not available for this backend")
         if not initial_setup:
             self.controller.ui_controller.set_status(self._unavailable_status(backend))
-        self.controller._streaming_enabled = False
+        self._state.enabled = False
         return None
 
     def _wait_for_engine(self) -> None:
-        self.controller._streaming_enabled = False
-        self.controller._pending_streaming_setup = True
+        self._state.enabled = False
+        self._state.pending_setup = True
 
     def _use_native_stream(self, streaming_backend) -> None:
         # The engine keeps its own decoder state, so the chunk-duration
@@ -286,7 +291,7 @@ class StreamingRuntime(QObject):
             # A remote host's first push is its own process's cost,
             # and waiting on the network here would block the Qt thread.
             self._warmup_native_stream(streaming_backend)
-        self.controller.streaming_transcriber = NativeStreamingTranscriber(  # type: ignore[assignment]  # ApplicationController declares it as None
+        self._state.transcriber = NativeStreamingTranscriber(
             backend=streaming_backend,
             update_interval_sec=config.STREAMING_NATIVE_UPDATE_SEC,
         )
@@ -299,7 +304,7 @@ class StreamingRuntime(QObject):
 
     def _use_window_stream(self, streaming_backend, settings) -> None:
         chunk_duration = SettingsKey.STREAMING_CHUNK_DURATION.read(settings)
-        self.controller.streaming_transcriber = StreamingTranscriber(  # type: ignore[assignment]  # ApplicationController declares it as None
+        self._state.transcriber = StreamingTranscriber(
             backend=streaming_backend,
             chunk_duration_sec=chunk_duration,
             overlap_sec=config.STREAMING_OVERLAP_SEC,
@@ -341,7 +346,7 @@ class StreamingRuntime(QObject):
 
     def _load_dedicated_preview_backend(self):
         """Load tiny.en for a Whisper dictation preview, or None if it cannot run yet."""
-        from services.hf_access import is_model_cached
+        from services.speech.hf_access import is_model_cached
 
         if not is_model_cached("tiny.en"):
             logger.info(
@@ -351,8 +356,8 @@ class StreamingRuntime(QObject):
             return None
 
         logger.info("Creating dedicated tiny.en backend for streaming preview...")
-        self.controller._streaming_backend = LocalWhisperBackend(model_name="tiny.en")  # type: ignore[assignment]  # ApplicationController declares it as None
-        streaming_backend = self.controller._streaming_backend
+        streaming_backend = LocalWhisperBackend(model_name="tiny.en")
+        self._state.backend = streaming_backend
         if getattr(streaming_backend, "model", None) is None:
             logger.warning("Streaming preview inactive: tiny.en did not load")
             return None
@@ -401,19 +406,19 @@ class StreamingRuntime(QObject):
 
     def _cleanup_streaming_resources(self) -> None:
         self._configured_for = None
-        if self.controller.streaming_transcriber:
+        if self._state.transcriber:
             try:
-                self.controller.streaming_transcriber.cleanup()
+                self._state.transcriber.cleanup()
                 logger.info("Cleaned up existing streaming transcriber")
             except Exception as exc:
                 logger.warning(f"Error cleaning up streaming transcriber: {exc}", exc_info=True)
-            self.controller.streaming_transcriber = None
+            self._state.transcriber = None
 
-        if self.controller._streaming_backend:
+        if self._state.backend:
             try:
                 logger.info("Cleaning up dedicated streaming backend...")
-                self.controller._streaming_backend.cleanup()
+                self._state.backend.cleanup()
                 logger.info("Cleaned up dedicated streaming backend")
             except Exception as exc:
                 logger.warning(f"Error cleaning up streaming backend: {exc}", exc_info=True)
-            self.controller._streaming_backend = None
+            self._state.backend = None

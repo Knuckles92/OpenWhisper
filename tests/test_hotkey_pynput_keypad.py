@@ -92,7 +92,7 @@ def backend():
         "pynput._util.xorg": xorg_util,
     }
     spec = importlib.util.spec_from_file_location(
-        "test_keypad_pynput_backend", ROOT / "services" / "_hotkey_pynput.py"
+        "test_keypad_pynput_backend", ROOT / "services" / "input" / "_hotkey_pynput.py"
     )
     module = importlib.util.module_from_spec(spec)
     with patch.dict(sys.modules, stubs), patch.object(sys, "platform", "linux"):

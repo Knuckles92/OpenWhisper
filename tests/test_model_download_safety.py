@@ -2,11 +2,11 @@ from unittest.mock import patch
 
 import pytest
 
-from services.hf_access import _download_model_files_in_process, is_model_cached
+from services.speech.hf_access import _download_model_files_in_process, is_model_cached
 from services.local_asr.catalog import MODELS
-from services.model_catalog import MODEL_REPOSITORIES, WHISPER_REVISIONS, get_model_details
+from services.speech.model_catalog import MODEL_REPOSITORIES, WHISPER_REVISIONS, get_model_details
 from services.settings import HuggingFaceAccessPolicy
-from services.whisper_sources import cached_model_path, model_revision
+from services.speech.whisper_sources import cached_model_path, model_revision
 from ui_qt.dialogs.hf_consent_dialog import HuggingFaceConsentDialog
 
 
@@ -82,7 +82,7 @@ def test_custom_source_notice_does_not_claim_review_or_fixed_version():
 
 
 def test_downloads_offers_selected_version_when_only_old_snapshot_is_cached(monkeypatch):
-    from services.hf_access import CachedModelInfo
+    from services.speech.hf_access import CachedModelInfo
     from ui_qt.dialogs import settings_downloads
     cached = {"Systran/faster-whisper-base": CachedModelInfo(
         "Systran/faster-whisper-base", 12, "/cache/base", ("old-revision",))}

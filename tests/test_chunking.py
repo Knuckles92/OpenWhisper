@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from services.audio_processor import audio_processor
+from services.audio.audio_processor import audio_processor
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)

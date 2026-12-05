@@ -13,7 +13,7 @@ import pytest
 
 from services import settings as settings_module
 from services.automation import signing, webhooks
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.runtime.transcription import FILTER_CANCELED_MESSAGE
 from services.settings import SettingsKey
 from tests import test_automation_foundation_pipeline as foundation

@@ -579,7 +579,7 @@ def test_network_profiles_parse_from_either_powershell():
 
 
 def test_a_public_network_a_vpn_and_a_taken_port_each_say_what_to_do():
-    from services.lan_address import LAN, VPN, LocalAddress
+    from services.system.lan_address import LAN, VPN, LocalAddress
 
     lan = LocalAddress("192.168.1.20", "Wi-Fi", LAN, 24, True)
     vpn = LocalAddress("10.2.0.2", "ProtonVPN", VPN, 32)

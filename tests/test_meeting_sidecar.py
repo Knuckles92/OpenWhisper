@@ -441,7 +441,7 @@ class TestSidecarHandshake:
                           http_client=httpx.Client(transport=httpx.MockTransport(
                               lambda request: httpx.Response(200, json=noop_call))))
         with patch.object(pi_mod, "_PING_INTERVAL_S", 60.0), patch(
-            "services.text_llm.create_openai_client", return_value=endpoint
+            "services.ai.text_llm.create_openai_client", return_value=endpoint
         ):
             agent.initialize(cfg, FakeTools())
             try:

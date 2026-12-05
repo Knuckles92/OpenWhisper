@@ -9,15 +9,15 @@ logger = logging.getLogger(__name__)
 
 
 def dependency_options(family: str) -> list[dict]:
-    from services.component_catalog import get_component_details
-    from services.components import (
+    from services.update.component_catalog import get_component_details
+    from services.update.components import (
         ComponentId,
         available_component_ids,
         catalog_entry_for_platform,
         gpu_runtime_available,
         is_installed,
     )
-    from services.gpu_info import nvidia_gpu
+    from services.system.gpu_info import nvidia_gpu
     from services.local_asr.catalog import (
         BACKENDS,
         CUDA_MIN_COMPUTE_CAPABILITY,
@@ -88,7 +88,7 @@ def dependency_options(family: str) -> list[dict]:
 
 
 def validate_model_device(family: str, model: str, device: str) -> dict:
-    from services.hf_access import is_model_cached
+    from services.speech.hf_access import is_model_cached
     from services.remote_asr.model_management import model_choices
 
     choice = next(
@@ -127,7 +127,7 @@ class HostRuntimeInstaller:
             return dict(self._job)
 
     def install(self, family: str, model: str, device: str, device_name: str) -> dict:
-        from services.components import component_coordinator
+        from services.update.components import component_coordinator
         from services.remote_asr.model_management import model_choices
 
         if not any(
@@ -193,8 +193,8 @@ class HostRuntimeInstaller:
             return {"installation": dict(self._job)}
 
     def _install(self, component, cancel, device_name):
-        from services.component_runtime import activate_component
-        from services.components import (
+        from services.update.component_runtime import activate_component
+        from services.update.components import (
             ComponentCanceled,
             component_coordinator,
             install_component,

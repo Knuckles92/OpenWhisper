@@ -6,16 +6,18 @@ from unittest.mock import Mock
 
 import pytest
 
-from services import dictation_pipeline, focus_context, recognition_context, snippets
-from services import dictionary
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech import dictation_pipeline, recognition_context
+from services import focus_context
+from services.cleanup import snippets
+from services.cleanup import dictionary
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.focus_context import AppIdentity, ContextCaptureService, FocusSnapshot
-from services.recognition_context import RecognitionContext
+from services.speech.recognition_context import RecognitionContext
 from services.runtime import transcription
 from services.runtime.transcription import TranscriptionRuntime
 from services.settings import SettingsKey
-from services.snippets import Snippet, SnippetPlan
-from services.transcript_cleanup import CleanupInfo
+from services.cleanup.snippets import Snippet, SnippetPlan
+from services.cleanup.transcript_cleanup import CleanupInfo
 from tests.fakes.settings import InMemorySettings
 from ui_qt.overlay_state import OverlayState
 
@@ -517,7 +519,7 @@ def test_history_entries_carry_the_job_context(h):
 
 
 def test_batch_entries_are_file_entries(h):
-    from services.batch_upload import BatchItem, BatchItemResult, BatchResult, BatchUploadRequest
+    from services.speech.batch_upload import BatchItem, BatchItemResult, BatchResult, BatchUploadRequest
 
     items = (BatchItem(h.audio), BatchItem(h.audio))
     result = BatchResult(

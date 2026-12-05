@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from config import config
-from services.models import FAILED_RECORDING_KIND
+from services.storage.models import FAILED_RECORDING_KIND
 
 
 class _BoundSignal:
@@ -821,16 +821,16 @@ def _install_module_stubs(settings_manager, history_manager, keyboard, db_state)
     transcriber_module.LocalWhisperBackend = FakeLocalBackend
     transcriber_module.OpenAIBackend = FakeOpenAIBackend
 
-    recorder_module = types.ModuleType("services.recorder")
+    recorder_module = types.ModuleType("services.audio.recorder")
     recorder_module.AudioRecorder = FakeRecorder
 
-    hotkey_module = types.ModuleType("services.hotkey_manager")
+    hotkey_module = types.ModuleType("services.input.hotkey_manager")
     hotkey_module.HotkeyManager = FakeHotkeyManager
     hotkey_module.send_paste = lambda: keyboard.send("ctrl+v")
     hotkey_module.is_accessibility_trusted = lambda: True
     # Keep the Qt focus-window hotkey fallback out of the headless test path.
     hotkey_module.USE_PYNPUT_BACKEND = False
-    from services.hotkey_manager import parse_hotkey, format_hotkey
+    from services.input.hotkey_manager import parse_hotkey, format_hotkey
     hotkey_module.parse_hotkey = parse_hotkey
     hotkey_module.format_hotkey = format_hotkey
 
@@ -854,13 +854,13 @@ def _install_module_stubs(settings_manager, history_manager, keyboard, db_state)
             if tuple(inspect.signature(resolver).parameters) == ("settings",):
                 setattr(settings_module, name, _with_fake_settings(resolver))
 
-    from services.hf_access import (
+    from services.speech.hf_access import (
         AccessDecision as _RealAccessDecision,
         ConsentAction as _RealConsentAction,
         describe_model_download_error as _real_describe_download_error,
     )
 
-    hf_access_module = types.ModuleType("services.hf_access")
+    hf_access_module = types.ModuleType("services.speech.hf_access")
     hf_access_module.AccessDecision = _RealAccessDecision
     hf_access_module.ConsentAction = _RealConsentAction
     hf_access_module.describe_model_download_error = _real_describe_download_error
@@ -884,18 +884,18 @@ def _install_module_stubs(settings_manager, history_manager, keyboard, db_state)
         claim_batch=lambda models: [],
     )
 
-    history_module = types.ModuleType("services.history_manager")
+    history_module = types.ModuleType("services.storage.history_manager")
     history_module.history_manager = history_manager
 
-    streaming_module = types.ModuleType("services.streaming_transcriber")
+    streaming_module = types.ModuleType("services.speech.streaming_transcriber")
     streaming_module.StreamingTranscriber = FakeStreamingTranscriber
     streaming_module.NativeStreamingTranscriber = FakeNativeStreamingTranscriber
-    from services.streaming_transcriber import (
+    from services.speech.streaming_transcriber import (
         append_preview_text as _append_preview_text,
     )
     streaming_module.append_preview_text = _append_preview_text
 
-    database_module = types.ModuleType("services.database")
+    database_module = types.ModuleType("services.storage.database")
     database_module.db = types.SimpleNamespace(
         close=lambda: db_state.__setitem__("closed", True),
         ensure_initialized=lambda: None,
@@ -909,13 +909,13 @@ def _install_module_stubs(settings_manager, history_manager, keyboard, db_state)
         "PyQt6": pyqt_module,
         "PyQt6.QtCore": qtcore_module,
         "transcriber": transcriber_module,
-        "services.recorder": recorder_module,
-        "services.hotkey_manager": hotkey_module,
+        "services.audio.recorder": recorder_module,
+        "services.input.hotkey_manager": hotkey_module,
         "services.settings": settings_module,
-        "services.hf_access": hf_access_module,
-        "services.history_manager": history_module,
-        "services.streaming_transcriber": streaming_module,
-        "services.database": database_module,
+        "services.speech.hf_access": hf_access_module,
+        "services.storage.history_manager": history_module,
+        "services.speech.streaming_transcriber": streaming_module,
+        "services.storage.database": database_module,
         "keyboard": keyboard_module,
     }
 
@@ -1013,7 +1013,7 @@ class TestApplicationController:
         # has loaded them.
         importlib.import_module("transcriber.optional_backend")
         importlib.import_module("services.local_asr.process")
-        importlib.import_module("services.isolated")
+        importlib.import_module("services.audio.isolated")
         speech_cache = importlib.import_module("services.local_asr.cache")
         monkeypatch.setattr(
             speech_cache, "model_dir",
@@ -1150,7 +1150,7 @@ class TestApplicationController:
         controller._release_backup()
 
     def test_walkthrough_library_waits_for_a_walkthrough_job(self):
-        from services.dictation_pipeline import DictationJob, JobMode
+        from services.speech.dictation_pipeline import DictationJob, JobMode
 
         controller = self._create_controller()
         controller.walkthrough_executor.shutdown(wait=False)
@@ -1358,7 +1358,7 @@ class TestApplicationController:
         assert "Streaming mode disabled" not in controller.ui_controller.statuses
 
     def test_streaming_defers_when_tiny_en_is_missing(self):
-        sys.modules["services.hf_access"].is_model_cached = lambda name: False
+        sys.modules["services.speech.hf_access"].is_model_cached = lambda name: False
         controller = self._create_controller()
         controller.notify_main_ui_ready()
 
@@ -1591,7 +1591,7 @@ class TestApplicationController:
         assert controller._pending_source_name is None
 
     def test_transcription_complete_passes_cleanup_time_to_ui(self):
-        from services.transcript_cleanup import CleanupInfo
+        from services.cleanup.transcript_cleanup import CleanupInfo
 
         controller = self._create_controller()
         controller._pending_audio_path = "source.wav"
@@ -2212,7 +2212,7 @@ class TestApplicationController:
         assert entry.get("cleanup_model") is None
 
     def test_profile_recording_formats_with_start_snapshot_and_copies_result(self):
-        from services.cleanup_profiles import STARTER_PROFILES
+        from services.cleanup.cleanup_profiles import STARTER_PROFILES
 
         controller = self._create_controller()
         runtime = controller.transcription_runtime
@@ -2288,7 +2288,7 @@ class TestApplicationController:
 
     def test_profile_shortcuts_refresh_and_capture_preserve_standard_hotkeys(self):
         from dataclasses import replace
-        from services.cleanup_profiles import STARTER_PROFILES
+        from services.cleanup.cleanup_profiles import STARTER_PROFILES
 
         controller = self._create_controller()
         profile = replace(STARTER_PROFILES[0], hotkey="ctrl+alt+t")
@@ -2309,7 +2309,7 @@ class TestApplicationController:
     # Multi-file uploads
 
     def _batch_request(self, names, relation="separate", **kwargs):
-        from services.batch_upload import BatchItem, BatchUploadRequest
+        from services.speech.batch_upload import BatchItem, BatchUploadRequest
 
         items = []
         for name in names:
@@ -3236,14 +3236,14 @@ class TestApplicationController:
     def test_finished_check_arms_the_next_one_from_the_saved_times(self):
         controller = self._create_controller()
         with patch(
-            "services.app_update.seconds_until_auto_check", return_value=3 * 3600
+            "services.update.app_update.seconds_until_auto_check", return_value=3 * 3600
         ):
             controller.updater._on_check_finished(None, "", False)
         assert controller.updater._check_timer.started_ms == 3 * 3600 * 1000
 
     def test_unsaved_check_times_never_mean_checking_again_at_once(self):
         controller = self._create_controller()
-        with patch("services.app_update.seconds_until_auto_check", return_value=0):
+        with patch("services.update.app_update.seconds_until_auto_check", return_value=0):
             controller.updater._on_check_finished(None, "offline", False)
         assert controller.updater._check_timer.started_ms == (
             self.updater_module.UPDATE_RECHECK_FLOOR_MS
@@ -3254,14 +3254,14 @@ class TestApplicationController:
         timer = controller.updater._check_timer
         timer.started_ms = None
         with patch.object(controller.updater, "request_check") as request:
-            with patch("services.app_update.seconds_until_auto_check", return_value=None):
+            with patch("services.update.app_update.seconds_until_auto_check", return_value=None):
                 controller.updater._maybe_start_check()
             assert timer.started_ms is None
-            with patch("services.app_update.seconds_until_auto_check", return_value=90.0):
+            with patch("services.update.app_update.seconds_until_auto_check", return_value=90.0):
                 controller.updater._maybe_start_check()
             request.assert_not_called()
             assert timer.started_ms == 90_000
-            with patch("services.app_update.seconds_until_auto_check", return_value=0):
+            with patch("services.update.app_update.seconds_until_auto_check", return_value=0):
                 controller.updater._maybe_start_check()
             request.assert_called_once_with(manual=False)
 
@@ -3277,7 +3277,7 @@ class TestApplicationController:
             return 1800.0 if len(intervals) == 1 else 0
 
         with patch.object(updater, "request_check") as request, patch(
-            "services.app_update.seconds_until_auto_check", side_effect=wait
+            "services.update.app_update.seconds_until_auto_check", side_effect=wait
         ):
             updater.schedule_check(launch=True)
             updater._maybe_start_check()

@@ -12,7 +12,7 @@ from services.agent_mcp.controls import (
     AgentControls,
     ControlError,
 )
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.settings import SettingsKey, SettingsManager, settings_manager
 from ui_qt.ui_controller import UIController
 

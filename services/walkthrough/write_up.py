@@ -370,7 +370,7 @@ def agent_name(agent: str) -> str:
     """What the status line and Settings call ``agent``."""
     if agent == MeetingAgentCore.REMOTE_HOST:
         return "Paired host"
-    from services.installed_agents import AGENT_SPECS
+    from services.ai.installed_agents import AGENT_SPECS
 
     return AGENT_SPECS[agent].name
 

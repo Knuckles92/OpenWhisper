@@ -1798,7 +1798,7 @@ def run_walkthrough_writeup(
 
 
 def list_profiles() -> list[dict[str, Any]]:
-    from services.cleanup_profiles import load_cleanup_profiles
+    from services.cleanup.cleanup_profiles import load_cleanup_profiles
 
     saved = settings_manager.load_all_settings()
     active = SettingsKey.QUICK_RECORD_PROFILE.read(saved)
@@ -1815,7 +1815,7 @@ def list_profiles() -> list[dict[str, Any]]:
 
 
 def list_transforms() -> list[dict[str, Any]]:
-    from services.text_transforms import load_transforms
+    from services.cleanup.text_transforms import load_transforms
 
     saved = settings_manager.load_all_settings()
     return [
@@ -1825,7 +1825,7 @@ def list_transforms() -> list[dict[str, Any]]:
 
 
 def run_transform(controller, transform_id: str, text: str) -> str:
-    from services.text_transforms import find_transform
+    from services.cleanup.text_transforms import find_transform
 
     saved = settings_manager.load_all_settings()
     transform = find_transform(saved, transform_id)
@@ -1900,7 +1900,7 @@ def get_personalization_summary() -> dict[str, Any]:
 
 
 def list_dictionary() -> dict[str, Any]:
-    from services import dictionary
+    from services.cleanup import dictionary
 
     saved = settings_manager.load_all_settings()
     terms = dictionary.load_dictionary(saved)
@@ -1924,7 +1924,7 @@ def list_dictionary() -> dict[str, Any]:
 def add_dictionary_term(
     controller, term: str, *, heard: Sequence[str] = (), starred: bool = False
 ) -> dict[str, Any]:
-    from services import dictionary
+    from services.cleanup import dictionary
 
     def commit(saved):
         return dictionary.add_term(saved, term, heard=tuple(heard), starred=bool(starred))
@@ -1946,7 +1946,7 @@ def bulk_add_dictionary_terms(
     controller, items: Sequence[Mapping[str, Any]], *, dry_run: bool = False
 ) -> dict[str, Any]:
     import copy
-    from services import dictionary
+    from services.cleanup import dictionary
 
     if not items or len(items) > 50:
         raise ControlError(REFUSED, "Provide between 1 and 50 dictionary terms per call.")
@@ -1995,7 +1995,7 @@ def bulk_add_dictionary_terms(
 
 
 def remove_dictionary_term(controller, term_or_id: str) -> dict[str, Any]:
-    from services import dictionary
+    from services.cleanup import dictionary
 
     needle = (term_or_id or "").strip()
     if not needle:
@@ -2016,7 +2016,7 @@ def remove_dictionary_term(controller, term_or_id: str) -> dict[str, Any]:
 
 
 def list_snippets() -> dict[str, Any]:
-    from services import snippets
+    from services.cleanup import snippets
 
     saved = settings_manager.load_all_settings()
     return {
@@ -2033,7 +2033,7 @@ def upsert_snippet(
     snippet_id: str = "",
     formatted: bool = False,
 ) -> dict[str, Any]:
-    from services import snippets
+    from services.cleanup import snippets
 
     sid = snippet_id.strip() or snippets.new_snippet_id()
     entry = snippets.Snippet(sid, trigger, text, bool(formatted))
@@ -2058,7 +2058,7 @@ def bulk_upsert_snippets(
     skip_existing: bool = True,
 ) -> dict[str, Any]:
     import copy
-    from services import snippets
+    from services.cleanup import snippets
 
     if not items or len(items) > 20:
         raise ControlError(REFUSED, "Provide between 1 and 20 snippets per call.")
@@ -2107,7 +2107,7 @@ def bulk_upsert_snippets(
 
 
 def delete_snippet(controller, snippet_id: str) -> dict[str, Any]:
-    from services import snippets
+    from services.cleanup import snippets
 
     sid = (snippet_id or "").strip()
     if not sid:
@@ -2125,7 +2125,7 @@ def delete_snippet(controller, snippet_id: str) -> dict[str, Any]:
 
 
 def get_app_styles() -> dict[str, Any]:
-    from services import app_styles
+    from services.cleanup import app_styles
 
     saved = settings_manager.load_all_settings()
     return {
@@ -2141,7 +2141,7 @@ def get_app_styles() -> dict[str, Any]:
 
 
 def set_app_style_tone(controller, category: str, tone: str) -> dict[str, Any]:
-    from services import app_styles
+    from services.cleanup import app_styles
 
     def commit(saved):
         app_styles.set_tone(saved, category, tone)
@@ -2156,7 +2156,7 @@ def set_app_style_tone(controller, category: str, tone: str) -> dict[str, Any]:
 
 
 def set_app_style_override(controller, match: str, category: str) -> dict[str, Any]:
-    from services import app_styles
+    from services.cleanup import app_styles
 
     def commit(saved):
         app_styles.set_override(saved, match, category)
@@ -2171,7 +2171,7 @@ def set_app_style_override(controller, match: str, category: str) -> dict[str, A
 
 
 def remove_app_style_override(controller, match: str) -> dict[str, Any]:
-    from services import app_styles
+    from services.cleanup import app_styles
 
     def commit(saved):
         app_styles.remove_override(saved, match)
@@ -2232,7 +2232,7 @@ def delete_walkthrough_style(controller, style_id: str) -> dict[str, Any]:
 
 
 def list_languages() -> dict[str, Any]:
-    from services import dictation_language
+    from services.speech import dictation_language
 
     saved = settings_manager.load_all_settings()
     return {
@@ -2246,7 +2246,7 @@ def list_languages() -> dict[str, Any]:
 
 
 def set_active_language(controller, code: str) -> dict[str, Any]:
-    from services import dictation_language
+    from services.speech import dictation_language
 
     code = (code or "").strip()
     if not code:
@@ -2273,7 +2273,7 @@ def set_active_language(controller, code: str) -> dict[str, Any]:
 
 
 def set_quick_record_profile(controller, profile_id: str) -> dict[str, Any]:
-    from services.cleanup_profiles import find_cleanup_profile
+    from services.cleanup.cleanup_profiles import find_cleanup_profile
 
     pid = (profile_id or "").strip()
     saved = settings_manager.load_all_settings()
@@ -2476,8 +2476,8 @@ def list_models(controller) -> dict[str, Any]:
     ]
     whisper_models: list[dict[str, Any]] = []
     try:
-        from services.hf_access import is_model_cached
-        from services.model_catalog import MODEL_CATALOG
+        from services.speech.hf_access import is_model_cached
+        from services.speech.model_catalog import MODEL_CATALOG
 
         for name, info in MODEL_CATALOG.items():
             whisper_models.append({
@@ -2557,7 +2557,7 @@ def download_model(controller, model_name: str) -> dict[str, Any]:
 
 
 def list_audio_devices() -> dict[str, Any]:
-    from services import audio_devices
+    from services.audio import audio_devices
 
     saved = settings_manager.load_all_settings()
     priority = audio_devices.normalize_priority(SettingsKey.AUDIO_INPUT_PRIORITY.read(saved))
@@ -2582,7 +2582,7 @@ def list_audio_devices() -> dict[str, Any]:
 
 
 def select_audio_device(controller, name: str, *, hostapi: str = "") -> dict[str, Any]:
-    from services import audio_devices
+    from services.audio import audio_devices
 
     if controller.recorder.is_recording or controller.transcription_runtime.has_active_job:
         raise ControlError(BUSY, "Finish the current recording before changing the microphone.")
@@ -2652,8 +2652,6 @@ def reconnect_remote(controller) -> dict[str, Any]:
 def control_window(
     controller, action: str, *, text: str = "", tab: str = ""
 ) -> dict[str, Any]:
-    from ui_qt.widgets.tabbed_content import TabbedContentWidget
-
     ui = getattr(controller, "ui_controller", None)
     if ui is None:
         raise ControlError(UNAVAILABLE, "Desktop window is not available.")
@@ -2681,20 +2679,15 @@ def control_window(
         ui.main_window.set_compact_mode(False, persist=True)
         return {"ok": True, "action": action, "compact_mode": False}
     if action == "switch_tab":
-        tab_map = {
-            "quick_record": TabbedContentWidget.TAB_QUICK_RECORD,
-            "upload": TabbedContentWidget.TAB_UPLOAD_FILE,
-            "walkthrough": TabbedContentWidget.TAB_WALKTHROUGH,
-            "meeting": TabbedContentWidget.TAB_MEETING_MODE,
-        }
+        valid_tabs = ("quick_record", "upload", "walkthrough", "meeting")
         key = (tab or "").strip().lower()
-        if key not in tab_map:
+        if key not in valid_tabs:
             raise ControlError(
                 REFUSED,
-                f"Unknown tab {tab!r}. Choose one of: {', '.join(tab_map)}.",
+                f"Unknown tab {tab!r}. Choose one of: {', '.join(valid_tabs)}.",
             )
         ui.show_main_window()
-        ui.switch_to_tab(tab_map[key])
+        ui.switch_to_named_tab(key)
         return {"ok": True, "action": action, "tab": key}
     raise ControlError(
         REFUSED,

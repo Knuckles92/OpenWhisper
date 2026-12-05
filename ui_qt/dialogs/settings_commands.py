@@ -159,8 +159,8 @@ def _on_insert_toggled(dialog, checked: bool) -> None:
 
 
 def _profile_shortcuts(settings: dict) -> str:
-    from services.cleanup_profiles import load_cleanup_profiles
-    from services.hotkey_manager import format_hotkey_display
+    from services.cleanup.cleanup_profiles import load_cleanup_profiles
+    from services.input.hotkey_manager import format_hotkey_display
 
     lines = [
         f"{profile.name} · {format_hotkey_display(profile.hotkey)}"
@@ -174,7 +174,7 @@ def _show_state(dialog, settings: dict) -> None:
     from PyQt6.QtCore import QSignalBlocker
 
     from services.settings import resolve_command_mode_insert_without_selection
-    from services.text_rewrite import provider_readiness
+    from services.cleanup.text_rewrite import provider_readiness
     from ui_qt.utils.restyle import set_style_property
     from ui_qt.widgets.command_settings import command_mode_hint
 
@@ -196,7 +196,7 @@ def load(dialog, settings: dict) -> None:
 
 
 def rail_value(settings: dict) -> str:
-    from services.text_transforms import load_transforms
+    from services.cleanup.text_transforms import load_transforms
 
     count = len(load_transforms(settings))
     shortcut = "Shortcut set" if _command_hotkey(settings) else "No shortcut"
@@ -226,7 +226,7 @@ def cancel_capture(dialog) -> None:
 
 
 def home_rows(page, group) -> None:
-    from services import text_rewrite
+    from services.cleanup import text_rewrite
     from ui_qt.widgets.command_settings import CommandShortcutField, command_mode_hint
 
     dialog = page.dialog

@@ -7,8 +7,8 @@ import time
 
 import pytest
 
-from services.agent_process import popen_agent, run_agent_probe
-from services.installed_agents import kill_process_tree
+from services.ai.agent_process import popen_agent, run_agent_probe
+from services.ai.installed_agents import kill_process_tree
 
 
 def _alive(pid):
@@ -95,7 +95,7 @@ def test_group_kill_tolerates_macos_eperm_for_an_exited_leader(monkeypatch):
     """macOS refuses to signal a group whose leader has exited but isn't reaped."""
     from unittest.mock import Mock
 
-    from services import agent_process
+    from services.ai import agent_process
 
     calls = []
 

@@ -3,8 +3,9 @@ from concurrent.futures import Future
 
 import pytest
 
-from services import dictionary, focus_context
-from services.dictation_pipeline import DictationJob, JobMode, after_paste
+from services.cleanup import dictionary
+from services import focus_context
+from services.speech.dictation_pipeline import DictationJob, JobMode, after_paste
 from services.focus_context import AppIdentity, FocusSnapshot, TextContext
 from services.settings import SettingsKey, settings_manager
 

@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import pytest
 from PyQt6.QtCore import QCoreApplication
 
-from services import credentials, focus_context
+from services.storage import credentials
+from services import focus_context
 from services.actions import agents, launch, runtime
 from services.actions.launch import LaunchError
 from services.actions.model import Action, ActionKind, action_secret_name
@@ -16,14 +17,14 @@ from services.actions.runtime import ActionResult, ActionRuntime
 from services.automation import catalog, events, programs, signing, webhooks
 from services.automation.events import EventBus
 from services.automation.webhooks import DeliveryRecord
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.focus_context import (
     AppIdentity,
     ContextCaptureService,
     FocusSnapshot,
     TextContext,
 )
-from services.recognition_context import RecognitionContext
+from services.speech.recognition_context import RecognitionContext
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings
 

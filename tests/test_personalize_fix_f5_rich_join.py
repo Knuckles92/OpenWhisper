@@ -9,8 +9,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtGui import QTextCursor
 from PyQt6.QtWidgets import QTextEdit
 
-from services import dictation_pipeline, focus_context
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech import dictation_pipeline
+from services import focus_context
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.focus_context import FocusSnapshot, TextContext, join_html_with_context
 from services.settings import SettingsKey
 from tests.test_personalize_foundation_runtime import OUTLOOK, FakeService, h  # noqa: F401

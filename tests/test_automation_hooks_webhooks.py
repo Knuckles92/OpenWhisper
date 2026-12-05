@@ -20,7 +20,7 @@ from typing import Callable, Optional
 import pytest
 
 from _version import __version__
-from services import credentials
+from services.storage import credentials
 from services import settings as settings_module
 from services.automation import events, signing, webhooks
 from services.automation.models import webhook_secret_name

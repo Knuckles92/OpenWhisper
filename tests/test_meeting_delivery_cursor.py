@@ -7,7 +7,7 @@ import pytest
 
 from meeting.agent.scheduler import CheckpointScheduler
 from meeting.persist.repository import SqlMeetingRepository
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from tests.fakes.scheduler import FakeClock, FakeNotesAgent, FakeSchedulerStore
 from tests.helpers import make_meeting, make_segment
 

@@ -514,7 +514,7 @@ class TestMeetingModeTabState(unittest.TestCase):
             SettingsKey.TYPESAFE_HIGHLIGHTS_ENABLED: True,
             SettingsKey.TYPESAFE_PROVIDER: TypeSafeProvider.TYPESAFE,
         }
-        with patch("services.typesafe.key_present", return_value=True):
+        with patch("services.ai.typesafe.key_present", return_value=True):
             self.assertEqual(
                 live_pulses_status_text(on_settings, cloud_enabled=True),
                 "Live pulses · Jev on",
@@ -523,7 +523,7 @@ class TestMeetingModeTabState(unittest.TestCase):
                 "turn on AI insights",
                 live_pulses_status_text(on_settings, cloud_enabled=False),
             )
-        with patch("services.typesafe.key_present", return_value=False):
+        with patch("services.ai.typesafe.key_present", return_value=False):
             self.assertIn(
                 "add API key",
                 live_pulses_status_text(on_settings, cloud_enabled=True),
@@ -752,7 +752,7 @@ class TestMeetingModeTabState(unittest.TestCase):
 
     def test_own_agent_turns_the_builtin_note_taker_off_and_back(self):
         """Handing the notes to your own agent is saved, and OpenWhisper comes back."""
-        from services.meeting_agent_route import hand_notes_to_own_agent
+        from services.ai.meeting_agent_route import hand_notes_to_own_agent
 
         def saved_core():
             return SettingsKey.MEETING_AGENT_CORE.read(settings_manager.load_all_settings())

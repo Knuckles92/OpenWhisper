@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from services import backup
+from services.storage import backup
 
 
 def _make_data(root: Path, *, live: bool = False) -> None:
@@ -370,8 +370,8 @@ def test_real_database_manager_wal_roundtrip(
     from sqlalchemy import text as sql_text
 
     from meeting.persist.repository import SqlMeetingRepository
-    from services.database import DatabaseManager, config
-    from services.models import MeetingAudioChunk, MeetingSegment
+    from services.storage.database import DatabaseManager, config
+    from services.storage.models import MeetingAudioChunk, MeetingSegment
 
     source, target = tmp_path / "source", tmp_path / "target"
     source.mkdir()
@@ -436,7 +436,7 @@ def test_legacy_history_is_imported_into_snapshot_without_raw_json(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from sqlalchemy import text as sql_text
 
-    from services.database import DatabaseManager, config
+    from services.storage.database import DatabaseManager, config
 
     source, target = tmp_path / "legacy", tmp_path / "target"
     source.mkdir()

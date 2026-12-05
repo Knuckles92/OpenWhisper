@@ -71,7 +71,7 @@ def h(monkeypatch):
     monkeypatch.setattr(config, "RECORDED_AUDIO_FILE", str(Path(temp_dir.name) / "recorded.wav"))
     importlib.import_module("transcriber.optional_backend")
     importlib.import_module("services.local_asr.process")
-    importlib.import_module("services.isolated")
+    importlib.import_module("services.audio.isolated")
     speech_cache = importlib.import_module("services.local_asr.cache")
     monkeypatch.setattr(speech_cache, "model_dir",
                         lambda key: Path(temp_dir.name) / "speech-models" / key)

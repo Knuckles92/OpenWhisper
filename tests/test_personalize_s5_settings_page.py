@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
 )
 
 from services.settings import SettingsKey
-from services.snippets import Snippet, load_snippets
+from services.cleanup.snippets import Snippet, load_snippets
 from ui_qt.dialogs import settings_metadata
 from ui_qt.dialogs import settings_snippets
 from ui_qt.dialogs.settings_destinations import SNIPPETS

@@ -14,9 +14,9 @@ import pytest
 from sounddevice import CallbackFlags
 
 from config import config
-from services import audio_devices
-from services import recorder as recorder_module
-from services.recorder import AudioRecorder
+from services.audio import audio_devices
+from services.audio import recorder as recorder_module
+from services.audio.recorder import AudioRecorder
 from services.settings import SettingsKey, settings_manager
 from tests.test_personalize_s7_audio_devices import MME, WASAPI, FakeSd, windows_sd
 
@@ -174,7 +174,7 @@ def test_when_nothing_opens_start_reports_no_device(fake_sd, make_recorder):
 
 def test_a_lost_microphone_hands_the_same_recording_to_the_next(fake_sd, make_recorder, monkeypatch):
     metrics = []
-    monkeypatch.setattr("services.diagnostics.record_metrics", lambda **values: metrics.append(values))
+    monkeypatch.setattr("services.system.diagnostics.record_metrics", lambda **values: metrics.append(values))
     recorder = make_recorder()
     switches, errors, switched, _failed = _watch(recorder)
     assert recorder.start_recording()
@@ -263,7 +263,7 @@ def test_blocks_stopping_counts_as_lost(fake_sd, make_recorder, monkeypatch):
 
 def test_a_lone_overflow_keeps_its_block_and_the_recording(fake_sd, make_recorder, monkeypatch):
     metrics = []
-    monkeypatch.setattr("services.diagnostics.record_metrics", lambda **values: metrics.append(values))
+    monkeypatch.setattr("services.system.diagnostics.record_metrics", lambda **values: metrics.append(values))
     recorder = make_recorder()
     switches, errors, _switched, _failed = _watch(recorder)
     assert recorder.start_recording()

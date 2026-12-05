@@ -21,11 +21,11 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import QFont, QDesktopServices
 
 from config import config
-from services import annotations as record_annotations
-from services.format_utils import format_file_size
-from services.history_calendar import LABELLED_KINDS, classify_source
-from services.history_refs import entry_ref
-from services.history_manager import (
+from services.storage import annotations as record_annotations
+from services.cleanup.format_utils import format_file_size
+from services.storage.history_calendar import LABELLED_KINDS, classify_source
+from services.storage.history_refs import entry_ref
+from services.storage.history_manager import (
     AI_VERSION,
     ORIGINAL_VERSION,
     HistoryEntry,
@@ -34,9 +34,9 @@ from services.history_manager import (
     is_local_entry,
     remote_history_entry,
 )
-from services.models import FAILED_RECORDING_KIND
+from services.storage.models import FAILED_RECORDING_KIND
 from services.settings import SettingsKey, settings_manager
-from services.text_llm import profile_display_name
+from services.ai.text_llm import profile_display_name
 from ui_qt.utils.collapse_animation import (
     SECTION_COLLAPSE_DURATION_MS,
     SECTION_COLLAPSE_EASING,

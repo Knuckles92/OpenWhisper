@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from services import app_update
+from services.update import app_update
 from services.settings import SettingsKey, SettingsManager
 
 TAG = "v2.7.0"

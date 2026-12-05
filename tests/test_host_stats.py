@@ -24,15 +24,15 @@ TODAY = date(2026, 10, 6)
 
 
 def _host_stats():
-    return importlib.import_module("services.host_stats")
+    return importlib.import_module("services.storage.host_stats")
 
 
 def _local_stats():
-    return importlib.import_module("services.dictation_stats")
+    return importlib.import_module("services.storage.dictation_stats")
 
 
 def _db():
-    return importlib.import_module("services.database").db
+    return importlib.import_module("services.storage.database").db
 
 
 def _dialog_module():
@@ -179,7 +179,7 @@ def test_host_stats_records_services_speed_clients_and_stays_separate_from_local
 
 
 def test_host_stats_backfills_stored_remote_history_and_meetings_once():
-    from services.models import HostStat, MeetingSegment, MeetingSession, TranscriptionHistory
+    from services.storage.models import HostStat, MeetingSegment, MeetingSession, TranscriptionHistory
 
     hs = _host_stats()
     # Start fresh without a marker (simulating upgrading an existing host).
@@ -284,7 +284,7 @@ def test_host_stats_requests_only_fallback_when_zero_words():
 
 
 def test_v22_database_migrates_to_v23_with_host_stats_table(tmp_path):
-    from services.database import SCHEMA_VERSION, DatabaseManager
+    from services.storage.database import SCHEMA_VERSION, DatabaseManager
 
     path = str(tmp_path / "v22.db")
     with closing(sqlite3.connect(path)) as conn, conn:

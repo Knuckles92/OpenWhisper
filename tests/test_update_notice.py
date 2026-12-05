@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 
 _QAPP = QApplication.instance() or QApplication([])
 
-from services.app_update import (
+from services.update.app_update import (
     ApplyMode,
     InstallChannel,
     ReleaseInfo,

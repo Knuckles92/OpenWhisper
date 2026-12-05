@@ -7,11 +7,12 @@ import logging
 
 import pytest
 
-from services import credentials, typesafe
+from services.storage import credentials
+from services.ai import typesafe
 from services.actions import routing
 from services.automation import catalog, events
 from services.automation.events import EventBus
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 
 CLAUDE = {"id": "c1", "name": "Ask Claude", "kind": "open_link",
           "params": {"template": "claude://claude.ai/new?q={text}"},

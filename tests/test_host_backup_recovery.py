@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from services import backup
+from services.storage import backup
 from services.remote_asr import settings as remote_settings
 from services.remote_asr.client import RemoteConnection, RemoteRequestError
 from services.remote_asr.host import DeviceRegistry
@@ -31,8 +31,8 @@ def _wire_service(host):
 def test_restored_host_recovery_requires_local_assignment_and_preserves_both_owners(
     host, client, tmp_path, monkeypatch,
 ):
-    from services.history_manager import history_manager
-    from services.database import db
+    from services.storage.history_manager import history_manager
+    from services.storage.database import db
 
     client.set_location("host")
     entry = _dictate(tmp_path, "Before host restore")
@@ -154,7 +154,7 @@ def test_removing_recovery_pairing_keeps_or_deletes_all_granted_records(
 
 
 def test_backup_busy_is_retryable_and_never_exhausts_client_records(host, client, tmp_path):
-    from services.history_manager import history_manager
+    from services.storage.history_manager import history_manager
 
     service = _wire_service(host)
     client.set_location("host")

@@ -9,7 +9,7 @@ it was canceled.
 from __future__ import annotations
 
 from services.automation import catalog
-from services.batch_upload import (
+from services.speech.batch_upload import (
     BatchItem,
     BatchItemResult,
     BatchRelation,
@@ -17,7 +17,7 @@ from services.batch_upload import (
     BatchUploadRequest,
 )
 from services.runtime.transcription import EMPTY_ASR_MESSAGE
-from services.transcript_cleanup import CANCELED_REASON
+from services.cleanup.transcript_cleanup import CANCELED_REASON
 from tests import test_automation_foundation_pipeline as foundation
 
 h = foundation.h

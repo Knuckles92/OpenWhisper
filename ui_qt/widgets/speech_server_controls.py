@@ -17,9 +17,9 @@ from typing import Dict, List, Optional, Tuple
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QWidget
 
-from services import speech_endpoints
+from services.speech import speech_endpoints
 from services.settings import settings_manager
-from services.speech_endpoints import CUSTOM_ENDPOINT_ID, ENDPOINTS, SpeechEndpoint
+from services.speech.speech_endpoints import CUSTOM_ENDPOINT_ID, ENDPOINTS, SpeechEndpoint
 from ui_qt.widgets.engine_field import engine_combo, engine_field
 
 logger = logging.getLogger(__name__)

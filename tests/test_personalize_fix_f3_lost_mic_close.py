@@ -8,8 +8,8 @@ import threading
 
 import pytest
 
-from services import audio_devices
-from services import recorder as recorder_module
+from services.audio import audio_devices
+from services.audio import recorder as recorder_module
 from tests.test_personalize_s7_recorder import (  # noqa: F401  (fixtures)
     _tone,
     _wait,
@@ -27,7 +27,7 @@ def hang(monkeypatch):
     teardown expects every stream closed.
     """
     monkeypatch.setattr(recorder_module, "LOST_STREAM_CLOSE_TIMEOUT_S", 0.2)
-    monkeypatch.setattr("services.diagnostics.record_metrics", lambda **values: None)
+    monkeypatch.setattr("services.system.diagnostics.record_metrics", lambda **values: None)
     release = threading.Event()
     hung = []
 

@@ -19,8 +19,8 @@ from ui_qt.utils.font_scale import (
 )
 from ui_qt.utils.theme_manager import ThemeManager
 from ui_qt.utils.tooltip_filter import RoundedTooltipFilter, SnappyTooltipStyle
-from services.desktop_session import use_omarchy_ui
-from services.process_env import set_for_app
+from services.system.desktop_session import use_omarchy_ui
+from services.system.process_env import set_for_app
 
 APP_NAME = "OpenWhisper"
 
@@ -132,7 +132,7 @@ class QtApplication:
             self._desktop_theme_timer.start()
 
     def _refresh_desktop_theme(self) -> None:
-        from services.desktop_session import omarchy_theme_paths
+        from services.system.desktop_session import omarchy_theme_paths
 
         preference = current_ui_theme_preference()
         if preference in (UiTheme.SYSTEM, UiTheme.OMARCHY):

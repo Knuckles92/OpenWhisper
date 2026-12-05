@@ -9,8 +9,8 @@ import pytest
 
 from services.agent_api.federation import FederatedHistory
 from services.agent_api.store import HistoryStore, InvalidQuery, NotFound
-from services.database import DatabaseManager
-from services.models import MeetingSegment, MeetingSession
+from services.storage.database import DatabaseManager
+from services.storage.models import MeetingSegment, MeetingSession
 from services.remote_history.channel import ClientUnavailable
 from services.remote_history.client import HistoryReader
 

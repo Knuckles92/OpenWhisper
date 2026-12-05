@@ -5,7 +5,7 @@ import sqlite3
 import uuid
 from datetime import datetime
 
-from services.database import SCHEMA_VERSION, DatabaseManager
+from services.storage.database import SCHEMA_VERSION, DatabaseManager
 
 _HISTORY_COLUMNS = "PRAGMA table_info(transcription_history)"
 
@@ -365,7 +365,7 @@ class TestJsonMigration:
         config.config.HISTORY_FILE = str(json_path)
 
         try:
-            from services.database import DatabaseManager
+            from services.storage.database import DatabaseManager
 
             manager = DatabaseManager(db_path=db_path)
             entries = manager.get_history_entries()
@@ -379,7 +379,7 @@ class TestLazyDatabaseManager:
     def test_concurrent_first_access_creates_schema_once(self, tmp_path, monkeypatch):
         import threading
 
-        from services import database
+        from services.storage import database
 
         db_path = str(tmp_path / "race.db")
         monkeypatch.setattr(database.config, "DATABASE_FILE", db_path)
@@ -389,7 +389,7 @@ class TestLazyDatabaseManager:
         def worker():
             try:
                 with lazy.get_session() as session:
-                    from services.models import SchemaVersion
+                    from services.storage.models import SchemaVersion
 
                     assert session.query(SchemaVersion).count() >= 1
             except Exception as exc:
@@ -410,7 +410,7 @@ class TestLazyDatabaseManager:
 
 def test_suite_keeps_the_database_out_of_the_checkout():
     from config import config
-    from services.database import db
+    from services.storage.database import db
 
     repo_database = os.path.abspath("openwhisper.db")
     assert os.path.abspath(config.DATABASE_FILE) != repo_database

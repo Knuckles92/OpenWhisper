@@ -18,7 +18,7 @@ from services.automation import events, filters
 from services.automation.control import ControlError
 from services.automation.events import EventBus
 from services.automation.filters import FilterOutcome
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.focus_context import ContextCaptureService, FocusSnapshot
 from services.runtime import command, transcription
 from services.runtime.command import CommandRuntime
@@ -366,7 +366,7 @@ def test_failures_are_published(h):
 
 
 def test_a_dictation_that_may_be_routed_learns_its_app_without_app_awareness(monkeypatch):
-    from services import dictation_pipeline
+    from services.speech import dictation_pipeline
     from services.settings import SettingsKey as Key
 
     requests = []

@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, "D:/coding/whisper_local")
 from benchmarks.meeting_mode.typesafe_real_audit import chat, schema
-from services.text_llm import get_profile
+from services.ai.text_llm import get_profile
 from ts_client import auroc, prf, save
 
 ROOT = Path("D:/coding/whisper_local")

@@ -54,7 +54,7 @@ from meeting.time_utils import (
     format_meeting_identity_meta,
     format_meeting_started_at,
 )
-from services.setting_types import BoolSetting
+from services.settings.types import BoolSetting
 from services.settings import SettingsKey, settings_manager
 from ui_qt.utils.icons import design_icon
 from ui_qt.utils.palette import token_color
@@ -126,7 +126,7 @@ def live_pulses_tile_state(
             resolve_typesafe_enabled,
             resolve_typesafe_feature_enabled,
         )
-        from services.typesafe import key_present, route_from_settings
+        from services.ai.typesafe import key_present, route_from_settings
 
         if settings is None:
             settings = settings_manager.load_all_settings()
@@ -639,7 +639,7 @@ def ai_insights_destination(
             return installed_agent_destination(core, settings)
         profile = resolve_meeting_llm_profile(settings)
         model = resolve_meeting_llm_model(settings)
-        from services.typesafe import route_is_local
+        from services.ai.typesafe import route_is_local
 
         # Fast judgments elsewhere still receive excerpts under the same switch.
         judged_elsewhere = resolve_typesafe_enabled(settings) and not route_is_local(settings)
@@ -679,7 +679,7 @@ def installed_agent_destination(
     Reads only the cached scan, so the idle tab never waits on the agent's
     command line. Before any scan it names the choice without a verdict.
     """
-    from services.installed_agents import AGENT_SPECS, cached_scan, describe_choice
+    from services.ai.installed_agents import AGENT_SPECS, cached_scan, describe_choice
     from services.settings import resolve_meeting_agent_model
 
     spec = AGENT_SPECS[agent_id]
@@ -708,7 +708,7 @@ def live_pulses_status_text(
             resolve_typesafe_enabled,
             resolve_typesafe_feature_enabled,
         )
-        from services.typesafe import key_present, route_from_settings
+        from services.ai.typesafe import key_present, route_from_settings
 
         if settings is None:
             settings = settings_manager.load_all_settings()
@@ -1536,7 +1536,7 @@ class MeetingModeTab(QWidget):
         if kind != NoteTaker.NONE:
             own = kind == NoteTaker.OWN
             if own != self._own_agent:
-                from services.meeting_agent_route import builtin_core_to_restore
+                from services.ai.meeting_agent_route import builtin_core_to_restore
 
                 if not self._setting_up():
                     self._sync_note_taker()
@@ -2437,7 +2437,7 @@ class MeetingModeTab(QWidget):
                 self._set_web_ui_checked(web_ui_saved, emit=False)
                 if self._built:
                     self._apply_layout_state()
-        from services.meeting_agent_route import builtin_core_to_restore, builtin_notes_off
+        from services.ai.meeting_agent_route import builtin_core_to_restore, builtin_notes_off
 
         own = builtin_notes_off(SettingsKey.MEETING_AGENT_CORE.read(saved))
         if own != self._own_agent:

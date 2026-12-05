@@ -10,11 +10,11 @@ import httpx
 import pytest
 from openai import OpenAI
 
-from services.local_text_servers import detect_running_servers, identify_server
-from services.text_generation import generate
-from services.text_llm import get_profile, list_chat_models, upsert_custom_profile
-from services.text_model_catalog import model_spec
-from services.transcript_cleanup import TranscriptCleanup
+from services.ai.local_text_servers import detect_running_servers, identify_server
+from services.ai.text_generation import generate
+from services.ai.text_llm import get_profile, list_chat_models, upsert_custom_profile
+from services.ai.text_model_catalog import model_spec
+from services.cleanup.transcript_cleanup import TranscriptCleanup
 
 
 def _json(body, status=200):
@@ -170,10 +170,10 @@ def test_custom_localhost_endpoint_is_identified_and_matches_the_preset(local_se
 def test_a_preset_with_a_key_sends_it_to_discovery(local_server):
     requests = local_server(_routes(VLLM))
     profile = get_profile("vllm", {"vllm_api_key_env": "VLLM_API_KEY"})
-    with patch("services.text_llm.resolve_credential", return_value="sk-local"):
+    with patch("services.ai.text_llm.resolve_credential", return_value="sk-local"):
         list_chat_models(profile)
     assert requests[0].headers["authorization"] == "Bearer sk-local"
-    with patch("services.text_llm.resolve_credential", return_value=None), pytest.raises(RuntimeError):
+    with patch("services.ai.text_llm.resolve_credential", return_value=None), pytest.raises(RuntimeError):
         list_chat_models(profile)
 
 
@@ -258,7 +258,7 @@ def test_first_cleanup_learns_the_server_before_its_request(local_server):
     local_server(handler)
     client = OpenAI(api_key="dummy", base_url="http://localhost:11434/v1", max_retries=0,
                     http_client=httpx.Client(transport=httpx.MockTransport(handler)))
-    with client, patch("services.transcript_cleanup.create_openai_client", return_value=client):
+    with client, patch("services.cleanup.transcript_cleanup.create_openai_client", return_value=client):
         cleaner = TranscriptCleanup("ollama", "qwen3", reasoning="off")
         assert cleaner.cleanup("raw transcript") == "Clean."
     assert chat[0]["reasoning_effort"] == "none"
@@ -280,7 +280,7 @@ def _ollama_with_chat(answer):
 
 
 def _ollama_judge(monkeypatch, handler, model="qwen3"):
-    from services import text_judge, typesafe
+    from services.ai import text_judge, typesafe
     from services.settings import SettingsKey
 
     client = OpenAI(api_key="dummy", base_url="http://localhost:11434/v1", max_retries=0,
@@ -322,7 +322,7 @@ def test_a_judgment_larger_than_the_reported_context_is_not_sent(local_server, m
 
 
 def test_the_test_button_says_the_context_is_too_small_and_rereads_it(local_server, monkeypatch):
-    from services import text_judge
+    from services.ai import text_judge
 
     shown = {**OLLAMA_SHOW, "llama3.2": dict(OLLAMA_SHOW["llama3.2"])}
     handler, _chat = _ollama_with_chat('{"q": 0.9}')
@@ -349,7 +349,7 @@ def test_thinking_off_adds_nothing_where_hosted_models_have_no_off_switch(provid
 
 
 def test_a_meeting_snapshot_records_what_the_server_reports(local_server):
-    from services.text_llm import snapshot_from_profile
+    from services.ai.text_llm import snapshot_from_profile
 
     local_server(_routes(OLLAMA))
     saved = snapshot_from_profile(get_profile("ollama", {}), "qwen3").model_metadata
@@ -358,7 +358,7 @@ def test_a_meeting_snapshot_records_what_the_server_reports(local_server):
 
 
 def test_hosted_endpoints_are_never_asked_about_their_models(local_server):
-    from services.text_llm import learn_server_models
+    from services.ai.text_llm import learn_server_models
 
     requests = local_server(lambda request: pytest.fail("hosted endpoint was probed"))
     learn_server_models(get_profile("groq", {}), "key")

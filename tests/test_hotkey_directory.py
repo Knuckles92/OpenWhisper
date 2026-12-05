@@ -16,11 +16,11 @@ from PyQt6.QtWidgets import QLabel, QMessageBox, QPushButton
 
 from config import config
 from services.actions.model import Action, ActionKind
-from services.cleanup_profiles import load_cleanup_profiles
-from services.hotkey_conflicts import STANDARD_LABELS
-from services.hotkey_manager import format_hotkey_display
+from services.cleanup.cleanup_profiles import load_cleanup_profiles
+from services.input.hotkey_conflicts import STANDARD_LABELS
+from services.input.hotkey_manager import format_hotkey_display
 from services.settings import SettingsKey, SettingsManager
-from services.text_transforms import Transform, load_transforms, save_transform
+from services.cleanup.text_transforms import Transform, load_transforms, save_transform
 from ui_qt.dialogs import settings_dialog as settings_dialog_module
 from ui_qt.dialogs import settings_downloads as downloads_module
 from ui_qt.dialogs import settings_models as models_module

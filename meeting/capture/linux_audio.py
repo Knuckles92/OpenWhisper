@@ -100,7 +100,7 @@ class LinuxMonitorSelection:
 
 def _package_family() -> str:
     try:
-        from services.linux_deps import detect_package_family
+        from services.system.linux_deps import detect_package_family
         return detect_package_family(fallback="unknown")
     except Exception:
         logger.debug("Could not detect the package family; install hints stay generic",

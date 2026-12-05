@@ -280,7 +280,7 @@ def exercise_ui(runtime, window, settings, settle, capture, report, keepalive):
         report["skipped"] = ["keyboard shortcut delivery: the session is locked"]
         print("Skipping keyboard shortcut delivery: the session is locked", flush=True)
     if native and not locked:
-        from services._hotkey_pynput import HotkeyManager
+        from services.input._hotkey_pynput import HotkeyManager
         from services.runtime.hotkeys import ActiveWindowHotkeyFilter
 
         manager = HotkeyManager({"record_toggle": "kp *", "cancel": "kp -"})

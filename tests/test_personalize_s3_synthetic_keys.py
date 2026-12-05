@@ -6,8 +6,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from services import app_styles, hyprland, synthetic_keys
-from services.app_styles import AppStyle, Surface
+from services.cleanup import app_styles
+from services.system import hyprland
+from services.input import synthetic_keys
+from services.cleanup.app_styles import AppStyle, Surface
 from services.focus_context import AppIdentity
 
 
@@ -172,7 +174,7 @@ def test_windows_copy_is_ctrl_c(monkeypatch):
 
 
 def test_wayland_copies_through_hyprland_or_says_it_cannot(monkeypatch):
-    from services import desktop_session
+    from services.system import desktop_session
 
     monkeypatch.setattr(synthetic_keys.sys, "platform", "linux")
     monkeypatch.setattr(desktop_session, "is_wayland_session", lambda: True)

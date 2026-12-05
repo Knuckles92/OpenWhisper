@@ -11,7 +11,7 @@ from typing import Any
 from meeting.agent.sidecar import SidecarAgent
 from meeting.interfaces import AgentConfig, AgentToolHost
 
-from services.opencode_catalog import SDK_VERSION, BUN_VERSION
+from services.update.opencode_catalog import SDK_VERSION, BUN_VERSION
 
 
 class OpenCodeSidecarAgent(SidecarAgent):
@@ -25,12 +25,12 @@ class OpenCodeSidecarAgent(SidecarAgent):
         self._release_component = None
 
     def initialize(self, cfg: AgentConfig, tools: AgentToolHost) -> None:
-        from services.components import current_platform_tag
-        from services.opencode_component import SUPPORTED_PLATFORMS, clean_stale_runtime_dirs
+        from services.update.components import current_platform_tag
+        from services.update.opencode_component import SUPPORTED_PLATFORMS, clean_stale_runtime_dirs
         if current_platform_tag() not in SUPPORTED_PLATFORMS:
             raise RuntimeError("OpenCode runs on Windows x64, Linux x64/ARM64 and macOS only.")
-        from services.component_leases import acquire_component
-        from services.components import ComponentId
+        from services.update.component_leases import acquire_component
+        from services.update.components import ComponentId
         clean_stale_runtime_dirs()
         self._release_component = acquire_component(ComponentId.MEETING_AGENT_OPENCODE)
         try:
@@ -46,7 +46,7 @@ class OpenCodeSidecarAgent(SidecarAgent):
         return os.path.join(self._payload_dir, "main.mjs")
 
     def _resolve_node_cmd(self) -> list[str]:
-        from services.opencode_component import runtime_name
+        from services.update.opencode_component import runtime_name
         runtime = os.path.join(self._payload_dir, runtime_name())
         if not os.path.isfile(runtime) or not os.path.isfile(self._bundle_path()):
             raise RuntimeError("OpenCode runtime is missing. Install OpenCode v2 from Downloads.")
@@ -77,7 +77,7 @@ class OpenCodeSidecarAgent(SidecarAgent):
 
     def _build_env(self, api_key: str) -> dict[str, str]:
         env = super()._build_env(api_key)
-        from services.opencode_component import isolated_environment
+        from services.update.opencode_component import isolated_environment
         assert self._runtime_root is not None
         return isolated_environment(env, self._runtime_root)
 

@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.format_utils import format_size_bytes
+from services.cleanup.format_utils import format_size_bytes
 from services.local_asr import custom
 from services.local_asr.catalog import BACKENDS
 from services.local_asr.discovery import (
