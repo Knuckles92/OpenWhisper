@@ -93,7 +93,11 @@ database and live desktop app.
    - Records stored for paired computers are excluded unless
      `include_remote=true`. Live paired clients can be queried with
      `include_clients=true` (pass the returned `device_id` on detail reads).
-     Remote/live-client records are read-only.
+     History records from paired clients are read-only, while live Meeting Mode
+     intelligence (`get_meeting_live_state`, `get_meeting_dashboard_state`,
+     `get_meeting_intelligence_context`, `patch_meeting_state`, etc.) also
+     accepts `device_id` to follow and write notes to an online paired client's
+     meeting when **Act as Meeting Intelligence** is enabled on both computers.
 
 ## Golden Rules
 
