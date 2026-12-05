@@ -11,6 +11,7 @@ class ClientStatus(BaseModel):
     device_id: str
     name: str
     status: Literal["online", "sharing_disabled", "unavailable"]
+    meeting_intelligence: bool = False
 
 
 class Page(BaseModel, Generic[T]):  # noqa: UP046 - source installs support Python 3.11

@@ -1408,9 +1408,12 @@ class RemoteEngineService:
         from services.settings import SettingsKey, settings_manager
 
         settings_manager.save_setting(SettingsKey.REMOTE_CLIENT_HISTORY, enabled is True)
+        self.refresh_client_history()
+        self._notify("client")
+
+    def refresh_client_history(self):
         if self._history_client is not None:
             self._history_client.refresh()
-        self._notify("client")
 
     # ---- client ----
 

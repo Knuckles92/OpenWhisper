@@ -1,6 +1,7 @@
 """Copy a meeting-monitoring prompt for an outside MCP agent (and enable MCP if needed)."""
 
 import logging
+import socket
 from typing import Any, Mapping
 
 from PyQt6.QtCore import QTimer
@@ -36,11 +37,19 @@ class MeetingAgentSetupDialog(QDialog):
     MCP agents can monitor any meeting and push notes whenever invited.
     """
 
-    def __init__(self, parent=None):
+    def __init__(
+        self,
+        parent=None,
+        *,
+        machine_name: str | None = None,
+        meeting_id: str | None = None,
+    ):
         super().__init__(parent)
         self.setWindowTitle("Copy meeting agent prompt")
         self.setMinimumWidth(420)
         self._started_here = False
+        self._machine_name = machine_name or socket.gethostname()
+        self._meeting_id = meeting_id
         self._poll = QTimer(self)
         self._poll.setInterval(200)
         self._poll.timeout.connect(self._check_server)
@@ -62,6 +71,20 @@ class MeetingAgentSetupDialog(QDialog):
                 "Intelligence. Agents with your access token can follow live transcripts "
                 "and push notes to meetings (your edits stay protected). Manage access "
                 "anytime in Settings → Automate → API & MCP."
+            ))
+
+        try:
+            from services.remote_asr.settings import load_client_pairing
+
+            pairing = load_client_pairing()
+        except Exception:
+            pairing = None
+        if pairing is not None:
+            host_label = pairing.host_name or "your paired host"
+            layout.addWidget(WrappedLabel(
+                f"Paired with {host_label}: an agent connected to {host_label}'s MCP can "
+                "also follow and write notes to meetings on this computer when Act as "
+                "Meeting Intelligence is enabled on both computers."
             ))
 
         self.include_connection = QCheckBox(
@@ -145,6 +168,8 @@ class MeetingAgentSetupDialog(QDialog):
             url=url,
             token=token,
             include_connection=include_conn,
+            machine_name=self._machine_name,
+            meeting_id=self._meeting_id,
         )
         try:
             settings_manager.update_settings(_MCP_MEETING_PERMISSIONS)

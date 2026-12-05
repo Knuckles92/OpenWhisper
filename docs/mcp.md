@@ -203,11 +203,25 @@ routing parameter. With `include_remote: true`, a matching stored host copy
 can answer a device-specific read while the client is offline.
 
 `get_status` and federated list/search pages include `clients`, with each
-device's name, ID, and status: `online`, `sharing_disabled`, or `unavailable`.
+device's name, ID, history status (`online`, `sharing_disabled`, or `unavailable`),
+and `meeting_intelligence` flag.
 Offline clients and timeouts yield partial results with explicit availability,
 so an empty page does not imply that every client's history was searched.
 Turning off the client's permission or forgetting the host cuts off new live
 queries. Agents cannot enable that permission themselves.
+
+Live Meeting Mode intelligence also works across paired computers over the same
+authenticated channel: `get_meeting_live_state()` on the host includes
+`host_name`, `meeting_intelligence_enabled`, and `remote_meetings` for any
+online paired clients currently running or finalizing a meeting. Passing a
+paired client's `device_id` to `get_meeting_live_state`,
+`get_meeting_dashboard_state`, `get_meeting_intelligence_context`,
+`patch_meeting_state`, `report_meeting_agent_activity`,
+`complete_meeting_note_adjustment`, `complete_meeting_finalization`, or
+`submit_meeting_custom_report` proxies the request to that client. Writing notes
+to a paired client requires **Act as Meeting Intelligence** enabled on **both**
+the host and the paired client (toggleable directly from the client's **Meeting
+Mode → My own agent** card or **Settings → API & MCP**).
 
 Direct queries need the client app to be running and reachable. Choose **Both**
 under **Where records are kept**, and **Copy existing records** for earlier

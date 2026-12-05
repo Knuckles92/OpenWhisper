@@ -11,7 +11,7 @@ text, or returns raw audio files.
 
 | Tool | Purpose |
 | --- | --- |
-| `get_status` | Verify history DB availability, read-only status, paired `clients`, and `capabilities` |
+| `get_status` | Verify history DB availability, `host_name`, read-only status, paired `clients` (with `meeting_intelligence` flags), and `capabilities` |
 | `get_capabilities` | Exact map of enabled action permissions, `mcp_events`, and writable setting keys |
 | `get_history_digest` | Fetch a chronological batch of dictations, meetings, and (if allowed) walkthroughs with text + annotations; supports `only_unannotated=true` |
 | `search_history` | Literal substring search across dictations, meeting titles, meeting speech, and local `R-001`/`U-001`/`M-001` refs (`since`/`before` require timezone, e.g. `2026-11-25T00:00:00Z`). Does not search generated insights |
@@ -29,15 +29,15 @@ text, or returns raw audio files.
 ### Multi-Computer Parameters
 - `include_remote=true`: include copies stored on this host for paired computers.
 - `include_clients=true`: also query online paired clients that opted into history sharing.
-- `device_id`: scope a list/search to one client, or route a detail read (`get_transcription`, `get_meeting`, `list_meeting_segments`, `get_meeting_segment`, `get_meeting_insights`) to that live client.
+- `device_id`: scope a list/search to one client, route a detail read (`get_transcription`, `get_meeting`, `list_meeting_segments`, `get_meeting_segment`, `get_meeting_insights`), or target a paired client's live meeting via Meeting Intelligence tools (`get_meeting_live_state`, `get_meeting_dashboard_state`, `get_meeting_intelligence_context`, `patch_meeting_state`, `report_meeting_agent_activity`, `complete_meeting_note_adjustment`, `complete_meeting_finalization`, `submit_meeting_custom_report`).
 
 ### Choosing the Right Meeting Read Tool
 
 | Tool | Best for | Jev / Fast Judgments fields included |
 | --- | --- | --- |
-| `get_meeting_live_state` | Cheap polling of active/paused/finalizing status, `elapsed_s`, capture/AI health, scheduler & finalization steps | `live_highlights_status`, `counts.live_highlights`, `counts.open_questions` |
-| `get_meeting_dashboard_state` | Full dashboard snapshot for the active meeting or any saved local `meeting_id` | **Everything**: `state.live_highlights`, `state.live_highlights_status`, per-item `citation_check`, full `questions` (incl. radar `suggested_answer`/`confidence`), `voice_feedback`, and post-meeting `insight_review` + `item.review` |
-| `get_meeting_intelligence_context` | Single-round-trip live/finalization agent loop (compact dashboard + corrected incremental segments + pending note requests) | `dashboard.live_highlights`, per-item `citation_check` + `author_type`/`author_id`/`protected`, `questions.open` & `recent_closed` (omits `live_highlights_status`, `voice_feedback`, `insight_review`) |
+| `get_meeting_live_state` | Cheap polling of active/paused/finalizing status, `elapsed_s`, capture/AI health, scheduler & finalization steps, plus `host_name`, `meeting_intelligence_enabled`, and `remote_meetings` from online paired clients (accepts `device_id`) | `live_highlights_status`, `counts.live_highlights`, `counts.open_questions` |
+| `get_meeting_dashboard_state` | Full dashboard snapshot for the active meeting or any saved `meeting_id` (local or paired client via `device_id`) | **Everything**: `state.live_highlights`, `state.live_highlights_status`, per-item `citation_check`, full `questions` (incl. radar `suggested_answer`/`confidence`), `voice_feedback`, and post-meeting `insight_review` + `item.review` |
+| `get_meeting_intelligence_context` | Single-round-trip live/finalization agent loop (compact dashboard + corrected incremental segments + pending note requests; accepts `device_id` for paired clients) | `dashboard.live_highlights`, per-item `citation_check` + `author_type`/`author_id`/`protected`, `questions.open` & `recent_closed` (omits `live_highlights_status`, `voice_feedback`, `insight_review`) |
 | `get_meeting_insights` | History API / paired remote client reads (`include_remote` / `device_id`) | **Minimal**: saved cards/questions/reports only; strips `live_highlights`, `citation_check`, `voice_feedback`, `insight_review`, and `suggested_answer` |
 
 ## 2. Organizing History & Agent Notes
@@ -108,12 +108,12 @@ Read tools (`get_personalization_summary`, `list_dictionary`, `list_snippets`,
 
 ## 7. Live Meeting Control & Meeting Intelligence
 
-- **Live read** (no write switch): `get_meeting_live_state`, `get_meeting_dashboard_state`, `get_meeting_intelligence_context`
+- **Live read** (no write switch; all accept optional `device_id` for online paired clients): `get_meeting_live_state`, `get_meeting_dashboard_state`, `get_meeting_intelligence_context`
 - **Control Meeting Mode** (`control_meetings`):
   - Lifecycle: `start_meeting(title?, cloud?)`, `pause_meeting`, `resume_meeting`, `end_meeting`, `background_meeting`, `retry_meeting_finalization(step="failed|all|redecode|speaker_id|polish|insights|report", meeting_id?)`, `manage_recovered_meeting(meeting_id, action="finalize|discard")`, `open_meeting_view(meeting_id?, view="dashboard|report")`
   - Live host edits: `update_live_meeting(title?, intent?, topic?, cloud_enabled?)`, `manage_meeting_card_item(action="add|update|remove|pin|unpin|confirm", ...)`, `manage_meeting_question(action="ask|answer|dismiss|reopen", ...)`, `update_meeting_transcript_or_speaker(action="rename_participant|reassign_speaker", ...)`, `undo_live_meeting_action(event_seq)`
   - AI requests: `request_meeting_note_adjustment(text, wait=true, timeout_s=60)`, `request_meeting_custom_report(request_text, meeting_id?)`
-- **Act as Meeting Intelligence** (`meeting_intelligence`, off by default):
+- **Act as Meeting Intelligence** (`meeting_intelligence`, off by default; all accept optional `device_id` for online paired clients when enabled on both host and client):
   - `patch_meeting_state`, `report_meeting_agent_activity`, `complete_meeting_note_adjustment`, `complete_meeting_finalization`, `submit_meeting_custom_report` (see `references/meeting-intelligence.md`)
 
 ## 8. Models, Microphones, Files, Remote Host & Window Control
