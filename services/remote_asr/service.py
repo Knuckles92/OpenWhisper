@@ -463,8 +463,15 @@ class RemoteEngineService:
                 meeting_ai_handler=self.meeting_ai_request,
                 file_decode_handler=self.file_decode_request,
                 record_kinds=self.record_kinds,
+                on_stat=self._record_host_stat,
             )
         return self._host
+
+    @staticmethod
+    def _record_host_stat(payload: dict) -> None:
+        from services.host_stats import record_event
+
+        record_event(payload)
 
     # ---- host-facilitated AI & pluggable Phase 2/4 slots ----
 

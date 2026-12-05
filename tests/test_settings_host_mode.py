@@ -474,14 +474,19 @@ def test_host_mode_page_renders_clients_folders_quotas_cleanup_and_orphans(
 
 
 def test_host_mode_relay_drops_destroyed_page_cleanly(qapp, host_env):
+    from PyQt6.QtCore import QCoreApplication, QEvent
+
     page = HostModeSettingsPage()
     page.bind(host_env.service)
     ref = weakref.ref(page)
     token = page._token
     page.close()
     page.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    # PyQt releases lambda connections by a queued call, then deleteLater.
+    _pump(qapp, 4)
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     del page
-    _pump(qapp, 10)
     gc.collect()
     assert ref() is None
     # Emitting on the relay for an expired page token must be a harmless no-op.

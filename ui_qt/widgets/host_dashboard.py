@@ -595,6 +595,8 @@ class _PageRelay(QObject):
 
     service_event = pyqtSignal(int, str)
     models_loaded = pyqtSignal(int, object)
+    host_stats_loaded = pyqtSignal(int, object)
+    host_stats_recorded = pyqtSignal()
 
 
 _relay: Optional[_PageRelay] = None
@@ -606,6 +608,12 @@ def _page_relay() -> _PageRelay:
     global _relay
     if _relay is None:
         _relay = _PageRelay()
+        try:
+            from services import host_stats
+
+            host_stats.add_listener(_relay.host_stats_recorded.emit)
+        except Exception:
+            logger.debug("Could not attach host stats listener to HostDashboard relay", exc_info=True)
     return _relay
 
 
@@ -616,6 +624,8 @@ class HostDashboard(QWidget):
     model_requested = pyqtSignal(str, str)
     #: Open Settings on a destination key.
     settings_requested = pyqtSignal(str)
+    #: Open the full Stats window on the Host tab.
+    stats_requested = pyqtSignal()
 
     _STYLE = """
         QScrollArea#hostScroll, QWidget#hostContent {
@@ -655,6 +665,16 @@ class HostDashboard(QWidget):
             background-color: @surface;
             border: 1px solid @border;
             border-radius: 12px;
+        }
+        QFrame#hostHistoryStrip {
+            background-color: @surface;
+            border: 1px solid @border;
+            border-radius: 12px;
+        }
+        QLabel#hostHistoryText {
+            color: @text-secondary;
+            font-size: 12px;
+            background: transparent;
         }
         QLabel#hostStatCaption {
             color: @text-secondary;
@@ -810,6 +830,8 @@ class HostDashboard(QWidget):
         relay = _page_relay()
         relay.service_event.connect(self._on_relayed_event)
         relay.models_loaded.connect(self._on_models_loaded)
+        relay.host_stats_loaded.connect(self._on_host_stats_loaded)
+        relay.host_stats_recorded.connect(self._on_host_stats_recorded)
         # The service calls this on its server threads: bound here so it
         # never holds or reaches the page.
         self._token = token = next(_tokens)
@@ -842,6 +864,8 @@ class HostDashboard(QWidget):
         self._engine_error = ""
         self._models: Optional[list] = None
         self._models_token = 0
+        self._host_stats_token = 0
+        self._host_stats_summary = None
         self._clients: List[dict] = []
         #: (since, serial) of the activity shown; sharing again starts a new list.
         self._seen_activity: Optional[tuple] = None
@@ -935,6 +959,22 @@ class HostDashboard(QWidget):
                             self.stat_audio, self.stat_speed)
         self._arrange_stats(4)
         self._layout.addWidget(self.stats)
+
+        self.history_strip = QFrame()
+        self.history_strip.setObjectName("hostHistoryStrip")
+        strip_row = QHBoxLayout(self.history_strip)
+        strip_row.setContentsMargins(14, 9, 14, 9)
+        strip_row.setSpacing(10)
+        self.history_summary_label = WrappedLabel(
+            "Host totals stay saved across restarts."
+        )
+        self.history_summary_label.setObjectName("hostHistoryText")
+        strip_row.addWidget(self.history_summary_label, 1)
+        self.full_stats_link = _link("View full host stats →", "hostFullStatsLink")
+        self.full_stats_link.setToolTip("Open detailed Host stats with charts, clients, and history")
+        self.full_stats_link.clicked.connect(self.stats_requested.emit)
+        strip_row.addWidget(self.full_stats_link, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._layout.addWidget(self.history_strip)
 
     def _arrange_stats(self, columns: int) -> None:
         if columns == self._stat_columns:
@@ -1125,7 +1165,7 @@ class HostDashboard(QWidget):
             self.destroyed.connect(lambda _obj=None: service.remove_listener(listener))
         # Read when shown: host_state() asks Tailscale, which a window that
         # never shows this page shouldn't do at every launch.
-        self._schedule("all", "models")
+        self._schedule("all", "models", "history_stats")
 
     def bind_mcp(self, server) -> None:
         """Show the MCP server's card; None hides it (a build without MCP)."""
@@ -1138,7 +1178,7 @@ class HostDashboard(QWidget):
 
     def refresh(self) -> None:
         """Read everything again now, shown or not."""
-        self._pending.update(("all", "models"))
+        self._pending.update(("all", "models", "history_stats"))
         self._flush(force=True)
 
     def set_engine_busy(self, busy: bool) -> None:
@@ -1204,6 +1244,8 @@ class HostDashboard(QWidget):
                 self._refresh_live()
             if "models" in pending:
                 self._load_models()
+            if "history_stats" in pending:
+                self._load_host_stats()
             if "all" in pending:
                 if not self._mcp_bound:
                     self.bind_mcp(default_mcp_server())
@@ -1214,7 +1256,7 @@ class HostDashboard(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self._pending.update(("all", "models"))
+        self._pending.update(("all", "models", "history_stats"))
         self._flush()
         self._clock_timer.start()
         if self._mcp is not None:
@@ -1545,6 +1587,58 @@ class HostDashboard(QWidget):
             return  # A newer listing is on its way.
         self._models = list(models)
         self._sync_model_combo()
+
+    def _on_host_stats_recorded(self) -> None:
+        if self.isVisible():
+            self._schedule("history_stats")
+
+    def _load_host_stats(self) -> None:
+        self._host_stats_token = token = next(_tokens)
+        loaded = _page_relay().host_stats_loaded
+
+        def work():
+            try:
+                from services import host_stats
+
+                summary = host_stats.load_summary()
+            except Exception:
+                logger.debug("Could not load persisted host stats summary", exc_info=True)
+                summary = None
+            loaded.emit(token, summary)
+
+        self.run_in_background(work)
+
+    def _on_host_stats_loaded(self, token: int, summary) -> None:
+        if token != self._host_stats_token:
+            return
+        self._host_stats_summary = summary
+        self._render_host_history_strip()
+
+    def _render_host_history_strip(self) -> None:
+        summary = self._host_stats_summary
+        if summary is None or not getattr(summary, "entries", 0):
+            self.history_summary_label.setText(
+                "Host stats stay saved across restarts — open Stats for charts and per-client breakdowns."
+            )
+            return
+        week = summary.period("week")
+        if week.requests > 0:
+            prefix = "Last 7 days"
+            words, reqs, audio_s = week.words, week.requests, week.audio_seconds
+        else:
+            prefix = "All time"
+            words = summary.words_all_time
+            reqs = summary.requests_all_time
+            audio_s = summary.audio_seconds_all_time
+        parts = []
+        if words:
+            parts.append(f"{words:,} {'word' if words == 1 else 'words'}")
+        parts.append(f"{reqs:,} {'request' if reqs == 1 else 'requests'} served")
+        if audio_s >= 1.0:
+            parts.append(f"{_span(audio_s)} of audio")
+        if summary.client_count:
+            parts.append(_count(summary.client_count, "computer", "computers"))
+        self.history_summary_label.setText(f"{prefix}: " + " · ".join(parts))
 
     def _sync_model_combo(self) -> None:
         combo = self.model_combo

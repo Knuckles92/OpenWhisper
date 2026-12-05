@@ -24,7 +24,7 @@ from services.models import (
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 
 def _table_exists(conn, table: str) -> bool:
@@ -284,6 +284,21 @@ def _migrate_to_v22(conn) -> None:
     logger.info("Migration v21->v22: Added and backfilled transcription_history refs (R-001, U-001)")
 
 
+def _migrate_to_v23(conn) -> None:
+    # host_stats is new in v23 and created by Base.metadata.create_all.
+    if _table_exists(conn, "host_stats"):
+        conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS idx_host_stats_timestamp ON host_stats (timestamp)"
+        ))
+        conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS idx_host_stats_source_key ON host_stats (source_key)"
+        ))
+        conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS idx_host_stats_device ON host_stats (device_id)"
+        ))
+    logger.info("Migration v22->v23: Host stats table added via create_all")
+
+
 # (schema version a step brings the database to, step). A step runs when the
 # database is older than its version; steps run in this order. v16 needed none.
 _MIGRATIONS = (
@@ -303,6 +318,7 @@ _MIGRATIONS = (
     (20, _migrate_to_v20),
     (21, _migrate_to_v21),
     (22, _migrate_to_v22),
+    (23, _migrate_to_v23),
 )
 
 

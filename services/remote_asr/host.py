@@ -400,6 +400,7 @@ class SpeechHost:
         meeting_ai_handler: Optional[Callable[[str, dict, bytes, dict], dict]] = None,
         file_decode_handler: Optional[Callable[[str, dict, bytes, dict], dict]] = None,
         record_kinds: Optional[Callable[[], Iterable[str]]] = None,
+        on_stat: Optional[Callable[[dict], None]] = None,
         max_connections: int = MAX_CLIENT_CONNECTIONS,
         max_handshakes: int = MAX_PENDING_HANDSHAKES,
         max_active_jobs: int = MAX_ACTIVE_JOBS,
@@ -433,6 +434,7 @@ class SpeechHost:
         self._meeting_ai_handler = meeting_ai_handler
         self._file_decode_handler = file_decode_handler
         self._record_kinds = record_kinds
+        self._on_stat = on_stat
         from services.remote_history.channel import HistoryBroker
 
         self.history = history if history is not None else HistoryBroker(registry)
@@ -1456,6 +1458,15 @@ class SpeechHost:
             return self._switch_model(request_id, header, device_name)
         return None
 
+    def _record_stat(self, payload: dict) -> None:
+        callback = self._on_stat
+        if callback is None:
+            return
+        try:
+            callback(payload)
+        except Exception:
+            logger.debug("Host stat callback failed", exc_info=True)
+
     def _decode_request(self, header: dict, audio, current: HostEngine, connection_id: str,
                         streams: set, device_name: str, device_id: str) -> dict:
         """Run a transcribe, stream, cancel_stream or describe request on ``current``."""
@@ -1465,6 +1476,14 @@ class SpeechHost:
         if decodes:
             self._set_busy(connection_id, True)
         started = time.perf_counter()
+        audio_s = len(audio) / protocol.SAMPLE_RATE if op == "transcribe" else 0.0
+        engine_label = ""
+        if op == "transcribe":
+            try:
+                described = current.describe() or {}
+                engine_label = str(described.get("label") or described.get("model") or "")
+            except Exception:
+                engine_label = ""
         try:
             if op == "transcribe":
                 result = _transcribe(current, header, audio)
@@ -1474,12 +1493,28 @@ class SpeechHost:
                 result = current.describe()
             else:
                 raise ValueError(f"Unknown operation: {op!r}")
+            elapsed = time.perf_counter() - started
             # Counted before the busy flag clears, so the "activity" event
             # that clearing sends already sees it.
             if op == "transcribe":
-                self.activity.transcribed(device_id, device_name,
-                                          len(audio) / protocol.SAMPLE_RATE,
-                                          time.perf_counter() - started)
+                self.activity.transcribed(device_id, device_name, audio_s, elapsed)
+                from services.host_stats import TRANSCRIBE_KIND, extract_transcript_words
+
+                lang = (
+                    (result.get("language") if isinstance(result, dict) else None)
+                    or _header_language(header)
+                )
+                self._record_stat({
+                    "kind": TRANSCRIBE_KIND,
+                    "device_id": device_id,
+                    "device_name": device_name,
+                    "words": extract_transcript_words(result),
+                    "audio_seconds": audio_s,
+                    "host_seconds": elapsed,
+                    "engine_label": engine_label,
+                    "language": lang if isinstance(lang, str) else None,
+                    "success": True,
+                })
             elif op == "stream":
                 self.activity.previewed(device_id, device_name)
         except Exception as exc:
@@ -1489,6 +1524,20 @@ class SpeechHost:
             error = str(exc) or type(exc).__name__
             if decodes:
                 self.activity.failed(device_id, device_name, error)
+            if op == "transcribe":
+                from services.host_stats import TRANSCRIBE_KIND
+
+                self._record_stat({
+                    "kind": TRANSCRIBE_KIND,
+                    "device_id": device_id,
+                    "device_name": device_name,
+                    "words": 0,
+                    "audio_seconds": audio_s,
+                    "host_seconds": time.perf_counter() - started,
+                    "engine_label": engine_label,
+                    "language": _header_language(header),
+                    "success": False,
+                })
             return {"id": request_id, "error": error}
         finally:
             if decodes:
@@ -1592,6 +1641,19 @@ class SpeechHost:
             logger.warning("Record request %s from %s failed", op, device.get("name"), exc_info=True)
             return {"id": request_id, "error": str(exc) or type(exc).__name__}
         if op in ("records_commit", "records_delete", "records_clear"):
+            if op == "records_commit":
+                from services.host_stats import RECORD_STORED_KIND
+
+                rec_id = header.get("record_id")
+                rec_kind = header.get("kind") or (result.get("kind") if isinstance(result, dict) else "record")
+                source_key = f"stored:{rec_kind}:{rec_id}" if rec_id else None
+                self._record_stat({
+                    "kind": RECORD_STORED_KIND,
+                    "device_id": device.get("id"),
+                    "device_name": device.get("name"),
+                    "source_key": source_key,
+                    "success": True,
+                })
             self._emit("records", {"device": device.get("name"), "op": op})
         return {"id": request_id, "result": result}
 
@@ -1647,9 +1709,25 @@ class SpeechHost:
             threading.Thread(
                 target=watch_disconnect, name=f"remote-ai-watch-{connection_id}", daemon=True,
             ).start()
+        started = time.perf_counter()
+        stat_kind = {
+            "text_generate": "text_cleanup",
+            "text_cleanup": "text_cleanup",
+            "fast_judge": "fast_judge",
+            "walkthrough_writeup_start": "walkthrough",
+            "agent_ask": "agent_ask",
+        }.get(op)
         try:
             result = self._ai_handler(op, header, payload, device, cancel)
         except Exception as exc:
+            if stat_kind:
+                self._record_stat({
+                    "kind": stat_kind,
+                    "device_id": device.get("id"),
+                    "device_name": device.get("name"),
+                    "host_seconds": time.perf_counter() - started,
+                    "success": False,
+                })
             return self._handler_error_reply(request_id, exc, op, str(device.get("name") or ""))
         finally:
             done.set()
@@ -1657,6 +1735,17 @@ class SpeechHost:
                 client = self._clients.get(connection_id)
                 if client is not None and client.cancel_event is cancel:
                     client.cancel_event = None
+        if stat_kind:
+            out_dict = result if isinstance(result, dict) else {}
+            self._record_stat({
+                "kind": stat_kind,
+                "device_id": device.get("id"),
+                "device_name": device.get("name"),
+                "text": out_dict.get("text") if stat_kind == "text_cleanup" else None,
+                "host_seconds": time.perf_counter() - started,
+                "engine_label": out_dict.get("model") or out_dict.get("provider"),
+                "success": True,
+            })
         return {"id": request_id, "result": result if isinstance(result, dict) else {}}
 
     def _meeting_ai_request(self, request_id, header: dict, payload: bytes, device: dict) -> dict:
@@ -1672,10 +1761,28 @@ class SpeechHost:
             )}
         if not device.get("id"):
             return {"id": request_id, "code": "bad_request", "error": "Unknown device."}
+        started = time.perf_counter()
+        track = op in protocol.MEETING_AI_ADMITTED_OPS
         try:
             result = self._meeting_ai_handler(op, header, payload, device)
         except Exception as exc:
+            if track:
+                self._record_stat({
+                    "kind": "meeting_ai",
+                    "device_id": device.get("id"),
+                    "device_name": device.get("name"),
+                    "host_seconds": time.perf_counter() - started,
+                    "success": False,
+                })
             return self._handler_error_reply(request_id, exc, op, str(device.get("name") or ""))
+        if track:
+            self._record_stat({
+                "kind": "meeting_ai",
+                "device_id": device.get("id"),
+                "device_name": device.get("name"),
+                "host_seconds": time.perf_counter() - started,
+                "success": True,
+            })
         return {"id": request_id, "result": result if isinstance(result, dict) else {}}
 
     def _file_decode_request(self, request_id, header: dict, payload: bytes, device: dict) -> dict:
@@ -1686,10 +1793,33 @@ class SpeechHost:
                     "error": "Update OpenWhisper on the host to decode uploaded audio files."}
         if not device.get("id"):
             return {"id": request_id, "code": "bad_request", "error": "Unknown device."}
+        started = time.perf_counter()
+        track = op in protocol.FILE_DECODE_ADMITTED_OPS
         try:
             result = self._file_decode_handler(op, header, payload, device)
         except Exception as exc:
+            if track:
+                self._record_stat({
+                    "kind": "file_decode",
+                    "device_id": device.get("id"),
+                    "device_name": device.get("name"),
+                    "host_seconds": time.perf_counter() - started,
+                    "success": False,
+                })
             return self._handler_error_reply(request_id, exc, op, str(device.get("name") or ""))
+        if track:
+            from services.host_stats import extract_transcript_words
+
+            out_dict = result if isinstance(result, dict) else {}
+            self._record_stat({
+                "kind": "file_decode",
+                "device_id": device.get("id"),
+                "device_name": device.get("name"),
+                "words": extract_transcript_words(out_dict),
+                "audio_seconds": out_dict.get("duration_s") or out_dict.get("audio_duration"),
+                "host_seconds": time.perf_counter() - started,
+                "success": True,
+            })
         return {"id": request_id, "result": result if isinstance(result, dict) else {}}
 
     def _configure_runtime_request(self, request_id, header: dict, device_name: str) -> dict:

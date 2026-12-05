@@ -499,6 +499,8 @@ class UIController(QObject):
         )
         self.main_window.scratchpad_requested.connect(self.toggle_scratchpad)
         self.main_window.stats_requested.connect(self.show_stats)
+        self.main_window.host_stats_requested.connect(lambda: self.show_stats(scope="host"))
+        self.main_window.host_mode_changed.connect(self._on_host_mode_changed)
 
         self.main_window.screen_created.connect(self._on_screen_created)
         meeting_tab = self.main_window._screen_widgets.get("meeting")
@@ -523,7 +525,9 @@ class UIController(QObject):
         self.tray_manager.walkthrough_requested.connect(self._on_tray_walkthrough)
         self.tray_manager.screenshot_requested.connect(self._on_tray_screenshot)
         self.tray_manager.scratchpad_requested.connect(self.toggle_scratchpad)
+        self.tray_manager.host_mode_toggled.connect(self.set_host_mode)
         self.tray_manager.stats_requested.connect(self.show_stats)
+        self.tray_manager.set_host_mode(self.main_window.host_mode)
         self.tray_manager.update_requested.connect(self._on_tray_update)
         self.tray_manager.language_menu_requested.connect(self.populate_language_menu)
         # Filled once now as well: some platforms won't open an empty submenu.
@@ -1478,14 +1482,49 @@ class UIController(QObject):
         if self._settings_dialog is not None:
             self._settings_dialog.refresh_page(DICTIONARY)
 
-    def show_stats(self) -> None:
+    def show_stats(self, *, scope: Optional[str] = None) -> None:
         from ui_qt.dialogs.stats_dialog import show_stats
 
-        show_stats(self)
+        if scope is None:
+            show_stats(self)
+        else:
+            show_stats(self, scope=scope)
+
+    def set_host_mode(self, enabled: bool) -> None:
+        if self.main_window is None:
+            return
+        self.main_window.set_host_mode(bool(enabled))
+
+    def _on_host_mode_changed(self, enabled: bool) -> None:
+        if self.tray_manager is not None:
+            self.tray_manager.set_host_mode(enabled)
+        if self._settings_dialog is not None:
+            host_page = self._settings_dialog.__dict__.get("host_mode_page")
+            if host_page is not None:
+                host_page.sync_host_mode(enabled)
+        try:
+            from PyQt6 import sip
+            from ui_qt.dialogs import stats_dialog
+
+            win = stats_dialog._window
+            if win is not None and not sip.isdeleted(win):
+                win._sync_primary_host_switch()
+        except Exception:
+            pass
 
     def open_stats_feature(self, key: str) -> None:
-        """Open where a Stats row's feature lives: its past items, or its Settings page."""
+        """Open where a Stats row's feature lives: its past items, Host Mode, or Settings."""
         from ui_qt.dialogs import settings_destinations as destinations
+
+        if key.startswith("host:"):
+            service = key.partition(":")[2]
+            if service in ("transcribe", "file_decode"):
+                self._open_host_dashboard_from_settings()
+            elif service in ("meeting", "record_stored"):
+                self.open_settings_destination(destinations.HOST_MODE)
+            else:
+                self.open_settings_destination(destinations.REMOTE_ENGINE)
+            return
 
         tabs = {
             "meetings": TabbedContentWidget.TAB_MEETING_MODE,
@@ -1735,6 +1774,8 @@ class UIController(QObject):
         dialog.on_try_action = self._try_action
         dialog.on_cancel_try_runs = self._cancel_try_runs
         dialog.on_open_host_dashboard = self._open_host_dashboard_from_settings
+        dialog.on_open_host_stats = lambda: self.show_stats(scope="host")
+        dialog.on_host_mode_toggled = self.set_host_mode
         dialog.remote_section.bind(self.remote_engine, self.select_transcription_backend)
         dialog.bind_remote_service(self.remote_engine)
         models = dialog.models

@@ -160,7 +160,7 @@ def test_v21_to_v22_migration_backfills_R_and_U_and_preserves_monotonicity(tmp_p
     migrated = DatabaseManager(str(db_path))
     try:
         with closing(sqlite3.connect(str(db_path))) as conn:
-            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == SCHEMA_VERSION == 22
+            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == SCHEMA_VERSION == 23
 
         assert migrated.get_history_entry_by_id("h_rec_1").ref == "R-001"
         assert migrated.get_history_entry_by_id("h_rec_2").ref == "R-002"
