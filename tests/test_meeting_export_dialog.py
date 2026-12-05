@@ -102,7 +102,7 @@ class TestMeetingExportDialog:
         meetings_root = tmp_path / "meetings"
         meetings_root.mkdir()
         monkeypatch.setattr(
-            "ui_qt.dialogs.meeting_export_dialog.config.MEETINGS_FOLDER",
+            "config.config.MEETINGS_FOLDER",
             str(meetings_root),
             raising=False,
         )

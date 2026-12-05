@@ -21,7 +21,6 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from config import config
 from services.update.components import (
     ensure_speaker_model,
     speaker_model_path,
@@ -1477,7 +1476,7 @@ class MeetingRuntime(QObject):
             ),
             server_bind=resolve_meeting_server_bind(settings),
             server_port=resolve_meeting_server_port(settings),
-            spool_root=config.MEETINGS_FOLDER,
+            spool_root=self._meetings_root(settings),
             end_redecode=(
                 False if demo else resolve_meeting_end_redecode(settings)
             ),
@@ -2164,7 +2163,7 @@ class MeetingRuntime(QObject):
                 archive = ArchivedMeetingDashboard(
                     repository,
                     meeting,
-                    spool_root=config.MEETINGS_FOLDER,
+                    spool_root=self._meetings_root(settings),
                     llm_provider=route.provider,
                     llm_model=route.model,
                     llm_endpoint=route.endpoint,
@@ -2559,12 +2558,23 @@ class MeetingRuntime(QObject):
                 if meeting_id in self._background_engines:
                     return
             repository = self._repository()
-            delete_meeting_data(
-                repository,
-                meeting_id,
-                config.MEETINGS_FOLDER,
-                delete_spool=delete_recordings,
-            )
+            meetings_root = self._meetings_root()
+            extra_roots = self._extra_meetings_roots(meetings_root)
+            if extra_roots:
+                delete_meeting_data(
+                    repository,
+                    meeting_id,
+                    meetings_root,
+                    delete_spool=delete_recordings,
+                    allowed_roots=extra_roots,
+                )
+            else:
+                delete_meeting_data(
+                    repository,
+                    meeting_id,
+                    meetings_root,
+                    delete_spool=delete_recordings,
+                )
             with self._lock:
                 shown = self._card_meeting_id == meeting_id
             if shown:
@@ -2611,12 +2621,23 @@ class MeetingRuntime(QObject):
             if retry_id:
                 skip_ids.add(str(retry_id))
             repository = self._repository()
-            clear_meetings(
-                repository,
-                config.MEETINGS_FOLDER,
-                delete_spools=delete_recordings,
-                skip_ids=skip_ids,
-            )
+            meetings_root = self._meetings_root()
+            extra_roots = self._extra_meetings_roots(meetings_root)
+            if extra_roots:
+                clear_meetings(
+                    repository,
+                    meetings_root,
+                    delete_spools=delete_recordings,
+                    skip_ids=skip_ids,
+                    allowed_roots=extra_roots,
+                )
+            else:
+                clear_meetings(
+                    repository,
+                    meetings_root,
+                    delete_spools=delete_recordings,
+                    skip_ids=skip_ids,
+                )
             from services.remote_records.sync import record_sync
 
             record_sync.cleared("meeting", keep=skip_ids)
@@ -2650,9 +2671,21 @@ class MeetingRuntime(QObject):
             from meeting.persist.data_lifecycle import delete_meeting_data
 
             repository = self._repository()
-            delete_meeting_data(
-                repository, meeting_id, config.MEETINGS_FOLDER
-            )
+            meetings_root = self._meetings_root()
+            extra_roots = self._extra_meetings_roots(meetings_root)
+            if extra_roots:
+                delete_meeting_data(
+                    repository,
+                    meeting_id,
+                    meetings_root,
+                    allowed_roots=extra_roots,
+                )
+            else:
+                delete_meeting_data(
+                    repository,
+                    meeting_id,
+                    meetings_root,
+                )
             with self._lock:
                 shown = self._card_meeting_id == meeting_id
             if shown:
@@ -3055,6 +3088,37 @@ class MeetingRuntime(QObject):
 
             self._repo = SqlMeetingRepository()
         return self._repo
+
+    @staticmethod
+    def _meetings_root(settings=None) -> str:
+        from services.storage.storage_paths import meetings_dir
+
+        return meetings_dir(settings)
+
+    @staticmethod
+    def _allowed_meetings_roots() -> tuple[str, ...]:
+        import os
+
+        from services.storage.storage_paths import (
+            default_meetings_dir,
+            host_client_directories,
+            meetings_dir,
+        )
+
+        roots = [meetings_dir(), default_meetings_dir()]
+        for custom in host_client_directories().values():
+            roots.append(os.path.join(custom, "meetings"))
+        return tuple(dict.fromkeys(roots))
+
+    @classmethod
+    def _extra_meetings_roots(cls, meetings_root: str) -> tuple[str, ...]:
+        from services.storage.storage_paths import same_path
+
+        return tuple(
+            root
+            for root in cls._allowed_meetings_roots()
+            if not same_path(root, meetings_root)
+        )
 
     def _meeting_content_summary(
         self,

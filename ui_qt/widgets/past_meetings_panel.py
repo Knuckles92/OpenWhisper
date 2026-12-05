@@ -7,7 +7,6 @@ import os
 import threading
 from typing import Any, Callable, Dict, Iterable, Optional
 
-from config import config
 from meeting.content import (
     fallback_meeting_title,
     meeting_insights_pill,
@@ -1050,7 +1049,9 @@ class PastMeetingsPanel(QWidget):
         self.clear_meetings_requested.emit(True)
 
     def _on_open_meetings_folder(self) -> None:
-        folder = os.path.abspath(config.MEETINGS_FOLDER)
+        from services.storage.storage_paths import meetings_dir
+
+        folder = os.path.abspath(meetings_dir())
         os.makedirs(folder, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 

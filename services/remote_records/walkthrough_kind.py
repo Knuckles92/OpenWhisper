@@ -316,41 +316,58 @@ class WalkthroughRecords:
         return os.path.join(self.root, "devices")
 
     def _device_folder(self, device_id: str) -> str:
+        from services.storage.storage_paths import client_walkthroughs_dir
+
         safe_dev = _safe_device_id(device_id)
-        folder = os.path.abspath(os.path.join(self._devices_root(), safe_dev))
-        if not _is_within(self.root, folder):
-            raise ValueError("Unsafe walkthrough device folder.")
+        folder = os.path.abspath(
+            client_walkthroughs_dir(safe_dev, default_captures_root=self.root)
+        )
+        if os.path.islink(folder):
+            raise ValueError("Symlinked walkthrough device folders are not permitted.")
         return folder
+
+    def _device_folders(self, device_id: str) -> builtins.list[str]:
+        from services.storage.storage_paths import client_known_walkthrough_dirs
+
+        safe_dev = _safe_device_id(device_id)
+        return client_known_walkthrough_dirs(safe_dev, default_captures_root=self.root)
 
     def _record_folder(self, origin: str | None, record_id: str) -> str:
         rid = safe_record_id(record_id)
         parent = self._device_folder(origin) if origin is not None else self.root
         folder = os.path.abspath(os.path.join(parent, rid))
-        if os.path.dirname(folder) != os.path.abspath(parent) or not _is_within(self.root, folder):
+        if os.path.dirname(folder) != os.path.abspath(parent) or not _is_within(parent, folder):
             raise ValueError("Unsafe walkthrough folder path.")
         if os.path.islink(folder):
             raise ValueError("Symlinked walkthrough folders are not permitted.")
         return folder
 
     def _existing_folder(self, origin: str | None, record_id: str) -> str:
-        folder = self._record_folder(origin, record_id)
-        manifest = os.path.join(folder, MANIFEST_NAME)
-        if not os.path.isdir(folder) or not os.path.isfile(manifest) or os.path.islink(manifest):
-            raise LookupError("That walkthrough isn't here anymore.")
-        return folder
+        rid = safe_record_id(record_id)
+        parents = self._device_folders(origin) if origin is not None else [self.root]
+        for parent in parents:
+            folder = os.path.abspath(os.path.join(parent, rid))
+            if os.path.dirname(folder) != os.path.abspath(parent) or os.path.islink(folder):
+                continue
+            manifest = os.path.join(folder, MANIFEST_NAME)
+            if os.path.isdir(folder) and os.path.isfile(manifest) and not os.path.islink(manifest):
+                if _is_within(parent, folder):
+                    return folder
+        raise LookupError("That walkthrough isn't here anymore.")
 
     def _owner_meta_path(self, device_id: str) -> str:
         return os.path.join(self._device_folder(device_id), _OWNER_META)
 
     def _read_owner_name(self, device_id: str) -> str:
-        path = self._owner_meta_path(device_id)
-        try:
-            with open(path, encoding="utf-8") as handle:
-                data = json.load(handle)
-            if isinstance(data, dict) and isinstance(data.get("name"), str) and data["name"]:
-                return data["name"][:120]
-        except (OSError, ValueError):
-            pass
+        for base in self._device_folders(device_id):
+            path = os.path.join(base, _OWNER_META)
+            try:
+                with open(path, encoding="utf-8") as handle:
+                    data = json.load(handle)
+                if isinstance(data, dict) and isinstance(data.get("name"), str) and data["name"]:
+                    return data["name"][:120]
+            except (OSError, ValueError):
+                continue
         return "Unnamed computer"
 
     def _write_owner_name(self, device_id: str, name: str | None) -> None:
@@ -367,29 +384,34 @@ class WalkthroughRecords:
     def _iter_device_folders(self, device_id: str) -> builtins.list[tuple[str, str]]:
         """Return ``[(record_id, folder_path), ...]`` stored for ``device_id``."""
         try:
-            base = self._device_folder(device_id)
+            bases = self._device_folders(device_id)
         except ValueError:
             return []
-        if not os.path.isdir(base) or os.path.islink(base):
-            return []
+        seen: set[str] = set()
         found: list[tuple[str, str]] = []
-        try:
-            entries = sorted(os.listdir(base))
-        except OSError:
-            return []
-        for entry in entries:
-            try:
-                rid = safe_record_id(entry)
-            except ValueError:
+        for base in bases:
+            if not os.path.isdir(base) or os.path.islink(base):
                 continue
-            path = os.path.join(base, rid)
-            if (
-                os.path.isdir(path)
-                and not os.path.islink(path)
-                and os.path.isfile(os.path.join(path, MANIFEST_NAME))
-                and not os.path.islink(os.path.join(path, MANIFEST_NAME))
-            ):
-                found.append((rid, path))
+            try:
+                entries = sorted(os.listdir(base))
+            except OSError:
+                continue
+            for entry in entries:
+                try:
+                    rid = safe_record_id(entry)
+                except ValueError:
+                    continue
+                if rid in seen:
+                    continue
+                path = os.path.join(base, rid)
+                if (
+                    os.path.isdir(path)
+                    and not os.path.islink(path)
+                    and os.path.isfile(os.path.join(path, MANIFEST_NAME))
+                    and not os.path.islink(os.path.join(path, MANIFEST_NAME))
+                ):
+                    seen.add(rid)
+                    found.append((rid, path))
         return found
 
     def _collect_files(self, folder: str) -> dict[str, str]:
@@ -418,17 +440,31 @@ class WalkthroughRecords:
             return False
 
     def owners(self) -> list:
+        from services.storage.storage_paths import host_client_directories, host_save_directory
+
+        candidate_ids: set[str] = set()
         base = self._devices_root()
-        if not os.path.isdir(base) or os.path.islink(base):
-            return []
+        if os.path.isdir(base) and not os.path.islink(base):
+            try:
+                for name in os.listdir(base):
+                    if _DEVICE_ID.match(name):
+                        candidate_ids.add(name)
+            except OSError:
+                pass
+        host_main = host_save_directory()
+        if host_main and os.path.isdir(host_main) and not os.path.islink(host_main):
+            try:
+                for name in os.listdir(host_main):
+                    if _DEVICE_ID.match(name):
+                        candidate_ids.add(name)
+            except OSError:
+                pass
+        for dev_id in host_client_directories():
+            if _DEVICE_ID.match(dev_id):
+                candidate_ids.add(dev_id)
+
         result = []
-        try:
-            device_ids = sorted(os.listdir(base))
-        except OSError:
-            return []
-        for device_id in device_ids:
-            if not _DEVICE_ID.match(device_id):
-                continue
+        for device_id in sorted(candidate_ids):
             count = len(self._iter_device_folders(device_id))
             if count > 0:
                 result.append({
@@ -626,7 +662,8 @@ class WalkthroughRecords:
             folder = self._existing_folder(device_id, record_id)
         except (LookupError, ValueError):
             return False
-        if not _is_within(self._device_folder(device_id), folder):
+        allowed_parents = self._device_folders(device_id)
+        if not any(_is_within(parent, folder) for parent in allowed_parents):
             raise ValueError("Refusing to delete outside device walkthrough root.")
         shutil.rmtree(folder)
         return True
@@ -636,9 +673,9 @@ class WalkthroughRecords:
         removed = 0
         for rid, _folder in folders:
             removed += bool(self.delete(device_id, rid))
-        device_dir = self._device_folder(device_id)
-        if os.path.isdir(device_dir) and _is_within(self.root, device_dir):
-            shutil.rmtree(device_dir, ignore_errors=True)
+        for device_dir in self._device_folders(device_id):
+            if os.path.isdir(device_dir) and not os.path.islink(device_dir):
+                shutil.rmtree(device_dir, ignore_errors=True)
         return removed
 
     def rename_owner(self, device_id: str, name: str) -> int:

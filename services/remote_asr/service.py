@@ -817,6 +817,7 @@ class RemoteEngineService:
             if owner_id not in recoverable_ids:
                 raise ValueError("These records are not orphaned or are no longer available.")
             removed = self.record_store().delete_device(owner_id)
+            self._prune_client_save_directories((owner_id,))
         self._notify("records")
         return removed
 
@@ -954,6 +955,186 @@ class RemoteEngineService:
         clamped = min(100_000, max(0, int(gb)))
         settings_manager.save_setting(SettingsKey.REMOTE_HOST_MAX_CLIENT_STORAGE_GB, clamped)
         self._notify("state")
+
+    def _prune_client_save_directories(self, owner_ids) -> None:
+        from services.settings import SettingsKey, settings_manager
+        from services.storage.storage_paths import host_client_directories
+
+        current = host_client_directories()
+        changed = False
+        for oid in owner_ids:
+            if oid in current:
+                current.pop(oid, None)
+                changed = True
+        if changed:
+            settings_manager.save_setting(SettingsKey.REMOTE_HOST_CLIENT_DIRECTORIES, current)
+
+    def _store_roots_and_backends(self) -> tuple:
+        store = self.record_store()
+        dict_handler = store.kinds.get("dictation")
+        meet_handler = store.kinds.get("meeting")
+        wt_handler = store.kinds.get("walkthrough")
+        rec_root = getattr(dict_handler, "root", None)
+        meet_root = getattr(meet_handler, "root", None)
+        wt_root = getattr(wt_handler, "root", None)
+        database = getattr(dict_handler, "db", None)
+        repository = getattr(meet_handler, "repository", None)
+        return rec_root, meet_root, wt_root, database, repository
+
+    def set_host_save_directory(self, path: str, *, move_existing: bool = False) -> dict:
+        """Set or reset the main save folder housing paired clients' files on this host.
+
+        Clients with their own individual custom save folder are unaffected.
+        """
+        from services.settings import SettingsKey, settings_manager
+        from services.storage.storage_paths import (
+            client_dictation_dir,
+            client_known_dictation_dirs,
+            client_known_walkthrough_dirs,
+            client_meetings_dir,
+            client_walkthroughs_dir,
+            ensure_writable_directory,
+            host_client_directories,
+            move_client_owner_files,
+            recordings_dir,
+        )
+
+        normalized = ensure_writable_directory(path) if (path or "").strip() else ""
+        moved_totals = {"dictations": 0, "meetings": 0, "walkthroughs": 0}
+        with self._record_gate.paused(timeout=10):
+            custom_map = host_client_directories()
+            rec_root, meet_root, wt_root, database, repository = self._store_roots_and_backends()
+            rec_root = rec_root or recordings_dir()
+
+            # Collect all owners that inherit the main host save folder (not custom-overridden).
+            owner_ids = set()
+            for dev in self._registry.list():
+                owner_ids.update(self._record_owners(dev["id"]))
+            for group in self.recoverable_record_owners():
+                if group.get("id"):
+                    owner_ids.add(str(group["id"]))
+            inheriting = sorted(oid for oid in owner_ids if oid not in custom_map)
+
+            if move_existing and inheriting:
+                target_settings = {
+                    SettingsKey.REMOTE_HOST_SAVE_DIRECTORY: normalized,
+                    SettingsKey.REMOTE_HOST_CLIENT_DIRECTORIES: custom_map,
+                }
+                for oid in inheriting:
+                    old_dict_dirs = client_known_dictation_dirs(
+                        oid, default_recordings_root=rec_root
+                    )
+                    old_wt_dirs = client_known_walkthrough_dirs(
+                        oid, default_captures_root=wt_root
+                    )
+                    res = move_client_owner_files(
+                        oid,
+                        old_dictation_dirs=old_dict_dirs,
+                        new_dictation_dir=client_dictation_dir(
+                            oid, default_recordings_root=rec_root, settings=target_settings
+                        ),
+                        new_meetings_dir=client_meetings_dir(
+                            oid, default_meetings_root=meet_root, settings=target_settings
+                        ),
+                        old_walkthrough_dirs=old_wt_dirs,
+                        new_walkthrough_dir=client_walkthroughs_dir(
+                            oid, default_captures_root=wt_root, settings=target_settings
+                        ),
+                        recordings_root=rec_root,
+                        database=database,
+                        repository=repository,
+                    )
+                    for k in moved_totals:
+                        moved_totals[k] += int(res.get(k) or 0)
+
+            settings_manager.save_setting(SettingsKey.REMOTE_HOST_SAVE_DIRECTORY, normalized)
+        self._notify("records")
+        self._notify("state")
+        return {"path": normalized, "moved": moved_totals}
+
+    def set_client_save_directory(
+        self,
+        device_id: str,
+        path: str,
+        *,
+        move_existing: bool = False,
+    ) -> dict:
+        """Set or reset an individual client's save folder on this host."""
+        from services.settings import SettingsKey, settings_manager
+        from services.storage.storage_paths import (
+            client_dictation_dir,
+            client_known_dictation_dirs,
+            client_known_walkthrough_dirs,
+            client_meetings_dir,
+            client_walkthroughs_dir,
+            ensure_writable_directory,
+            host_client_directories,
+            host_save_directory,
+            move_client_owner_files,
+            recordings_dir,
+        )
+
+        normalized = ensure_writable_directory(path) if (path or "").strip() else ""
+        moved_totals = {"dictations": 0, "meetings": 0, "walkthroughs": 0}
+        with self._record_gate.paused(timeout=10):
+            owner_ids = self._record_owners(device_id)
+            rec_root, meet_root, wt_root, database, repository = self._store_roots_and_backends()
+            rec_root = rec_root or recordings_dir()
+
+            updated_map = host_client_directories()
+            for oid in owner_ids:
+                if normalized:
+                    updated_map[oid] = normalized
+                else:
+                    updated_map.pop(oid, None)
+
+            if move_existing:
+                target_settings = {
+                    SettingsKey.REMOTE_HOST_SAVE_DIRECTORY: host_save_directory(),
+                    SettingsKey.REMOTE_HOST_CLIENT_DIRECTORIES: updated_map,
+                }
+                for oid in owner_ids:
+                    old_dict_dirs = client_known_dictation_dirs(
+                        oid, default_recordings_root=rec_root
+                    )
+                    old_wt_dirs = client_known_walkthrough_dirs(
+                        oid, default_captures_root=wt_root
+                    )
+                    res = move_client_owner_files(
+                        oid,
+                        old_dictation_dirs=old_dict_dirs,
+                        new_dictation_dir=client_dictation_dir(
+                            oid, default_recordings_root=rec_root, settings=target_settings
+                        ),
+                        new_meetings_dir=client_meetings_dir(
+                            oid, default_meetings_root=meet_root, settings=target_settings
+                        ),
+                        old_walkthrough_dirs=old_wt_dirs,
+                        new_walkthrough_dir=client_walkthroughs_dir(
+                            oid, default_captures_root=wt_root, settings=target_settings
+                        ),
+                        recordings_root=rec_root,
+                        database=database,
+                        repository=repository,
+                    )
+                    for k in moved_totals:
+                        moved_totals[k] += int(res.get(k) or 0)
+
+            settings_manager.save_setting(
+                SettingsKey.REMOTE_HOST_CLIENT_DIRECTORIES, updated_map
+            )
+        self._notify("records")
+        self._notify("state")
+        return {"device_id": device_id, "path": normalized, "moved": moved_totals}
+
+    def clear_client_save_directory(
+        self,
+        device_id: str,
+        *,
+        move_existing: bool = False,
+    ) -> dict:
+        """Reset an individual client back to inheriting the host main/default folder."""
+        return self.set_client_save_directory(device_id, "", move_existing=move_existing)
 
     def mcp_request(self, op: str, header: dict, device_name: str) -> dict:
         """A paired computer's MCP request; the host re-checked its permission."""
@@ -1226,8 +1407,10 @@ class RemoteEngineService:
         """
         if delete_records:
             with self._record_gate.paused():
-                for owner in self._record_owners(device_id):
+                owners = self._record_owners(device_id)
+                for owner in owners:
                     self.record_store().delete_device(owner)
+                self._prune_client_save_directories(owners)
                 removed = self.remove_device(device_id)
             self._notify("records")
             return removed
@@ -1357,6 +1540,8 @@ class RemoteEngineService:
             "invite_cache": remote_settings.host_invite_cache(),
             "max_storage_gb": remote_settings.host_max_storage_gb(),
             "max_client_storage_gb": remote_settings.host_max_client_storage_gb(),
+            "save_directory": remote_settings.host_save_directory(),
+            "client_directories": remote_settings.host_client_directories(),
             "pair_request": host.pending_request() if running else None,
             # Why other computers may not reach this one (reachability.Note).
             "notes": [],

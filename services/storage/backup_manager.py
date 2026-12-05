@@ -166,6 +166,16 @@ class BackupCoordinator(QObject):
             for name in _DATA_FOLDERS:
                 if folder.is_relative_to(self.data_dir / name):
                     raise ValueError("Choose a backup folder outside OpenWhisper's recording folders.")
+            try:
+                from services.storage.storage_paths import all_protected_storage_folders
+
+                for protected in all_protected_storage_folders():
+                    if folder.is_relative_to(protected):
+                        raise ValueError("Choose a backup folder outside OpenWhisper's recording folders.")
+            except ValueError:
+                raise
+            except Exception:
+                pass
             destination = str(folder)
         previous = dict(self._preferences)
         self._preferences.update(frequency=frequency, retention_count=retention_count,

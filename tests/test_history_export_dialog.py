@@ -105,7 +105,7 @@ class TestHistoryExportDialog:
         recordings_root = tmp_path / "recordings"
         recordings_root.mkdir()
         monkeypatch.setattr(
-            "ui_qt.dialogs.history_export_dialog.config.RECORDINGS_FOLDER",
+            "config.config.RECORDINGS_FOLDER",
             str(recordings_root),
             raising=False,
         )

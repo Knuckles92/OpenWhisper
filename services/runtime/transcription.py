@@ -529,13 +529,15 @@ class TranscriptionRuntime:
         from services.audio.isolated import cleanup_orphaned_preview_audio
         from services.audio.recording_journal import recover_recordings
         cleanup_orphaned_preview_audio()
-        recovered = recover_recordings(config.RECORDED_AUDIO_FILE, config.RECORDINGS_FOLDER)
+        from services.storage.storage_paths import recordings_dir
+        rec_dir = recordings_dir()
+        recovered = recover_recordings(config.RECORDED_AUDIO_FILE, rec_dir)
         from pathlib import Path
         from services.walkthrough.library import attach_recovered_audio, prune
         from services.walkthrough.storage import captures_root
 
         root = captures_root()
-        walkthroughs = attach_recovered_audio(root, Path(config.RECORDINGS_FOLDER))
+        walkthroughs = attach_recovered_audio(root, Path(rec_dir))
         prune(root)
         if walkthroughs:
             self.controller.status_update.emit(

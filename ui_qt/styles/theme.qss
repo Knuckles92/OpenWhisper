@@ -7460,6 +7460,8 @@ QPushButton#logsExportBtn:disabled {
    ========================================================================== */
 
 QWidget#hostModeSettingsPage,
+QWidget#storageSettingsPage,
+QWidget#recordingSaveFolderRow,
 QWidget#hostAdaptiveRow,
 QWidget#hostFlowRow,
 QWidget#hostRowActions,

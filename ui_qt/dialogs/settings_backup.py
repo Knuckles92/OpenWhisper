@@ -537,9 +537,14 @@ class BackupSettingsPage(QWidget):
                 if not folder.is_dir():
                     self._schedule_error("The automatic backup destination must be an existing folder.")
                     return
-                owned_folders = (Path(config.RECORDINGS_FOLDER).resolve(),
-                                 Path(config.MEETINGS_FOLDER).resolve(),
-                                 captures_root().resolve())
+                from services.storage.storage_paths import all_protected_storage_folders
+
+                owned_folders = (
+                    Path(config.RECORDINGS_FOLDER).resolve(),
+                    Path(config.MEETINGS_FOLDER).resolve(),
+                    captures_root().resolve(),
+                    *all_protected_storage_folders(),
+                )
             except OSError as exc:
                 self._schedule_error(f"Could not check backup destination: {exc}")
                 return

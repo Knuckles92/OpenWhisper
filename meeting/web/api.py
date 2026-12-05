@@ -918,10 +918,17 @@ def _register_history_admin_routes(app: FastAPI, ctx: _AppContext) -> None:
         _refuse_rerun_while_busy(store)
         ctx.review_stores.pop(meeting_id, None)
         await ctx.saved_meeting(meeting_id)
+        from services.storage.storage_paths import default_meetings_dir, meetings_dir
+
         options = getattr(engine, "options", None)
-        meetings_root = getattr(options, "spool_root", None) or config.MEETINGS_FOLDER
+        meetings_root = getattr(options, "spool_root", None) or meetings_dir()
+        allowed_roots = (meetings_dir(), default_meetings_dir())
         await asyncio.to_thread(
-            delete_meeting_data, repository, meeting_id, meetings_root
+            delete_meeting_data,
+            repository,
+            meeting_id,
+            meetings_root,
+            allowed_roots=allowed_roots,
         )
         return {"ok": True}
 

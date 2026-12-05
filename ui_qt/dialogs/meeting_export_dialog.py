@@ -14,7 +14,6 @@ from typing import Any, Callable, Dict, List, Optional
 
 from PyQt6.QtWidgets import QCheckBox
 
-from config import config
 from meeting.content import fallback_meeting_title
 from meeting.export.bulk import (
     filter_export_meetings,
@@ -105,7 +104,9 @@ class MeetingExportDialog(ExportDialogBase):
         return f"{fallback_meeting_title(meeting)} — {started_text}"
 
     def _export_root(self) -> str:
-        return os.path.dirname(os.path.abspath(config.MEETINGS_FOLDER))
+        from services.storage.storage_paths import meetings_dir
+
+        return os.path.dirname(os.path.abspath(meetings_dir()))
 
     def _filter_items(
         self,

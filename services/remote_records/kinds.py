@@ -237,13 +237,20 @@ class DictationRecords:
     @property
     def root(self) -> str:
         if self._folder is None:
-            from config import config
+            from services.storage.storage_paths import recordings_dir
 
-            return os.path.abspath(config.RECORDINGS_FOLDER)
+            return os.path.abspath(recordings_dir())
         return os.path.abspath(self._folder)
 
     def _device_folder(self, device_id: str) -> str:
-        return os.path.join(self.root, "devices", device_id)
+        from services.storage.storage_paths import client_dictation_dir
+
+        return client_dictation_dir(device_id, default_recordings_root=self.root)
+
+    def _device_folders(self, device_id: str) -> List[str]:
+        from services.storage.storage_paths import client_known_dictation_dirs
+
+        return client_known_dictation_dirs(device_id, default_recordings_root=self.root)
 
     def _entry(self, origin, record_id: str):
         entry = self.db.get_history_entry_by_id(record_id)
@@ -254,11 +261,25 @@ class DictationRecords:
     def _audio_path(self, entry) -> Optional[str]:
         if not entry.audio_file:
             return None
-        path = os.path.abspath(os.path.join(self.root, *entry.audio_file.split("/")))
-        inside = self.root if entry.origin_device_id is None else self._device_folder(entry.origin_device_id)
-        if os.path.dirname(path) != inside or not os.path.isfile(path):
+        if entry.origin_device_id is None:
+            if os.path.isabs(entry.audio_file):
+                path = os.path.abspath(entry.audio_file)
+                return path if not os.path.islink(path) and os.path.isfile(path) else None
+            path = os.path.abspath(os.path.join(self.root, *entry.audio_file.replace("\\", "/").split("/")))
+            if os.path.normcase(os.path.dirname(path)) != os.path.normcase(self.root) or not os.path.isfile(path):
+                return None
+            return path
+
+        allowed = {os.path.normcase(os.path.abspath(d)) for d in self._device_folders(entry.origin_device_id)}
+        if os.path.isabs(entry.audio_file):
+            path = os.path.abspath(entry.audio_file)
+            if os.path.normcase(os.path.dirname(path)) in allowed and not os.path.islink(path) and os.path.isfile(path):
+                return path
             return None
-        return path
+        path = os.path.abspath(os.path.join(self.root, *entry.audio_file.replace("\\", "/").split("/")))
+        if os.path.normcase(os.path.dirname(path)) in allowed and os.path.isfile(path):
+            return path
+        return None
 
     def owns(self, device_id: str, record_id: str) -> bool:
         entry = self.db.get_history_entry_by_id(record_id)
@@ -379,11 +400,19 @@ class DictationRecords:
         source = os.path.join(files_dir, *parts)
         if not _is_wav(source):
             raise ValueError("The entry's audio isn't a WAV file.")
-        # An entry seen before keeps its audio file; a new one gets an unused name.
+        # An entry seen before keeps its audio file if it is in the target folder;
+        # a new one (or one migrating folders) gets an unused name in ``folder``.
         current = self._audio_path(existing) if existing is not None else None
-        dest = current if current is not None else _free_path(folder, parts[1])
+        if current is not None and os.path.normcase(os.path.dirname(current)) == os.path.normcase(os.path.abspath(folder)):
+            dest = current
+        else:
+            dest = _free_path(folder, parts[1])
         _move(source, dest)
-        return os.path.relpath(dest, self.root).replace(os.sep, "/")
+        from services.storage.storage_paths import is_same_or_inside
+
+        if is_same_or_inside(dest, self.root):
+            return os.path.relpath(dest, self.root).replace(os.sep, "/")
+        return os.path.abspath(dest)
 
     def _apply_retention(self, device_id: str, retention) -> None:
         """The device's own recording limits, applied to what it keeps here."""
@@ -397,8 +426,11 @@ class DictationRecords:
         if max_count is None and max_bytes is None:
             return
         from services.storage.history_manager import HistoryManager
+        from services.storage.storage_paths import is_same_or_inside
 
         folder = self._device_folder(device_id)
+        if not os.path.isdir(folder):
+            return
         manager = HistoryManager(folder, max_recordings=max_count, max_bytes=max_bytes)
         for recording in manager.recordings_over_limit(max_count, max_bytes):
             try:
@@ -406,8 +438,11 @@ class DictationRecords:
             except OSError:
                 logger.warning("Could not remove a paired computer's old recording", exc_info=True)
                 continue
-            rel = os.path.relpath(recording.file_path, self.root).replace(os.sep, "/")
-            self.db.clear_history_audio_file(rel)
+            abs_path = os.path.abspath(recording.file_path)
+            self.db.clear_history_audio_file(abs_path)
+            if is_same_or_inside(abs_path, self.root):
+                rel = os.path.relpath(abs_path, self.root).replace(os.sep, "/")
+                self.db.clear_history_audio_file(rel)
 
     def list(self, device_id: str, query: str, limit: int) -> list:
         if query.strip():
@@ -442,7 +477,8 @@ class DictationRecords:
         removed = 0
         for entry in self.db.get_history_entries(origin=device_id):
             removed += bool(self.delete(device_id, entry.id))
-        shutil.rmtree(self._device_folder(device_id), ignore_errors=True)
+        for folder in self._device_folders(device_id):
+            shutil.rmtree(folder, ignore_errors=True)
         return removed
 
     def rename_owner(self, device_id: str, name: str) -> int:
@@ -450,13 +486,17 @@ class DictationRecords:
 
     def summary(self, device_id: str) -> dict:
         count = self.db.history_origin_counts().get(device_id, 0)
-        folder = self._device_folder(device_id)
         size = 0
-        try:
-            with os.scandir(folder) as entries:
-                size = sum(item.stat().st_size for item in entries if item.is_file())
-        except OSError:
-            pass
+        for folder in self._device_folders(device_id):
+            try:
+                with os.scandir(folder) as entries:
+                    size += sum(
+                        item.stat(follow_symlinks=False).st_size
+                        for item in entries
+                        if not item.is_symlink() and item.is_file(follow_symlinks=False)
+                    )
+            except OSError:
+                pass
         return {"count": count, "bytes": size}
 
     def stored_files(self, device_id: str, record_id: str) -> Dict[str, int]:
@@ -539,10 +579,27 @@ class MeetingRecords:
     @property
     def root(self) -> str:
         if self._root is None:
-            from config import config
+            from services.storage.storage_paths import meetings_dir
 
-            return os.path.abspath(config.MEETINGS_FOLDER)
+            return os.path.abspath(meetings_dir())
         return os.path.abspath(self._root)
+
+    def _device_meetings_root(self, device_id: Optional[str]) -> str:
+        if not device_id:
+            return self.root
+        from services.storage.storage_paths import client_meetings_dir
+
+        return client_meetings_dir(device_id, default_meetings_root=self.root)
+
+    def _allowed_spool_roots(self, origin: Optional[str] = None) -> List[str]:
+        if not origin:
+            from services.storage.storage_paths import default_meetings_dir
+
+            roots = [self.root, default_meetings_dir()]
+            return list(dict.fromkeys(os.path.abspath(r) for r in roots))
+        from services.storage.storage_paths import client_known_meetings_dirs
+
+        return client_known_meetings_dirs(origin, default_meetings_root=self.root)
 
     def _meeting(self, origin, record_id: str) -> dict:
         meeting = self.repository.get_meeting(record_id)
@@ -563,7 +620,9 @@ class MeetingRecords:
         if not spool:
             return None
         spool = os.path.abspath(spool)
-        return spool if os.path.dirname(spool) == self.root else None
+        origin = (meeting or {}).get("origin_device_id")
+        allowed = {os.path.normcase(r) for r in self._allowed_spool_roots(origin)}
+        return spool if os.path.normcase(os.path.dirname(spool)) in allowed else None
 
     # ---- this computer's own ----
 
@@ -698,8 +757,9 @@ class MeetingRecords:
         # An update sends only the files that changed; the rest must be here already.
         _check_meeting_audio(sizes, staged, old_spool if update else None)
 
-        os.makedirs(self.root, exist_ok=True)
-        spool = self._import_spool(record_id, old_spool, update)
+        target_root = self._device_meetings_root(origin)
+        os.makedirs(target_root, exist_ok=True)
+        spool = self._import_spool(record_id, old_spool, update, target_root=target_root)
         host_token, guest_token = generate_token_pair()
         session_values.update(
             host_token=host_token, guest_token=guest_token,
@@ -709,7 +769,7 @@ class MeetingRecords:
         )
         rows = self._children(record, record_id, spool, models)
 
-        audio = _SpoolSwap(self.root, record_id, staged, spool, old_spool)
+        audio = _SpoolSwap(os.path.dirname(spool), record_id, staged, spool, old_spool)
         # What the rows being replaced pointed at; an update that drops a
         # chunk must not leave its audio behind.
         replaced = self._chunk_files(record_id) if update and old_spool else set()
@@ -733,13 +793,21 @@ class MeetingRecords:
             for chunk in rows.get("chunks") or ()
         } - {""}
 
-    def _import_spool(self, record_id: str, old_spool: Optional[str], update: bool) -> str:
+    def _import_spool(
+        self,
+        record_id: str,
+        old_spool: Optional[str],
+        update: bool,
+        *,
+        target_root: Optional[str] = None,
+    ) -> str:
         """The folder an imported meeting's audio goes in."""
         if update and old_spool:
             return old_spool
-        spool = os.path.join(self.root, record_id[:12])
+        parent = os.path.abspath(target_root) if target_root else self.root
+        spool = os.path.join(parent, record_id[:12])
         if os.path.exists(spool) and spool != old_spool:
-            spool = os.path.join(self.root, f"{record_id[:12]}-{uuid.uuid4().hex[:6]}")
+            spool = os.path.join(parent, f"{record_id[:12]}-{uuid.uuid4().hex[:6]}")
         return spool
 
     def _children(self, record: dict, record_id: str, spool: str, models: dict) -> dict:
@@ -780,12 +848,24 @@ class MeetingRecords:
             self._meeting(device_id, record_id)
         except LookupError:
             return False
-        return bool(delete_meeting_data(self.repository, record_id, self.root))
+        return bool(
+            delete_meeting_data(
+                self.repository,
+                record_id,
+                self._device_meetings_root(device_id),
+                allowed_roots=self._allowed_spool_roots(device_id),
+            )
+        )
 
     def delete_all(self, device_id: str) -> int:
+        from services.storage.storage_paths import _rmdir_if_empty, same_path
+
         removed = 0
         for meeting_id, _spool in self.repository.origin_spools(device_id):
             removed += bool(self.delete(device_id, meeting_id))
+        dedicated = self._device_meetings_root(device_id)
+        if not same_path(dedicated, self.root):
+            _rmdir_if_empty(dedicated)
         return removed
 
     def rename_owner(self, device_id: str, name: str) -> int:
@@ -795,7 +875,7 @@ class MeetingRecords:
         spools = self.repository.origin_spools(device_id)
         size = 0
         for _meeting_id, spool in spools:
-            spool = self._spool({"spool_dir": spool})
+            spool = self._spool({"spool_dir": spool, "origin_device_id": device_id})
             if spool and os.path.isdir(spool):
                 with os.scandir(spool) as entries:
                     size += sum(item.stat().st_size for item in entries if item.is_file())
@@ -890,7 +970,10 @@ class _SpoolSwap:
 
     def replace(self) -> None:
         if self.old_spool and os.path.isdir(self.old_spool):
-            self.tombstone = os.path.join(self.root, f".deleting-{self.record_id}-{uuid.uuid4().hex}")
+            self.tombstone = os.path.join(
+                os.path.dirname(self.old_spool),
+                f".deleting-{self.record_id}-{uuid.uuid4().hex}",
+            )
             os.replace(self.old_spool, self.tombstone)
             os.utime(self.tombstone, None)
         if os.path.isdir(self.staged):

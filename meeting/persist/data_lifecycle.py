@@ -23,15 +23,24 @@ DELETION_TOMBSTONE_STALE_S = 60 * 60
 _TOMBSTONE_PREFIX = ".deleting-"
 
 
-def _validated_spool_path(spool_dir: str, meetings_root: str) -> Optional[str]:
+def _validated_spool_path(
+    spool_dir: str,
+    meetings_root: str,
+    *,
+    allowed_roots: Optional[Iterable[str]] = None,
+) -> Optional[str]:
     """Return a direct child spool path, rejecting traversal and broad paths."""
-    if not spool_dir or not meetings_root:
+    if not spool_dir:
         return None
-    root = os.path.realpath(os.path.abspath(meetings_root))
+    roots = [r for r in (meetings_root, *(allowed_roots or ())) if r]
+    if not roots:
+        return None
     spool = os.path.realpath(os.path.abspath(spool_dir))
-    if spool == root or os.path.dirname(spool) != root:
-        raise ValueError("meeting spool is outside the configured meetings root")
-    return spool
+    for candidate in roots:
+        root = os.path.realpath(os.path.abspath(candidate))
+        if spool != root and os.path.dirname(spool) == root:
+            return spool
+    raise ValueError("meeting spool is outside the configured meetings root")
 
 
 def delete_meeting_data(
@@ -40,6 +49,7 @@ def delete_meeting_data(
     meetings_root: str,
     *,
     delete_spool: bool = True,
+    allowed_roots: Optional[Iterable[str]] = None,
 ) -> bool:
     """Delete a meeting and optionally its spool with rollback on database failure.
 
@@ -56,7 +66,9 @@ def delete_meeting_data(
         _deleted(meeting)
         return True
     spool = _validated_spool_path(
-        str(meeting.get("spool_dir") or ""), meetings_root
+        str(meeting.get("spool_dir") or ""),
+        meetings_root,
+        allowed_roots=allowed_roots,
     )
     tombstone = None
     if spool and os.path.isdir(spool):
@@ -187,6 +199,7 @@ def clear_meetings(
     *,
     delete_spools: bool,
     skip_ids: Optional[Iterable[str]] = None,
+    allowed_roots: Optional[Iterable[str]] = None,
 ) -> int:
     """Delete historical meetings, optionally purging audio spools.
 
@@ -218,6 +231,7 @@ def clear_meetings(
             meeting_id,
             meetings_root,
             delete_spool=delete_spools,
+            allowed_roots=allowed_roots,
         ):
             removed += 1
     if delete_spools:
