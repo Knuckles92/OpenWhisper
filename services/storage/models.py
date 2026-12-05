@@ -203,6 +203,40 @@ class DictationStat(Base):
     )
 
 
+class HostStat(Base):
+    """One counted request or backfilled client record served by this host.
+
+    Persisted independently of transcription_history and meeting_sessions so
+    host usage survives restarts, stopping sharing, and clients deleting or
+    reclaiming their stored records.
+    """
+    __tablename__ = 'host_stats'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # Optional deduplication key for backfilled or committed records
+    # (e.g. "history:<id>", "meeting:<id>", "stored:<kind>:<id>").
+    source_key: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # ISO 8601 UTC timestamp.
+    timestamp: Mapped[str] = mapped_column(String, nullable=False)
+    # transcribe | file_decode | text_cleanup | fast_judge | walkthrough |
+    # meeting_ai | meeting | agent_ask | record_stored | marker
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    device_id: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    device_name: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    words: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    audio_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    host_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    engine_label: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    language: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    success: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    __table_args__ = (
+        Index('idx_host_stats_timestamp', 'timestamp'),
+        Index('idx_host_stats_source_key', 'source_key'),
+        Index('idx_host_stats_device', 'device_id'),
+    )
+
+
 # Meeting Mode
 #
 # Table names are deliberately distinct from the legacy meetings /

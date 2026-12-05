@@ -162,6 +162,32 @@ class CustomTitleBar(QFrame):
         }
     """
 
+    _HOST_TOGGLE_STYLE = """
+        QPushButton#titleHostModeButton {
+            background-color: @surface-hover;
+            color: @text-secondary;
+            border: 1px solid @border;
+            border-radius: 11px;
+            padding: 2px 10px;
+            font-size: 11px;
+            font-weight: 600;
+            margin-right: 6px;
+        }
+        QPushButton#titleHostModeButton:hover {
+            background-color: @surface-active;
+            color: @text-heading;
+            border-color: @accent;
+        }
+        QPushButton#titleHostModeButton:checked {
+            background-color: rgba(@success-rgb, 0.16);
+            color: @success-text;
+            border: 1px solid rgba(@success-rgb, 0.45);
+        }
+        QPushButton#titleHostModeButton:checked:hover {
+            background-color: rgba(@success-rgb, 0.24);
+        }
+    """
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.parent_window = parent
@@ -186,6 +212,7 @@ class CustomTitleBar(QFrame):
         layout.addStretch()
         self._build_title_label(layout)
         layout.addStretch()
+        self._build_host_mode_button(layout)
         self._build_window_buttons(layout)
 
         self._sync_height()
@@ -200,6 +227,26 @@ class CustomTitleBar(QFrame):
         self.title_label = QLabel("OpenWhisper")
         self.title_label.setStyleSheet(self._TITLE_LABEL_STYLE)
         layout.addWidget(self.title_label)
+
+    def _build_host_mode_button(self, layout: QHBoxLayout) -> None:
+        self.host_mode_button = QPushButton("Host Mode")
+        self.host_mode_button.setObjectName("titleHostModeButton")
+        self.host_mode_button.setCheckable(True)
+        self.host_mode_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.host_mode_button.setFixedHeight(22)
+        self.host_mode_button.setStyleSheet(self._HOST_TOGGLE_STYLE)
+        self.host_mode_button.setToolTip(
+            "Switch to Host Mode — primarily use this computer as a host (Ctrl+Shift+H)"
+        )
+        self.host_mode_button.setAccessibleName("Toggle Host Mode")
+        try:
+            from services.system.edition import is_client_only
+
+            if is_client_only():
+                self.host_mode_button.hide()
+        except Exception:
+            pass
+        layout.addWidget(self.host_mode_button, 0, Qt.AlignmentFlag.AlignVCenter)
 
     def _build_window_buttons(self, layout: QHBoxLayout) -> None:
         self.minimize_btn = WindowGlyphButton(WindowGlyphButton.MINIMIZE)
@@ -228,10 +275,11 @@ class CustomTitleBar(QFrame):
         layout.addWidget(self.close_btn)
 
     def add_notice(self, widget: QWidget) -> None:
-        """Place ``widget`` just before the window buttons."""
+        """Place ``widget`` just before the Host Mode toggle and window buttons."""
         layout = self.layout()
+        anchor = self.host_mode_button if hasattr(self, "host_mode_button") else self.minimize_btn
         layout.insertWidget(
-            layout.indexOf(self.minimize_btn), widget, 0, Qt.AlignmentFlag.AlignVCenter
+            layout.indexOf(anchor), widget, 0, Qt.AlignmentFlag.AlignVCenter
         )
 
     def _sync_height(self) -> None:
@@ -415,6 +463,8 @@ class MainWindow(QMainWindow):
     meeting_dashboard_requested = pyqtSignal()
     scratchpad_requested = pyqtSignal()
     stats_requested = pyqtSignal()
+    host_stats_requested = pyqtSignal()
+    host_mode_changed = pyqtSignal(bool)
     # Host Mode's engine picker chose one of this computer's ready models:
     # (family, model).
     host_model_selected = pyqtSignal(str, str)
@@ -750,6 +800,7 @@ class MainWindow(QMainWindow):
             widget.hide()
             widget.model_requested.connect(self.host_model_selected)
             widget.settings_requested.connect(self.settings_destination_requested)
+            widget.stats_requested.connect(self.host_stats_requested)
             self._main_area_layout.addWidget(widget)
             if self._host_service is not None:
                 widget.bind(self._host_service)
@@ -1035,6 +1086,8 @@ class MainWindow(QMainWindow):
             "Show what this computer serves to paired computers instead of "
             "the recording tabs"
         )
+        if hasattr(self.title_bar, "host_mode_button"):
+            self.title_bar.host_mode_button.clicked.connect(self._on_title_host_mode_clicked)
         view_menu.addSeparator()
         self.scratchpad_action = view_menu.addAction(
             "Scratchpad", self.scratchpad_requested.emit
@@ -1610,6 +1663,8 @@ class MainWindow(QMainWindow):
         self.history_edge_tab.hide()
         self.history_sidebar.hide()
         self.title_bar.title_label.hide()
+        if hasattr(self.title_bar, "host_mode_button"):
+            self.title_bar.host_mode_button.hide()
         self.update_notice.set_compact(True)
         if not self._compositor_managed:
             self.title_bar.maximize_btn.hide()
@@ -1636,6 +1691,14 @@ class MainWindow(QMainWindow):
         self.history_edge_tab.show()
         self.history_sidebar.show()
         self.title_bar.title_label.show()
+        if hasattr(self.title_bar, "host_mode_button"):
+            try:
+                from services.system.edition import is_client_only
+
+                show_toggle = not is_client_only()
+            except Exception:
+                show_toggle = True
+            self.title_bar.host_mode_button.setVisible(show_toggle)
         self.update_notice.set_compact(False)
         if not self._compositor_managed:
             self.title_bar.maximize_btn.show()
@@ -1692,6 +1755,28 @@ class MainWindow(QMainWindow):
     def host_mode(self) -> bool:
         return self._host_mode
 
+    def _on_title_host_mode_clicked(self, checked: bool) -> None:
+        self.set_host_mode(checked)
+
+    def _sync_host_mode_chrome(self, enabled: bool) -> None:
+        self.host_mode_action.setChecked(enabled)
+        btn = getattr(self.title_bar, "host_mode_button", None)
+        if btn is not None:
+            blocked = btn.blockSignals(True)
+            btn.setChecked(enabled)
+            btn.blockSignals(blocked)
+            btn.setToolTip(
+                "Host Mode is active — click to return to recording view (Ctrl+Shift+H)"
+                if enabled
+                else "Switch to Host Mode — primarily use this computer as a host (Ctrl+Shift+H)"
+            )
+        if hasattr(self, "stats_button"):
+            self.stats_button.setToolTip(
+                "Host usage, served words, clients, and local stats"
+                if enabled
+                else "Your words, pace, streak and favorite apps"
+            )
+
     def toggle_host_mode(self, _checked: Optional[bool] = None) -> None:
         self.set_host_mode(not self._host_mode)
 
@@ -1709,7 +1794,7 @@ class MainWindow(QMainWindow):
         """
         enabled = bool(enabled)
         if enabled == self._host_mode:
-            self.host_mode_action.setChecked(enabled)
+            self._sync_host_mode_chrome(enabled)
             return
 
         if (
@@ -1753,13 +1838,14 @@ class MainWindow(QMainWindow):
         # History and compact mode belong to the recording view.
         self.sidebar_action.setEnabled(not enabled)
         self.compact_action.setEnabled(not enabled)
-        self.host_mode_action.setChecked(enabled)
+        self._sync_host_mode_chrome(enabled)
 
         if persist:
             try:
                 settings_manager.save_setting(SettingsKey.HOST_MODE, enabled)
             except Exception as e:
                 logger.warning(f"Failed to save host mode: {e}", exc_info=True)
+        self.host_mode_changed.emit(enabled)
 
     def _restore_host_mode(self) -> None:
         try:

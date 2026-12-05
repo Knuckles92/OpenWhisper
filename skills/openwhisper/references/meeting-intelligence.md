@@ -32,6 +32,41 @@ For manual setup:
    `capabilities.meeting_intelligence` is `true` and `capabilities.live_events`
    is `true`.
 
+## Paired Clients (Multi-Computer Meetings)
+
+When your agent is connected to a paired **Host**'s MCP server while the meeting
+runs on a paired **Client** (for example, a desktop or laptop):
+
+1. Call `get_meeting_live_state()` (without `device_id`) first. It returns:
+   - `host_name` and `meeting_intelligence_enabled` for this host,
+   - the host's local meeting state, and
+   - `remote_meetings`: every active, starting, paused, or finalizing meeting on
+     online paired clients that have history sharing or **Act as Meeting
+     Intelligence** enabled, including each client's `device_id`, `device_name`,
+     `meeting_id`, `status`, and `meeting_intelligence_enabled`.
+2. Pass that `device_id` to all live Meeting Intelligence tools:
+   - Read: `get_meeting_live_state(device_id=...)`,
+     `get_meeting_dashboard_state(device_id=..., meeting_id?)`,
+     `get_meeting_intelligence_context(device_id=..., meeting_id?, since_segment_id?, ...)`
+   - Write: `patch_meeting_state(device_id=..., ...)`,
+     `report_meeting_agent_activity(device_id=..., ...)`,
+     `complete_meeting_note_adjustment(device_id=..., ...)`,
+     `complete_meeting_finalization(device_id=..., ...)`,
+     `submit_meeting_custom_report(device_id=..., ...)`
+3. **Permissions on both computers**: Writing notes to a paired client's meeting
+   requires **Act as Meeting Intelligence** turned on in **both** the host's
+   MCP settings and the paired client (users can toggle **Allow writes** right
+   on the client's **Meeting Mode → My own agent** card, even during an active
+   meeting). If either side is off, tell the user immediately which computer
+   needs it enabled instead of waiting silently.
+4. **Polling instead of `recent_events`**: `recent_events` only reports events
+   local to the MCP host. For a paired client's meeting, poll
+   `get_meeting_live_state(device_id=...)` and
+   `get_meeting_intelligence_context(device_id=..., since_segment_id=...)`
+   periodically, watching `external_agent.pending_note_requests`,
+   `external_agent.awaiting_finalization`, `dashboard.custom_reports`,
+   `dashboard.live_highlights`, and `transcript.cursor_reset`.
+
 ## Host Controls vs. Meeting Intelligence
 
 OpenWhisper separates two live meeting roles with distinct permissions:
@@ -197,12 +232,12 @@ meeting lifecycle events:
 
 | Tool | Permission | Arguments & Purpose |
 | --- | --- | --- |
-| `get_meeting_intelligence_context` | Live read | `(meeting_id?, since_segment_id?, after_start_s?, limit=150, include_recent_context=24)` → returns `dashboard` (including `live_highlights`, per-item `citation_check`, `author_type`/`author_id`/`protected`, and `questions`), `transcript` (`new_segments`, `recent_context`, `has_more`, `last_segment_id`, `cursor_reset`), `external_agent` (`pending_note_requests`, `awaiting_finalization`, `connected`), and `policy` |
-| `patch_meeting_state` | `meeting_intelligence` | `(ops, meeting_id?, pass_kind="cards"\|"notes"\|"polish"\|"consolidation", agent_name?)` → applies up to 25 validated `actor_type="agent"` ops |
-| `report_meeting_agent_activity` | `meeting_intelligence` | `(label, kind="update", tool?, pass_kind?, agent_name?, meeting_id?)` → publishes live dashboard activity strip tick & heartbeat |
-| `complete_meeting_note_adjustment` | `meeting_intelligence` | `(request_id, ok=true, message?, applied=0, meeting_id?)` → resolves a queued `meeting.note_adjustment_requested` request |
-| `complete_meeting_finalization` | `meeting_intelligence` | `(status="completed"\|"failed", message?, meeting_id?, run_repair=true)` → completes post-meeting finalization, wakes OpenWhisper's EndRun lock, persists summary stats, and emits `meeting.finalized` |
-| `submit_meeting_custom_report` | `meeting_intelligence` | `(markdown, meeting_id?, report_id?, title?, request_text?, status="ready"\|"failed", message?, sources?)` → publishes custom report markdown (fulfills a queued `report_id` or creates a new custom report) |
+| `get_meeting_intelligence_context` | Live read | `(meeting_id?, since_segment_id?, after_start_s?, limit=150, include_recent_context=24, device_id?)` → returns `dashboard` (including `live_highlights`, per-item `citation_check`, `author_type`/`author_id`/`protected`, and `questions`), `transcript` (`new_segments`, `recent_context`, `has_more`, `last_segment_id`, `cursor_reset`), `external_agent` (`pending_note_requests`, `awaiting_finalization`, `connected`), and `policy` |
+| `patch_meeting_state` | `meeting_intelligence` | `(ops, meeting_id?, pass_kind="cards"\|"notes"\|"polish"\|"consolidation", agent_name?, device_id?)` → applies up to 25 validated `actor_type="agent"` ops |
+| `report_meeting_agent_activity` | `meeting_intelligence` | `(label, kind="update", tool?, pass_kind?, agent_name?, meeting_id?, device_id?)` → publishes live dashboard activity strip tick & heartbeat |
+| `complete_meeting_note_adjustment` | `meeting_intelligence` | `(request_id, ok=true, message?, applied=0, meeting_id?, device_id?)` → resolves a queued `meeting.note_adjustment_requested` request |
+| `complete_meeting_finalization` | `meeting_intelligence` | `(status="completed"\|"failed", message?, meeting_id?, run_repair=true, device_id?)` → completes post-meeting finalization, wakes OpenWhisper's EndRun lock, persists summary stats, and emits `meeting.finalized` |
+| `submit_meeting_custom_report` | `meeting_intelligence` | `(markdown, meeting_id?, report_id?, title?, request_text?, status="ready"\|"failed", message?, sources?, device_id?)` → publishes custom report markdown (fulfills a queued `report_id` or creates a new custom report) |
 
 ## Pass Scopes (`pass_kind`)
 

@@ -29,6 +29,7 @@ SERVICE_ON_DEMAND_MODULES = (
     "services.system.process_env",
     "services.audio.audio_player",
     "services.storage.dictation_stats",
+    "services.storage.host_stats",
     "services.focus_context._capture",
     "services.input.synthetic_keys",
     "services.cleanup.text_rewrite",

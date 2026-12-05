@@ -109,13 +109,18 @@ resampled to 16-bit before it is decoded, so the conversion loses nothing
 and halves what float32 would send. For ``records_put`` it is file bytes.
 
 Direct history uses a separate paired connection: ``hello`` includes
-``purpose: "history"`` and the client's ``history_enabled`` opt-in. A supporting
-host replies with ``ready.capabilities.client_history: true``, then sends JSON
-``history_query`` messages (id, operation, params). The client returns JSON
-``history_result`` with that id and a public History API result or sanitized
-error code. This channel carries no audio, accepts only read operations, and
-the client rechecks its permission for every query. Older hosts omit the
-capability, so clients close the dedicated connection without sending history.
+``purpose: "history"``, the client's ``history_enabled`` opt-in, and (on newer
+clients) ``meeting_intelligence_enabled`` for live Meeting Mode intelligence.
+A supporting host replies with ``ready.capabilities.client_history: true`` (and
+``client_meeting_intelligence: true``), then sends JSON ``history_query``
+messages (id, operation, params) or ``meeting_query`` messages (id, operation,
+params) for live Meeting Mode inspection and ``Act as Meeting Intelligence``
+writes. The client returns JSON ``history_result`` or ``meeting_result`` with
+that id and a public API result or sanitized error code. This channel carries
+no audio, and the client rechecks its permissions for every query. Older hosts
+omit the capability, so clients close the dedicated connection without sending
+history; older clients omit ``meeting_intelligence_enabled`` so hosts keep
+live meeting proxying off for them.
 
 Pairing by approval, for a host found on the network (``probe`` answers
 ``approval: true``): the first message is ``pair_request`` (``device_name``).
@@ -175,6 +180,7 @@ SAMPLE_RATE = 16000
 #: 30 s (services/local_asr/audio.py), so this only bounds a misbehaving peer.
 MAX_AUDIO_SECONDS = 120
 MAX_HEADER_BYTES = 64 * 1024
+MAX_MEETING_QUERY_BYTES = 256 * 1024
 MAX_REQUEST_BYTES = 4 + MAX_HEADER_BYTES + MAX_AUDIO_SECONDS * SAMPLE_RATE * 2
 MAX_REPLY_BYTES = 8 * 1024 * 1024
 #: File bytes per ``records_put`` frame and per ``records_fetch`` reply.

@@ -29,6 +29,7 @@ class SystemTrayManager(QSystemTrayIcon):
     screenshot_requested = pyqtSignal()
     scratchpad_requested = pyqtSignal()
     stats_requested = pyqtSignal()
+    host_mode_toggled = pyqtSignal(bool)
     update_requested = pyqtSignal()
     # Emitted as the Language submenu opens, so a connected slot can refill
     # it with the current choices before it is drawn.
@@ -96,6 +97,16 @@ class SystemTrayManager(QSystemTrayIcon):
         self.menu.addSeparator()
         self.scratchpad_action = self.menu.addAction("Scratchpad")
         self.scratchpad_action.triggered.connect(self.scratchpad_requested)
+        self.host_mode_action = self.menu.addAction("Host Mode")
+        self.host_mode_action.setCheckable(True)
+        self.host_mode_action.triggered.connect(self.host_mode_toggled)
+        try:
+            from services.system.edition import is_client_only
+
+            if is_client_only():
+                self.host_mode_action.setVisible(False)
+        except Exception:
+            pass
         self.stats_action = self.menu.addAction("Stats")
         self.stats_action.triggered.connect(self.stats_requested)
         settings_action = self.menu.addAction("Settings")
@@ -114,6 +125,14 @@ class SystemTrayManager(QSystemTrayIcon):
 
         if not _MANUAL_CONTEXT_MENU:
             self.setContextMenu(self.menu)
+
+    def set_host_mode(self, enabled: bool) -> None:
+        """Keep the tray menu's Host Mode checkmark synced with the main window."""
+        action = getattr(self, "host_mode_action", None)
+        if action is not None:
+            blocked = action.blockSignals(True)
+            action.setChecked(bool(enabled))
+            action.blockSignals(blocked)
 
     def _connect_signals(self):
         self.activated.connect(self._on_activated)

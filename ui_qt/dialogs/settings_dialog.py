@@ -464,6 +464,8 @@ class SettingsDialog(QDialog):
     # (): cancel the Actions page's "Try it" runs still going (Settings closed).
     on_cancel_try_runs: Optional[Callable[[], None]] = None
     on_open_host_dashboard: Optional[Callable[[], None]] = None
+    on_open_host_stats: Optional[Callable[[], None]] = None
+    on_host_mode_toggled: Optional[Callable[[bool], None]] = None
     get_meeting_active: Optional[Callable[[], bool]] = None
 
     def __init__(
@@ -1282,6 +1284,8 @@ class SettingsDialog(QDialog):
         self.host_clients_tile = self.host_mode_page.clients_tile
         self.host_mode_page.navigate_requested.connect(self._navigate_from_host_mode)
         self.host_mode_page.open_host_dashboard_requested.connect(self._open_host_dashboard)
+        self.host_mode_page.open_host_stats_requested.connect(self._open_host_stats)
+        self.host_mode_page.host_mode_toggled.connect(self._toggle_host_mode)
         self.host_mode_page.state_refreshed.connect(self._refresh_rail_values)
         if self._remote_service is not None:
             self.host_mode_page.bind(self._remote_service)
@@ -1297,6 +1301,16 @@ class SettingsDialog(QDialog):
     def _open_host_dashboard(self) -> None:
         if self.on_open_host_dashboard is not None:
             self.on_open_host_dashboard()
+
+    def _open_host_stats(self) -> None:
+        if self.on_open_host_stats is not None:
+            self.on_open_host_stats()
+
+    def _toggle_host_mode(self, enabled: bool) -> None:
+        if self.on_host_mode_toggled is not None:
+            self.on_host_mode_toggled(enabled)
+        else:
+            settings_manager.save_setting(SettingsKey.HOST_MODE, bool(enabled))
 
     def _host_mode_rail_value(self, settings: dict) -> str:
         if _is_client_only_edition():

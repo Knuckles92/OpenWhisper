@@ -463,8 +463,15 @@ class RemoteEngineService:
                 meeting_ai_handler=self.meeting_ai_request,
                 file_decode_handler=self.file_decode_request,
                 record_kinds=self.record_kinds,
+                on_stat=self._record_host_stat,
             )
         return self._host
+
+    @staticmethod
+    def _record_host_stat(payload: dict) -> None:
+        from services.storage.host_stats import record_event
+
+        record_event(payload)
 
     # ---- host-facilitated AI & pluggable Phase 2/4 slots ----
 
@@ -1408,9 +1415,12 @@ class RemoteEngineService:
         from services.settings import SettingsKey, settings_manager
 
         settings_manager.save_setting(SettingsKey.REMOTE_CLIENT_HISTORY, enabled is True)
+        self.refresh_client_history()
+        self._notify("client")
+
+    def refresh_client_history(self):
         if self._history_client is not None:
             self._history_client.refresh()
-        self._notify("client")
 
     # ---- client ----
 
