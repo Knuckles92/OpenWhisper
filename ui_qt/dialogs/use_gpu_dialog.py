@@ -1,9 +1,9 @@
 """Offer to move Local Whisper onto an NVIDIA GPU whose CUDA libraries are missing."""
 from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout
 
-from services.format_utils import format_size_bytes
-from services.gpu_info import format_gb
-from services.gpu_setup import GpuSetupPlan
+from services.cleanup.format_utils import format_size_bytes
+from services.system.gpu_info import format_gb
+from services.system.gpu_setup import GpuSetupPlan
 from ui_qt.widgets import Button, PrimaryButton
 
 

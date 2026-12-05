@@ -3,7 +3,7 @@ import pytest
 import os
 from unittest.mock import MagicMock, patch
 
-from services.transcript_cleanup import (
+from services.cleanup.transcript_cleanup import (
     TranscriptCleanup,
     _filter_openai_chat_models,
 )
@@ -347,29 +347,29 @@ class TestPolishCleanupRule:
         return client
 
     def test_empty_instruction_returns_error(self):
-        from services.transcript_cleanup import polish_cleanup_rule
+        from services.cleanup.transcript_cleanup import polish_cleanup_rule
 
         rule, error = polish_cleanup_rule("   ")
         assert rule == ""
         assert error is not None
 
     def test_unavailable_falls_back_to_verbatim(self):
-        from services.transcript_cleanup import polish_cleanup_rule
+        from services.cleanup.transcript_cleanup import polish_cleanup_rule
 
-        with patch("services.transcript_cleanup.find_api_key", return_value=None):
+        with patch("services.cleanup.transcript_cleanup.find_api_key", return_value=None):
             rule, error = polish_cleanup_rule("  always spell my name Alex  ")
         assert rule == "always spell my name Alex"
         assert error is not None
 
     def test_success_returns_polished_rule_with_polish_prompt(self):
         from config import config
-        from services.transcript_cleanup import polish_cleanup_rule
+        from services.cleanup.transcript_cleanup import polish_cleanup_rule
 
         client = self._mock_openai('Always spell the user\'s name "Alex Rivera".')
         with patch(
-            "services.transcript_cleanup.find_api_key", return_value="test-key"
+            "services.cleanup.transcript_cleanup.find_api_key", return_value="test-key"
         ), patch(
-            "services.transcript_cleanup.create_openai_client",
+            "services.cleanup.transcript_cleanup.create_openai_client",
             return_value=client,
         ):
             rule, error = polish_cleanup_rule(
@@ -382,14 +382,14 @@ class TestPolishCleanupRule:
         assert kwargs["messages"][0]["content"] == config.TRANSCRIPT_CLEANUP_RULE_POLISH_PROMPT
 
     def test_api_error_falls_back_to_verbatim(self):
-        from services.transcript_cleanup import polish_cleanup_rule
+        from services.cleanup.transcript_cleanup import polish_cleanup_rule
 
         client = MagicMock()
         client.chat.completions.create.side_effect = TimeoutError("timed out")
         with patch(
-            "services.transcript_cleanup.find_api_key", return_value="test-key"
+            "services.cleanup.transcript_cleanup.find_api_key", return_value="test-key"
         ), patch(
-            "services.transcript_cleanup.create_openai_client",
+            "services.cleanup.transcript_cleanup.create_openai_client",
             return_value=client,
         ):
             rule, error = polish_cleanup_rule("expand SCWA")
@@ -413,9 +413,9 @@ class TestCleanupCustomEndpoints:
             ]
         }
         with patch(
-            "services.text_llm._load_settings", return_value=settings
+            "services.ai.text_llm._load_settings", return_value=settings
         ), patch(
-            "services.transcript_cleanup.create_openai_client"
+            "services.cleanup.transcript_cleanup.create_openai_client"
         ) as mock_create:
             mock_create.side_effect = lambda *args, **kwargs: MagicMock()
             cleaner = TranscriptCleanup(
@@ -450,8 +450,8 @@ class TestCleanupCustomEndpoints:
     ):
         from config import config
 
-        with patch("services.text_llm._load_settings", return_value=settings), patch(
-            "services.transcript_cleanup.create_openai_client"
+        with patch("services.ai.text_llm._load_settings", return_value=settings), patch(
+            "services.cleanup.transcript_cleanup.create_openai_client"
         ):
             cleaner = TranscriptCleanup(provider=provider, model="qwen3")
         assert cleaner.attempt_timeout_s == (
@@ -459,7 +459,7 @@ class TestCleanupCustomEndpoints:
         )
 
     def test_list_cleanup_models_uses_custom_profile(self):
-        from services.transcript_cleanup import list_cleanup_models
+        from services.cleanup.transcript_cleanup import list_cleanup_models
 
         settings = {
             "text_llm_profiles": [
@@ -472,16 +472,16 @@ class TestCleanupCustomEndpoints:
             ]
         }
         with patch(
-            "services.text_llm._load_settings", return_value=settings
+            "services.ai.text_llm._load_settings", return_value=settings
         ), patch(
-            "services.transcript_cleanup.list_chat_models",
+            "services.cleanup.transcript_cleanup.list_chat_models",
             return_value=["alpha", "beta"],
         ) as mock_list:
             assert list_cleanup_models("custom_abcd1234") == ["alpha", "beta"]
             assert mock_list.call_args.args[0].id == "custom_abcd1234"
 
     def test_list_cleanup_models_catalog_failure_is_raised(self):
-        from services.transcript_cleanup import list_cleanup_models
+        from services.cleanup.transcript_cleanup import list_cleanup_models
 
         settings = {
             "text_llm_profiles": [
@@ -494,9 +494,9 @@ class TestCleanupCustomEndpoints:
             ]
         }
         with patch(
-            "services.text_llm._load_settings", return_value=settings
+            "services.ai.text_llm._load_settings", return_value=settings
         ), patch(
-            "services.transcript_cleanup.list_chat_models",
+            "services.cleanup.transcript_cleanup.list_chat_models",
             side_effect=RuntimeError("catalog down"),
         ):
             with pytest.raises(RuntimeError):
@@ -529,7 +529,7 @@ class TestCleanupCustomEndpoints:
 
 # Streaming preview helpers (services.streaming_transcriber).
 
-from services.streaming_transcriber import append_preview_text
+from services.speech.streaming_transcriber import append_preview_text
 
 
 def test_append_preview_text_appends_with_space():

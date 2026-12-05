@@ -45,7 +45,7 @@ def speech_fixtures(tmp_path_factory):
 
 @pytest.fixture(params=["auto", "cpu"])
 def backend(request, monkeypatch):
-    from services import components
+    from services.update import components
     from services.local_asr import cache
     from transcriber.optional_backend import LocalSpeechBackend
 

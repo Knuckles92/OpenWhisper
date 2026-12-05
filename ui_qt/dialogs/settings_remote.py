@@ -76,7 +76,7 @@ def _paired_on(iso: str) -> str:
 
 
 def _size(size: int) -> str:
-    from services.format_utils import format_file_size
+    from services.cleanup.format_utils import format_file_size
 
     return format_file_size(size)
 
@@ -1396,7 +1396,7 @@ class RemoteEngineSection(QObject):
                     "OpenWhisper item's Access Control, then retry."
                 )
             else:
-                from services.credentials import platform_backend_name
+                from services.storage.credentials import platform_backend_name
 
                 self.credential_help.setText(
                     f"Finish pairing with {pending_name}. Unlock or enable "
@@ -1953,7 +1953,7 @@ class RemoteEngineSection(QObject):
         )
 
     def _pair_error(self, exc, host) -> str:
-        from services.credentials import CredentialStoreError
+        from services.storage.credentials import CredentialStoreError
         from services.remote_asr.client import PairingCanceled, RemoteUnreachable
 
         if isinstance(exc, CredentialStoreError):

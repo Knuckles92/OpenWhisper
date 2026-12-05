@@ -9,7 +9,7 @@ from meeting.agent.installed.core import InstalledAgentCore, installed_agent
 from meeting.agent.installed.drivers import AgentUnavailable, PassOutcome
 from meeting.agent.scheduler import INSTALLED_AGENT_CADENCE, CheckpointScheduler
 from meeting.interfaces import AgentConfig, CheckpointPayload
-from services.installed_agents import InstalledAgent
+from services.ai.installed_agents import InstalledAgent
 from services.settings import MeetingAgentCore, SettingsKey
 from tests.fakes.agent_core import RecordingAgentTools
 
@@ -184,13 +184,13 @@ def test_a_mock_core_is_not_mistaken_for_a_cadence():
 
 @pytest.fixture
 def no_pi(monkeypatch):
-    import services.components as components
+    import services.update.components as components
 
     monkeypatch.setattr(components, "meeting_agent_payload_dir", lambda kind="pi": None)
 
 
 def test_route_for_an_installed_agent(no_pi):
-    from services.meeting_agent_route import resolve_meeting_agent_route
+    from services.ai.meeting_agent_route import resolve_meeting_agent_route
 
     settings = {SettingsKey.MEETING_AGENT_CORE: "codex",
                 SettingsKey.MEETING_AGENT_MODELS: {"codex": "gpt-6-sol", "bogus": "x"}}
@@ -201,7 +201,7 @@ def test_route_for_an_installed_agent(no_pi):
 
 
 def test_a_meeting_recorded_with_an_agent_keeps_it(no_pi):
-    from services.meeting_agent_route import resolve_meeting_agent_route
+    from services.ai.meeting_agent_route import resolve_meeting_agent_route
 
     settings = {SettingsKey.MEETING_AGENT_CORE: "direct"}
     route = resolve_meeting_agent_route(settings, {"agent_provider": "opencode_cli",
@@ -210,7 +210,7 @@ def test_a_meeting_recorded_with_an_agent_keeps_it(no_pi):
 
 
 def test_a_text_endpoint_meeting_rerun_on_a_newly_chosen_agent(no_pi):
-    from services.meeting_agent_route import resolve_meeting_agent_route
+    from services.ai.meeting_agent_route import resolve_meeting_agent_route
 
     settings = {SettingsKey.MEETING_AGENT_CORE: "claude_code"}
     route = resolve_meeting_agent_route(settings, {"agent_provider": "openrouter",
@@ -219,7 +219,7 @@ def test_a_text_endpoint_meeting_rerun_on_a_newly_chosen_agent(no_pi):
 
 
 def test_a_new_meeting_without_pi_keeps_pi_without_a_fallback(no_pi):
-    from services.meeting_agent_route import resolve_meeting_agent_route
+    from services.ai.meeting_agent_route import resolve_meeting_agent_route
 
     route = resolve_meeting_agent_route({SettingsKey.MEETING_AGENT_CORE: "pi"})
     assert route.kind == "pi" and route.endpoint is not None
@@ -230,7 +230,7 @@ def test_a_new_meeting_without_pi_keeps_pi_without_a_fallback(no_pi):
     "agent_provider": "openrouter", "agent_model": "deepseek/saved",
 }])
 def test_retired_direct_route_migrates_to_pi_for_new_and_saved_meetings(no_pi, meeting):
-    from services.meeting_agent_route import resolve_meeting_agent_route
+    from services.ai.meeting_agent_route import resolve_meeting_agent_route
 
     settings = {SettingsKey.MEETING_AGENT_CORE: "direct",
                 SettingsKey.MEETING_LLM_PROVIDER: "openrouter",
@@ -242,9 +242,9 @@ def test_retired_direct_route_migrates_to_pi_for_new_and_saved_meetings(no_pi, m
 
 
 def test_packaged_opencode_and_installed_opencode_have_distinct_routes(monkeypatch):
-    from services.meeting_agent_route import resolve_meeting_agent_route
+    from services.ai.meeting_agent_route import resolve_meeting_agent_route
 
-    monkeypatch.setattr("services.components.meeting_agent_payload_dir",
+    monkeypatch.setattr("services.update.components.meeting_agent_payload_dir",
                         lambda kind: "C:/sdk" if kind == "opencode" else None)
     settings = {SettingsKey.MEETING_AGENT_CORE: "opencode",
                 SettingsKey.MEETING_LLM_PROVIDER: "openrouter",
@@ -388,7 +388,7 @@ def test_claude_code_reads_the_folder_rather_than_viewing(monkeypatch, agent):
 
 
 def test_handing_notes_to_your_own_agent_remembers_the_builtin_note_taker():
-    from services.meeting_agent_route import (
+    from services.ai.meeting_agent_route import (
         builtin_core_to_restore,
         builtin_notes_off,
         hand_notes_to_own_agent,

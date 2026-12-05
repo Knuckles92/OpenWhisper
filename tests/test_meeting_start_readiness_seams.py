@@ -179,7 +179,7 @@ def test_ensure_meeting_start_readiness_linux_after_setup(qapp, decision, policy
         "meeting.platform.linux_meeting_implementation_ready",
         return_value=True,
     ), patch(
-        "services.meeting_setup.setup_complete", return_value=True,
+        "services.ai.meeting_setup.setup_complete", return_value=True,
     ), patch(
         "ui_qt.dialogs.meeting_linux_audio_dialog.ensure_meeting_linux_system_audio",
         return_value=decision,

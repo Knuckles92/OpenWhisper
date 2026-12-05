@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.dictionary import DictionaryTerm
+from services.cleanup.dictionary import DictionaryTerm
 from ui_qt.utils.restyle import set_style_property
 from ui_qt.widgets.buttons import Button, fit_compact_button, neutral_button
 from ui_qt.widgets.eliding_label import ElidingLabel

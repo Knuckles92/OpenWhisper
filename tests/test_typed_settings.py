@@ -26,7 +26,7 @@ import pytest
 
 from config import config
 from services import settings as new
-from services.setting_types import (
+from services.settings.types import (
     BoolSetting,
     ChoiceSetting,
     IntSetting,

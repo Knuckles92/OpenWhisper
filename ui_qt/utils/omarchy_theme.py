@@ -7,7 +7,7 @@ import tomllib
 
 from PyQt6.QtGui import QColor
 
-from services.desktop_session import omarchy_theme_paths, use_omarchy_ui
+from services.system.desktop_session import omarchy_theme_paths, use_omarchy_ui
 from ui_qt.utils.palette import DARK, LIGHT, Palette, palette_for
 
 _HEX = re.compile(r"#[0-9a-fA-F]{6}\Z")

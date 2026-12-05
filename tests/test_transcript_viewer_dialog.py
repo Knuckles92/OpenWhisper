@@ -4,7 +4,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-from services.batch_upload import (
+from services.speech.batch_upload import (
     BatchItem,
     BatchItemResult,
     BatchRelation,

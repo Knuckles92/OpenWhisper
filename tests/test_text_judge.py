@@ -16,12 +16,13 @@ from meeting.semantic_search import LOCAL_SCOPE, SCOPE, search_history
 from meeting.state.schema import MeetingState
 from meeting.state.store import MeetingStateStore
 from meeting.voice_commands import VoiceCommandListener
-from services import settings, text_judge, text_llm, typesafe
+from services import settings
+from services.ai import text_judge, text_llm, typesafe
 from services.actions import routing
 from services.settings import DEFAULT_VOICE_COMMAND_NAMES, SettingsKey
-from services.text_judge import TextModelJudge, confidence, verify_text_model
-from services.text_llm import TextLLMProfile
-from services.typesafe import JudgeRoute
+from services.ai.text_judge import TextModelJudge, confidence, verify_text_model
+from services.ai.text_llm import TextLLMProfile
+from services.ai.typesafe import JudgeRoute
 
 LOCAL = TextLLMProfile("custom_box", "My server", "custom", "http://127.0.0.1:9000/v1", "")
 HOSTED = TextLLMProfile("custom_cloud", "Cloud box", "custom", "https://llm.example.com/v1", "CLOUD_BOX_KEY")

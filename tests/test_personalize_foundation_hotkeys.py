@@ -3,11 +3,12 @@
 import pytest
 
 from config import config
-from services import hotkey_conflicts, text_transforms
-from services.cleanup_profiles import profile_hotkey_conflict
-from services.hotkey_conflicts import PROFILE, STANDARD, TRANSFORM, hotkey_conflict
+from services.input import hotkey_conflicts
+from services.cleanup import text_transforms
+from services.cleanup.cleanup_profiles import profile_hotkey_conflict
+from services.input.hotkey_conflicts import PROFILE, STANDARD, TRANSFORM, hotkey_conflict
 from services.settings import SettingsKey
-from services.text_transforms import Transform
+from services.cleanup.text_transforms import Transform
 
 PROFILES = [
     {"id": "notes", "name": "Meeting notes", "instructions": "Bullets.", "hotkey": "ctrl+shift+f9"},

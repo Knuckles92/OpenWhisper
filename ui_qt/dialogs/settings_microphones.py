@@ -26,8 +26,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services import audio_devices
-from services.audio_devices import InputDevice, display_name, hostapi_label, match_entry, short_name
+from services.audio import audio_devices
+from services.audio.audio_devices import InputDevice, display_name, hostapi_label, match_entry, short_name
 from services.settings import SettingsKey
 from ui_qt.dialogs.settings_fields import settings_caption
 from ui_qt.utils.font_scale import current_ui_font_scale
@@ -220,7 +220,7 @@ class MicrophoneSection:
         meeting_active = getattr(dialog, "get_meeting_active", None)
         busy = audio_devices.open_stream_count() > 0 or bool(meeting_active and meeting_active())
         if not busy:
-            from services import audio_player
+            from services.audio import audio_player
 
             busy = audio_player.player().is_playing
         if busy:

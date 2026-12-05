@@ -5,10 +5,11 @@ from concurrent.futures import Future
 import pytest
 
 from config import config
-from services import cleanup_prompts, synthetic_keys
-from services.cleanup_profiles import CleanupProfile, compose_profile_prompt
-from services.cleanup_prompts import CleanupLevel
-from services.dictation_pipeline import (
+from services.cleanup import cleanup_prompts
+from services.input import synthetic_keys
+from services.cleanup.cleanup_profiles import CleanupProfile, compose_profile_prompt
+from services.cleanup.cleanup_prompts import CleanupLevel
+from services.speech.dictation_pipeline import (
     DictationJob,
     JobMode,
     compose_cleanup_prompt,

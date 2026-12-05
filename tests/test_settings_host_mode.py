@@ -21,7 +21,7 @@ import pytest
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from meeting.persist.repository import SqlMeetingRepository
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.remote_asr import settings as remote_settings
 from services.remote_asr.client import RemoteConnection, pair_with_host
 from services.remote_asr.service import RemoteEngineService

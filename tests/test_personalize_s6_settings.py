@@ -10,10 +10,10 @@ from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from services import text_transforms
-from services.hotkey_manager import format_hotkey_display
+from services.cleanup import text_transforms
+from services.input.hotkey_manager import format_hotkey_display
 from services.settings import RecordingTriggerMode, SettingsKey
-from services.text_transforms import Transform
+from services.cleanup.text_transforms import Transform
 from ui_qt.dialogs import settings_dialog as settings_dialog_module
 from ui_qt.dialogs.settings_dialog import HOTKEYS, WALKTHROUGHS
 from ui_qt.widgets import hotkey_capture

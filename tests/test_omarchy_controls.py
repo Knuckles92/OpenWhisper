@@ -4,8 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from services import hyprland
-from services.omarchy_controls import OmarchyControls, binding_key
+from services.system import hyprland
+from services.system.omarchy_controls import OmarchyControls, binding_key
 
 
 @pytest.mark.parametrize(
@@ -118,7 +118,7 @@ def test_paste_does_not_inject_into_own_ui(monkeypatch):
 def test_native_control_preserves_push_hold_and_profile_release(monkeypatch):
     import threading
 
-    from services import _hotkey_pynput
+    from services.input import _hotkey_pynput
     from services.settings import RecordingTriggerMode
 
     monkeypatch.setattr(_hotkey_pynput, "is_wayland_session", lambda: True)

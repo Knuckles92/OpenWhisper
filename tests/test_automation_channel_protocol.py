@@ -548,7 +548,7 @@ def test_mcp_json_entry_names_the_data_folder_only_when_it_is_unusual(monkeypatc
 
 
 def test_snippets_carry_no_token(monkeypatch):
-    from services import credentials
+    from services.storage import credentials
 
     credentials.store().set("OPENWHISPER_MCP_TOKEN", TOKEN)
     text = setup.claude_channel_config() + setup.claude_channel_command()

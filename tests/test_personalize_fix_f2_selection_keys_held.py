@@ -13,8 +13,9 @@ from concurrent.futures import Future
 
 import pytest
 
-from services import focus_context, synthetic_keys
-from services.dictation_pipeline import DictationJob, JobMode
+from services import focus_context
+from services.input import synthetic_keys
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.focus_context import FocusSnapshot
 from services.runtime.command import CommandRefused, UnreadSelection
 from tests.test_personalize_s3_command_runtime import (

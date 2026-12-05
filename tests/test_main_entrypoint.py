@@ -103,7 +103,7 @@ def test_main_disables_huggingface_telemetry_for_app_and_workers_only():
 import os
 import main
 import huggingface_hub.constants as hf_constants
-from services.process_env import external_env
+from services.system.process_env import external_env
 
 assert os.environ.get('HF_HUB_DISABLE_TELEMETRY') == '1'
 assert hf_constants.HF_HUB_DISABLE_TELEMETRY is True
@@ -127,7 +127,7 @@ def test_main_respects_user_hf_telemetry_override():
     code = """
 import os
 import main
-from services.process_env import external_env
+from services.system.process_env import external_env
 
 assert os.environ.get('HF_HUB_DISABLE_TELEMETRY') == '0'
 assert external_env().get('HF_HUB_DISABLE_TELEMETRY') == '0'
@@ -216,7 +216,7 @@ def test_source_startup_activates_components_before_backend_imports(activation_f
 import sys
 import types
 
-import services.components
+import services.update.components
 
 calls = []
 def prune_orphans():
@@ -224,9 +224,9 @@ def prune_orphans():
     calls.append('pruned')
     if sys.argv[1] == 'broken':
         raise OSError('Component store unavailable')
-services.components.prune_orphans = prune_orphans
+services.update.components.prune_orphans = prune_orphans
 
-activation = types.ModuleType('services.component_runtime')
+activation = types.ModuleType('services.update.component_runtime')
 def activate_components():
     assert 'ctranslate2' not in sys.modules
     assert 'services.application_controller' not in sys.modules
@@ -234,7 +234,7 @@ def activate_components():
     if sys.argv[1] == 'broken':
         raise RuntimeError('Component unavailable')
 activation.activate_components = activate_components
-sys.modules['services.component_runtime'] = activation
+sys.modules['services.update.component_runtime'] = activation
 assert not getattr(sys, 'frozen', False)
 
 import main

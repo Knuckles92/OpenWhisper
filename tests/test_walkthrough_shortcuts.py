@@ -9,7 +9,7 @@ import pytest
 from PyQt6.QtCore import QCoreApplication, QObject, QPointF, QRect, pyqtSignal
 from PyQt6.QtGui import QColor, QGuiApplication, QImage
 
-from services.hotkey_manager import format_hotkey_display
+from services.input.hotkey_manager import format_hotkey_display
 from services.runtime import walkthrough as walkthrough_module
 from services.runtime.walkthrough import (
     FINISH_RECORDING_FIRST,
@@ -231,6 +231,12 @@ class FakeUI:
         snap.screen = screen
         self.snaps.append(snap)
         return snap
+
+    def render_walkthrough_snap(self, image, *, crop=None, marks=()):
+        from ui_qt.snap import export
+
+        selection = crop if crop is not None else export.logical_rect(image)
+        return export.render(image, selection, marks)
 
     def start_walkthrough_drawing(self, *, mark_shortcuts, auto_mode=True, snap_shortcut=""):
         if not self.live_toolbar_supported or self.walkthrough_panel is None:

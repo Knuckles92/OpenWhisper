@@ -61,7 +61,7 @@ def client(host, tmp_path, monkeypatch):
 
 
 def _history():
-    return importlib.import_module("services.history_manager")
+    return importlib.import_module("services.storage.history_manager")
 
 
 def _dictate(tmp_path, **fields):
@@ -138,7 +138,7 @@ def test_a_newer_computers_extra_fields_are_left_out_not_refused(host, client, t
 
 
 def test_known_entry_fields_are_still_checked(tmp_path):
-    from services.database import DatabaseManager
+    from services.storage.database import DatabaseManager
 
     database = DatabaseManager(db_path=str(tmp_path / "host.db"))
     try:

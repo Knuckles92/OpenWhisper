@@ -67,7 +67,7 @@ _PERIOD_TEXT = {
 
 
 def _stats():
-    return importlib.import_module("services.dictation_stats")
+    return importlib.import_module("services.storage.dictation_stats")
 
 
 def _days(count: int) -> str:
@@ -90,7 +90,7 @@ def _language_text(code: str) -> str:
     if not code:
         return "Not set"
     try:
-        return importlib.import_module("services.dictation_language").label(code)
+        return importlib.import_module("services.speech.dictation_language").label(code)
     except Exception:
         logger.debug("Could not label dictation language %s; showing the code", code, exc_info=True)
         return code

@@ -6,7 +6,8 @@ import time
 
 import pytest
 
-from services import diagnostics, focus_context
+from services.system import diagnostics
+from services import focus_context
 from services.focus_context import AppIdentity, FocusSnapshot, TextContext
 from services.focus_context import _capture
 from services.focus_context._capture import CaptureService

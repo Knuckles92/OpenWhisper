@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from config import config
-from services.audio_processor import (
+from services.audio.audio_processor import (
     AudioFilePreview,
     AudioProcessor,
     UnreadableAudioError,
@@ -338,7 +338,7 @@ class TestSplitting:
         monkeypatch.setattr(config, "MAX_FILE_SIZE_MB", 0.02)
         root = tmp_path / "chunks"
         root.mkdir()
-        monkeypatch.setattr("services.audio_processor.tempfile.mkdtemp", lambda **_: str(root))
+        monkeypatch.setattr("services.audio.audio_processor.tempfile.mkdtemp", lambda **_: str(root))
         closed = []
         stop = []
 
@@ -504,7 +504,7 @@ class TestMovingAverage:
         original = processor._find_split_points
 
         def with_convolve(data, sample_rate):
-            import services.audio_processor as module
+            import services.audio.audio_processor as module
 
             saved = module._moving_average
             module._moving_average = lambda x, w: (

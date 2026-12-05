@@ -117,7 +117,7 @@ def _visible_cards(sidebar):
 
 
 def _entries(prefix, count):
-    from services.models import TranscriptionHistory
+    from services.storage.models import TranscriptionHistory
 
     return [
         TranscriptionHistory.create(text=f"{prefix} {index}", model="local_whisper",

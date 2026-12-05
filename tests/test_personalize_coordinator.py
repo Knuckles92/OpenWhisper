@@ -4,7 +4,7 @@ import importlib
 
 import pytest
 
-from services.history_export import _cleanup_label
+from services.storage.history_export import _cleanup_label
 from services.settings import SettingsKey
 
 
@@ -20,7 +20,7 @@ from services.settings import SettingsKey
     ]}, False),
 ])
 def test_rewrite_shortcuts_warm_the_cleanup_sdk(settings, expected):
-    cleanup_profiles = importlib.import_module("services.cleanup_profiles")
+    cleanup_profiles = importlib.import_module("services.cleanup.cleanup_profiles")
     settings = {SettingsKey.TRANSCRIPT_CLEANUP_PROFILES: [], **settings}
     assert cleanup_profiles.cleanup_may_run(settings) is expected
 

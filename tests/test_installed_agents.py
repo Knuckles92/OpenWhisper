@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from services import installed_agents as ia
+from services.ai import installed_agents as ia
 
 
 @pytest.mark.parametrize("text, expected", [
@@ -126,8 +126,8 @@ def test_describe_choice(monkeypatch, tmp_path):
 
 
 def test_agent_env_drops_keys_from_openwhispers_own_env_file(monkeypatch, tmp_path):
-    import services.credentials as credentials
-    from services import process_env
+    import services.storage.credentials as credentials
+    from services.system import process_env
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "exported-by-user")

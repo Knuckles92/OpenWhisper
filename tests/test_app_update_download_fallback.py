@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import pytest
 
-from services import app_update
+from services.update import app_update
 
 BODY = b"verified release installer"
 ASSET_ID = 123456

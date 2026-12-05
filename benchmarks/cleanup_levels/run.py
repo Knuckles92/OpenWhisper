@@ -45,8 +45,8 @@ _KNOWN_KEYS = {
 
 def load_cases(path: Path = GOLDEN) -> list[dict]:
     """The golden cases, validated; raises ValueError naming a bad case."""
-    from services.cleanup_profiles import STARTER_PROFILES
-    from services.cleanup_prompts import CleanupLevel
+    from services.cleanup.cleanup_profiles import STARTER_PROFILES
+    from services.cleanup.cleanup_prompts import CleanupLevel
 
     profiles = {profile.id for profile in STARTER_PROFILES}
     cases, seen = [], set()
@@ -85,8 +85,8 @@ def case_label(case: dict) -> str:
 
 def compose_prompt(case: dict) -> str:
     """The system prompt a live dictation of ``case`` would get."""
-    from services.cleanup_profiles import STARTER_PROFILES
-    from services.dictation_pipeline import (
+    from services.cleanup.cleanup_profiles import STARTER_PROFILES
+    from services.speech.dictation_pipeline import (
         DictationJob,
         compose_cleanup_prompt,
         prepare_text,
@@ -202,7 +202,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         resolve_transcript_cleanup_reasoning,
         settings_manager,
     )
-    from services.transcript_cleanup import TranscriptCleanup
+    from services.cleanup.transcript_cleanup import TranscriptCleanup
 
     cases = load_cases()
     if args.level:

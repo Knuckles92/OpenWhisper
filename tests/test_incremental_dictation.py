@@ -20,8 +20,8 @@ import numpy as np
 import pytest
 
 from config import config
-from services import incremental_dictation as incremental
-from services.incremental_dictation import DictationSession, IncrementalDictation
+from services.speech import incremental_dictation as incremental
+from services.speech.incremental_dictation import DictationSession, IncrementalDictation
 from services.local_asr.audio import (
     MAX_SAMPLES,
     SAMPLE_RATE,
@@ -30,8 +30,8 @@ from services.local_asr.audio import (
     split_point,
     windows,
 )
-from services.recorder import AudioRecorder
-from services.recording_journal import RecordingJournal
+from services.audio.recorder import AudioRecorder
+from services.audio.recording_journal import RecordingJournal
 from services.settings import settings_manager
 from transcriber.optional_backend import LocalSpeechBackend
 

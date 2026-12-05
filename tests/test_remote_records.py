@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pytest
 
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.remote_asr import protocol
 from services.remote_asr import settings as remote_settings
 from services.remote_asr.client import RemoteConnection, pair_with_host
@@ -106,7 +106,7 @@ def client(host, tmp_path, monkeypatch):
 
 
 def _dictate(tmp_path, text="hello from the laptop"):
-    from services.history_manager import history_manager
+    from services.storage.history_manager import history_manager
 
     source = _wav(tmp_path / f"take-{abs(hash(text))}.wav")
     return history_manager.add_entry(text=text, model="parakeet (cuda)", source_audio_path=source,
@@ -148,7 +148,7 @@ def test_ready_advertises_records_and_counts(host, client):
 
 
 def test_host_mode_moves_an_entry_with_its_audio(host, client, tmp_path):
-    from services.history_manager import history_manager
+    from services.storage.history_manager import history_manager
 
     client.set_location("host")
     entry = _dictate(tmp_path)
@@ -192,7 +192,7 @@ def test_a_finished_upload_leaves_no_record_lock_behind(host, client, tmp_path):
 
 
 def test_both_mode_copies_and_a_delete_here_deletes_the_host_copy(host, client, tmp_path):
-    from services.history_manager import history_manager
+    from services.storage.history_manager import history_manager
 
     client.set_location("both")
     entry = _dictate(tmp_path)
@@ -215,7 +215,7 @@ def test_local_mode_sends_nothing(host, client, tmp_path):
 
 
 def test_a_host_that_doesnt_keep_records_leaves_them_here(host, client, tmp_path):
-    from services.history_manager import history_manager
+    from services.storage.history_manager import history_manager
 
     host.keeps = False
     client.set_location("host")
@@ -261,7 +261,7 @@ def test_devices_only_see_their_own_records(host, client, tmp_path):
 
 
 def test_a_damaged_file_is_refused_and_sent_again(host, client, tmp_path):
-    from services.history_manager import history_manager
+    from services.storage.history_manager import history_manager
 
     client.set_location("host")
     entry = _dictate(tmp_path)
@@ -287,7 +287,7 @@ def test_a_damaged_file_is_refused_and_sent_again(host, client, tmp_path):
 def test_an_interrupted_upload_resumes_where_it_stopped(host, client, tmp_path, monkeypatch):
     client.set_location("host")
     source = _wav(tmp_path / "long.wav", seconds=70)  # ~2.2 MB: three chunks
-    from services.history_manager import history_manager
+    from services.storage.history_manager import history_manager
 
     entry = history_manager.add_entry(text="long one", model="parakeet", source_audio_path=source)
     real_request = RemoteConnection.request
@@ -316,7 +316,7 @@ def test_an_interrupted_upload_resumes_where_it_stopped(host, client, tmp_path, 
 
 
 def test_clearing_history_here_clears_it_on_the_host(host, client, tmp_path):
-    from services.history_manager import history_manager
+    from services.storage.history_manager import history_manager
 
     client.set_location("host")
     _dictate(tmp_path, "one")
@@ -337,7 +337,7 @@ def test_the_hosts_clear_keeps_paired_computers_entries(host, client, tmp_path):
 
 
 def test_bring_back_moves_everything_home(host, client, tmp_path):
-    from services.history_manager import history_manager
+    from services.storage.history_manager import history_manager
 
     client.set_location("host")
     entry = _dictate(tmp_path)
@@ -370,8 +370,8 @@ def test_host_retention_follows_the_devices_limits(host, client, tmp_path, monke
 def _meeting(sync, meeting_id="m_0123456789ab", status="ended"):
     """A finished two-chunk meeting in this computer's database and folder."""
     from meeting.persist.repository import SqlMeetingRepository
-    from services.database import db
-    from services.models import MeetingParticipant, MeetingSegment
+    from services.storage.database import db
+    from services.storage.models import MeetingParticipant, MeetingSegment
 
     repository = SqlMeetingRepository()
     spool = os.path.join(sync.meetings_root, meeting_id[:12])

@@ -1027,7 +1027,7 @@ class WalkthroughTab(QWidget):
         return menu
 
     def agent_menu(self) -> QMenu:
-        from services.edition import is_client_only
+        from services.system.edition import is_client_only
         from services.remote_asr import settings as remote_settings
 
         show_remote = (

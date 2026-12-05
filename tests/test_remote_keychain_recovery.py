@@ -10,7 +10,7 @@ from keyring.errors import PasswordSetError
 from PyQt6.QtCore import QProcess
 from PyQt6.QtWidgets import QApplication
 
-from services import credentials
+from services.storage import credentials
 from services.remote_asr import client, settings as remote_settings, tailscale
 from services.remote_asr.service import NearbyScan, RemoteEngineService
 from ui_qt.dialogs import settings_remote

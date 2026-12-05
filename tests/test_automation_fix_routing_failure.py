@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from services import credentials, typesafe
+from services.storage import credentials
+from services.ai import typesafe
 from services.actions import routing
 from tests import test_automation_routing_decide as base
 from tests.test_automation_routing_decide import (

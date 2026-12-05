@@ -22,8 +22,8 @@ from meeting.refs import (
 from services.agent_api.app import create_app as create_history_app
 from services.agent_mcp.controls import AgentControls
 from services.automation import app_control_ext as ext
-from services.database import DatabaseManager
-from services.models import MeetingSegment, MeetingSession
+from services.storage.database import DatabaseManager
+from services.storage.models import MeetingSegment, MeetingSession
 from services.settings import SettingsKey, SettingsManager
 
 TOKEN = "meeting-ux-token-" + "b" * 32

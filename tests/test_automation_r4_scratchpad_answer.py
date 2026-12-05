@@ -15,7 +15,7 @@ import pytest
 from PyQt6.QtGui import QTextCursor
 from PyQt6.QtWidgets import QApplication
 
-from services.text_transforms import Transform
+from services.cleanup.text_transforms import Transform
 from ui_qt.widgets import scratchpad
 
 SHOUT = Transform("shout", "Shout", "Uppercase it.")

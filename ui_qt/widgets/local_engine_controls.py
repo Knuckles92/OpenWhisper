@@ -21,7 +21,7 @@ from PyQt6.QtCore import QPoint, QRect, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 
 from config import config
-from services import dictation_language
+from services.speech import dictation_language
 from services.settings import SettingsKey, settings_manager
 from services.local_asr.languages import (
     LANGUAGE_LABELS,
@@ -68,7 +68,7 @@ def show_download_sizes(combo) -> None:
     Only the tooltip: the item text is the model id that settings store and
     ``set_values`` finds again.
     """
-    from services.model_catalog import MODEL_DOWNLOAD_SIZE_MB, format_download_mb
+    from services.speech.model_catalog import MODEL_DOWNLOAD_SIZE_MB, format_download_mb
 
     for index in range(combo.count()):
         if combo.itemData(index, _HEADER_ROLE):
@@ -184,7 +184,7 @@ class LocalEngineControls(QWidget):
             model_supported_here,
             supported_families,
         )
-        from services.whisper_sources import custom_models
+        from services.speech.whisper_sources import custom_models
         from ui_qt.widgets.speech_backend_picker import speech_model_picker_label
 
         self.model_combo.clear()
@@ -275,7 +275,7 @@ class LocalEngineControls(QWidget):
                         self.model_combo.addItem(model.label, key)
                 self.model_combo.setCurrentIndex(self.model_combo.findData(active_model))
             else:
-                from services.whisper_sources import custom_models
+                from services.speech.whisper_sources import custom_models
                 self.model_combo.addItems([*config.WHISPER_MODEL_CHOICES,
                                           *custom_models(settings)])
             show_download_sizes(self.model_combo)

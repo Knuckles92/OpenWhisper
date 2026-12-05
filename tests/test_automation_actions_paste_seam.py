@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.runtime import transcription
 from services.runtime.transcription import TranscriptionRuntime
 from services.settings import SettingsKey

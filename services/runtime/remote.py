@@ -23,7 +23,7 @@ from config import config
 from services.settings import SettingsKey, settings_manager
 
 if TYPE_CHECKING:
-    from services.application_controller import ApplicationController
+    from services.runtime.protocols import RemoteHost
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +75,7 @@ class RemoteRuntime(QObject):
     # connection thread with a _ClientModelSwitch the slot answers).
     client_model_switch_requested = pyqtSignal(object)
 
-    def __init__(self, controller: "ApplicationController"):
+    def __init__(self, controller: "RemoteHost"):
         super().__init__()
         self.controller = controller
         # The watch: a tick that reads the socket's state (nothing is sent)

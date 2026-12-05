@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 
 from sqlalchemy import Boolean, Float, Integer, LargeBinary, String, Text, func
 
-from services.models import FAILED_RECORDING_KIND
+from services.storage.models import FAILED_RECORDING_KIND
 from services.remote_records.host_store import MANIFEST, safe_name
 
 logger = logging.getLogger(__name__)
@@ -229,7 +229,7 @@ class DictationRecords:
     @property
     def db(self):
         if self._db is None:
-            from services.database import db
+            from services.storage.database import db
 
             self._db = db
         return self._db
@@ -265,7 +265,7 @@ class DictationRecords:
         return entry is not None and entry.origin_device_id == device_id
 
     def owners(self) -> list:
-        from services.models import TranscriptionHistory as Model
+        from services.storage.models import TranscriptionHistory as Model
 
         with self.db.get_session() as session:
             rows = session.query(Model.origin_device_id, func.max(Model.origin_device_name),
@@ -301,7 +301,7 @@ class DictationRecords:
         ).hexdigest()
 
     def delete_local(self, record_id: str) -> None:
-        from services.history_manager import history_manager
+        from services.storage.history_manager import history_manager
 
         history_manager.delete_entry(record_id, delete_audio_file=True, kept_on_host=True)
 
@@ -337,7 +337,7 @@ class DictationRecords:
         return bundle.files
 
     def import_record(self, record_id: str, files_dir: str, record: dict, device: Optional[dict]) -> dict:
-        from services.models import TranscriptionHistory
+        from services.storage.models import TranscriptionHistory
 
         origin = device.get("id") if device else None
         values = _row_from_json(
@@ -396,7 +396,7 @@ class DictationRecords:
         max_count, max_bytes = limits
         if max_count is None and max_bytes is None:
             return
-        from services.history_manager import HistoryManager
+        from services.storage.history_manager import HistoryManager
 
         folder = self._device_folder(device_id)
         manager = HistoryManager(folder, max_recordings=max_count, max_bytes=max_bytes)
@@ -482,7 +482,7 @@ _LOCAL_SESSION_COLUMNS = ("host_token", "guest_token", "app_pid", "app_heartbeat
 
 
 def _meeting_models() -> dict:
-    from services.models import (
+    from services.storage.models import (
         MeetingAudioChunk,
         MeetingEvent,
         MeetingParticipant,

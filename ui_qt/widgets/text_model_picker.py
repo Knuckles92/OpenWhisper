@@ -29,7 +29,7 @@ from services.settings import (
     TranscriptCleanupProvider,
     default_transcript_cleanup_model,
 )
-from services.text_llm import (
+from services.ai.text_llm import (
     LOCAL_SERVER_PROFILE_IDS,
     PROFILE_KIND_OPENAI,
     PROFILE_KIND_OPENROUTER,
@@ -445,7 +445,7 @@ class TextModelPicker(QWidget):
         if not model:
             self._restore_staged_model()
             return
-        from services.text_model_catalog import model_spec
+        from services.ai.text_model_catalog import model_spec
         try:
             model_spec(self.current_profile(), model)
         except ValueError as exc:
@@ -500,7 +500,7 @@ class TextModelPicker(QWidget):
         """
         self.model_combo.blockSignals(True)
         self.model_combo.clear()
-        from services.text_model_catalog import model_spec
+        from services.ai.text_model_catalog import model_spec
         for model in models:
             self.model_combo.addItem(self._model_icon, model)
             try:

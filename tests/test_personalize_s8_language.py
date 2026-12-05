@@ -1,7 +1,7 @@
 """The languages you dictate in: which the engine takes, and which one is next."""
 import pytest
 
-from services import dictation_language as dl
+from services.speech import dictation_language as dl
 from services.settings import SettingsKey, settings_manager
 
 

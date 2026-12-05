@@ -11,8 +11,8 @@ import time
 
 from benchmarks.meeting_mode.ami import parse_reference_words
 from benchmarks.meeting_mode.typesafe_real_eval import ANNOTATIONS, DEST, MEETINGS, ROOT, QUESTIONS, load_meeting, save, selected_signal
-from services.text_generation import generate
-from services.text_llm import create_openai_client, get_profile, chat_request_options
+from services.ai.text_generation import generate
+from services.ai.text_llm import create_openai_client, get_profile, chat_request_options
 
 
 def schema(properties):

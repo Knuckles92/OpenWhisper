@@ -189,7 +189,7 @@ class TestTypeOnlyLogging:
 
     def test_judge_setup_failure_hides_the_key_and_warns_once(self, caplog, monkeypatch):
         import services.settings as settings
-        import services.typesafe as typesafe
+        import services.ai.typesafe as typesafe
 
         monkeypatch.setattr(settings, "resolve_typesafe_enabled", lambda: True)
 

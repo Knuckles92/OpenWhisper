@@ -190,27 +190,46 @@ ignore = ["E501"]
 # read for their types but not reported on.
 python_version = "3.12"
 files = [
-    # The settings layer, strict.
-    "services/setting_types.py",
-    "services/settings.py",
+    # The settings layer and domain-sharded settings views, strict.
+    "services/settings/types.py",
+    "services/settings/core.py",
+    "services/settings/__init__.py",
+    "services/storage/settings.py",
+    "services/speech/settings.py",
+    "services/cleanup/settings.py",
+    "services/ai/settings.py",
+    "services/update/settings.py",
+    "services/walkthrough/settings.py",
+    "services/system/settings.py",
+    # Core orchestration, runtimes, lifecycle, and meeting engine.
+    "services/application_controller.py",
+    "services/lifecycle/__init__.py",
+    "services/lifecycle/code_identity.py",
+    "services/lifecycle/handoff.py",
+    "services/lifecycle/restart.py",
+    "services/runtime/overlay_state.py",
+    "services/runtime/protocols.py",
+    "services/runtime/state.py",
+    "services/runtime/meeting.py",
+    "meeting/engine.py",
     # The dictation path.
-    "services/dictation_pipeline.py",
+    "services/speech/dictation_pipeline.py",
     "services/runtime/streaming.py",
     "services/runtime/transcription.py",
-    "services/cleanup_profiles.py",
-    "services/cleanup_prompts.py",
-    "services/dictation_language.py",
+    "services/cleanup/cleanup_profiles.py",
+    "services/cleanup/cleanup_prompts.py",
+    "services/speech/dictation_language.py",
     # Other modules that read settings through SettingsKey.X.read.
     "services/actions/model.py",
     "services/agent_mcp/host_control.py",
     "services/agent_mcp/runtime.py",
-    "services/app_styles.py",
-    "services/audio_devices.py",
+    "services/cleanup/app_styles.py",
+    "services/audio/audio_devices.py",
     "services/automation/permissions.py",
-    "services/edition.py",
-    "services/gpu_setup.py",
-    "services/guided_setup.py",
-    "services/hotkey_conflicts.py",
+    "services/system/edition.py",
+    "services/system/gpu_setup.py",
+    "services/system/guided_setup.py",
+    "services/input/hotkey_conflicts.py",
     "services/local_asr/catalog.py",
     "services/remote_asr/ai_client.py",
     "services/remote_asr/ai_host.py",
@@ -224,11 +243,11 @@ files = [
     "services/remote_asr/settings.py",
     "services/remote_records/walkthrough_kind.py",
     "services/runtime/components.py",
-    "services/snippets.py",
-    "services/speech_endpoints.py",
-    "services/text_transforms.py",
+    "services/cleanup/snippets.py",
+    "services/speech/speech_endpoints.py",
+    "services/cleanup/text_transforms.py",
     "services/walkthrough/styles.py",
-    "services/whisper_sources.py",
+    "services/speech/whisper_sources.py",
     "transcriber/local_backend.py",
     "transcriber/optional_backend.py",
     "ui_qt/dialogs/settings_commands.py",
@@ -248,7 +267,18 @@ enable_error_code = ["ignore-without-code"]
 # The settings layer is held to --strict. (A per-module `strict = true`
 # leaks into every module, so the flags it implies are listed.)
 [[tool.mypy.overrides]]
-module = ["services.setting_types", "services.settings"]
+module = [
+    "services.settings",
+    "services.settings.types",
+    "services.settings.core",
+    "services.storage.settings",
+    "services.speech.settings",
+    "services.cleanup.settings",
+    "services.ai.settings",
+    "services.update.settings",
+    "services.walkthrough.settings",
+    "services.system.settings",
+]
 disallow_any_generics = true
 disallow_subclassing_any = true
 disallow_untyped_calls = true
@@ -258,11 +288,3 @@ disallow_untyped_decorators = true
 warn_return_any = true
 no_implicit_reexport = true
 extra_checks = true
-
-# The dictation runtime calls the controller's current backend, which
-# ApplicationController declares Optional; these paths only run once an engine
-# is loaded. Narrow them when services/application_controller.py has been
-# split; until then only this one error code is off, only here.
-[[tool.mypy.overrides]]
-module = ["services.runtime.transcription", "services.runtime.streaming"]
-disable_error_code = ["union-attr"]

@@ -4,9 +4,9 @@ import importlib
 
 import pytest
 
-from services.dictation_pipeline import DictationJob
+from services.speech.dictation_pipeline import DictationJob
 from services.settings import SettingsKey
-from services.snippets import Snippet
+from services.cleanup.snippets import Snippet
 from tests.test_personalize_foundation_runtime import h  # noqa: F401
 
 INTRO_TEXT = " ".join(f"word{i}" for i in range(120))
@@ -14,12 +14,12 @@ INTRO = Snippet("intro", "my intro", INTRO_TEXT)
 
 
 def _stats():
-    return importlib.import_module("services.dictation_stats")
+    return importlib.import_module("services.storage.dictation_stats")
 
 
 def _spoken_words():
-    from services.database import db
-    from services.models import DictationStat
+    from services.storage.database import db
+    from services.storage.models import DictationStat
 
     with db.get_session() as session:
         return [row.spoken_words for row in session.query(DictationStat).filter(

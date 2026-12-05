@@ -9,7 +9,7 @@ from services.actions import agents, runtime
 from services.actions.model import Action, ActionKind
 from services.actions.runtime import ActionResult
 from services.automation import programs
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.settings import SettingsKey
 from tests import test_automation_actions_runtime as base
 

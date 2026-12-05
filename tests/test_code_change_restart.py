@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
 _QAPP = QApplication.instance() or QApplication([])
 
-from services.backup_startup import RESTART_EXIT_CODE
+from services.storage.backup_startup import RESTART_EXIT_CODE
 from ui_qt.ui_controller import UIController
 
 
@@ -75,12 +75,12 @@ def test_the_poll_asks_once_the_code_changed_and_nothing_is_running(answers):
     shown, queued = answers
     controller = _Controller()
 
-    with patch("ui_qt.ui_controller.changed_since_launch", return_value=False):
+    with patch("services.lifecycle.restart.changed_since_launch", return_value=False):
         UIController._on_code_change_poll(controller)
     assert not shown
 
     controller.busy = "a recording"
-    with patch("ui_qt.ui_controller.changed_since_launch", return_value=True):
+    with patch("services.lifecycle.restart.changed_since_launch", return_value=True):
         UIController._on_code_change_poll(controller)
         assert not shown and controller._code_change_timer.isActive()
 
@@ -111,8 +111,8 @@ def test_dont_show_again_mutes_the_unprompted_offer(answers):
         "update_restart_prompt_enabled", False
     )
 
-    with patch("ui_qt.ui_controller.changed_since_launch", return_value=True), \
-            patch("ui_qt.ui_controller.settings_manager") as manager:
+    with patch("services.lifecycle.restart.changed_since_launch", return_value=True), \
+            patch("services.lifecycle.restart.settings_manager") as manager:
         manager.load_settings.return_value = {
             "update_restart_prompt_enabled": False
         }
@@ -164,14 +164,14 @@ def test_a_meeting_error_after_the_change_offers_a_restart_with_the_error(answer
     controller = _Controller()
     error = "Could not start the meeting: cannot import name 'route_is_local'"
 
-    with patch("ui_qt.ui_controller.changed_since_launch", return_value=True):
+    with patch("services.lifecycle.restart.changed_since_launch", return_value=True):
         queued.append("Restart now")
         UIController.on_meeting_error(controller, error)
 
     assert shown[0].detailedText() == error
     assert controller.restarts == 1
 
-    with patch("ui_qt.ui_controller.changed_since_launch", return_value=False), \
+    with patch("services.lifecycle.restart.changed_since_launch", return_value=False), \
             patch("ui_qt.ui_controller.QMessageBox.warning") as warning:
         UIController.on_meeting_error(controller, error)
     warning.assert_called_once_with(controller.main_window, "Meeting Error", error)

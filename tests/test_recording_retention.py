@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from config import config
-from services.history_manager import HistoryManager
+from services.storage.history_manager import HistoryManager
 from services.settings import (
     RecordingRetentionMode,
     SettingsKey,
@@ -134,7 +134,7 @@ class TestRecordingRotation:
             handle.write(b"R" * size)
         return path
 
-    @patch("services.history_manager.db")
+    @patch("services.storage.history_manager.db")
     def test_rotate_keeps_newest_n(self, _mock_db):
         """Custom limit should delete oldest files beyond the max."""
         manager = HistoryManager(
@@ -150,7 +150,7 @@ class TestRecordingRotation:
         remaining = sorted(os.listdir(self.recordings_dir))
         assert remaining == ["recording_20260102_120000.wav", "recording_20260103_120000.wav"]
 
-    @patch("services.history_manager.db")
+    @patch("services.storage.history_manager.db")
     def test_keep_all_skips_rotation(self, _mock_db):
         """Unlimited retention should leave every recording on disk."""
         manager = HistoryManager(
@@ -165,7 +165,7 @@ class TestRecordingRotation:
 
         assert len(os.listdir(self.recordings_dir)) == 3
 
-    @patch("services.history_manager.db")
+    @patch("services.storage.history_manager.db")
     def test_set_retention_applies_immediately(self, _mock_db):
         """Lowering the limit via set_retention should rotate now."""
         manager = HistoryManager(
@@ -181,7 +181,7 @@ class TestRecordingRotation:
         remaining = os.listdir(self.recordings_dir)
         assert remaining == ["recording_20260103_120000.wav"]
 
-    @patch("services.history_manager.db")
+    @patch("services.storage.history_manager.db")
     def test_size_limit_keeps_newest_that_fit(self, mock_db):
         """A folder-size cap should delete oldest files until the rest fit."""
         manager = HistoryManager(
@@ -208,7 +208,7 @@ class TestRecordingRotation:
             "recording_20260102_120000.wav",
         ]
 
-    @patch("services.history_manager.db")
+    @patch("services.storage.history_manager.db")
     def test_size_limit_exact_fit_keeps_everything(self, _mock_db):
         manager = HistoryManager(
             recordings_folder=self.recordings_dir,
@@ -222,7 +222,7 @@ class TestRecordingRotation:
 
         assert len(os.listdir(self.recordings_dir)) == 3
 
-    @patch("services.history_manager.db")
+    @patch("services.storage.history_manager.db")
     def test_size_limit_always_keeps_newest(self, _mock_db):
         """A recording bigger than the cap should survive if it is the newest."""
         manager = HistoryManager(
@@ -236,7 +236,7 @@ class TestRecordingRotation:
 
         assert os.listdir(self.recordings_dir) == ["recording_20260102_120000.wav"]
 
-    @patch("services.history_manager.db")
+    @patch("services.storage.history_manager.db")
     def test_count_and_size_limits_both_apply(self, _mock_db):
         manager = HistoryManager(
             recordings_folder=self.recordings_dir,
@@ -254,7 +254,7 @@ class TestRecordingRotation:
             "recording_20260105_120000.wav",
         ]
 
-    @patch("services.history_manager.db")
+    @patch("services.storage.history_manager.db")
     def test_set_retention_switches_to_size_limit(self, _mock_db):
         manager = HistoryManager(
             recordings_folder=self.recordings_dir,
@@ -269,7 +269,7 @@ class TestRecordingRotation:
         assert manager.max_recordings is None
         assert os.listdir(self.recordings_dir) == ["recording_20260103_120000.wav"]
 
-    @patch("services.history_manager.db")
+    @patch("services.storage.history_manager.db")
     def test_saving_rotates_by_size(self, _mock_db):
         manager = HistoryManager(
             recordings_folder=self.recordings_dir,
@@ -285,7 +285,7 @@ class TestRecordingRotation:
 
         assert os.listdir(self.recordings_dir) == [saved]
 
-    @patch("services.history_manager.settings_manager")
+    @patch("services.storage.history_manager.settings_manager")
     def test_explicit_limit_does_not_read_settings(self, mock_settings):
         manager = HistoryManager(
             recordings_folder=self.recordings_dir,
@@ -296,7 +296,7 @@ class TestRecordingRotation:
         assert manager.max_bytes is None
         mock_settings.load_all_settings.assert_not_called()
 
-    @patch("services.history_manager.settings_manager")
+    @patch("services.storage.history_manager.settings_manager")
     def test_omitted_limits_read_saved_size_policy(self, mock_settings):
         mock_settings.load_all_settings.return_value = {
             SettingsKey.RECORDING_RETENTION_MODE: RecordingRetentionMode.SIZE_LIMIT,
@@ -309,7 +309,7 @@ class TestRecordingRotation:
         assert manager.max_bytes == 64 * MB
         mock_settings.load_all_settings.assert_called_once()
 
-    @patch("services.history_manager.db")
+    @patch("services.storage.history_manager.db")
     def test_recordings_over_limit_previews_without_deleting(self, mock_db):
         """The preview should name what rotation deletes, and delete nothing."""
         manager = HistoryManager(
@@ -361,8 +361,8 @@ class TestRecordingRotation:
         assert recordings["recording_20260101_120000.wav"].timestamp == "2026-01-01T12:00:00"
         assert recordings["recording_not-a-stamp.wav"].timestamp
 
-    @patch("services.history_manager.db")
-    @patch("services.history_manager.datetime")
+    @patch("services.storage.history_manager.db")
+    @patch("services.storage.history_manager.datetime")
     def test_same_second_recordings_never_overwrite_each_other(
         self, mock_datetime, _mock_db
     ):
@@ -410,7 +410,7 @@ class TestHistoryEntryDeletion:
         os.rmdir(self.recordings_dir)
         os.rmdir(self.temp_dir)
 
-    @patch("services.history_manager.db")
+    @patch("services.storage.history_manager.db")
     def test_delete_entry_keeps_audio_by_default(self, mock_db):
         manager = HistoryManager(
             recordings_folder=self.recordings_dir,
@@ -424,7 +424,7 @@ class TestHistoryEntryDeletion:
         mock_db.get_history_entry_by_id.assert_not_called()
         mock_db.clear_history_audio_file.assert_not_called()
 
-    @patch("services.history_manager.db")
+    @patch("services.storage.history_manager.db")
     def test_delete_entry_can_delete_attached_audio(self, mock_db):
         manager = HistoryManager(
             recordings_folder=self.recordings_dir,

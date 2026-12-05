@@ -16,11 +16,11 @@ TODAY = date(2026, 10, 6)
 
 
 def _stats():
-    return importlib.import_module("services.dictation_stats")
+    return importlib.import_module("services.storage.dictation_stats")
 
 
 def _db():
-    return importlib.import_module("services.database").db
+    return importlib.import_module("services.storage.database").db
 
 
 def _at(day: date, hour=12) -> str:
@@ -34,7 +34,7 @@ def _record(text, *, day=TODAY, kind="dictation", hour=12, counts=None, **fields
 
 def _meeting(meeting_id, *, started, minutes=30, paused=0.0, status="ended", origin=None,
              words=("hello there", "three more words")):
-    from services.models import MeetingSegment, MeetingSession
+    from services.storage.models import MeetingSegment, MeetingSession
 
     ended = None if status == "active" else (started + timedelta(minutes=minutes)).isoformat()
     with _db().get_session() as session:
@@ -128,7 +128,7 @@ def test_finished_meetings_are_counted_once_and_outlive_their_deletion():
     stats.reset()
     start = datetime(2026, 10, 6, 17, tzinfo=UTC)
     with _db().get_session() as session:
-        from services.models import DictationStat
+        from services.storage.models import DictationStat
 
         # As on an install that has never counted meetings.
         session.query(DictationStat).filter(DictationStat.target == "features").delete()
@@ -184,8 +184,8 @@ def test_history_from_before_is_counted_once_without_retranscribed_recordings():
 
 
 def test_a_prepared_transcript_says_what_snippets_and_the_dictionary_did():
-    from services.dictation_pipeline import PreparedText, stats_counts
-    from services.snippets import Snippet, SnippetPlan
+    from services.speech.dictation_pipeline import PreparedText, stats_counts
+    from services.cleanup.snippets import Snippet, SnippetPlan
 
     sign_off = Snippet(id="1", trigger="sign off", text="Kind regards, Dana Fiori, Acme")
     inline = PreparedText(
@@ -204,7 +204,7 @@ def test_a_prepared_transcript_says_what_snippets_and_the_dictionary_did():
 
 
 def test_a_v17_stats_table_gains_the_feature_columns(tmp_path):
-    from services.database import SCHEMA_VERSION, DatabaseManager
+    from services.storage.database import SCHEMA_VERSION, DatabaseManager
 
     path = str(tmp_path / "v17.db")
     with closing(sqlite3.connect(path)) as conn, conn:

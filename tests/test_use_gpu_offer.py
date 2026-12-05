@@ -9,10 +9,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from services import gpu_info, gpu_setup
+from services.system import gpu_info, gpu_setup
 from services.runtime import models as module
 from services.runtime.models import ModelRuntime
-from services.components import ComponentId
+from services.update.components import ComponentId
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings
 from transcriber.local_backend import GpuFallbackCause
@@ -33,13 +33,13 @@ def settings(monkeypatch):
 def machine(monkeypatch):
     """A Linux laptop with a GTX 1050 Ti and no CUDA libraries or turbo yet."""
     monkeypatch.setattr(module, "available_component_ids", lambda: (ComponentId.GPU_ACCEL,))
-    monkeypatch.setattr("services.components.available_component_ids", lambda: (ComponentId.GPU_ACCEL,))
-    monkeypatch.setattr("services.components.gpu_runtime_available", lambda: False)
-    monkeypatch.setattr("services.hf_access.is_model_cached", lambda name: False)
+    monkeypatch.setattr("services.update.components.available_component_ids", lambda: (ComponentId.GPU_ACCEL,))
+    monkeypatch.setattr("services.update.components.gpu_runtime_available", lambda: False)
+    monkeypatch.setattr("services.speech.hf_access.is_model_cached", lambda name: False)
     monkeypatch.setattr(gpu_setup, "nvidia_gpu", lambda: GTX_1050_TI)
     # Both halves of the platform tag, or an arm64 Mac becomes linux_aarch64.
     monkeypatch.setattr(gpu_info.sys, "platform", "linux")
-    monkeypatch.setattr("services.components.platform_module.machine", lambda: "x86_64")
+    monkeypatch.setattr("services.update.components.platform_module.machine", lambda: "x86_64")
     monkeypatch.setattr(module, "is_hf_hub_offline_env_set", lambda: False)
 
 
@@ -117,7 +117,7 @@ def test_plan_replaces_a_model_the_card_cannot_hold(settings, machine):
 
 
 def test_no_plan_where_gpu_acceleration_is_not_offered(settings, machine, monkeypatch):
-    monkeypatch.setattr("services.components.available_component_ids", lambda: ())
+    monkeypatch.setattr("services.update.components.available_component_ids", lambda: ())
 
     assert gpu_setup.plan_gpu_setup(settings.load_all_settings(), PASCAL) is None
 
@@ -149,7 +149,7 @@ def test_accepting_does_all_three(settings, machine, grants):
 
 
 def test_accepting_with_cuda_present_just_reloads(settings, machine, grants, monkeypatch):
-    monkeypatch.setattr("services.components.gpu_runtime_available", lambda: True)
+    monkeypatch.setattr("services.update.components.gpu_runtime_available", lambda: True)
     controller = _controller(_backend(), answer=True)
 
     controller._offer_gpu_setup(controller.transcription_backends["local_whisper"])

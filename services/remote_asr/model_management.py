@@ -48,8 +48,8 @@ class HostModelManager:
             return dict(self._job)
 
     def catalog(self) -> dict:
-        from services.components import is_installed
-        from services.hf_access import format_download_size, is_model_cached
+        from services.update.components import is_installed
+        from services.speech.hf_access import format_download_size, is_model_cached
         from services.local_asr.catalog import (
             WHISPER_BACKEND,
             resolve_runtime,
@@ -80,8 +80,8 @@ class HostModelManager:
         return {"models": models, "download": self.job()}
 
     def download(self, family: str, model: str, device_name: str) -> dict:
-        from services.hf_access import AccessDecision
-        from services.hf_access import hf_access_coordinator as coordinator
+        from services.speech.hf_access import AccessDecision
+        from services.speech.hf_access import hf_access_coordinator as coordinator
 
         choice = next((entry for entry in model_choices()
                        if (entry["family"], entry["model"]) == (family, model)), None)
@@ -123,7 +123,7 @@ class HostModelManager:
             return {"download": dict(self._job)}
 
     def _download(self, model: str, device_name: str) -> None:
-        from services.hf_access import (
+        from services.speech.hf_access import (
             download_model_files,
             hf_access_coordinator,
             is_model_cached,

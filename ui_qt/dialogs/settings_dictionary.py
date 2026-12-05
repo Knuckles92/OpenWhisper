@@ -103,7 +103,7 @@ def _engine_support(settings: dict, backend=None) -> tuple[str, str, str]:
     isn't connected could say whether it takes hints.
     """
     from services.local_asr.catalog import BACKENDS
-    from services.recognition_context import engine_support
+    from services.speech.recognition_context import engine_support
     from services.settings import SettingsKey
 
     engine = SettingsKey.SELECTED_MODEL.read(settings)
@@ -111,7 +111,7 @@ def _engine_support(settings: dict, backend=None) -> tuple[str, str, str]:
     name = _ENGINE_NAMES.get(engine) or BACKENDS.get(engine, "")
     destination = ""
     if engine == "api":
-        from services import speech_endpoints
+        from services.speech import speech_endpoints
 
         endpoint = speech_endpoints.selected_endpoint(settings)
         name = endpoint.name
@@ -125,15 +125,15 @@ def _engine_support(settings: dict, backend=None) -> tuple[str, str, str]:
 
 
 def _cleanup_on(settings: dict) -> bool:
-    from services import cleanup_prompts
-    from services.cleanup_prompts import CleanupLevel
+    from services.cleanup import cleanup_prompts
+    from services.cleanup.cleanup_prompts import CleanupLevel
 
     return cleanup_prompts.resolve_level(settings) != CleanupLevel.NONE
 
 
 def cannot_steer(settings: dict, backend=None) -> bool:
     """Whether the engine in use is known to ignore dictionary hints."""
-    from services.recognition_context import SUPPORT_AFTER
+    from services.speech.recognition_context import SUPPORT_AFTER
 
     return _engine_support(settings, backend)[0] == SUPPORT_AFTER
 
@@ -144,7 +144,7 @@ def sounds_like_only(settings: dict, backend=None) -> bool:
     True when AI cleanup is off and the words don't reach the speech model,
     because the engine can't take them or steering is off.
     """
-    from services.recognition_context import SUPPORT_MODEL
+    from services.speech.recognition_context import SUPPORT_MODEL
     from services.settings import resolve_dictionary_steer_recognition
 
     support = _engine_support(settings, backend)[0]
@@ -155,7 +155,7 @@ def sounds_like_only(settings: dict, backend=None) -> bool:
 
 def engine_line(settings: dict, backend=None) -> str:
     """What the dictionary does with the dictation engine in use."""
-    from services.recognition_context import SUPPORT_MODEL
+    from services.speech.recognition_context import SUPPORT_MODEL
 
     support, name, destination = _engine_support(settings, backend)
     if not support:
@@ -173,7 +173,7 @@ def engine_line(settings: dict, backend=None) -> str:
 
 
 def rail_value(settings: dict) -> str:
-    from services.dictionary import summary
+    from services.cleanup.dictionary import summary
 
     return summary(settings)
 
@@ -196,7 +196,7 @@ def refresh(dialog) -> None:
 
 def home_detail(settings: dict) -> str:
     """The Basic Dictionary row's line: the count, and what fixes words now."""
-    from services.dictionary import load_dictionary, summary
+    from services.cleanup.dictionary import load_dictionary, summary
 
     limited = sounds_like_only(settings, _current_backend())
     if load_dictionary(settings):
@@ -250,7 +250,7 @@ class _DictionaryPage(QObject):
     def __init__(self, dialog, layout):
         from PyQt6.QtWidgets import QLabel, QLineEdit
 
-        from services.dictionary import MAX_TERM_CHARS
+        from services.cleanup.dictionary import MAX_TERM_CHARS
         from ui_qt.utils.icons import design_icon
         from ui_qt.widgets.buttons import Button, compact_primary_button, fit_compact_button, neutral_button
         from ui_qt.widgets.dictionary_library import DictionaryLibrary, Reflow, action_group
@@ -414,8 +414,8 @@ class _DictionaryPage(QObject):
 
     def _show(self, settings: dict) -> None:
         from config import config
-        from services.dictionary import load_dictionary, spelling_rule, spelling_rules
-        from services.recognition_context import SUPPORT_AFTER, SUPPORT_MODEL
+        from services.cleanup.dictionary import load_dictionary, spelling_rule, spelling_rules
+        from services.speech.recognition_context import SUPPORT_AFTER, SUPPORT_MODEL
         from services.settings import (
             resolve_app_context_read_text,
             resolve_dictionary_learn_enabled,
@@ -488,7 +488,7 @@ class _DictionaryPage(QObject):
     def _mutate(self, change, failure: str):
         """Run a dictionary mutator: ``(its result, True)``, or ``(None, False)``
         once the user has been told why it failed."""
-        from services.dictionary import DictionaryError
+        from services.cleanup.dictionary import DictionaryError
 
         try:
             return _manager().mutate_settings(change), True
@@ -502,7 +502,7 @@ class _DictionaryPage(QObject):
     # ---- actions -----------------------------------------------------------
 
     def submit(self) -> None:
-        from services.dictionary import add_term, parse_heard, update_term
+        from services.cleanup.dictionary import add_term, parse_heard, update_term
 
         term = self.term_edit.text()
         heard = parse_heard(self.heard_edit.text())
@@ -530,7 +530,7 @@ class _DictionaryPage(QObject):
         self.say(message)
 
     def begin_edit(self, term_id: str) -> None:
-        from services.dictionary import load_dictionary
+        from services.cleanup.dictionary import load_dictionary
 
         term = next((term for term in load_dictionary(self._settings) if term.id == term_id), None)
         if term is None:
@@ -557,7 +557,7 @@ class _DictionaryPage(QObject):
         self.cancel_button.hide()
 
     def star(self, term_id: str, starred: bool) -> None:
-        from services.dictionary import set_starred
+        from services.cleanup.dictionary import set_starred
 
         self._mutate(
             lambda settings: set_starred(settings, term_id, starred),
@@ -566,7 +566,7 @@ class _DictionaryPage(QObject):
         self.reload()
 
     def remove(self, term_id: str) -> None:
-        from services.dictionary import delete_term, undo_learned
+        from services.cleanup.dictionary import delete_term, undo_learned
 
         row = self.library.row(term_id)
         forget = row is not None and row.term.learned and row.term.new
@@ -583,14 +583,14 @@ class _DictionaryPage(QObject):
             self.say(f"Forgot “{removed.term}”." if forget else f"Removed “{removed.term}”.")
 
     def keep_new(self) -> None:
-        from services.dictionary import clear_new
+        from services.cleanup.dictionary import clear_new
 
         _count, ok = self._mutate(clear_new, "Couldn't save that. Try again.")
         if ok:
             self.reload()
 
     def move_rules(self) -> None:
-        from services.dictionary import move_spelling_rules
+        from services.cleanup.dictionary import move_spelling_rules
         from services.settings import resolve_transcript_cleanup_rules
 
         moved, ok = self._mutate(move_spelling_rules, "Couldn't move the rules. Try again.")

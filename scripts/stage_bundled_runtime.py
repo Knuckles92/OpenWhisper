@@ -20,8 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from services import components
-from services.verified_files import sha256_file
+from services.update import components
+from services.update.verified_files import sha256_file
 
 
 def _cached_archive_valid(path: Path, size_bytes: int, sha256: str) -> bool:

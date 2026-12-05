@@ -87,7 +87,7 @@ NEEDS_CONSENT = ("Voice commands need AI insights on for this meeting, or Fast "
 
 def _missing_key_message() -> str:
     """Name the key the chosen Fast judgments route needs."""
-    from services.typesafe import route_from_settings
+    from services.ai.typesafe import route_from_settings
 
     return f"Add {route_from_settings().key_phrase} in Settings to use voice commands."
 

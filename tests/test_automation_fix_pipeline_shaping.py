@@ -11,11 +11,11 @@ from unittest.mock import Mock
 import pytest
 
 from config import config
-from services import text_rewrite
+from services.cleanup import text_rewrite
 from services.actions import routing
 from services.actions.model import Action, ActionKind
-from services.cleanup_profiles import CleanupProfile
-from services.dictation_pipeline import DictationJob, JobMode
+from services.cleanup.cleanup_profiles import CleanupProfile
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.runtime.command import CommandRefused
 from services.settings import SettingsKey
 from tests import test_automation_foundation_pipeline as foundation

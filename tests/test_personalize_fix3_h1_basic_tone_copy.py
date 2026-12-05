@@ -1,6 +1,6 @@
 """Basic's "Match tone to each app" row describes the tones the user really has."""
 
-from services.app_styles import NEW_INSTALL_TONES, AppCategory, Tone
+from services.cleanup.app_styles import NEW_INSTALL_TONES, AppCategory, Tone
 from services.settings import SettingsKey
 from ui_qt.dialogs import settings_styles
 from tests.test_personalize_s1_settings_page import (  # noqa: F401  (fixtures)

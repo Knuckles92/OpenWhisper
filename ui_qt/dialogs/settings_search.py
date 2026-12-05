@@ -224,8 +224,8 @@ def _catalog_entries(downloads) -> list[SearchEntry]:
     entries = []
     if not downloads.__dict__.get("_ui_built", True):
         from config import config
-        from services.hf_access import resolve_model_repo
-        from services.whisper_sources import custom_models
+        from services.speech.hf_access import resolve_model_repo
+        from services.speech.whisper_sources import custom_models
         settings = downloads._settings_snapshot()
         for name in [*config.WHISPER_MODEL_CHOICES, *MODELS, *custom_models(settings)]:
             if name == "auto":
@@ -234,7 +234,7 @@ def _catalog_entries(downloads) -> list[SearchEntry]:
             crumb = f"Models & engines · {resolve_model_repo(name) or name}"
             entries.append(SearchEntry(MODEL, label, crumb, "downloads", model_name=name,
                                        keywords=f"{name} model downloads", icon="download-blue.svg"))
-        from services.components import component_coordinator, available_component_ids
+        from services.update.components import component_coordinator, available_component_ids
         for component_id in available_component_ids():
             info = component_coordinator.describe(component_id)
             crumb = f"Models & engines › Components · {info.summary}"
@@ -256,7 +256,7 @@ def _catalog_entries(downloads) -> list[SearchEntry]:
             MODEL, label, detail, "downloads", model_name=name, badges=badges,
             keywords=f"{name} {backend} model downloads", icon="download-blue.svg",
         ))
-    from services.components import component_coordinator
+    from services.update.components import component_coordinator
     for component_id, row in downloads._component_rows.items():
         try:
             info = component_coordinator.describe(component_id)

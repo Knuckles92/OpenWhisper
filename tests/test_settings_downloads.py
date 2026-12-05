@@ -24,15 +24,15 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.model_catalog import WHISPER_REVISIONS
-from services.component_catalog import PI_HOME_URL, get_component_details
-from services.components import (
+from services.speech.model_catalog import WHISPER_REVISIONS
+from services.update.component_catalog import PI_HOME_URL, get_component_details
+from services.update.components import (
     ComponentId,
     ComponentInfo,
     ComponentState,
     component_coordinator,
 )
-from services.hf_access import CachedModelInfo, get_hf_cache_dir
+from services.speech.hf_access import CachedModelInfo, get_hf_cache_dir
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings
 from ui_qt.dialogs import settings_downloads as dialog_module
@@ -274,7 +274,7 @@ class TestModelRows(_DialogTestCase):
     def test_legacy_qwen_row_explains_why_a_new_download_is_needed(self, tmp_path, monkeypatch):
         from services.local_asr import cache
 
-        monkeypatch.setattr("services.components.current_platform_tag", lambda: "win_amd64")
+        monkeypatch.setattr("services.update.components.current_platform_tag", lambda: "win_amd64")
         monkeypatch.setattr(cache, "local_app_dir", lambda: str(tmp_path))
         target = cache.model_dir("qwen-0.6b")
         target.mkdir(parents=True)
@@ -449,7 +449,7 @@ class TestFilter(_DialogTestCase):
         assert not dialog.rows["tiny.en"].isVisibleTo(dialog)
 
     # Parakeet has two runtimes only on Windows and Linux (MLX alone on a Mac).
-    @patch("services.components.current_platform_tag", return_value="win_amd64")
+    @patch("services.update.components.current_platform_tag", return_value="win_amd64")
     def test_engine_rail_shows_one_family_and_hides_row_engine_badge(self, _platform):
         dialog, _values = self._make_dialog()
         dialog.select_rail("qwen")
@@ -488,7 +488,7 @@ class TestFilter(_DialogTestCase):
         assert dialog.current_rail_key() == "whisper"
 
     # Moonshine runs on Windows and macOS only; there is no Linux runtime.
-    @patch("services.components.current_platform_tag", return_value="win_amd64")
+    @patch("services.update.components.current_platform_tag", return_value="win_amd64")
     def test_engine_rail_combines_with_status_and_search(self, _platform):
         dialog, _values = self._make_dialog(
             cached={BASE_REPO: _cached(BASE_REPO, 145_000_000)}
@@ -546,7 +546,7 @@ class TestSorting(_DialogTestCase):
     ])
     def test_recommended_sort_prefers_mlx_only_on_supported_macs(self, monkeypatch, supported, platform_tag, first):
         monkeypatch.setattr(dialog_module, "parakeet_mlx_supported", lambda: supported)
-        monkeypatch.setattr("services.components.current_platform_tag", lambda: platform_tag)
+        monkeypatch.setattr("services.update.components.current_platform_tag", lambda: platform_tag)
         dialog, _values = self._make_dialog()
         assert self._row_order(dialog)[0] == first
 
@@ -644,7 +644,7 @@ class TestInspector(_DialogTestCase):
         assert dialog.inspector_tradeoffs.text().startswith("•")
 
     # Fourier 2B is offered on Windows x64 and Linux x86-64 only.
-    @patch("services.components.current_platform_tag", return_value="win_amd64")
+    @patch("services.update.components.current_platform_tag", return_value="win_amd64")
     def test_a_noncommercial_model_warns_before_download(self, _platform):
         dialog, _values = self._make_dialog()
         dialog.select_model("fourier-2b")
@@ -1343,7 +1343,7 @@ class TestInlineRuntimeControls(_DialogTestCase):
         assert len(changed) == 2
 
     # Moonshine runs on Windows and macOS only; there is no Linux runtime.
-    @patch("services.components.current_platform_tag", return_value="win_amd64")
+    @patch("services.update.components.current_platform_tag", return_value="win_amd64")
     def test_optional_engine_device_persists_and_moonshine_is_cpu_only(self, _platform):
         dialog, values = self._make_dialog()
         dialog.select_rail("parakeet")

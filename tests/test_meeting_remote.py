@@ -291,7 +291,7 @@ def test_unavailable_remote_aborts_before_recording(paired, engine, repo, tmp_pa
 
 
 def test_v12_migration_preserves_local_meetings_and_adds_remote_route(tmp_path):
-    from services.database import DatabaseManager
+    from services.storage.database import DatabaseManager
     from meeting.persist.repository import SqlMeetingRepository
     path = str(tmp_path / "migration.db")
     db = DatabaseManager(path)

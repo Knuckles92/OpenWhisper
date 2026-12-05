@@ -35,9 +35,9 @@ from services.agent_mcp.controls import WRITE_CAPABILITIES
 from services.agent_mcp.skills_ext import load_skills
 from services.automation import app_control_ext, catalog, events, meeting_events, permissions
 from services.automation.control import set_app_control
-from services.backup import _sanitize_settings
-from services.database import DatabaseManager
-from services.meeting_agent_route import resolve_meeting_agent_route
+from services.storage.backup import _sanitize_settings
+from services.storage.database import DatabaseManager
+from services.ai.meeting_agent_route import resolve_meeting_agent_route
 from services.settings import MeetingAgentCore, SettingsKey
 from tests.fakes.settings import InMemorySettings
 

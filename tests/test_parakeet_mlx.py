@@ -53,8 +53,8 @@ def test_mlx_auto_uses_metal_without_probing_cuda(monkeypatch):
 @pytest.mark.parametrize("tag", ["win_amd64", "linux_x86_64", None])
 def test_mlx_unavailable_runtime_has_no_download_prompt(monkeypatch, tag):
     monkeypatch.setattr(LocalSpeechBackend, "_settings", staticmethod(lambda: {}))
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: tag)
-    monkeypatch.setattr("services.components.is_installed", lambda _: False)
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: tag)
+    monkeypatch.setattr("services.update.components.is_installed", lambda _: False)
     backend = LocalSpeechBackend("parakeet_mlx")
     backend.reload_model()
     assert backend.runtime_component is None
@@ -66,9 +66,9 @@ def test_mlx_backend_loads_local_weights_in_its_worker(monkeypatch, tmp_path):
     from services.local_asr import cache
 
     monkeypatch.setattr(LocalSpeechBackend, "_settings", staticmethod(lambda: {}))
-    monkeypatch.setattr("services.components.is_installed", lambda _: True)
+    monkeypatch.setattr("services.update.components.is_installed", lambda _: True)
     monkeypatch.setattr(
-        "services.components.component_dir", lambda _: str(tmp_path / "runtime")
+        "services.update.components.component_dir", lambda _: str(tmp_path / "runtime")
     )
     monkeypatch.setattr(cache, "is_cached", lambda _: True)
     monkeypatch.setattr(cache, "load_path", lambda _: str(tmp_path / "weights"))
@@ -198,7 +198,7 @@ def test_mlx_missing_metal_does_not_silently_switch_devices(fake_mlx, tmp_path):
 
 
 def test_mlx_installer_keeps_native_libraries_and_license_files(monkeypatch, tmp_path):
-    from services import components
+    from services.update import components
 
     monkeypatch.setattr(components, "current_platform_tag", lambda: "darwin_arm64")
     monkeypatch.setattr(
@@ -257,12 +257,12 @@ def test_mlx_remote_host_exposes_auto_and_cpu_without_nvidia(monkeypatch):
     from services.remote_asr.runtime import runtime_state
 
     monkeypatch.setattr(
-        "services.components.current_platform_tag", lambda: "darwin_arm64"
+        "services.update.components.current_platform_tag", lambda: "darwin_arm64"
     )
     monkeypatch.setattr(
-        "services.components.is_installed", lambda key: key == "asr-parakeet-mlx"
+        "services.update.components.is_installed", lambda key: key == "asr-parakeet-mlx"
     )
-    monkeypatch.setattr("services.gpu_info.nvidia_gpu", lambda: None)
+    monkeypatch.setattr("services.system.gpu_info.nvidia_gpu", lambda: None)
     options = dependency_options("parakeet_mlx")
     assert [option["device"] for option in options] == ["auto", "cpu"]
     assert all(option["ready"] for option in options)

@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 from PyQt6.QtWidgets import QApplication
 
-from services import guided_setup
+from services.system import guided_setup
 from services.remote_asr import invite as remote_invite
 from services.remote_asr.settings import ClientPairing
 from services.settings import SettingsKey, SettingsManager

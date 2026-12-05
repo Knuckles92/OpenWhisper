@@ -15,7 +15,7 @@ from services.actions.model import Action, ActionKind
 from services.actions.runtime import ActionResult, ActionRuntime
 from services.automation import catalog, events, programs
 from services.automation.events import EventBus
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings
 

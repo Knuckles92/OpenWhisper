@@ -4,7 +4,7 @@ import pytest
 from unittest.mock import MagicMock, patch
 
 from services.settings import SettingsKey
-from services.text_llm import (
+from services.ai.text_llm import (
     AUTH_FREE_API_KEY,
     OPENAI_PROFILE_ID,
     OPENROUTER_PROFILE_ID,
@@ -99,7 +99,7 @@ class TestProfileCrud:
         assert other.base_url == "http://127.0.0.1:1234/v1"
 
     def test_save_local_server_normalizes_per_preset(self):
-        from services.text_llm import save_local_server
+        from services.ai.text_llm import save_local_server
 
         with patch("services.settings.settings_manager.update_settings") as save:
             save_local_server("lm_studio", "http://localhost:1234/")
@@ -121,9 +121,9 @@ class TestProfileCrud:
         profile = get_profile("llama_cpp", settings)
         assert profile.requires_api_key
         assert credential_label(profile) == "llama.cpp API key"
-        with patch("services.text_llm.resolve_credential", return_value="sk-local"):
+        with patch("services.ai.text_llm.resolve_credential", return_value="sk-local"):
             assert resolve_api_key(profile) == "sk-local"
-        with patch("services.text_llm.resolve_credential", return_value=None):
+        with patch("services.ai.text_llm.resolve_credential", return_value=None):
             assert resolve_api_key(profile) is None
         snapshot = snapshot_from_profile(profile)
         assert snapshot.to_profile().api_key_env == "LLAMA_SERVER_KEY"
@@ -165,7 +165,7 @@ class TestProfileCrud:
             remove_custom_profile({}, OPENAI_PROFILE_ID)
 
     def test_responses_endpoint_persists_and_edits_preserve_protocol(self):
-        from services.text_model_catalog import model_spec
+        from services.ai.text_model_catalog import model_spec
         settings = {}
         profile = upsert_custom_profile(settings, name="Gateway", base_url="https://gateway.test/v1",
                                         protocol="responses")
@@ -199,7 +199,7 @@ class TestCredentialsAndCatalog:
             base_url="http://127.0.0.1:1234/v1",
         )
         assert resolve_api_key(profile) == AUTH_FREE_API_KEY
-        with patch("services.text_llm.OpenAI") as mock_openai:
+        with patch("services.ai.text_llm.OpenAI") as mock_openai:
             create_openai_client(profile)
             mock_openai.assert_called_once()
             kwargs = mock_openai.call_args.kwargs
@@ -209,7 +209,7 @@ class TestCredentialsAndCatalog:
     def test_missing_required_key_returns_none(self):
         profile = get_profile(OPENAI_PROFILE_ID)
         with patch.dict("os.environ", {}, clear=True), patch(
-            "services.text_llm.lookup_env_value", return_value=None
+            "services.ai.text_llm.lookup_env_value", return_value=None
         ):
             assert resolve_api_key(profile) is None
 
@@ -244,7 +244,7 @@ class TestCredentialsAndCatalog:
             return client
 
         with patch(
-            "services.text_llm.create_openai_client",
+            "services.ai.text_llm.create_openai_client",
             return_value=_client_with(
                 ["gpt-4o-mini", "whisper-1", "o4-mini"]
             ),
@@ -253,7 +253,7 @@ class TestCredentialsAndCatalog:
 
         router_client = _client_with(["z-model", "a-model"])
         with patch(
-            "services.text_llm.create_openai_client",
+            "services.ai.text_llm.create_openai_client",
             return_value=router_client,
         ):
             list_chat_models(openrouter, sort="top-weekly")
@@ -263,7 +263,7 @@ class TestCredentialsAndCatalog:
 
         custom_client = _client_with(["zeta", "alpha"])
         with patch(
-            "services.text_llm.create_openai_client",
+            "services.ai.text_llm.create_openai_client",
             return_value=custom_client,
         ):
             assert list_chat_models(custom, sort="top-weekly") == ["alpha", "zeta"]
@@ -276,7 +276,7 @@ class TestCredentialsAndCatalog:
             base_url="https://gateway.test/v1",
         )
         with patch(
-            "services.text_llm.create_openai_client",
+            "services.ai.text_llm.create_openai_client",
             side_effect=RuntimeError("catalog down"),
         ):
             with pytest.raises(RuntimeError):

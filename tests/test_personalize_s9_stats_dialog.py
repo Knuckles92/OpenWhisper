@@ -21,7 +21,7 @@ def _dialog_module():
 
 
 def _stats():
-    return importlib.import_module("services.dictation_stats")
+    return importlib.import_module("services.storage.dictation_stats")
 
 
 def _pump(until, timeout=3.0):

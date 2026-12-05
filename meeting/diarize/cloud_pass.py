@@ -29,7 +29,7 @@ from meeting.diarize.cloud_audio import (
     plan_windows,
 )
 from meeting.interfaces import CHANNEL_LOOPBACK
-from services import openai_retirement
+from services.speech import openai_retirement
 
 logger = logging.getLogger(__name__)
 

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from services.models import TranscriptionHistory
+from services.storage.models import TranscriptionHistory
 from ui_qt.utils import file_reveal
 from ui_qt.widgets.history_sidebar import HistoryItemWidget
 

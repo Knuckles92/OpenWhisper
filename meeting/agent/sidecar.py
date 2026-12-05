@@ -808,10 +808,10 @@ class SidecarAgent:
     def _endpoint_fields(self) -> Dict[str, Any]:
         """Non-secret connection fields passed to sidecar ``initialize``."""
         assert self._cfg is not None
-        from services.text_llm import (
+        from services.ai.text_llm import (
             SIDECAR_API_KEY_ENV, profile_from_agent_config, provider_headers,
         )
-        from services.text_model_catalog import model_spec
+        from services.ai.text_model_catalog import model_spec
 
         profile = profile_from_agent_config(self._cfg.provider, self._cfg.endpoint)
         spec = model_spec(profile, self._cfg.model)
@@ -827,8 +827,8 @@ class SidecarAgent:
 
     def _require_tool_calls(self, api_key: str) -> None:
         """Have the model call a test tool where only that proves it can."""
-        from services.text_llm import create_openai_client, profile_from_agent_config
-        from services.text_generation import generate
+        from services.ai.text_llm import create_openai_client, profile_from_agent_config
+        from services.ai.text_generation import generate
 
         cfg = self._cfg
         if cfg is None:
@@ -859,7 +859,7 @@ class SidecarAgent:
     def _build_env(self, api_key: str) -> Dict[str, str]:
         """Environment for the sidecar child process."""
         assert self._cfg is not None
-        from services.text_llm import SIDECAR_API_KEY_ENV, profile_from_agent_config
+        from services.ai.text_llm import SIDECAR_API_KEY_ENV, profile_from_agent_config
 
         env = os.environ.copy()
         env["OPENWHISPER_SIDECAR_TOKEN"] = self._token or ""

@@ -14,7 +14,7 @@ from PyQt6.QtCore import QLocale, QPointF, QRectF, Qt
 from PyQt6.QtGui import QBrush, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
-from services.desktop_session import use_omarchy_ui
+from services.system.desktop_session import use_omarchy_ui
 from ui_qt.utils.font_scale import current_ui_font_scale
 from ui_qt.utils.palette import token_color
 

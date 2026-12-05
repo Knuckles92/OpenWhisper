@@ -7,7 +7,7 @@ import pytest
 import numpy as np
 
 from config import config
-from services.streaming_transcriber import (
+from services.speech.streaming_transcriber import (
     NativePreviewLedger,
     NativeStreamingTranscriber,
     StreamingTranscriber,

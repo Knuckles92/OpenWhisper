@@ -51,8 +51,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from _version import __version__  # noqa: E402
-from services.app_update import GITHUB_REPO  # noqa: E402
-from services.components import (  # noqa: E402
+from services.update.app_update import GITHUB_REPO  # noqa: E402
+from services.update.components import (  # noqa: E402
     COMPONENT_API,
     GPU_COMPONENT_VERSION,
     MEETING_AGENT_COMPONENT_VERSION,

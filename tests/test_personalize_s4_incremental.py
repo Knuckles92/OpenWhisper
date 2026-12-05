@@ -5,11 +5,11 @@ from unittest.mock import patch
 import pytest
 
 from config import config
-from services.incremental_dictation import DictationSession, IncrementalDictation
+from services.speech.incremental_dictation import DictationSession, IncrementalDictation
 from services.local_asr import nvidia
-from services.recognition_context import RecognitionContext
-from services.recorder import AudioRecorder
-from services.recording_journal import RecordingJournal
+from services.speech.recognition_context import RecognitionContext
+from services.audio.recorder import AudioRecorder
+from services.audio.recording_journal import RecordingJournal
 from tests.test_incremental_dictation import RATE, Engine, capture, speech_like, stop
 from transcriber.optional_backend import LocalSpeechBackend
 

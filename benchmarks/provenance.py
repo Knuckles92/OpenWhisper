@@ -58,7 +58,7 @@ def model_identity(backend):
                   compute_type=getattr(backend, "_compute_type", getattr(backend, "compute_type", None)))
     if name in MODELS:
         from services.local_asr import cache
-        from services.components import active_component_dir
+        from services.update.components import active_component_dir
         result["artifacts"] = artifacts(name)
         result["installed"] = json.loads((cache.model_dir(name) / "installed.json").read_text())
         component = getattr(backend, "runtime_component", None)

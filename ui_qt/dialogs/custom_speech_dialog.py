@@ -131,7 +131,7 @@ class CustomSpeechModelDialog(QDialog):
         layout.addWidget(self.capabilities_heading)
         layout.addLayout(self.capabilities_row)
 
-        from services.model_catalog import CUSTOM_MODEL_NOTICE
+        from services.speech.model_catalog import CUSTOM_MODEL_NOTICE
         notice = QLabel(CUSTOM_MODEL_NOTICE)
         notice.setObjectName("infoLabel")
         notice.setWordWrap(True)

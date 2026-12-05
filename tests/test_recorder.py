@@ -5,8 +5,8 @@ import numpy as np
 from datetime import datetime
 from unittest.mock import patch
 
-from services.recorder import AudioRecorder
-from services.wav_metadata import read_bext_origination, read_info_icrd, read_info_isft
+from services.audio.recorder import AudioRecorder
+from services.audio.wav_metadata import read_bext_origination, read_info_icrd, read_info_isft
 from config import config
 
 
@@ -17,7 +17,7 @@ class TestAudioRecorder:
         self.test_audio_file = os.path.join(self.temp_dir, "test_audio.wav")
 
         # Mock sounddevice to avoid actual audio hardware
-        self.sd_patcher = patch('services.recorder.sd.InputStream')
+        self.sd_patcher = patch('services.audio.recorder.sd.InputStream')
         self.mock_sd_stream = self.sd_patcher.start()
 
         self.recorder = AudioRecorder()
@@ -104,7 +104,7 @@ class TestAudioRecorder:
         self._feed(audio)
         when = datetime(2026, 9, 19, 13, 5, 7)
 
-        with patch("services.recorder.datetime") as mock_datetime:
+        with patch("services.audio.recorder.datetime") as mock_datetime:
             mock_datetime.now.return_value = when
             result = self.recorder.save_recording(self.test_audio_file)
 
@@ -155,7 +155,7 @@ class TestAudioRecorder:
         self._feed(audio)
 
         with patch(
-            "services.recorder.append_origination",
+            "services.audio.recorder.append_origination",
             side_effect=OSError("disk full"),
         ):
             assert self.recorder.save_recording(self.test_audio_file)

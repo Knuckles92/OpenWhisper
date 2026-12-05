@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from services.agent_mcp.app import INSTRUCTIONS, MAX_ACTION_TEXT, create_app
 from services.automation import catalog, events
 from services.automation.control import BUSY, ControlError, LiveState, set_app_control
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings
 

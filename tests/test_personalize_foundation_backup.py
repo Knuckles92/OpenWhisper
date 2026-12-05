@@ -4,9 +4,9 @@ import json
 import zipfile
 from pathlib import Path
 
-from services import backup
+from services.storage import backup
 from services.settings import SettingsKey
-from services.snippets import Snippet, load_snippets
+from services.cleanup.snippets import Snippet, load_snippets
 
 
 def test_scratchpad_is_backed_up_and_restored(tmp_path: Path) -> None:

@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QDate, Qt
 from PyQt6.QtWidgets import QMessageBox
 
-from services.history_export import FORMAT_JSON, FORMAT_MARKDOWN
+from services.storage.history_export import FORMAT_JSON, FORMAT_MARKDOWN
 from ui_qt.dialogs.history_export_dialog import HistoryExportDialog
 
 

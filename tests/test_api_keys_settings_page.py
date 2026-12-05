@@ -10,9 +10,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication, QLineEdit, QMessageBox
 
-from services import credentials
+from services.storage import credentials
 from services.settings import SettingsManager
-from services.text_llm import upsert_custom_profile
+from services.ai.text_llm import upsert_custom_profile
 from ui_qt.dialogs import settings_api_keys
 from ui_qt.dialogs import settings_dialog as settings_dialog_module
 from ui_qt.dialogs.settings_dialog import API_KEYS, SettingsDialog

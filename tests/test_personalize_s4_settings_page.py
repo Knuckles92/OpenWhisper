@@ -11,7 +11,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QLineEdit, QPushButton
 
-from services import dictionary
+from services.cleanup import dictionary
 from services.settings import SettingsKey
 from ui_qt.dialogs import settings_dictionary as page_module
 from ui_qt.dialogs import settings_metadata

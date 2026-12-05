@@ -16,7 +16,7 @@ from fractions import Fraction
 
 import numpy as np
 
-from services.wav_metadata import is_mono_pcm16
+from services.audio.wav_metadata import is_mono_pcm16
 
 SAMPLE_RATE = 16000
 MAX_SAMPLES = 30 * SAMPLE_RATE

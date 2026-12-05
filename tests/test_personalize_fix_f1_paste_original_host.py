@@ -77,7 +77,7 @@ class FakeUI:
 
 
 def _history_module():
-    return importlib.import_module("services.history_manager")
+    return importlib.import_module("services.storage.history_manager")
 
 
 def _hm():

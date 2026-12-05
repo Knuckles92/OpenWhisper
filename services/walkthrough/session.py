@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 
 #: How long the worker waits for the last screenshot to finish writing.
 SAVE_WAIT_S = 30.0
+#: Logical column width and 2x thumbnail width shared with the live walkthrough panel.
+WALKTHROUGH_PANEL_WIDTH = 296
+WALKTHROUGH_THUMB_PX = 2 * WALKTHROUGH_PANEL_WIDTH
 #: What every agent handed a walkthrough is asked to do with it.
 _AGENT_DUTY = (
     "Use the words and screenshots together to understand the intended result. Implement "

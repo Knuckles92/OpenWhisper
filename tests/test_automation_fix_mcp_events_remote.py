@@ -26,7 +26,7 @@ from config import config
 from services.agent_mcp import events_ext
 from services.agent_mcp.app import create_app
 from services.automation import catalog, events, signing
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings
 from tests.test_automation_mcp_events import (
@@ -436,7 +436,7 @@ def test_another_computer_on_the_tailnet_is_the_peers_own_business(clients, monk
 
 
 def test_this_computers_addresses_are_the_ones_it_can_bind():
-    from services import lan_address
+    from services.system import lan_address
 
     def mine(text):
         return events_ext._is_this_computer(ipaddress.ip_address(text))

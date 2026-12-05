@@ -130,7 +130,7 @@ def _default_meeting_ai_enabled() -> bool:
 
 def _default_speaker_model_path() -> str | None:
     try:
-        from services.components import speaker_model_path
+        from services.update.components import speaker_model_path
 
         return speaker_model_path()
     except Exception:
@@ -713,7 +713,7 @@ class _FileDecodeManager:
     def _probe_file(self, path: str) -> tuple[float, int, int]:
         if self._probe_fn is not None:
             return self._probe_fn(path)
-        from services.audio_processor import AudioProcessor
+        from services.audio.audio_processor import AudioProcessor
 
         return AudioProcessor()._probe_audio_header(path)
 
@@ -830,7 +830,7 @@ class _FileDecodeManager:
 
 
 def _default_route_resolver():
-    from services.meeting_agent_route import resolve_meeting_agent_route
+    from services.ai.meeting_agent_route import resolve_meeting_agent_route
 
     return resolve_meeting_agent_route()
 

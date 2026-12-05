@@ -24,7 +24,7 @@ def quiet_sync(monkeypatch):
 
 
 def _history():
-    return importlib.import_module("services.history_manager").history_manager
+    return importlib.import_module("services.storage.history_manager").history_manager
 
 
 def _dictation(text, raw=None):

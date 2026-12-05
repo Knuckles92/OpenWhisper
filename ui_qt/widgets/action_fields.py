@@ -518,7 +518,7 @@ class OutputCombo(ElidingComboBox):
 # ---- the agent chooser ----
 
 def _agent_spec(agent_id: str):
-    from services.installed_agents import AGENT_SPECS
+    from services.ai.installed_agents import AGENT_SPECS
 
     return AGENT_SPECS.get(agent_id)
 
@@ -967,8 +967,8 @@ class ShapingField(QWidget):
             cap_widths(self._caps)
 
     def set_choices(self, settings: Mapping) -> None:
-        from services.cleanup_profiles import load_cleanup_profiles
-        from services.text_transforms import load_transforms
+        from services.cleanup.cleanup_profiles import load_cleanup_profiles
+        from services.cleanup.text_transforms import load_transforms
 
         value = self.value()
         self._profiles = [(p.id, p.name) for p in load_cleanup_profiles(dict(settings))]

@@ -3,14 +3,14 @@
 import pytest
 
 from config import config
-from services.dictation_pipeline import (
+from services.speech.dictation_pipeline import (
     DictationJob,
     FinishedText,
     finish_text,
     prepare_text,
 )
 from services.settings import SettingsKey
-from services.snippets import (
+from services.cleanup.snippets import (
     Snippet,
     SnippetPlan,
     delete_snippet,

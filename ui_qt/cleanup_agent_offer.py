@@ -13,10 +13,10 @@ from typing import Callable, List, Optional
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
-from services import cleanup_agent_offer
-from services.installed_agents import InstalledAgent
+from services.cleanup import cleanup_agent_offer
+from services.ai.installed_agents import InstalledAgent
 from services.settings import resolve_transcript_cleanup_provider
-from services.text_llm import profile_display_name
+from services.ai.text_llm import profile_display_name
 from ui_qt.widgets import agent_picker
 
 logger = logging.getLogger(__name__)

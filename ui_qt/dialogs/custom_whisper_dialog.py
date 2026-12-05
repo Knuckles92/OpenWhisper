@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from services.settings import is_hf_hub_offline_env_set
-from services.whisper_sources import (
+from services.speech.whisper_sources import (
     custom_model_label,
     custom_models,
     discover_cached_models,
@@ -105,7 +105,7 @@ class CustomWhisperDialog(QDialog):
             "you choose a model to load or download. Models must include model.bin, "
             "config.json, and tokenizer.json."
         )
-        from services.model_catalog import CUSTOM_MODEL_NOTICE
+        from services.speech.model_catalog import CUSTOM_MODEL_NOTICE
         lookup_note.setText(lookup_note.text() + "\n\n" + CUSTOM_MODEL_NOTICE)
         lookup_note.setWordWrap(True)
         layout.addWidget(lookup_note)
@@ -179,7 +179,7 @@ class CustomWhisperDialog(QDialog):
         self.cached_button.setEnabled(True)
         self.hub_button.setEnabled(not is_hf_hub_offline_env_set())
         self.results.clear()
-        from services.model_catalog import MODEL_REPOSITORIES
+        from services.speech.model_catalog import MODEL_REPOSITORIES
         known = self._registered | set(MODEL_REPOSITORIES.values())
         models = sorted(set(models) - known)
         for name in models:

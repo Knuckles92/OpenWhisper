@@ -51,7 +51,7 @@ class _FakeRecorder:
 
     @staticmethod
     def get_input_devices():
-        from services.audio_devices import InputDevice
+        from services.audio.audio_devices import InputDevice
 
         return [InputDevice(index=3, name="USB microphone", hostapi="MME", default_api=True)]
 
@@ -266,7 +266,7 @@ class TestRuleComposerFlow(unittest.TestCase):
             ("ui_qt.dialogs.settings_cleanup_rules.AudioRecorder", _FakeRecorder),
             ("ui_qt.dialogs.settings_cleanup_rules.CleanupRuleDialog", _FakeReviewDialog),
             (
-                "services.transcript_cleanup.polish_cleanup_rule",
+                "services.cleanup.transcript_cleanup.polish_cleanup_rule",
                 lambda raw, **_kw: ("Always write Kubernetes with a capital K.", None),
             ),
         ):
@@ -357,7 +357,7 @@ class TestRuleComposerFlow(unittest.TestCase):
 
     def test_typed_rule_notice_says_written_when_polish_fails(self):
         with patch(
-            "services.transcript_cleanup.polish_cleanup_rule",
+            "services.cleanup.transcript_cleanup.polish_cleanup_rule",
             lambda raw, **_kw: (raw, "cleanup unavailable"),
         ):
             self.dialog.cleanup_rule_input.setText("keep acronyms uppercase")

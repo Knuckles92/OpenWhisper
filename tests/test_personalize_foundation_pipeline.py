@@ -5,18 +5,20 @@ from concurrent.futures import Future
 
 import pytest
 
-from services import (
+from services.cleanup import (
     app_styles,
-    dictation_language,
-    dictation_pipeline,
     dictionary,
-    focus_context,
     snippets,
 )
-from services.app_styles import AppStyle
-from services.batch_upload import compose_batch_cleanup_prompt
-from services.cleanup_profiles import CleanupProfile, compose_profile_prompt
-from services.dictation_pipeline import (
+from services.speech import (
+    dictation_language,
+    dictation_pipeline,
+)
+from services import focus_context
+from services.cleanup.app_styles import AppStyle
+from services.speech.batch_upload import compose_batch_cleanup_prompt
+from services.cleanup.cleanup_profiles import CleanupProfile, compose_profile_prompt
+from services.speech.dictation_pipeline import (
     DictationJob,
     FinishedText,
     JobMode,
@@ -33,21 +35,21 @@ from services.dictation_pipeline import (
     record_stats,
     text_for_paste,
 )
-from services.dictionary import DictionaryTerm
+from services.cleanup.dictionary import DictionaryTerm
 from services.focus_context import (
     AppIdentity,
     ContextCaptureService,
     FocusSnapshot,
     TextContext,
 )
-from services.recognition_context import RecognitionContext
+from services.speech.recognition_context import RecognitionContext
 from services.settings import (
     SettingsKey,
     compose_transcript_cleanup_prompt,
     resolve_transcript_cleanup_prompt,
 )
-from services.snippets import Snippet, SnippetPlan
-from services.transcript_cleanup import CleanupInfo
+from services.cleanup.snippets import Snippet, SnippetPlan
+from services.cleanup.transcript_cleanup import CleanupInfo
 
 RULES = ["Spell Acme correctly."]
 OUTLOOK = AppIdentity("outlook.exe", "Outlook", pid=10, window="0x1")
@@ -415,7 +417,7 @@ def test_history_fields_never_hold_window_titles_or_text():
 def test_record_stats_swallows_failures(monkeypatch):
     # The module record_stats imports lazily: a package attribute can be a
     # stale copy after another test's sys.modules patch is undone.
-    dictation_stats = importlib.import_module("services.dictation_stats")
+    dictation_stats = importlib.import_module("services.storage.dictation_stats")
     calls = []
     monkeypatch.setattr(dictation_stats, "record", lambda fields, row: calls.append(fields) or 1 / 0)
 

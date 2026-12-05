@@ -22,9 +22,9 @@ from services.settings import (
     resolve_meeting_report_ribbon,
     resolve_meeting_report_signal,
 )
-from services.typesafe import OPENAI_ROUTE as OPENAI_DECISIONS_ROUTE
-from services.typesafe import OPENROUTER_ROUTE as JEV_OPENROUTER_ROUTE
-from services.typesafe import TYPESAFE_ROUTE as JEV_TYPESAFE_ROUTE
+from services.ai.typesafe import OPENAI_ROUTE as OPENAI_DECISIONS_ROUTE
+from services.ai.typesafe import OPENROUTER_ROUTE as JEV_OPENROUTER_ROUTE
+from services.ai.typesafe import TYPESAFE_ROUTE as JEV_TYPESAFE_ROUTE
 from ui_qt.dialogs.settings_fields import settings_caption, settings_field
 from ui_qt.utils.icons import design_icon
 from ui_qt.widgets import ElidingComboBox, SettingTile

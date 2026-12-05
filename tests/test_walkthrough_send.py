@@ -9,7 +9,7 @@ import pytest
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QToolButton
 
-from services import t3_code
+from services.ai import t3_code
 from services.actions.runtime import ActionResult
 from services.walkthrough import library, send
 from tests.test_walkthrough_library import capture as capture_fixture

@@ -636,7 +636,7 @@ def test_starting_a_walkthrough_never_bounces_through_quick_record(window):
     the window must not jump to Quick Record and shrink before snapping back."""
     from types import SimpleNamespace
     from services.application_controller import ApplicationController
-    from services.dictation_pipeline import JobMode
+    from services.speech.dictation_pipeline import JobMode
     from ui_qt.widgets.tabbed_content import TabbedContentWidget
 
     _open_tab(window, TabbedContentWidget.TAB_WALKTHROUGH)
@@ -685,7 +685,7 @@ def test_starting_a_walkthrough_never_bounces_through_quick_record(window):
 def test_starting_a_walkthrough_from_another_tab_moves_once_and_dictation_still_uses_quick_record(window):
     from types import SimpleNamespace
     from services.application_controller import ApplicationController
-    from services.dictation_pipeline import JobMode
+    from services.speech.dictation_pipeline import JobMode
     from ui_qt.widgets.tabbed_content import TabbedContentWidget
 
     _open_tab(window, TabbedContentWidget.TAB_MEETING_MODE)

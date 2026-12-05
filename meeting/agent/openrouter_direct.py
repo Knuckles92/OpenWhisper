@@ -46,13 +46,13 @@ from meeting.interfaces import (
 from meeting.recall import past_recall_enabled
 from meeting.agent.tool_specs import MEETING_TOOLS as _TOOLS, NOOP_TOOL as _NOOP_TOOL
 
-from services.text_generation import TextGenerationError, generate
-from services.text_llm import (
+from services.ai.text_generation import TextGenerationError, generate
+from services.ai.text_llm import (
     profile_from_agent_config,
     provider_headers,
     resolve_api_key,
 )
-from services.text_model_catalog import model_spec
+from services.ai.text_model_catalog import model_spec
 
 logger = logging.getLogger(__name__)
 

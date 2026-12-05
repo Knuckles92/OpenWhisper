@@ -152,7 +152,7 @@ def token_credential() -> str:
 
 
 def load_client_token() -> Optional[str]:
-    from services.credentials import resolve_credential
+    from services.storage.credentials import resolve_credential
 
     name = token_credential()
     token = resolve_credential(name)
@@ -166,7 +166,7 @@ def load_client_token() -> Optional[str]:
 
 def save_client_pairing(host: str, port: int, result) -> ClientPairing:
     """Store a fresh pairing: token first, so settings never name a host we can't use."""
-    from services.credentials import store
+    from services.storage.credentials import store
 
     store().set(token_credential(), result.token)
     pairing = ClientPairing(
@@ -267,7 +267,7 @@ def rename_client_host(name) -> Optional[ClientPairing]:
 
 
 def forget_client_pairing() -> None:
-    from services.credentials import store
+    from services.storage.credentials import store
     from services.settings import SettingsKey, settings_manager
 
     with _PAIRING_LOCK:

@@ -19,9 +19,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QEvent
 from PyQt6.QtWidgets import QApplication, QDialog, QLabel, QVBoxLayout, QWidget
 
-from services import installed_agents
-from services.hf_access import CachedModelInfo
-from services.installed_agents import AgentModel, InstalledAgent
+from services.ai import installed_agents
+from services.speech.hf_access import CachedModelInfo
+from services.ai.installed_agents import AgentModel, InstalledAgent
 from services.settings import (
     MeetingAgentCore,
     MeetingSpeakerIdBackend,
@@ -31,7 +31,7 @@ from services.settings import (
     TranscriptCleanupProvider,
     default_transcript_cleanup_model,
 )
-from services.text_llm import get_profile
+from services.ai.text_llm import get_profile
 from tests.fakes.settings import InMemorySettings
 from ui_qt.dialogs import settings_dialog as settings_dialog_module
 from ui_qt.dialogs import settings_downloads as downloads_module
@@ -175,11 +175,11 @@ class _DialogTestCase:
             ),
             patch.object(dialog_module, "settings_manager", fake_settings),
             # The API server fields keep their choice in the same store.
-            patch("services.speech_endpoints.settings_manager", fake_settings),
+            patch("services.speech.speech_endpoints.settings_manager", fake_settings),
             patch("ui_qt.widgets.speech_server_controls.settings_manager", fake_settings),
             # Keys by the provider that needs them, resolved by variable name.
             patch(
-                "services.text_llm.resolve_credential",
+                "services.ai.text_llm.resolve_credential",
                 side_effect=lambda env_name: {
                     get_profile(provider).api_key_env: key
                     for provider, key in (api_keys or {}).items()
@@ -252,7 +252,7 @@ class TestCleanupAgents(_DialogTestCase):
         assert values[SettingsKey.TRANSCRIPT_CLEANUP_REASONING] == "max"
 
     def test_cleanup_thinking_follows_the_runner_and_says_what_runs(self, monkeypatch):
-        monkeypatch.setattr("services.installed_agents.codex_model_efforts",
+        monkeypatch.setattr("services.ai.installed_agents.codex_model_efforts",
                             lambda: {"gpt-a": ("low", "medium", "high", "xhigh", "max", "ultra")})
         dialog, values = self._make_dialog(extra_settings={
             SettingsKey.TRANSCRIPT_CLEANUP_PROVIDER: "codex",
@@ -960,7 +960,7 @@ class TestMeetingDestinations(_DialogTestCase):
 
         installed = []
         with patch.object(dialog_module.threading, "Thread", _Thread), \
-                patch("services.components.ensure_speaker_model",
+                patch("services.update.components.ensure_speaker_model",
                       side_effect=lambda: installed.append(True)), \
                 patch.object(dialog_module, "speaker_model_path",
                              side_effect=lambda: "C:/m.onnx" if installed else None), \
@@ -1320,7 +1320,7 @@ class TestMeetingFollowsDictation(_DialogTestCase):
         assert dialog.rail.value(MEETING_VOICE) == "base · Detect automatically"
 
     # Moonshine runs on Windows and macOS only; there is no Linux runtime.
-    @patch("services.components.current_platform_tag", return_value="win_amd64")
+    @patch("services.update.components.current_platform_tag", return_value="win_amd64")
     def test_a_following_meeting_tracks_a_change_of_dictation_engine(self, _platform):
         dialog, _values = self._make_dialog(active_model="base")
         dialog.engine_combo.setCurrentIndex(dialog.engine_combo.findData("moonshine"))
@@ -1560,7 +1560,7 @@ class TestApiModelSelection(_DialogTestCase):
     def test_retired_models_leave_the_picker_after_shutdown(self):
         from datetime import date
 
-        from services import openai_retirement
+        from services.speech import openai_retirement
 
         with patch.object(openai_retirement, "_today", lambda: date(2027, 2, 26)):
             dialog, _values = self._make_dialog(extra_settings={
@@ -1579,7 +1579,7 @@ class TestApiModelSelection(_DialogTestCase):
 
 class TestOptionalSpeechSummary(_DialogTestCase):
     # Moonshine runs on Windows and macOS only; there is no Linux runtime.
-    @patch("services.components.current_platform_tag", return_value="win_amd64")
+    @patch("services.update.components.current_platform_tag", return_value="win_amd64")
     def test_rail_reports_optional_family_and_meeting_model(self, _platform):
         dialog, _ = self._make_dialog(extra_settings={
             SettingsKey.SELECTED_MODEL: "parakeet",
@@ -1656,7 +1656,7 @@ class TestNewTextProviders(_DialogTestCase):
         picker = dialog.text_model_picker
         picker.set_provider("openrouter")
         found = {"http://127.0.0.1:1234/v1": "lm_studio", "http://127.0.0.1:8080/v1": "llama_cpp"}
-        with patch("services.local_text_servers.detect_running_servers",
+        with patch("services.ai.local_text_servers.detect_running_servers",
                    return_value=found) as detect:
             dialog.on_destination_shown(CLEANUP)
             deadline = time.monotonic() + 5
@@ -1685,7 +1685,7 @@ class TestNewTextProviders(_DialogTestCase):
         assert "Running on this computer." in picker.provider_combo.toolTip()
 
     def test_local_thinking_model_enables_the_thinking_level(self):
-        from services.text_model_catalog import TextModelSpec, remember_server_specs
+        from services.ai.text_model_catalog import TextModelSpec, remember_server_specs
 
         dialog, _ = self._make_dialog()
         picker = dialog.text_model_picker

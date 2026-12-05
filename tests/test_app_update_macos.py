@@ -15,8 +15,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from services import app_update_macos as mac
-from services.update_contract import HEALTH_ARG, PARENT_PID_ARG, TRANSACTION_ARG, apply_error_path
+from services.update import app_update_macos as mac
+from services.update.update_contract import HEALTH_ARG, PARENT_PID_ARG, TRANSACTION_ARG, apply_error_path
 
 BUNDLE_ID = "tech.fiorilabs.openwhisper"
 
@@ -418,8 +418,8 @@ def test_ui_starts_the_helper_and_quits_once_it_is_ready():
 
     ready = []
     with patch("ui_qt.ui_controller.QTimer", Timer), \
-            patch("services.app_update_macos.start_helper", return_value=FakeProcess()), \
-            patch("services.app_update_macos.helper_ready", side_effect=lambda tx: bool(ready)):
+            patch("services.update.app_update_macos.start_helper", return_value=FakeProcess()), \
+            patch("services.update.app_update_macos.helper_ready", side_effect=lambda tx: bool(ready)):
         UIController._start_macos_update(controller, "a" * 32, "macos:" + "a" * 32)
         timers[0].callback()
         controller.exit_for_update.assert_not_called()
@@ -440,8 +440,8 @@ def test_ui_abandons_the_update_when_the_helper_dies():
     timer = MagicMock()
     timer.timeout.connect.side_effect = callbacks.append
     with patch("ui_qt.ui_controller.QTimer", return_value=timer), \
-            patch("services.app_update_macos.start_helper", return_value=FakeProcess(exit_code=2)), \
-            patch("services.app_update_macos.helper_ready", return_value=False):
+            patch("services.update.app_update_macos.start_helper", return_value=FakeProcess(exit_code=2)), \
+            patch("services.update.app_update_macos.helper_ready", return_value=False):
         UIController._start_macos_update(controller, "a" * 32, "macos:" + "a" * 32)
         callbacks[0]()
     controller.exit_for_update.assert_not_called()

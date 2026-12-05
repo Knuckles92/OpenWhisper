@@ -44,7 +44,7 @@ from meeting.interfaces import (
     CheckpointPayload,
     OpResult,
 )
-from services.installed_agents import (
+from services.ai.installed_agents import (
     AGENT_SPECS,
     InstalledAgent,
     resolve_agent,
@@ -139,7 +139,7 @@ class InstalledAgentCore:
         from services.settings import (
             resolve_meeting_final_thinking, resolve_meeting_live_thinking,
         )
-        from services.thinking_levels import agent_levels, effective_level
+        from services.ai.thinking_levels import agent_levels, effective_level
 
         self._cfg = cfg
         self._tools = tools

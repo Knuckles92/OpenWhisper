@@ -172,7 +172,7 @@ def test_catalog_lists_every_public_type_once():
 
 
 def test_completed_payload_for_a_file_and_for_a_job():
-    from services.dictation_pipeline import DictationJob, JobMode
+    from services.speech.dictation_pipeline import DictationJob, JobMode
 
     data = catalog.transcription_completed(None, text="hi", raw_text="hi")
     assert data["mode"] == "file" and data["raw_text"] is None and data["app"] is None

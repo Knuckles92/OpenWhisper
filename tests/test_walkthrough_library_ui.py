@@ -278,7 +278,7 @@ def test_a_draft_shows_that_it_is_recovering(capture):
 
 def test_missing_audio_can_be_retried_in_place_after_a_locked_startup(capture, monkeypatch):
     from config import config
-    from services.recording_journal import RecordingJournal, recover_recordings
+    from services.audio.recording_journal import RecordingJournal, recover_recordings
 
     output = str(capture.root.parent / "recorded.wav")
     recordings = str(capture.root.parent / "recordings")

@@ -115,7 +115,7 @@ def test_run_once_passes_arguments_literally_without_a_shell():
 
 
 def test_run_once_starts_its_own_windowless_process_group(monkeypatch):
-    from services import agent_process
+    from services.ai import agent_process
 
     seen = {}
     real = agent_process.popen_agent

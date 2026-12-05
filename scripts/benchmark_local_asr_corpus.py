@@ -51,8 +51,8 @@ def run(args):
             if args.test_root:
                 root = args.test_root.resolve()
                 context.enter_context(patch.object(cache, 'local_app_dir', return_value=str(root/'test-app')))
-                context.enter_context(patch('services.components.component_dir', side_effect=lambda key: str(root/'install-validated'/key)))
-                context.enter_context(patch('services.components.is_installed', side_effect=lambda key: (root/'install-validated'/key/'python.exe').exists()))
+                context.enter_context(patch('services.update.components.component_dir', side_effect=lambda key: str(root/'install-validated'/key)))
+                context.enter_context(patch('services.update.components.is_installed', side_effect=lambda key: (root/'install-validated'/key/'python.exe').exists()))
             for key, device in matrix:
                 row = dict(model=key, requested_device=device, clips=[], groups={})
                 backend = None

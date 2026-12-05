@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from config import config
-from services.streaming_transcriber import fft_resample
+from services.speech.streaming_transcriber import fft_resample
 
 
 def _sine(freq_hz: float, sample_rate: int, duration_s: float) -> np.ndarray:

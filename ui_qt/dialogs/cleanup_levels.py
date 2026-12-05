@@ -1,6 +1,6 @@
 """Copy for the AI cleanup level control, shared by Advanced and Basic."""
 
-from services.cleanup_prompts import CleanupLevel
+from services.cleanup.cleanup_prompts import CleanupLevel
 
 #: The control's choice while a saved custom prompt replaces the presets.
 CUSTOM = "custom"

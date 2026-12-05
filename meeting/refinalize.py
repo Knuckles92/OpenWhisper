@@ -220,7 +220,7 @@ def _new_offline_diarizer(
     """A fresh diarizer for a stored meeting, or None when unavailable."""
     try:
         from meeting.diarize.clustering import create_diarizer
-        from services.components import speaker_model_path
+        from services.update.components import speaker_model_path
 
         return create_diarizer(
             speaker_model_path(), store, repository, meeting_id,

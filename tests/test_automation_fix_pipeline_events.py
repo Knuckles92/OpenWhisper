@@ -172,7 +172,7 @@ class _FakeDb:
 
 @pytest.fixture
 def manager(monkeypatch, tmp_path):
-    from services import history_manager as module
+    from services.storage import history_manager as module
 
     monkeypatch.setattr(module, "db", _FakeDb())
     sync = SimpleNamespace(record_deleted=lambda *a: None, cleared=lambda *a: None)

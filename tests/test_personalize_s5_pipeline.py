@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from services.dictation_pipeline import (
+from services.speech.dictation_pipeline import (
     DictationJob,
     FinishedText,
     JobMode,
@@ -15,7 +15,7 @@ from services.dictation_pipeline import (
 from services.runtime import transcription
 from services.runtime.transcription import TranscriptionRuntime
 from services.settings import SettingsKey
-from services.snippets import Snippet
+from services.cleanup.snippets import Snippet
 from tests.fakes.settings import InMemorySettings
 
 CAL = Snippet("cal", "my calendar link", "https://cal.example.com/dana?ref=email")

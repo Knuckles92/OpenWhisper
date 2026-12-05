@@ -6,7 +6,7 @@ import pytest
 
 from benchmarks.cleanup_levels import run as bench
 from config import config
-from services.dictation_pipeline import DictationJob, compose_cleanup_prompt, prepare_text
+from services.speech.dictation_pipeline import DictationJob, compose_cleanup_prompt, prepare_text
 from services.focus_context import AppIdentity, FocusSnapshot
 from services.settings import SettingsKey
 

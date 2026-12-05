@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from services.text_llm import (
+from services.ai.text_llm import (
     TextLLMProfile,
     normalize_base_url,
     normalize_local_server_url,

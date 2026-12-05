@@ -1,8 +1,8 @@
 """Which thinking levels each runner and model offer, and what runs."""
 from types import SimpleNamespace
 
-from services import thinking_levels
-from services.text_model_catalog import TextModelSpec
+from services.ai import thinking_levels
+from services.ai.text_model_catalog import TextModelSpec
 
 
 def _profile(kind):
@@ -15,11 +15,11 @@ def test_claude_code_offers_its_cli_levels():
 
 
 def test_codex_levels_come_from_the_model_and_unknown_models_get_the_shared_ones(monkeypatch):
-    monkeypatch.setattr("services.installed_agents.codex_model_efforts", lambda: {
+    monkeypatch.setattr("services.ai.installed_agents.codex_model_efforts", lambda: {
         "sol": ("low", "medium", "high", "xhigh", "max", "ultra"),
         "luna": ("medium", "low", "high", "xhigh", "max"),
     })
-    monkeypatch.setattr("services.installed_agents.configured_default_model", lambda _id: "")
+    monkeypatch.setattr("services.ai.installed_agents.configured_default_model", lambda _id: "")
     assert thinking_levels.agent_levels("codex", "sol")[-1] == "ultra"
     assert thinking_levels.agent_levels("codex", "luna") == ("low", "medium", "high", "xhigh", "max")
     assert thinking_levels.agent_levels("codex", "") == ("low", "medium", "high", "xhigh", "max")
@@ -32,7 +32,7 @@ def test_endpoint_catalog_adds_and_removes_levels(monkeypatch):
                               thinking_levels={"off": None, "xhigh": "xhigh", "max": "max"}),
         "chat": TextModelSpec(),
     }
-    monkeypatch.setattr("services.text_model_catalog.model_spec", lambda _p, model: specs[model])
+    monkeypatch.setattr("services.ai.text_model_catalog.model_spec", lambda _p, model: specs[model])
     custom = _profile("custom")
     assert thinking_levels.endpoint_levels(custom, "plain") == ("off", "low", "medium", "high")
     assert thinking_levels.endpoint_levels(custom, "deep") == ("low", "medium", "high", "xhigh", "max")

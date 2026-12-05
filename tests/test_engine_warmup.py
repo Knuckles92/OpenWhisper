@@ -79,9 +79,9 @@ def workers(monkeypatch):
     monkeypatch.setattr(LocalSpeechBackend, "_settings", staticmethod(lambda: {}))
     # These tests drive the CUDA device; on an Apple Silicon host "cuda" would
     # resolve to the Apple GPU's Metal runtime instead.
-    monkeypatch.setattr("services.components.current_platform_tag", lambda *a: "win_amd64")
-    monkeypatch.setattr("services.components.is_installed", lambda _: True)
-    monkeypatch.setattr("services.components.component_dir", lambda _: ".")
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda *a: "win_amd64")
+    monkeypatch.setattr("services.update.components.is_installed", lambda _: True)
+    monkeypatch.setattr("services.update.components.component_dir", lambda _: ".")
     monkeypatch.setattr(cache, "is_cached", lambda _: True)
     monkeypatch.setattr(cache, "load_path", lambda _: "model.gguf")
     monkeypatch.setattr("services.local_asr.process.SpeechProcess", spawn)
@@ -338,7 +338,7 @@ def test_missing_model_is_not_warmed(workers, monkeypatch):
 
 
 def test_missing_runtime_is_not_warmed(workers, monkeypatch):
-    monkeypatch.setattr("services.components.is_installed", lambda _: False)
+    monkeypatch.setattr("services.update.components.is_installed", lambda _: False)
     events = []
     backend = LocalSpeechBackend("parakeet", device="cuda")
     controller = _controller(backend, events)

@@ -273,7 +273,7 @@ class RemoteEngineService:
         """Addresses a paired client can fall back on: LAN, then Tailscale."""
         addresses = []
         try:
-            from services.lan_address import LAN, best_lan_address
+            from services.system.lan_address import LAN, best_lan_address
 
             # Not a VPN's address: the computers at home can't reach it.
             lan = best_lan_address()
@@ -1202,7 +1202,7 @@ class RemoteEngineService:
             self._notify("state")
 
     def _reachability_notes(self, lan, discovery_error: str) -> list:
-        from services.lan_address import local_ipv4_addresses
+        from services.system.lan_address import local_ipv4_addresses
         from services.remote_asr.reachability import host_notes
 
         try:
@@ -1357,7 +1357,7 @@ class RemoteEngineService:
         if running:
             lan = None
             try:
-                from services.lan_address import best_lan_address
+                from services.system.lan_address import best_lan_address
 
                 lan = best_lan_address()
                 if lan is not None:
@@ -1445,7 +1445,7 @@ class RemoteEngineService:
         return self._paired(host, port, result)
 
     def _paired(self, host: str, port: int, result) -> remote_settings.ClientPairing:
-        from services.credentials import CredentialStoreError
+        from services.storage.credentials import CredentialStoreError
 
         with self._pairing_save_lock:
             try:
@@ -1474,7 +1474,7 @@ class RemoteEngineService:
 
     def retry_pairing_save(self) -> remote_settings.ClientPairing:
         """Ask for credential access and save the already-approved pairing. Blocking."""
-        from services.credentials import store
+        from services.storage.credentials import store
 
         with self._pairing_save_lock:
             with self._lock:

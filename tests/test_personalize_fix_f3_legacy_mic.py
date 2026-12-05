@@ -5,9 +5,9 @@ upgraded launch runs, for example when the app starts at login.
 """
 import threading
 
-from services import audio_devices
-from services.audio_devices import load_priority
-from services.recorder import AudioRecorder
+from services.audio import audio_devices
+from services.audio.audio_devices import load_priority
+from services.audio.recorder import AudioRecorder
 from services.settings import SettingsKey, SettingsManager, settings_manager
 from tests.test_personalize_s7_audio_devices import MME, windows_sd
 from tests.test_personalize_s7_recorder import _wait, fake_sd  # noqa: F401  (fixtures)

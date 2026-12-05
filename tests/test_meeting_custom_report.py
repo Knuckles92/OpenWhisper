@@ -341,7 +341,7 @@ class FakeClient:
 def _install_generate(monkeypatch, turns):
     """Replay scripted model turns, recording the messages each one saw."""
     seen = []
-    import services.text_generation as text_generation
+    import services.ai.text_generation as text_generation
 
     def fake_generate(client, profile, *, model, messages, tools=None, **kwargs):
         seen.append({"messages": [dict(m) for m in messages], "tools": tools})
@@ -427,7 +427,7 @@ class TestGeneration:
             self._run(monkeypatch, [_turn("   ")])
 
     def test_a_transport_failure_becomes_a_readable_message(self, monkeypatch):
-        import services.text_generation as text_generation
+        import services.ai.text_generation as text_generation
 
         def boom(*_args, **_kwargs):
             raise RuntimeError("connection reset")

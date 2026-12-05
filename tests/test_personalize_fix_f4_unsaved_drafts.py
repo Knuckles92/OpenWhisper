@@ -9,8 +9,8 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QMessageBox
 
-from services.snippets import load_snippets
-from services.text_transforms import load_transforms
+from services.cleanup.snippets import load_snippets
+from services.cleanup.text_transforms import load_transforms
 from ui_qt.dialogs import settings_metadata
 from ui_qt.dialogs.settings_destinations import COMMANDS, GENERAL, SNIPPETS
 from tests.fakes.personalize import settings_dialogs

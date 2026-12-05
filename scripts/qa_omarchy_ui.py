@@ -34,7 +34,7 @@ def main() -> int:
         os.environ["OPENWHISPER_UI"] = "omarchy"
         from PyQt6.QtCore import qInstallMessageHandler
 
-        from services import hyprland
+        from services.system import hyprland
         from services.settings import SettingsKey, settings_manager
         from ui_qt.app import QtApplication
         from ui_qt.dialogs.settings_dialog import SettingsDialog
@@ -188,7 +188,7 @@ def main() -> int:
         window.close()
         settle(0.1)
         report["warnings"] = messages
-        from services.database import db
+        from services.storage.database import db
 
         db.close()
         bad = [

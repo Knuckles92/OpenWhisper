@@ -6,17 +6,18 @@ import itertools
 import logging
 import sys
 import time
-from typing import TYPE_CHECKING, Dict, Optional
+from typing import Dict, Optional
 
 from PyQt6.QtCore import QObject, QTimer, Qt, pyqtSignal
 
 from config import config
-from services import accessibility_grant, synthetic_keys, text_transforms
-from services._hotkey_common import OrderedDispatcher
-from services.hotkey_manager import HotkeyManager, USE_PYNPUT_BACKEND
-from services.cleanup_profiles import load_cleanup_profiles
+from services.input import accessibility_grant, synthetic_keys
+from services.cleanup import text_transforms
+from services.input._hotkey_common import OrderedDispatcher
+from services.input.hotkey_manager import HotkeyManager, USE_PYNPUT_BACKEND
+from services.cleanup.cleanup_profiles import load_cleanup_profiles
 from services.actions.model import load_actions
-from services.hotkey_conflicts import ACTION, PROFILE, TRANSFORM, hotkey_conflict
+from services.input.hotkey_conflicts import ACTION, PROFILE, TRANSFORM, hotkey_conflict
 from services.settings import (
     RecordingTriggerMode,
     SettingsKey,
@@ -24,10 +25,9 @@ from services.settings import (
     resolve_recording_trigger_mode,
     settings_manager,
 )
-from ui_qt.overlay_state import OverlayState
-
-if TYPE_CHECKING:
-    from services.application_controller import ApplicationController
+from services.runtime.overlay_state import OverlayState
+from services.runtime.protocols import HotkeyHost
+from services.runtime.state import HotkeyWatchdogStateLike, resolve_watchdog_state
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ if USE_PYNPUT_BACKEND:
     from PyQt6.QtCore import QEvent
     from PyQt6.QtWidgets import QApplication
 
-    from services.hotkey_manager import (
+    from services.input.hotkey_manager import (
         is_accessibility_trusted,
     )
 
@@ -159,7 +159,7 @@ if USE_PYNPUT_BACKEND:
     class ActiveWindowHotkeyFilter(QObject):
         """Qt fallback for hotkeys while the OpenWhisper window is focused."""
 
-        def __init__(self, controller: "ApplicationController"):
+        def __init__(self, controller: HotkeyHost):
             super().__init__()
             self.controller = controller
 
@@ -225,9 +225,14 @@ class HotkeyRuntime(QObject):
     hands_free_changed = pyqtSignal(bool)
     stt_state_changed = pyqtSignal(bool)
 
-    def __init__(self, controller: "ApplicationController"):
+    def __init__(
+        self,
+        controller: HotkeyHost,
+        watchdog_state: Optional[HotkeyWatchdogStateLike] = None,
+    ):
         super().__init__()
         self.controller = controller
+        self._watchdog = resolve_watchdog_state(controller, watchdog_state)
         self._active_window_hotkey_filter: Optional[ActiveWindowHotkeyFilter] = None
         self._omarchy_controls = None
         # Record and Command Mode events run here in hook order, so a release
@@ -307,10 +312,10 @@ class HotkeyRuntime(QObject):
         self.refresh_profile_hotkeys()
         self._install_active_window_hotkey_filter()
         self._check_autopaste_permission()
-        from services.desktop_session import is_wayland_session, use_omarchy_ui
+        from services.system.desktop_session import is_wayland_session, use_omarchy_ui
 
         if is_wayland_session() and use_omarchy_ui():
-            from services.omarchy_controls import OmarchyControls
+            from services.system.omarchy_controls import OmarchyControls
 
             controls = OmarchyControls(controller)
             if controls.start():
@@ -464,7 +469,7 @@ class HotkeyRuntime(QObject):
             self.controller.cancel()
 
     def _latch(self) -> None:
-        from services.hotkey_manager import format_hotkey_display
+        from services.input.hotkey_manager import format_hotkey_display
 
         self._hold_state = _LATCHED
         self._latch_generation += 1
@@ -520,9 +525,7 @@ class HotkeyRuntime(QObject):
             return
         if self._accessibility_intro_seen() and not lost:
             return
-        from ui_qt.dialogs.accessibility_dialog import show_accessibility_setup
-
-        show_accessibility_setup(self.controller.ui_controller.main_window, lost=lost)
+        self.controller.ui_controller.show_accessibility_setup(lost=lost)
 
     def update_hotkeys(self, hotkeys: Dict[str, str]) -> None:
         logger.info(f"Updating hotkeys: {hotkeys}")
@@ -593,31 +596,31 @@ class HotkeyRuntime(QObject):
                 self._omarchy_controls.refresh()
 
     def setup_hook_watchdog(self) -> None:
-        from services.desktop_session import is_wayland_session
+        from services.system.desktop_session import is_wayland_session
 
         if is_wayland_session():
             logger.info("Wayland focused-window shortcuts do not need a hook watchdog")
             return
-        self.controller._watchdog_interval_ms = config.HOTKEY_WATCHDOG_INTERVAL_MS
-        self.controller._sleep_gap_threshold_sec = config.HOTKEY_SLEEP_GAP_THRESHOLD_SEC
-        self.controller._expected_watchdog_time = time.monotonic() + (
-            self.controller._watchdog_interval_ms / 1000.0
+        self._watchdog.interval_ms = config.HOTKEY_WATCHDOG_INTERVAL_MS
+        self._watchdog.sleep_gap_threshold_sec = config.HOTKEY_SLEEP_GAP_THRESHOLD_SEC
+        self._watchdog.expected_time = time.monotonic() + (
+            self._watchdog.interval_ms / 1000.0
         )
-        self.controller._last_rehook_time = 0.0
+        self._watchdog.last_rehook_time = 0.0
 
-        self.controller._watchdog_timer = QTimer()
-        self.controller._watchdog_timer.setTimerType(Qt.TimerType.CoarseTimer)
-        self.controller._watchdog_timer.timeout.connect(self.on_watchdog_tick)
-        self.controller._watchdog_timer.start(self.controller._watchdog_interval_ms)
+        self._watchdog.timer = QTimer()
+        self._watchdog.timer.setTimerType(Qt.TimerType.CoarseTimer)
+        self._watchdog.timer.timeout.connect(self.on_watchdog_tick)
+        self._watchdog.timer.start(self._watchdog.interval_ms)
 
-        self.controller._periodic_refresh_interval_ms = config.HOTKEY_HOOK_REFRESH_INTERVAL_MS
-        self.controller._periodic_refresh_timer = QTimer()
-        self.controller._periodic_refresh_timer.setTimerType(Qt.TimerType.VeryCoarseTimer)
-        self.controller._periodic_refresh_timer.timeout.connect(
+        self._watchdog.periodic_refresh_interval_ms = config.HOTKEY_HOOK_REFRESH_INTERVAL_MS
+        self._watchdog.periodic_refresh_timer = QTimer()
+        self._watchdog.periodic_refresh_timer.setTimerType(Qt.TimerType.VeryCoarseTimer)
+        self._watchdog.periodic_refresh_timer.timeout.connect(
             self.on_periodic_hook_refresh
         )
-        self.controller._periodic_refresh_timer.start(
-            self.controller._periodic_refresh_interval_ms
+        self._watchdog.periodic_refresh_timer.start(
+            self._watchdog.periodic_refresh_interval_ms
         )
 
         logger.info(
@@ -661,12 +664,12 @@ class HotkeyRuntime(QObject):
 
     def on_watchdog_tick(self) -> None:
         now = time.monotonic()
-        gap = now - self.controller._expected_watchdog_time
-        self.controller._expected_watchdog_time = now + (
-            self.controller._watchdog_interval_ms / 1000.0
+        gap = now - self._watchdog.expected_time
+        self._watchdog.expected_time = now + (
+            self._watchdog.interval_ms / 1000.0
         )
 
-        if gap > self.controller._sleep_gap_threshold_sec:
+        if gap > self._watchdog.sleep_gap_threshold_sec:
             logger.warning(
                 f"Sleep/resume detected: time gap of {gap:.1f}s. "
                 "Re-registering keyboard hook."
@@ -682,7 +685,7 @@ class HotkeyRuntime(QObject):
 
     def on_periodic_hook_refresh(self) -> None:
         now = time.monotonic()
-        if now - self.controller._last_rehook_time < 60.0:
+        if now - self._watchdog.last_rehook_time < 60.0:
             self._refresh_pending = False
             return
         # A rehook forgets held keys, so refreshing in the middle of a
@@ -699,16 +702,16 @@ class HotkeyRuntime(QObject):
         self.rehook_keyboard()
 
     def rehook_keyboard(self) -> None:
-        from services.desktop_session import is_wayland_session
+        from services.system.desktop_session import is_wayland_session
 
         if is_wayland_session():
             return
         if self.controller.hotkey_manager:
             try:
                 self.controller.hotkey_manager.rehook()
-                self.controller._last_rehook_time = time.monotonic()
-                self.controller._expected_watchdog_time = time.monotonic() + (
-                    self.controller._watchdog_interval_ms / 1000.0
+                self._watchdog.last_rehook_time = time.monotonic()
+                self._watchdog.expected_time = time.monotonic() + (
+                    self._watchdog.interval_ms / 1000.0
                 )
             except Exception as exc:
                 logger.error(f"Failed to re-register keyboard hook: {exc}", exc_info=True)

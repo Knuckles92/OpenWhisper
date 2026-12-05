@@ -20,15 +20,15 @@ from meeting.refs import (
 )
 from meeting.state.schema import parse_state_json
 from meeting.time_utils import meeting_duration_s
-from services import annotations as record_annotations
+from services.storage import annotations as record_annotations
 from services.automation import permissions
-from services.history_refs import (
+from services.storage.history_refs import (
     format_transcription_ref,
     load_local_transcription_numbers,
     resolve_transcription_id_in_conn,
 )
-from services.models import MeetingSegment, MeetingSession, RecordAnnotation, TranscriptionHistory
-from services.titles import normalize_title
+from services.storage.models import MeetingSegment, MeetingSession, RecordAnnotation, TranscriptionHistory
+from services.storage.titles import normalize_title
 from services.settings import (
     SETTING_DEFAULTS,
     WALKTHROUGH_CAPTURE_DELAYS,

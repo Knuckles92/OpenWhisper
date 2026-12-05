@@ -8,8 +8,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from services import speech_endpoints
-from services.speech_endpoints import SpeechEndpoint
+from services.speech import speech_endpoints
+from services.speech.speech_endpoints import SpeechEndpoint
 from ui_qt.utils.app_icon import app_icon
 from ui_qt.widgets import Button, PrimaryButton
 

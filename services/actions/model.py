@@ -226,7 +226,7 @@ def _hotkey(value: Any) -> str:
     if not isinstance(value, str) or not value.strip():
         return ""
     try:
-        from services.cleanup_profiles import normalize_hotkey
+        from services.cleanup.cleanup_profiles import normalize_hotkey
 
         return normalize_hotkey(value)
     except Exception:  # an unreadable or unsupported shortcut reads as none
@@ -321,7 +321,7 @@ def expand_link(template: str, text: str) -> str:
 
 def action_hotkey_conflict(hotkey: str, settings: Mapping, *, exclude_id: str = "") -> str:
     """The action, profile, transform or other action already using ``hotkey``, or ""."""
-    from services.hotkey_conflicts import ACTION, hotkey_conflict
+    from services.input.hotkey_conflicts import ACTION, hotkey_conflict
 
     return hotkey_conflict(hotkey, settings, exclude=(ACTION, exclude_id))
 
@@ -330,13 +330,13 @@ def _validate_shaping(shaping: str, settings: Mapping) -> None:
     if shaping in (SHAPING_RAW, SHAPING_CLEANUP):
         return
     if shaping.startswith(_PROFILE):
-        from services.cleanup_profiles import find_cleanup_profile
+        from services.cleanup.cleanup_profiles import find_cleanup_profile
 
         if find_cleanup_profile(settings, shaping[len(_PROFILE):]) is None:
             raise ValueError("That cleanup profile no longer exists. Choose another.")
         return
     if shaping.startswith(_TRANSFORM):
-        from services.text_transforms import find_transform
+        from services.cleanup.text_transforms import find_transform
 
         if find_transform(settings, shaping[len(_TRANSFORM):]) is None:
             raise ValueError("That transform no longer exists. Choose another.")

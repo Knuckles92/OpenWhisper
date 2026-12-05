@@ -17,9 +17,9 @@ from services.agent_api.app import create_app
 from services.agent_api.federation import FederatedHistory
 from services.agent_api.store import HistoryStore, InvalidQuery
 from services.agent_mcp.runtime import McpRuntime
-from services.credentials import CredentialStore, memory_backend
-from services.database import DatabaseManager
-from services.models import MeetingSegment, MeetingSession, TranscriptionHistory
+from services.storage.credentials import CredentialStore, memory_backend
+from services.storage.database import DatabaseManager
+from services.storage.models import MeetingSegment, MeetingSession, TranscriptionHistory
 from services.remote_asr import tailscale
 from services.remote_asr.client import (
     RemoteConnection,

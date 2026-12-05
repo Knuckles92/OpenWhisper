@@ -5,7 +5,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from services import dictionary, focus_context  # noqa: E402
+from services.cleanup import dictionary  # noqa: E402
+from services import focus_context
 from services.settings import SettingsKey, settings_manager  # noqa: E402
 from tests.test_personalize_s4_learning import (  # noqa: E402
     FakeService,

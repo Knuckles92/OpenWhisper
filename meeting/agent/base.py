@@ -48,7 +48,7 @@ def find_provider_api_key(provider: str, endpoint: Optional[Any] = None) -> Opti
         The API key string, a placeholder for auth-free endpoints, or None
         when a required key is missing.
     """
-    from services.text_llm import profile_from_agent_config, resolve_api_key
+    from services.ai.text_llm import profile_from_agent_config, resolve_api_key
 
     return resolve_api_key(profile_from_agent_config(provider, endpoint))
 

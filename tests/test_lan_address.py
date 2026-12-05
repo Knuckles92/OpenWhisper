@@ -7,8 +7,8 @@ Windows desktop with Ethernet, Tailscale and a WSL adapter.
 """
 import pytest
 
-from services import lan_address as module
-from services.lan_address import LAN, TAILSCALE, VIRTUAL, VPN, _Interface
+from services.system import lan_address as module
+from services.system.lan_address import LAN, TAILSCALE, VIRTUAL, VPN, _Interface
 
 ARCH_LAPTOP = [
     _Interface("wlo1", "192.168.0.118", 24),

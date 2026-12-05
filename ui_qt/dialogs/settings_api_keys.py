@@ -16,7 +16,7 @@ from typing import Callable, Dict, Optional
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QMessageBox, QVBoxLayout, QWidget
 
-from services.credentials import (
+from services.storage.credentials import (
     MAX_API_KEY_LEN,
     CredentialSource,
     CredentialStoreError,
@@ -26,11 +26,11 @@ from services.credentials import (
     resolve_credential,
     validate_api_key,
 )
-from services.credentials import store as credential_store
-from services.text_llm import credential_label, list_profiles, verify_api_key
-from services.typesafe import CREDENTIAL_ENV as TYPESAFE_CREDENTIAL_ENV
-from services.typesafe import OPENROUTER_ROUTE as JEV_OPENROUTER_ROUTE
-from services.typesafe import verify_key as typesafe_verify_key
+from services.storage.credentials import store as credential_store
+from services.ai.text_llm import credential_label, list_profiles, verify_api_key
+from services.ai.typesafe import CREDENTIAL_ENV as TYPESAFE_CREDENTIAL_ENV
+from services.ai.typesafe import OPENROUTER_ROUTE as JEV_OPENROUTER_ROUTE
+from services.ai.typesafe import verify_key as typesafe_verify_key
 from ui_qt.dialogs.settings_fields import settings_caption
 from ui_qt.utils.icons import design_icon
 from ui_qt.utils.restyle import set_style_property
@@ -114,7 +114,7 @@ def store_detail() -> str:
 
 def key_entries(settings: dict) -> list:
     """One row per distinct variable; profiles sharing a variable share it."""
-    from services import speech_endpoints
+    from services.speech import speech_endpoints
 
     names: Dict[str, list] = {}
     owners = [(p.api_key_env, p.name) for p in list_profiles(settings) if p.api_key_env]
@@ -293,7 +293,7 @@ class ApiKeysSection(QObject):
 
     def profile_for(self, env_name: str):
         """The text endpoint, else the speech server, that sends ``env_name``."""
-        from services import speech_endpoints
+        from services.speech import speech_endpoints
 
         settings = self._load_settings()
         speech = [
@@ -380,7 +380,7 @@ class ApiKeysSection(QObject):
                 "OpenAI Decisions can be used instead."
             )
         elif env_name:
-            from services import speech_endpoints
+            from services.speech import speech_endpoints
 
             settings = self._load_settings()
             uses = []

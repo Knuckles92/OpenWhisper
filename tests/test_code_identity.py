@@ -11,7 +11,7 @@ import sys
 
 import pytest
 
-from services import code_identity
+from services.lifecycle import code_identity
 
 COMMIT_A = "a" * 40
 COMMIT_B = "b" * 40

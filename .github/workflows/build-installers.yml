@@ -543,7 +543,7 @@ jobs:
           export BUILD_COMMIT="$(git rev-parse HEAD)"
           export BUILD_VERSION="$(python3 -c 'import _version; print(_version.__version__)')"
           export BUILT_AT_UTC="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          bridge="$(python3 -c 'from _version import __version__; from services.update_contract import is_setup_bridge_release; print(str(is_setup_bridge_release(__version__)).lower())')"
+          bridge="$(python3 -c 'from _version import __version__; from services.update.update_contract import is_setup_bridge_release; print(str(is_setup_bridge_release(__version__)).lower())')"
           if [[ "$bridge" == "true" ]]; then export SETUP_ONLY_WINDOWS=true; fi
           if [[ "$SETUP_ONLY_WINDOWS" == "true" ]]; then
             rm -f release/OpenWhisper-*-win64.tar.xz

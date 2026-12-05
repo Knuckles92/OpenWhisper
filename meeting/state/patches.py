@@ -35,7 +35,7 @@ from meeting.state.schema import (
     now_iso,
 )
 
-from services.titles import normalize_title, title_error
+from services.storage.titles import normalize_title, title_error
 
 _ITEM_TEXT_NORM_RE = re.compile(r"[^a-z0-9]+")
 

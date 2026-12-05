@@ -22,7 +22,7 @@ def lookup_relay() -> _LookupRelay:
     """The session relay; its ``looked_up(agent_id)`` arrives on the Qt thread."""
     global _relay
     if _relay is None:
-        from services import installed_agents
+        from services.ai import installed_agents
 
         _relay = _LookupRelay()
         installed_agents.add_lookup_listener(_relay.looked_up.emit)

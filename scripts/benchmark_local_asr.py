@@ -65,8 +65,8 @@ def run(args):
                        "asr-qwen": "qwen-runtime", "asr-moonshine": "moonshine-runtime",
                        TRANSCRIBE_RUNTIME: "transcribe-runtime"}
             context.enter_context(patch.object(cache, "local_app_dir", return_value=str(root/"test-app")))
-            context.enter_context(patch("services.components.component_dir", side_effect=lambda key: str(root/mapping[key])))
-            context.enter_context(patch("services.components.is_installed", side_effect=lambda key: (root/mapping[key]/"python.exe").exists()))
+            context.enter_context(patch("services.update.components.component_dir", side_effect=lambda key: str(root/mapping[key])))
+            context.enter_context(patch("services.update.components.is_installed", side_effect=lambda key: (root/mapping[key]/"python.exe").exists()))
         for key, device in matrix:
             row = dict(model=key, requested_device=device)
             backend = None

@@ -4,13 +4,13 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 
 from meeting.persist.repository import SqlMeetingRepository
-from services.database import db
-from services.history_calendar import (
+from services.storage.database import db
+from services.storage.history_calendar import (
     DICTATION, FILE, FROM, HERE, MEETING, ON, CalendarIndex, CalendarSource, Mark,
     classify_source, is_milestone, local_wall_time, milestone_text, month_weeks,
     place_label, query_bounds, shift_month,
 )
-from services.models import TranscriptionHistory
+from services.storage.models import TranscriptionHistory
 
 #: Pacific daylight time: UTC-7, so 05:30 UTC on the 1st is 22:30 the day before.
 PDT = timezone(timedelta(hours=-7))

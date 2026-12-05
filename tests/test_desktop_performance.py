@@ -11,7 +11,7 @@ from PyQt6.QtCore import QCoreApplication, QRect, QTimer
 from PyQt6.QtGui import QImage, QPainter
 from PyQt6.QtWidgets import QApplication
 
-from services.models import TranscriptionHistory
+from services.storage.models import TranscriptionHistory
 from services.settings import SettingsManager
 from ui_qt.dialogs.settings_dialog import OVERVIEW, RECORDING, SettingsDialog
 from ui_qt.waveform_styles.particle_style import ParticleStyle
@@ -81,7 +81,7 @@ def test_settings_first_show_and_search_do_not_build_hidden_destinations(monkeyp
 
 
 def test_recording_driver_result_preserves_selection_and_gui_progress(monkeypatch):
-    from services.audio_devices import InputDevice
+    from services.audio.audio_devices import InputDevice
     from services.settings import SettingsKey, settings_manager
     from ui_qt.dialogs.settings_microphones import entry_token
 

@@ -2229,7 +2229,7 @@ class TestCloudSpeakerStep:
         assert repo.get_meeting(engine.meeting_id)["status"] == "ended"
 
     def test_openai_model_retired_early_is_skipped(self, make_engine, monkeypatch):
-        from services import openai_retirement
+        from services.speech import openai_retirement
 
         message = openai_retirement.SPEAKER_MODEL_RETIRED_MESSAGE
         monkeypatch.setattr(
@@ -2261,7 +2261,7 @@ class TestCloudSpeakerStep:
             },
         )
         monkeypatch.setattr(
-            "services.transcript_cleanup.find_api_key", lambda provider: "sk-test",
+            "services.cleanup.transcript_cleanup.find_api_key", lambda provider: "sk-test",
         )
         engine = make_engine(
             cloud_enabled=False,
@@ -2294,7 +2294,7 @@ class TestCloudSpeakerStep:
             lambda *args, **kwargs: uploads.append(kwargs) or {"ok": True},
         )
         monkeypatch.setattr(
-            "services.transcript_cleanup.find_api_key", lambda provider: "sk-test",
+            "services.cleanup.transcript_cleanup.find_api_key", lambda provider: "sk-test",
         )
         engine = make_engine(
             cloud_enabled=False,

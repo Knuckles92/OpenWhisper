@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from services import hf_access
+from services.speech import hf_access
 from services.remote_asr import settings as remote_settings
 from services.remote_asr.client import (
     PairingResult,
@@ -47,7 +47,7 @@ def downloads(monkeypatch):
 
 @pytest.fixture
 def managed(tmp_path, monkeypatch, downloads):
-    from services import components
+    from services.update import components
     from services.local_asr import catalog
     from services.remote_asr import tailscale
 
@@ -442,7 +442,7 @@ def test_settings_tile_is_off_by_default_and_only_changes_host_permission(manage
 
 
 def test_platform_pinned_models_stay_out_of_unsupported_hosts_catalog_and_download(downloads, monkeypatch):
-    from services import components
+    from services.update import components
     from services.local_asr import cache
     from services.remote_asr import engines
     from services.remote_asr.model_management import model_choices
@@ -465,7 +465,7 @@ def test_platform_pinned_models_stay_out_of_unsupported_hosts_catalog_and_downlo
 def test_remote_download_prompt_repeats_noncommercial_model_notice(managed, downloads, monkeypatch):
     from PyQt6.QtWidgets import QMessageBox
 
-    from services import components
+    from services.update import components
     from ui_qt.dialogs.remote_models import RemoteModelsPane
 
     monkeypatch.setattr(components, "current_platform_tag", lambda: "win_amd64")

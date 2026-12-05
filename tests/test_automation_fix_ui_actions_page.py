@@ -217,7 +217,7 @@ def test_replacing_a_new_webhook_drops_the_secret_it_made(make_dialog, questions
 
 @pytest.fixture
 def typesafe_key():
-    from services import credentials
+    from services.storage import credentials
 
     credentials.store().set("TYPESAFE_API_KEY", "ts_fake")
 

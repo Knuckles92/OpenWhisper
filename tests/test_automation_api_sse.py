@@ -18,8 +18,8 @@ from services.agent_mcp.app import create_app
 from services.agent_mcp.runtime import McpRuntime
 from services.automation import api, catalog, events, permissions
 from services.automation.control import LiveState, set_app_control
-from services.credentials import CredentialStore, memory_backend
-from services.database import DatabaseManager
+from services.storage.credentials import CredentialStore, memory_backend
+from services.storage.database import DatabaseManager
 
 TOKEN = "live-sse-test-token-" + "c" * 32
 AUTH = {"Authorization": f"Bearer {TOKEN}"}

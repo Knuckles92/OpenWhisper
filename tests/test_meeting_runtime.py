@@ -914,7 +914,7 @@ def test_desktop_speaker_retry_never_uploads_when_ineligible(
         lambda: dict(saved),
     )
     monkeypatch.setattr(
-        "services.transcript_cleanup.find_api_key", lambda provider: "sk-test",
+        "services.cleanup.transcript_cleanup.find_api_key", lambda provider: "sk-test",
     )
     uploads = []
     monkeypatch.setattr(
@@ -956,7 +956,7 @@ def test_desktop_speaker_retry_uploads_when_eligible(runtime, repo, monkeypatch)
         },
     )
     monkeypatch.setattr(
-        "services.transcript_cleanup.find_api_key", lambda provider: "sk-test",
+        "services.cleanup.transcript_cleanup.find_api_key", lambda provider: "sk-test",
     )
     uploads = []
     monkeypatch.setattr(
@@ -993,10 +993,10 @@ def test_content_summary_names_what_blocks_a_speaker_rerun(runtime, monkeypatch)
 
 
 def test_rerun_options_hand_over_the_key_only_when_eligible(monkeypatch):
-    from services.meeting_rerun import rerun_options
+    from services.ai.meeting_rerun import rerun_options
 
     monkeypatch.setattr(
-        "services.transcript_cleanup.find_api_key", lambda provider: "sk-test",
+        "services.cleanup.transcript_cleanup.find_api_key", lambda provider: "sk-test",
     )
     refused = rerun_options({}, {
         SettingsKey.MEETING_SPEAKER_ID_BACKEND: MeetingSpeakerIdBackend.OPENAI,
@@ -1821,7 +1821,7 @@ def retry_publication(runtime, monkeypatch):
     rt._repo.get_meeting.return_value = {
         "id": engine.meeting_id, "status": "ended", "asr_model": "mock",
     }
-    monkeypatch.setattr("services.meeting_rerun.rerun_options", lambda meeting: {})
+    monkeypatch.setattr("services.ai.meeting_rerun.rerun_options", lambda meeting: {})
     monkeypatch.setattr(rt, "_meeting_content_summary", lambda *args, **kwargs: {})
     monkeypatch.setattr(rt, "_wake_record_sync", lambda *args: None)
     monkeypatch.setattr(rt, "_model_lease", lambda: None)

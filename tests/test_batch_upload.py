@@ -5,7 +5,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import config
-from services.batch_upload import (
+from services.speech.batch_upload import (
     BatchItem,
     BatchRelation,
     BatchUploadRequest,

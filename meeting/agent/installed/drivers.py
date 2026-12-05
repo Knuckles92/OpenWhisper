@@ -29,7 +29,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from services.agent_process import popen_agent, run_agent_probe
+from services.ai.agent_process import popen_agent, run_agent_probe
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple
@@ -48,7 +48,7 @@ from meeting.agent.installed.mcp_server import (
     McpEndpoint,
     ToolHandler,
 )
-from services.installed_agents import (
+from services.ai.installed_agents import (
     CLAUDE_CODE,
     CODEX,
     OPENCODE,

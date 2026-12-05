@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 from config import local_app_dir
-from services.hf_access import get_hf_cache_dir, invalidate_cached_models_snapshot
+from services.speech.hf_access import get_hf_cache_dir, invalidate_cached_models_snapshot
 from services.local_asr import cache, custom
 from services.local_asr.catalog import BUILTIN_MODELS, DEFAULT_MODELS, artifacts
 from services.local_asr.gguf_meta import (
@@ -26,9 +26,9 @@ from services.local_asr.gguf_meta import (
     match_builtin_gguf_by_size,
     suggest_backend_from_filename,
 )
-from services.model_catalog import MODEL_REPOSITORIES
+from services.speech.model_catalog import MODEL_REPOSITORIES
 from services.settings import SettingsKey, settings_manager
-from services.whisper_sources import (
+from services.speech.whisper_sources import (
     MODEL_FILES as WHISPER_MODEL_FILES,
     custom_model_label,
     custom_models,

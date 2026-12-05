@@ -35,7 +35,7 @@ from benchmarks.provenance import file_identity, identity, model_identity
 
 
 def make_backend(name, device):
-    from services import native_libraries
+    from services.system import native_libraries
 
     native_libraries.register_cuda_dll_directories()
     native_libraries.preload_cuda_libraries()

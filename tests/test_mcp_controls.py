@@ -8,8 +8,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from services.agent_mcp.controls import AgentControls, ControlError
-from services.database import SCHEMA_VERSION, DatabaseManager
-from services.models import MeetingSession, TranscriptionHistory
+from services.storage.database import SCHEMA_VERSION, DatabaseManager
+from services.storage.models import MeetingSession, TranscriptionHistory
 from services.settings import SettingsKey, SettingsManager
 
 

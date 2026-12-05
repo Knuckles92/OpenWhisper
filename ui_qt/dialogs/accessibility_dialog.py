@@ -6,9 +6,9 @@ from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QApplication, QDialog, QHBoxLayout, QToolTip, QVBoxLayout
 
-from services import accessibility_grant
-from services._hotkey_pynput import accessibility_app_bundle
-from services.hotkey_manager import (
+from services.input import accessibility_grant
+from services.input._hotkey_pynput import accessibility_app_bundle
+from services.input.hotkey_manager import (
     accessibility_permission_instructions,
     is_accessibility_trusted,
     request_accessibility_trust,

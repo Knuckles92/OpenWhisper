@@ -8,7 +8,7 @@ import pytest
 from PyQt6.QtCore import QPoint, QSize, Qt
 from PyQt6.QtWidgets import QApplication, QPushButton
 
-from services import desktop_session
+from services.system import desktop_session
 from services.settings import SettingsKey, UiTheme, resolve_ui_theme, settings_manager
 from ui_qt.utils.omarchy_theme import load_omarchy_palette, palette_from_colors
 from ui_qt.utils.palette import DARK_PALETTE
@@ -175,7 +175,7 @@ def test_wayland_hint_uses_native_popup_without_opacity(monkeypatch):
 
 
 def test_wayland_never_opens_xlib_even_with_xwayland_display(monkeypatch):
-    from services import _hotkey_pynput as backend
+    from services.input import _hotkey_pynput as backend
 
     monkeypatch.setattr(backend, "is_wayland_session", lambda: True)
     monkeypatch.setenv("DISPLAY", ":0")
@@ -215,8 +215,8 @@ def test_linux_default_keypad_shortcuts_match_qt_events(monkeypatch):
     from PyQt6.QtCore import QEvent
     from PyQt6.QtGui import QKeyEvent
 
-    from services import _hotkey_pynput
-    from services._hotkey_pynput import HotkeyManager
+    from services.input import _hotkey_pynput
+    from services.input._hotkey_pynput import HotkeyManager
 
     monkeypatch.setattr(_hotkey_pynput, "is_wayland_session", lambda: True)
     event = QKeyEvent(
@@ -308,7 +308,7 @@ def test_wayland_settings_capture_does_not_start_native_listener(monkeypatch):
 
 
 def test_linux_shortcut_labels_use_linux_modifier_names(monkeypatch):
-    from services import _hotkey_pynput
+    from services.input import _hotkey_pynput
 
     monkeypatch.setattr(_hotkey_pynput.sys, "platform", "linux")
     assert _hotkey_pynput.format_hotkey_display("ctrl+alt+r") == "Ctrl+Alt+R"

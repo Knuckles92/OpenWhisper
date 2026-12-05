@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.app_update import (
+from services.update.app_update import (
     ApplyMode,
     DownloadPhase,
     UpdateCheckResult,
@@ -31,7 +31,7 @@ from services.app_update import (
     channel_label,
     persist_prompt_choices,
 )
-from services.format_utils import format_size_bytes
+from services.cleanup.format_utils import format_size_bytes
 from services.settings import (
     resolve_update_check_enabled,
     resolve_update_notify_enabled,

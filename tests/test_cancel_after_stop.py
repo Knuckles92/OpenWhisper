@@ -176,8 +176,8 @@ def _block(value=2000):
 
 
 def test_recorder_cancel_ends_post_roll_and_keeps_nothing_after(tmp_path):
-    from services import recorder as recorder_module
-    from services.recorder import AudioRecorder
+    from services.audio import recorder as recorder_module
+    from services.audio.recorder import AudioRecorder
 
     with patch.object(recorder_module.sd, "InputStream", MagicMock()):
         rec = AudioRecorder(output_file=str(tmp_path / "canceled.wav"))
@@ -206,8 +206,8 @@ def test_recorder_cancel_ends_post_roll_and_keeps_nothing_after(tmp_path):
 
 
 def test_native_preview_recordings_take_the_file_path(monkeypatch):
-    from services.incremental_dictation import DictationSession
-    from services.streaming_transcriber import NativeStreamingTranscriber
+    from services.speech.incremental_dictation import DictationSession
+    from services.speech.streaming_transcriber import NativeStreamingTranscriber
     from transcriber.optional_backend import LocalSpeechBackend
 
     backend = LocalSpeechBackend("nemotron")

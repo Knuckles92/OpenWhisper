@@ -13,10 +13,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication, QLabel
 
-from services import focus_context, synthetic_keys, text_rewrite
-from services.dictation_pipeline import DictationJob, JobMode
+from services import focus_context
+from services.input import synthetic_keys
+from services.cleanup import text_rewrite
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.focus_context import AppIdentity, FocusSnapshot, TextContext
-from services.models import TranscriptionHistory
+from services.storage.models import TranscriptionHistory
 from services.runtime import command, transcription
 from services.runtime.command import CommandRuntime
 from services.runtime.transcription import TranscriptionRuntime
@@ -306,7 +308,7 @@ def _saved_transform(h):
         time.sleep(0.002)
     _run_submitted(h)
     fields, = h.history.entries
-    history = importlib.import_module("services.history_manager").history_manager
+    history = importlib.import_module("services.storage.history_manager").history_manager
     return history.get_entry_by_id(history.add_entry(**fields).id)
 
 

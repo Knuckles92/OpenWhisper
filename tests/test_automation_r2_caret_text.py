@@ -26,8 +26,8 @@ from services.actions.model import Action, ActionKind
 from services.actions.routing import RouteDecision
 from services.actions.runtime import ActionRuntime
 from services.automation import catalog
-from services.cleanup_profiles import CleanupProfile
-from services.dictation_pipeline import DictationJob, JobMode, begin_job
+from services.cleanup.cleanup_profiles import CleanupProfile
+from services.speech.dictation_pipeline import DictationJob, JobMode, begin_job
 from services.focus_context import AppIdentity, ContextCaptureService, FocusSnapshot, TextContext
 from services.settings import SettingsKey
 from tests import test_automation_foundation_pipeline as foundation

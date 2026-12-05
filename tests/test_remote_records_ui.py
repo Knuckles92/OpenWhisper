@@ -343,7 +343,7 @@ def _remote_entry(entry_id, text, when="2026-09-27T10:00:00+00:00", audio=True):
 
 
 def test_history_merges_the_hosts_entries_by_time(records):
-    from services.history_manager import history_manager
+    from services.storage.history_manager import history_manager
     from ui_qt.widgets.history_sidebar import HistoryItemWidget, HistorySidebar
 
     local = history_manager.add_entry(text="kept here", model="parakeet")
@@ -375,7 +375,7 @@ def test_history_merges_the_hosts_entries_by_time(records):
 
 
 def test_a_slow_host_doesnt_hold_up_this_computers_history(records, monkeypatch):
-    from services.history_manager import history_manager
+    from services.storage.history_manager import history_manager
     from ui_qt.widgets.history_sidebar import HistoryItemWidget, HistorySidebar
 
     history_manager.add_entry(text="kept here", model="parakeet")

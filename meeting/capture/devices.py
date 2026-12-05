@@ -18,7 +18,7 @@ import sys
 import threading
 from typing import Any, Dict, Iterable, Mapping, Optional, Sequence, Union
 
-from services.audio_devices import (  # noqa: F401  (re-exported for callers and tests)
+from services.audio.audio_devices import (  # noqa: F401  (re-exported for callers and tests)
     LOOPBACK_MARKER,
     InputDevice,
     _as_device_index,

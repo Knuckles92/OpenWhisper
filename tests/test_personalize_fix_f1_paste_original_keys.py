@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 import services.settings  # noqa: F401  (bind the real settings before stubbed configs)
-from services import synthetic_keys
+from services.input import synthetic_keys
 from services.runtime import hotkeys as runtime_module
 from services.runtime.hotkeys import HotkeyRuntime
 from tests.test_personalize_s6_backends import _windows_manager

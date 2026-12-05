@@ -10,7 +10,7 @@ from PyQt6.QtTest import QTest
 from services.automation import filters
 from services.automation.control import ControlError
 from services.automation.filters import FilterOutcome
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.runtime import transcription
 from tests import test_automation_foundation_pipeline as foundation
 

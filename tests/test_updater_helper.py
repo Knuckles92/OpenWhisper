@@ -3,9 +3,9 @@ import importlib.util
 from pathlib import Path
 from unittest.mock import patch
 
-from services.app_update_apply import UpdateApplyError
-from services.update_contract import TransactionState
-from ui_qt.ui_controller import _start_detached
+from services.update.app_update_apply import UpdateApplyError
+from services.update.update_contract import TransactionState
+from services.lifecycle.handoff import start_detached
 
 HELPER = Path(__file__).resolve().parents[1] / "scripts" / "updater_helper.py"
 
@@ -132,9 +132,9 @@ def test_helper_exits_after_handing_off_to_a_restarted_copy():
 
 
 def test_start_detached_uses_independent_process_and_reports_failure():
-    from services.app_update_apply import UpdateApplyError
-    with patch("services.app_update_apply._launch_exe") as launch:
-        assert _start_detached("helper.exe", ["--recover"])
+    from services.update.app_update_apply import UpdateApplyError
+    with patch("services.update.app_update_apply._launch_exe") as launch:
+        assert start_detached("helper.exe", ["--recover"])
         launch.assert_called_once_with("helper.exe", ["--recover"])
-    with patch("services.app_update_apply._launch_exe", side_effect=UpdateApplyError("blocked")):
-        assert not _start_detached("helper.exe", [])
+    with patch("services.update.app_update_apply._launch_exe", side_effect=UpdateApplyError("blocked")):
+        assert not start_detached("helper.exe", [])

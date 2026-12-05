@@ -11,7 +11,7 @@ from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from services.history_calendar import (
+from services.storage.history_calendar import (
     DICTATION, FILE, HERE, MEETING, ON, CalendarItem, Mark,
 )
 from ui_qt.dialogs.history_calendar_dialog import HistoryCalendarDialog

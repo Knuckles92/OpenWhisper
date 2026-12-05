@@ -3,7 +3,7 @@
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenuBar
 
-from services.desktop_session import use_omarchy_ui
+from services.system.desktop_session import use_omarchy_ui
 
 
 class DesktopHeader(QFrame):

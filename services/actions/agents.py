@@ -29,12 +29,12 @@ from datetime import datetime
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 from urllib.parse import quote
 
-from services import installed_agents
+from services.ai import installed_agents
 from services.actions import launch
 from services.actions.model import AGENT_NAMES, AGENTS, AgentSurface
 from services.actions.runtime import ActionResult
-from services.agent_process import popen_agent, run_agent_probe
-from services.installed_agents import CLAUDE_CODE, CODEX, OPENCODE
+from services.ai.agent_process import popen_agent, run_agent_probe
+from services.ai.installed_agents import CLAUDE_CODE, CODEX, OPENCODE
 
 logger = logging.getLogger(__name__)
 

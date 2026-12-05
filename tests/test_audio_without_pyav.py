@@ -16,12 +16,12 @@ import numpy as np
 import pytest
 
 from config import config
-from services import echo_cancellation as aec
-from services.audio_processor import AudioProcessor, UnreadableAudioError
-from services.incremental_dictation import DictationSession
+from services.audio import echo_cancellation as aec
+from services.audio.audio_processor import AudioProcessor, UnreadableAudioError
+from services.speech.incremental_dictation import DictationSession
 from services.local_asr import audio as local_audio
-from services.recorder import AudioRecorder
-from services.recording_journal import RecordingJournal
+from services.audio.recorder import AudioRecorder
+from services.audio.recording_journal import RecordingJournal
 from services.remote_asr.meeting_host import HostMeetingServices
 from tests.test_remote_meeting_services import _WireConnection
 from transcriber.optional_backend import LocalSpeechBackend

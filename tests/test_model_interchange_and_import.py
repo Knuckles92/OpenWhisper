@@ -22,7 +22,7 @@ from tests.fakes.settings import InMemorySettings
 def _gguf_platform():
     """GGUF routing as on Windows and Linux: on a Mac, Qwen3-ASR loads a
     Safetensors folder and Parakeet Unified isn't offered."""
-    with patch("services.components.current_platform_tag", return_value="win_amd64"):
+    with patch("services.update.components.current_platform_tag", return_value="win_amd64"):
         yield
 
 
@@ -154,7 +154,7 @@ def test_gguf_inspector_rejects_non_speech_llm_and_routes_speech_engines(tmp_pat
 
 
 def test_custom_parakeet_unified_capabilities_decouple_from_default(tmp_path):
-    from services import dictation_language
+    from services.speech import dictation_language
 
     source = _write_gguf(tmp_path / "custom-multi.gguf", {
         "general.architecture": "parakeet",
@@ -471,7 +471,7 @@ def test_downloads_page_shows_first_time_import_banner_and_respects_dismiss(tmp_
 
 
 def test_downloads_row_shows_linked_badge_and_unlink_button(tmp_path, qapp, monkeypatch):
-    from services.hf_access import CachedModelInfo
+    from services.speech.hf_access import CachedModelInfo
     from ui_qt.dialogs import settings_downloads as downloads_module
 
     repo = "nvidia/parakeet-tdt-0.6b-v3"

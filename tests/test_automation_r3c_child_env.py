@@ -8,7 +8,9 @@ the key in ``.env`` while OpenWhisper runs.
 import os
 import sys
 
-from services import credentials, installed_agents, process_env
+from services.storage import credentials
+from services.ai import installed_agents
+from services.system import process_env
 
 
 def load_dotenv(monkeypatch, tmp_path, values):

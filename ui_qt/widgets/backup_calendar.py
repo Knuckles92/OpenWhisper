@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.history_calendar import MonthKey, month_distance, month_key, shift_month
+from services.storage.history_calendar import MonthKey, month_distance, month_key, shift_month
 from ui_qt.utils.palette import token_color
 from ui_qt.widgets.history_calendar import MonthGrid, MonthPicker, MonthTitleButton, _font, _px
 from ui_qt.widgets.wrapped_label import WrappedLabel

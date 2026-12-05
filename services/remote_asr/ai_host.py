@@ -223,7 +223,7 @@ class HostAIServices:
                 "label": "Not configured",
             }
         if provider in TranscriptCleanupProvider.INSTALLED:
-            from services import installed_agents
+            from services.ai import installed_agents
 
             known, agent = installed_agents.known_agent(provider)
             spec = installed_agents.AGENT_SPECS.get(provider)
@@ -237,7 +237,7 @@ class HostAIServices:
                 "model": model,
                 "label": label,
             }
-        from services.text_llm import get_profile, lookup_env_value
+        from services.ai.text_llm import get_profile, lookup_env_value
 
         profile = get_profile(provider, settings)
         if profile is None:
@@ -272,7 +272,7 @@ class HostAIServices:
                 "model": "",
                 "label": "Not configured",
             }
-        from services import typesafe
+        from services.ai import typesafe
 
         route = typesafe.route_from_settings(settings)
         available = typesafe.key_present(settings, route=route) and bool(route.model)
@@ -297,7 +297,7 @@ class HostAIServices:
                 "agent": "",
                 "label": "Not configured",
             }
-        from services import installed_agents
+        from services.ai import installed_agents
         from services.walkthrough.write_up import agent_name
 
         known, found = installed_agents.known_agent(agent_id)
@@ -313,7 +313,7 @@ class HostAIServices:
         enabled = remote_settings.host_agent_ask(settings)
         if not enabled:
             return {"enabled": False, "available": False}
-        from services import installed_agents
+        from services.ai import installed_agents
 
         scan = installed_agents.cached_scan()
         if scan is None:
@@ -424,7 +424,7 @@ class HostAIServices:
                 code="unavailable",
             )
 
-        from services.transcript_cleanup import CANCELED_REASON, TranscriptCleanup
+        from services.cleanup.transcript_cleanup import CANCELED_REASON, TranscriptCleanup
 
         started = time.perf_counter()
         if self._cleaner_factory is not None:
@@ -477,7 +477,7 @@ class HostAIServices:
     # ---- fast_judge ----
 
     def _build_host_judge(self, settings: dict[str, Any]) -> tuple[Any, str]:
-        from services import typesafe
+        from services.ai import typesafe
 
         if self._judge_factory is not None:
             judge = self._judge_factory(settings)
@@ -512,7 +512,7 @@ class HostAIServices:
                 f"{self._host_name} isn't sharing fast judgments. "
                 "Turn it on in Settings → Remote engine there."
             )
-        from services import typesafe
+        from services.ai import typesafe
 
         req = protocol.merge_json_payload(header, payload)
         if "state" not in req:
@@ -978,7 +978,7 @@ class HostAIServices:
                 return preferred
             return MeetingAgentCore.CLAUDE_CODE
 
-        from services import installed_agents
+        from services.ai import installed_agents
 
         preferred = resolve_walkthrough_write_up_agent(settings)
         candidates = list(dict.fromkeys([

@@ -128,7 +128,7 @@ def _secret_name(hook_id: str) -> str:
 
 
 def _store_copy(exc: Exception) -> str:
-    from services.credentials import CredentialStoreError
+    from services.storage.credentials import CredentialStoreError
 
     if isinstance(exc, CredentialStoreError):
         return f"Couldn't keep the webhook's signing secret. {exc}"
@@ -143,7 +143,7 @@ def ensure_secret(hook_id: str) -> str:
         ValueError: ``hook_id`` is empty.
     """
     from services.automation import signing
-    from services.credentials import store
+    from services.storage.credentials import store
 
     name = _secret_name(hook_id)
     with _secret_lock:
@@ -171,7 +171,7 @@ def _delivery_secret(hook_id: str) -> Optional[str]:
     """
     from services.automation import signing
     from services.automation.models import find_webhook
-    from services.credentials import store
+    from services.storage.credentials import store
 
     name = _secret_name(hook_id)
     with _secret_lock:
@@ -195,7 +195,7 @@ def rotate_secret(hook_id: str) -> str:
         SecretUnavailable: the credential store can't save it.
     """
     from services.automation import signing
-    from services.credentials import store
+    from services.storage.credentials import store
 
     name = _secret_name(hook_id)
     secret = signing.new_secret()
@@ -209,7 +209,7 @@ def rotate_secret(hook_id: str) -> str:
 
 def delete_secret(hook_id: str) -> None:
     """Forget a deleted webhook's secret; never raises."""
-    from services.credentials import store
+    from services.storage.credentials import store
 
     try:
         name = _secret_name(hook_id)

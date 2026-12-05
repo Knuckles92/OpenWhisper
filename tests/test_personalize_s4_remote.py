@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from services.recognition_context import RecognitionContext
+from services.speech.recognition_context import RecognitionContext
 from services.remote_asr import protocol
 from services.remote_asr.engines import SpeechWorkerEngine, UnavailableEngine, WhisperEngine
 from services.remote_asr.host import DeviceRegistry, SpeechHost

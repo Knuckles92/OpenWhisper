@@ -43,7 +43,7 @@ def _chosen_agent() -> str:
 def _backup_agent_name() -> str:
     """The backup agent that may take over AI insights, "" if none."""
     try:
-        from services.installed_agents import AGENT_SPECS
+        from services.ai.installed_agents import AGENT_SPECS
         from services.settings import resolve_meeting_backup_agent, settings_manager
 
         backup = resolve_meeting_backup_agent(settings_manager.load_all_settings())
@@ -61,7 +61,7 @@ def _fast_judgments_elsewhere() -> str:
     """
     try:
         from services.settings import resolve_typesafe_enabled, settings_manager
-        from services.typesafe import route_from_settings
+        from services.ai.typesafe import route_from_settings
 
         settings = settings_manager.load_all_settings()
         if not resolve_typesafe_enabled(settings):
@@ -111,7 +111,7 @@ class MeetingConsentDialog(QDialog):
             self.destination = judge or "this computer"
             self.remote = bool(judge)
         elif self.agent_id:
-            from services.installed_agents import AGENT_SPECS
+            from services.ai.installed_agents import AGENT_SPECS
 
             self.destination, self.remote = AGENT_SPECS[self.agent_id].name, True
         else:
@@ -151,7 +151,7 @@ class MeetingConsentDialog(QDialog):
                 resolve_meeting_llm_profile,
                 settings_manager,
             )
-            from services.text_llm import (
+            from services.ai.text_llm import (
                 consent_destination,
                 destination_is_remote,
             )

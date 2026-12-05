@@ -9,7 +9,7 @@ from PyQt6.QtCore import Qt, QObject, QTimer, pyqtSignal, QEvent, QPropertyAnima
 from PyQt6.QtGui import QAction, QKeySequence, QPainter, QPen
 
 from config import config
-from services.hotkey_manager import format_hotkey_display
+from services.input.hotkey_manager import format_hotkey_display
 from services.settings import (
     SettingsKey,
     resolve_meeting_mode_intro_seen,
@@ -344,7 +344,7 @@ from ui_qt.widgets import (
     CompactRecordController, history_playback,
 )
 from ui_qt.widgets.update_notice import UpdateNoticeButton
-from services.history_manager import history_manager
+from services.storage.history_manager import history_manager
 from ui_qt.dialogs.history_entry_dialog import HistoryEntryDialog
 
 

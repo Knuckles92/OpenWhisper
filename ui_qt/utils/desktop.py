@@ -14,8 +14,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services import hyprland
-from services.desktop_session import is_wayland_session, use_omarchy_ui
+from services.system import hyprland
+from services.system.desktop_session import is_wayland_session, use_omarchy_ui
 
 logger = logging.getLogger(__name__)
 

@@ -4,7 +4,7 @@ from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import QApplication, QLabel, QScrollArea, QVBoxLayout, QWidget
 
-from services.models import TranscriptionHistory
+from services.storage.models import TranscriptionHistory
 from ui_qt.widgets import eliding_label
 from ui_qt.widgets.eliding_label import ElidingLabel
 from ui_qt.widgets.history_sidebar import HistoryItemWidget, _ChipFlow

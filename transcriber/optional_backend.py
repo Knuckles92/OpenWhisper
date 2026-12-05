@@ -143,7 +143,7 @@ class LocalSpeechBackend(TranscriptionBackend):
         self.model_name = model_name or self._model_override or selected_model(self.backend_id, settings)
         if self.model_name not in MODELS or MODELS[self.model_name].backend != self.backend_id:
             raise ValueError("Model does not belong to this backend")
-        from services.components import is_installed
+        from services.update.components import is_installed
         requested = self._device_override or selected_device(self.backend_id, settings)
         component, device = resolve_runtime(self.backend_id, requested)
         self.runtime_component = component
@@ -177,7 +177,7 @@ class LocalSpeechBackend(TranscriptionBackend):
             logger.info("%s is running on %s through Vulkan", self.name, result["gpu"])
 
     def _explain_missing_runtime(self, component, device):
-        from services.components import catalog_entry_for_platform, check_compatibility
+        from services.update.components import catalog_entry_for_platform, check_compatibility
         entry = catalog_entry_for_platform(component)
         reason = check_compatibility(entry) if entry is not None else None
         if entry is None:
@@ -201,7 +201,7 @@ class LocalSpeechBackend(TranscriptionBackend):
 
         Auto falls back to the CPU when the runtime has no code for the GPU.
         """
-        from services.components import active_component_dir
+        from services.update.components import active_component_dir
         from services.local_asr.process import SpeechProcess
         runtime_dir = active_component_dir(component)
         # Windows runtimes carry an embedded Python; the macOS and Linux
@@ -377,13 +377,13 @@ class LocalSpeechBackend(TranscriptionBackend):
         return self.backend_id == "qwen_asr"
 
     def _phrases_reach_model(self) -> bool:
-        from services.recognition_context import SUPPORT_MODEL, engine_support
+        from services.speech.recognition_context import SUPPORT_MODEL, engine_support
 
         return engine_support(self.backend_id) == SUPPORT_MODEL
 
     @property
     def recognition_support(self) -> str:
-        from services.recognition_context import SUPPORT_AFTER, SUPPORT_MODEL
+        from services.speech.recognition_context import SUPPORT_AFTER, SUPPORT_MODEL
 
         return SUPPORT_MODEL if self._phrases_reach_model() else SUPPORT_AFTER
 

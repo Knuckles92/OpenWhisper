@@ -4,7 +4,7 @@ import sys
 
 from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
 
-from services.hotkey_manager import format_hotkey, format_hotkey_display
+from services.input.hotkey_manager import format_hotkey, format_hotkey_display
 from ui_qt.widgets.hotkey_capture import (
     CAPTURE_HINT,
     HotkeyCaptureInput,

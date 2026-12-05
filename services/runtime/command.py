@@ -24,8 +24,11 @@ from typing import TYPE_CHECKING, Callable, Optional
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from config import config
-from services import dictation_pipeline, focus_context, synthetic_keys, text_rewrite
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech import dictation_pipeline
+from services import focus_context
+from services.input import synthetic_keys
+from services.cleanup import text_rewrite
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.settings import (
     RecordingTriggerMode,
     resolve_app_context_enabled,
@@ -34,12 +37,12 @@ from services.settings import (
     resolve_recording_trigger_mode,
     settings_manager,
 )
-from services.text_transforms import find_transform
-from services.transcript_cleanup import CleanupInfo
-from ui_qt.overlay_state import OverlayState
+from services.cleanup.text_transforms import find_transform
+from services.cleanup.transcript_cleanup import CleanupInfo
+from services.runtime.overlay_state import OverlayState
 
 if TYPE_CHECKING:
-    from services.application_controller import ApplicationController
+    from services.runtime.protocols import CommandHost
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +165,7 @@ class _Recording:
 class CommandRuntime:
     """Owns Command Mode recordings and transform runs for the controller."""
 
-    def __init__(self, controller: "ApplicationController"):
+    def __init__(self, controller: "CommandHost"):
         self.controller = controller
         self._lock = threading.Lock()
         self._qt = _QtCall()

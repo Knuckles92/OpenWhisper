@@ -14,8 +14,9 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 
 _QAPP = QApplication.instance() or QApplication([])
 
+from services.lifecycle.handoff import arm_handoff_watchdog
 from ui_qt.main_window import MainWindow
-from ui_qt.ui_controller import UIController, arm_handoff_watchdog
+from ui_qt.ui_controller import UIController
 
 
 class _FakeWindow:
@@ -65,11 +66,11 @@ class TestNativeHandoff(unittest.TestCase):
         dialog = MagicMock()
         controller = _FakeController(dialog)
 
-        with patch("ui_qt.ui_controller.decode_native_result", return_value="a" * 32), \
-                patch("ui_qt.ui_controller.load_journal"), \
-                patch("ui_qt.ui_controller.helper_exe_for", return_value="helper.exe"), \
-                patch("ui_qt.ui_controller.helper_argv", return_value=["--tx"]), \
-                patch("ui_qt.ui_controller._start_detached", return_value=True), \
+        with patch("services.lifecycle.handoff.decode_native_result", return_value="a" * 32), \
+                patch("services.lifecycle.handoff.load_journal"), \
+                patch("services.lifecycle.handoff.helper_exe_for", return_value="helper.exe"), \
+                patch("services.lifecycle.handoff.helper_argv", return_value=["--tx"]), \
+                patch("services.lifecycle.handoff.start_detached", return_value=True), \
                 patch("ui_qt.ui_controller.QApplication") as qapp:
             UIController.on_update_download_finished(
                 controller, "native:" + "a" * 32, ""
@@ -86,11 +87,11 @@ class TestNativeHandoff(unittest.TestCase):
         dialog = MagicMock()
         controller = _FakeController(dialog)
 
-        with patch("ui_qt.ui_controller.decode_native_result", return_value="a" * 32), \
-                patch("ui_qt.ui_controller.load_journal"), \
-                patch("ui_qt.ui_controller.helper_exe_for", return_value="helper.exe"), \
-                patch("ui_qt.ui_controller.helper_argv", return_value=["--tx"]), \
-                patch("ui_qt.ui_controller._start_detached", return_value=False), \
+        with patch("services.lifecycle.handoff.decode_native_result", return_value="a" * 32), \
+                patch("services.lifecycle.handoff.load_journal"), \
+                patch("services.lifecycle.handoff.helper_exe_for", return_value="helper.exe"), \
+                patch("services.lifecycle.handoff.helper_argv", return_value=["--tx"]), \
+                patch("services.lifecycle.handoff.start_detached", return_value=False), \
                 patch("ui_qt.ui_controller.QApplication") as qapp:
             UIController.on_update_download_finished(
                 controller, "native:" + "a" * 32, ""
@@ -155,11 +156,11 @@ class TestSetupHandoff(unittest.TestCase):
                 controller = _FakeController(MagicMock())
                 controller.exit_for_update = MagicMock()
                 registration = MagicMock(hive=hive) if hive else None
-                with patch("services.app_update_apply.discover_install_registration", return_value=registration), \
-                        patch("services.app_update_apply.running_app_dir", return_value="C:/Custom Install/OpenWhisper"), \
-                        patch("services.app_update.updates_dir", return_value="C:/User Data/updates"), \
-                        patch("ui_qt.ui_controller.release_application_mutex_for_setup") as release, \
-                        patch("ui_qt.ui_controller._start_detached", return_value=True) as launch:
+                with patch("services.lifecycle.handoff.discover_install_registration", return_value=registration), \
+                        patch("services.lifecycle.handoff.running_app_dir", return_value="C:/Custom Install/OpenWhisper"), \
+                        patch("services.lifecycle.handoff.updates_dir", return_value="C:/User Data/updates"), \
+                        patch("services.lifecycle.handoff.release_application_mutex_for_setup") as release, \
+                        patch("services.lifecycle.handoff.start_detached", return_value=True) as launch:
                     UIController.on_update_download_finished(controller, "verified-setup.exe", "")
 
                 program, arguments = launch.call_args.args
@@ -177,12 +178,12 @@ class TestSetupHandoff(unittest.TestCase):
     def test_failed_setup_launch_reacquires_mutex_and_keeps_work_open(self):
         controller = _FakeController(MagicMock())
         controller.exit_for_update = MagicMock()
-        with patch("services.app_update_apply.discover_install_registration", return_value=None), \
-                patch("services.app_update_apply.running_app_dir", return_value="C:/OpenWhisper"), \
-                patch("services.app_update.updates_dir", return_value="C:/updates"), \
-                patch("ui_qt.ui_controller.release_application_mutex_for_setup"), \
-                patch("ui_qt.ui_controller.acquire_application_mutex_or_exit") as reacquire, \
-                patch("ui_qt.ui_controller._start_detached", return_value=False):
+        with patch("services.lifecycle.handoff.discover_install_registration", return_value=None), \
+                patch("services.lifecycle.handoff.running_app_dir", return_value="C:/OpenWhisper"), \
+                patch("services.lifecycle.handoff.updates_dir", return_value="C:/updates"), \
+                patch("services.lifecycle.handoff.release_application_mutex_for_setup"), \
+                patch("services.lifecycle.handoff.acquire_application_mutex_or_exit") as reacquire, \
+                patch("services.lifecycle.handoff.start_detached", return_value=False):
             UIController.on_update_download_finished(controller, "verified-setup.exe", "")
 
         reacquire.assert_called_once_with()
@@ -197,13 +198,13 @@ class TestHandoffWatchdog(unittest.TestCase):
     def test_a_stalled_exit_is_forced(self):
         fired = threading.Event()
 
-        with patch("ui_qt.ui_controller._hard_exit", side_effect=fired.set):
+        with patch("services.lifecycle.handoff._hard_exit", side_effect=fired.set):
             timer = arm_handoff_watchdog(0.05)
             self.assertTrue(fired.wait(5))
         timer.cancel()
 
     def test_a_normal_exit_leaves_nothing_holding_the_process(self):
-        with patch("ui_qt.ui_controller._hard_exit") as hard_exit:
+        with patch("services.lifecycle.handoff._hard_exit") as hard_exit:
             timer = arm_handoff_watchdog(30.0)
             try:
                 self.assertTrue(timer.daemon)
@@ -220,13 +221,13 @@ if __name__ == "__main__":
 
 def test_mac_handoff_opens_disk_image_then_exits():
     from types import SimpleNamespace
-    from services.app_update import ApplyMode
+    from services.update.app_update import ApplyMode
     dialog = MagicMock()
     controller = _FakeController(dialog)
     controller._last_update_result = SimpleNamespace(apply_mode=ApplyMode.MACOS_DMG)
     controller.exit_for_update = MagicMock()
     with patch('ui_qt.ui_controller.QDesktopServices.openUrl', return_value=True) as open_url, \
-            patch('ui_qt.ui_controller._start_detached') as windows_launcher:
+            patch('services.lifecycle.handoff.start_detached') as windows_launcher:
         UIController.on_update_download_finished(controller, '/tmp/update.dmg', '')
     assert open_url.call_args.args[0].toLocalFile() == '/tmp/update.dmg'
     windows_launcher.assert_not_called()

@@ -14,7 +14,7 @@ import numpy as np
 
 def test_app_control_list_models_populates_whisper_models(monkeypatch):
     from services.automation import app_control_ext
-    from services import hf_access
+    from services.speech import hf_access
 
     monkeypatch.setattr(hf_access, "is_model_cached", lambda name: name == "base")
     result = app_control_ext.list_models(SimpleNamespace())
@@ -26,7 +26,7 @@ def test_app_control_list_models_populates_whisper_models(monkeypatch):
 
 
 def test_audio_processor_cleanup_temp_files_scoped_to_job(tmp_path):
-    from services.audio_processor import AudioProcessor
+    from services.audio.audio_processor import AudioProcessor
 
     proc = AudioProcessor()
     dir_a = tmp_path / "job_a"
@@ -106,7 +106,7 @@ def test_speech_process_isolated_uses_devnull_stdout_and_hardened_close(monkeypa
 
 
 def test_recorder_observe_block_single_rms_no_extra_copy_and_no_logging(monkeypatch):
-    from services import recorder as rec_mod
+    from services.audio import recorder as rec_mod
 
     rec = rec_mod.AudioRecorder()
     levels = []
@@ -141,7 +141,7 @@ def test_recorder_observe_block_single_rms_no_extra_copy_and_no_logging(monkeypa
 
 
 def test_transcript_cleanup_close_and_context_manager(monkeypatch):
-    from services import transcript_cleanup as tc
+    from services.cleanup import transcript_cleanup as tc
 
     fake_client = MagicMock()
     cleaner = tc.TranscriptCleanup(defer_client=True)
@@ -170,7 +170,7 @@ def test_transcript_cleanup_close_and_context_manager(monkeypatch):
 
 
 def test_history_manager_invalidates_usage_and_lazy_singleton_is_threadsafe(tmp_path, monkeypatch):
-    from services import history_manager as hm
+    from services.storage import history_manager as hm
 
     folder = tmp_path / "recordings"
     folder.mkdir()
@@ -250,7 +250,7 @@ def test_optional_backend_reuses_scratch_file_and_cleans_up():
 def test_database_v20_indexes_on_fresh_and_migrated_db(tmp_path):
     import sqlite3
     from sqlalchemy import text
-    from services.database import SCHEMA_VERSION, DatabaseManager
+    from services.storage.database import SCHEMA_VERSION, DatabaseManager
 
     expected_indexes = {
         "idx_dictation_stats_entry_id",

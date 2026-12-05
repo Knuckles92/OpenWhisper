@@ -10,7 +10,9 @@ from unittest.mock import Mock
 import pytest
 
 from config import config
-from services import cleanup_prompts, hyprland, synthetic_keys
+from services.cleanup import cleanup_prompts
+from services.system import hyprland
+from services.input import synthetic_keys
 from services.focus_context import FocusSnapshot, _linux, catalog
 from services.settings import SettingsKey
 from tests.test_personalize_s3_command_runtime import _stop_and_read, h  # noqa: F401  (fixtures)

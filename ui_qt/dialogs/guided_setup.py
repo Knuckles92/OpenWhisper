@@ -35,9 +35,11 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services import cleanup_prompts, dictation_language, guided_setup
-from services.credentials import resolve_credential
-from services.hotkey_manager import format_hotkey_display
+from services.cleanup import cleanup_prompts
+from services.speech import dictation_language
+from services.system import guided_setup
+from services.storage.credentials import resolve_credential
+from services.input.hotkey_manager import format_hotkey_display
 from services.remote_asr import invite as remote_invite
 from services.remote_asr import protocol as remote_protocol
 from services.remote_asr.qr import render_invite_qr_svg_bytes
@@ -51,7 +53,7 @@ from services.settings import (
     resolve_transcript_cleanup_provider,
     settings_manager,
 )
-from services.text_llm import get_profile
+from services.ai.text_llm import get_profile
 from ui_qt.dialogs import cleanup_levels, settings_microphones
 from ui_qt.dialogs.settings_destinations import (
     API_KEYS,
@@ -280,7 +282,7 @@ def provider_summary(settings: dict) -> tuple[str, str, str, bool, bool]:
         )
     from services.settings import TranscriptCleanupProvider
     if provider in TranscriptCleanupProvider.INSTALLED:
-        from services.installed_agents import AGENT_SPECS, cached_scan
+        from services.ai.installed_agents import AGENT_SPECS, cached_scan
 
         name = AGENT_SPECS[provider].name
         scan = cached_scan()
@@ -1281,7 +1283,7 @@ class GuidedSetupDialog(QDialog):
             self.speech_summary.setText(f"{summary} · {models.voice_detail()}")
             tone = ""
         elif self._speech_ready:
-            from services.guided_setup import speech_model_bundled
+            from services.system.guided_setup import speech_model_bundled
 
             status = (
                 "Included and ready"
@@ -1355,7 +1357,7 @@ class GuidedSetupDialog(QDialog):
                 "Uses the desktop's paste shortcut on Hyprland; other Wayland desktops paste manually."
             )
         elif sys.platform == "darwin":
-            from services.hotkey_manager import is_accessibility_trusted
+            from services.input.hotkey_manager import is_accessibility_trusted
 
             self.paste_detail.setText(
                 "Insert the text into the app you're typing in."
@@ -1978,7 +1980,7 @@ class GuidedSetupDialog(QDialog):
             return
         text = "Downloading…"
         if total > 0:
-            from services.format_utils import format_size_bytes
+            from services.cleanup.format_utils import format_size_bytes
 
             text = f"Downloading… {format_size_bytes(done)} of {format_size_bytes(total)}"
         self._download_progress = (text, done, total)

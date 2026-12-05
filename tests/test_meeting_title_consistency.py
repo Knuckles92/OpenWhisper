@@ -20,7 +20,7 @@ from meeting.web.server import MeetingWebServer
 from services.agent_mcp.controls import AgentControls, ControlError
 from services.runtime.meeting import MeetingRuntime
 from services.settings import SettingsKey, SettingsManager
-from services.titles import MAX_TITLE_LENGTH
+from services.storage.titles import MAX_TITLE_LENGTH
 from tests.helpers import make_meeting
 
 

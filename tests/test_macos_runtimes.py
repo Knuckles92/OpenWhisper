@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from services import components
+from services.update import components
 from services.local_asr.catalog import (
     NVIDIA_METAL_RUNTIME,
     resolve_runtime,
@@ -222,7 +222,7 @@ def test_mac_remote_host_offers_auto_and_cpu(mac, monkeypatch, family, runtime):
     from services.remote_asr.dependencies import dependency_options
     from services.remote_asr.runtime import runtime_state
 
-    monkeypatch.setattr("services.gpu_info.nvidia_gpu", lambda: None)
+    monkeypatch.setattr("services.system.gpu_info.nvidia_gpu", lambda: None)
     monkeypatch.setattr(components, "available_component_ids", lambda *a: (
         "asr-nvidia-cpu", NVIDIA_METAL_RUNTIME, "asr-qwen", "asr-moonshine",
     ))

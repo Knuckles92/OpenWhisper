@@ -6,14 +6,14 @@ import pytest
 from PyQt6.QtTest import QTest
 
 from services.automation import catalog
-from services.batch_upload import (
+from services.speech.batch_upload import (
     BatchItem,
     BatchItemResult,
     BatchRelation,
     BatchResult,
     BatchUploadRequest,
 )
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from tests import test_automation_foundation_pipeline as foundation
 
 # The foundation's harness fixtures, used here by name.

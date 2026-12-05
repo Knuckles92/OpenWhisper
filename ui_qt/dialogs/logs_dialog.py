@@ -37,7 +37,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import config
-from services.log_export import (
+from services.system.log_export import (
     DEFAULT_VIEW_MAX_BYTES,
     LEVEL_ALL,
     LEVEL_ERRORS,

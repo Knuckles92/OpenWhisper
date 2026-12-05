@@ -153,7 +153,7 @@ def package(args):
     from meeting.agent.base import create_agent_core, find_provider_api_key
     from meeting.agent.prompts import build_system_prompt
     from meeting.interfaces import AgentConfig, CheckpointPayload
-    from services.components import meeting_agent_payload_dir
+    from services.update.components import meeting_agent_payload_dir
     from services.settings import resolve_meeting_agent_core, resolve_meeting_llm_endpoint, resolve_meeting_llm_model, resolve_meeting_llm_provider
 
     mid = args.meetings[0]

@@ -10,14 +10,15 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QDialog
 
 from meeting.interfaces import CHANNEL_LOOPBACK, CHANNEL_MIC, CaptureBlock
-from services import meeting_setup
+from services.ai import meeting_setup
 from services.settings import SettingsKey
 from ui_qt.dialogs import meeting_setup as ui
 
 
 @pytest.mark.parametrize("cached", [False, True])
 def test_inspect_models_checks_selected_meeting_runtime(monkeypatch, cached):
-    from services import components, hf_access
+    from services.update import components
+    from services.speech import hf_access
     from services.local_asr import catalog
 
     monkeypatch.setattr(meeting_setup.settings_manager, "load_all_settings", lambda: {
@@ -44,7 +45,8 @@ def test_inspect_models_checks_selected_meeting_runtime(monkeypatch, cached):
 def test_remote_setup_uses_meeting_engine_and_speaker_capabilities(
     monkeypatch, available, model, expected_error,
 ):
-    from services import components, hf_access
+    from services.update import components
+    from services.speech import hf_access
     from services.remote_asr import meeting_client
 
     monkeypatch.setattr(meeting_setup.settings_manager, "load_all_settings", lambda: {
@@ -79,7 +81,8 @@ def test_remote_setup_uses_meeting_engine_and_speaker_capabilities(
 
 @pytest.mark.parametrize("available", [True, False])
 def test_local_speaker_setup_follows_runtime_fallback(monkeypatch, available):
-    from services import components, hf_access
+    from services.update import components
+    from services.speech import hf_access
     from services.remote_asr import meeting_client
 
     monkeypatch.setattr(meeting_setup.settings_manager, "load_all_settings", lambda: {
@@ -100,7 +103,8 @@ def test_local_speaker_setup_follows_runtime_fallback(monkeypatch, available):
 
 
 def test_prepare_installs_only_missing_files_and_releases_claims(monkeypatch):
-    from services import components, hf_access
+    from services.update import components
+    from services.speech import hf_access
 
     plan = meeting_setup.ModelSetup("Parakeet", "parakeet-v3", "asr-nvidia-cpu", True)
     ready = meeting_setup.ModelSetup("Parakeet")
@@ -131,7 +135,7 @@ def test_prepare_installs_only_missing_files_and_releases_claims(monkeypatch):
 
 
 def test_prepare_honors_offline_policy(monkeypatch):
-    from services import hf_access
+    from services.speech import hf_access
 
     plan = meeting_setup.ModelSetup("Whisper base", "base")
     monkeypatch.setattr(meeting_setup, "inspect_models", lambda: plan)
@@ -150,7 +154,7 @@ def test_prepare_honors_offline_policy(monkeypatch):
 @pytest.mark.parametrize("system_level,ready", [(1000, True), (100, False), (0, False)])
 def test_audio_check_routes_and_closes_both_devices(monkeypatch, platform, backend, system_level, ready):
     from meeting.capture import devices, sck_stream, sd_stream, soundcard_stream
-    from services import audio_devices
+    from services.audio import audio_devices
 
     monkeypatch.setattr(meeting_setup, "sys", SimpleNamespace(platform=platform))
     device = {"index": 0, "samplerate": 16000, "channels": 1, "name": "Desk mic"}
@@ -209,7 +213,7 @@ def test_setup_plays_its_own_sound_and_verifies_loopback(
 ):
     import sounddevice as sd
     from meeting.capture import devices, sck_stream, sd_stream
-    from services import audio_devices
+    from services.audio import audio_devices
 
     monkeypatch.setattr(meeting_setup, "sys", SimpleNamespace(platform="darwin"))
     monkeypatch.setattr(audio_devices, "load_priority", lambda: [])

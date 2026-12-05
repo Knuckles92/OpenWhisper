@@ -8,9 +8,9 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from services import recognition_context
+from services.speech import recognition_context
 from services.local_asr import nvidia
-from services.recognition_context import RecognitionContext
+from services.speech.recognition_context import RecognitionContext
 from tests.test_local_asr_languages import run_worker
 from transcriber.local_backend import LocalWhisperBackend, whisper_hints
 from transcriber.optional_backend import LocalSpeechBackend
@@ -92,7 +92,7 @@ class TestLocalWhisper:
 
 def test_a_dictation_reaches_whisper_with_hints_and_replacements(tmp_path):
     """Saved dictionary → job context → hotwords, then "sounds like" fixes the text."""
-    from services.dictation_pipeline import begin_job
+    from services.speech.dictation_pipeline import begin_job
     from services.runtime.transcription import TranscriptionRuntime
     from services.settings import SettingsKey, settings_manager
 

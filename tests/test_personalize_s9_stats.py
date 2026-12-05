@@ -12,15 +12,15 @@ TODAY = date(2026, 10, 6)
 
 
 def _stats():
-    return importlib.import_module("services.dictation_stats")
+    return importlib.import_module("services.storage.dictation_stats")
 
 
 def _db():
-    return importlib.import_module("services.database").db
+    return importlib.import_module("services.storage.database").db
 
 
 def _rows():
-    from services.models import DictationStat
+    from services.storage.models import DictationStat
 
     with _db().get_session() as session:
         return session.query(DictationStat).filter(DictationStat.entry_kind != "marker").all()
@@ -75,8 +75,8 @@ def test_local_times_convert_aware_times_and_keep_naive_ones():
 
 
 def test_a_saved_dictation_is_counted_from_its_entry():
-    from services.dictation_pipeline import record_stats
-    from services.history_manager import history_manager
+    from services.speech.dictation_pipeline import record_stats
+    from services.storage.history_manager import history_manager
 
     fields = dict(text="Hello, world.", raw_text="um hello world", model="base", audio_duration=3.0,
                   entry_kind="dictation", app_name="Slack", app_category="work",
@@ -259,8 +259,8 @@ def _history(entry_id, text, timestamp, **fields):
 
 
 def test_earlier_dictations_are_counted_once_on_first_load():
-    from services.history_manager import history_manager
-    from services.models import TranscriptionHistory
+    from services.storage.history_manager import history_manager
+    from services.storage.models import TranscriptionHistory
 
     stats = _stats()
     _history("legacy", "said this before", "2026-10-05T09:00:00", source_name="Quick Record",

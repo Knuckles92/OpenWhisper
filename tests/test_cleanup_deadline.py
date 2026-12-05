@@ -16,8 +16,8 @@ from unittest.mock import MagicMock, Mock
 import pytest
 from openai import OpenAI
 
-from services import transcript_cleanup
-from services.transcript_cleanup import CANCELED_REASON, TranscriptCleanup
+from services.cleanup import transcript_cleanup
+from services.cleanup.transcript_cleanup import CANCELED_REASON, TranscriptCleanup
 
 _COMPLETION = json.dumps({
     "id": "x", "object": "chat.completion", "created": 0, "model": "m",

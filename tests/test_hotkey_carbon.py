@@ -39,7 +39,7 @@ def setUpModule():
         "pynput.keyboard",
         reason="the Carbon backend imports pynput's keyboard backend at import time",
     )
-    carbon = importlib.import_module("services._hotkey_carbon")
+    carbon = importlib.import_module("services.input._hotkey_carbon")
 
 
 class FakeCarbon:

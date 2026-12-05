@@ -63,7 +63,7 @@ def model_format(backend: str) -> ModelFormat:
 
 def addable_backends() -> list[str]:
     """The engines with a runtime for this computer, which a custom model can use."""
-    from services.components import catalog_entry_for_platform
+    from services.update.components import catalog_entry_for_platform
 
     return [backend for backend in BACKENDS
             if catalog_entry_for_platform(runtime_id(backend, "cpu")) is not None]

@@ -17,8 +17,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 
-from services import focus_context, text_rewrite
-from services.dictation_pipeline import DictationJob, JobMode
+from services import focus_context
+from services.cleanup import text_rewrite
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.focus_context import FocusSnapshot
 from services.runtime import command
 from ui_qt.overlay_state import OverlayState
@@ -328,7 +329,7 @@ def quiet_sync(monkeypatch):
 
 
 def _dictation(text, raw=None):
-    history = importlib.import_module("services.history_manager").history_manager
+    history = importlib.import_module("services.storage.history_manager").history_manager
     return history.add_entry(text=text, raw_text=raw, model="base",
                              entry_kind="dictation", source_name="Quick Record")
 

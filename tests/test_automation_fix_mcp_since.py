@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from services.agent_mcp.app import create_app
 from services.automation import catalog, events
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings
 

@@ -18,7 +18,7 @@ from PyQt6.QtCore import QEvent, QPoint, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
 
-from services.installed_agents import AgentModel, InstalledAgent
+from services.ai.installed_agents import AgentModel, InstalledAgent
 from services.settings import MeetingAgentCore
 from ui_qt.widgets import agent_picker
 from ui_qt.widgets.agent_picker import (

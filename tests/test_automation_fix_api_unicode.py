@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from services.agent_mcp.app import create_app
 from services.automation import api, catalog, events, permissions
 from services.automation.control import LiveState, set_app_control
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 
 TOKEN = "live-api-unicode-token-" + "u" * 32
 AUTH = {"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"}

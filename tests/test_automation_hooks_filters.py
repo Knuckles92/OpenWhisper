@@ -15,9 +15,9 @@ import pytest
 from services import settings as settings_module
 from services.automation import events, filters
 from services.automation.models import AFTER_CLEANUP, BEFORE_CLEANUP, url_is_private
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.focus_context import AppIdentity, FocusSnapshot
-from services.recognition_context import RecognitionContext
+from services.speech.recognition_context import RecognitionContext
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings
 from tests.test_automation_hooks_webhooks import Answer, Receiver, closed_port

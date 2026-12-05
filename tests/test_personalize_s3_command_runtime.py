@@ -14,13 +14,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication
 
 from config import config
-from services import dictation_pipeline, dictionary, focus_context, synthetic_keys, text_rewrite
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech import dictation_pipeline
+from services.cleanup import dictionary, text_rewrite
+from services import focus_context
+from services.input import synthetic_keys
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.focus_context import AppIdentity, ContextCaptureService, FocusSnapshot, TextContext
 from services.runtime import command
 from services.runtime.command import CommandRuntime
 from services.settings import RecordingTriggerMode, SettingsKey
-from services.transcript_cleanup import CleanupInfo
+from services.cleanup.transcript_cleanup import CleanupInfo
 from tests.fakes.settings import InMemorySettings
 from tests.test_personalize_foundation_runtime import Signal
 from ui_qt.overlay_state import OverlayState

@@ -221,18 +221,18 @@ class RecordSync:
 
     @staticmethod
     def _session():
-        from services.database import db
+        from services.storage.database import db
 
         return db.get_session()
 
     def _row(self, kind: str, record_id: str):
-        from services.models import RecordSync as Row
+        from services.storage.models import RecordSync as Row
 
         with self._session() as session:
             return session.get(Row, (kind, record_id))
 
     def _rows(self, *, state: Optional[str] = None, action: Optional[str] = None) -> list:
-        from services.models import RecordSync as Row
+        from services.storage.models import RecordSync as Row
 
         with self._session() as session:
             query = session.query(Row)
@@ -243,7 +243,7 @@ class RecordSync:
             return query.order_by(Row.created_at).all()
 
     def _put(self, kind: str, record_id: str, **fields) -> None:
-        from services.models import RecordSync as Row
+        from services.storage.models import RecordSync as Row
 
         with self._session() as session:
             row = session.get(Row, (kind, record_id))
@@ -256,7 +256,7 @@ class RecordSync:
             row.updated_at = _now()
 
     def _drop(self, kind: str, record_id: str) -> None:
-        from services.models import RecordSync as Row
+        from services.storage.models import RecordSync as Row
 
         with self._session() as session:
             row = session.get(Row, (kind, record_id))
@@ -265,7 +265,7 @@ class RecordSync:
 
     def copies_on_host(self, kind: str, record_ids) -> set:
         """Which of ``record_ids`` the paired host also holds (kept on both)."""
-        from services.models import RecordSync as Row
+        from services.storage.models import RecordSync as Row
 
         ids = list(record_ids)
         pairing = remote_settings.load_client_pairing()

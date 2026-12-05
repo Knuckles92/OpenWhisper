@@ -17,11 +17,11 @@ _SELF_CLASSES = ("openwhisper", "openwhisper-ui-qa")
 
 
 def active_identity() -> Optional[AppIdentity]:
-    from services import hyprland
+    from services.system import hyprland
 
     if hyprland.available():
         return _hyprland_identity(hyprland.query("activewindow"))
-    from services.desktop_session import is_wayland_session
+    from services.system.desktop_session import is_wayland_session
 
     if is_wayland_session():
         return None

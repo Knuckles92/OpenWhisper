@@ -5,17 +5,18 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
-from typing import Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from PyQt6.QtCore import QObject, pyqtSignal, QTimer
 
 from config import config
-from services.components import component_coordinator
-from services.database import db
-from services import credentials, dictionary
-from services.recorder import AudioRecorder
+from services.update.components import component_coordinator
+from services.storage.database import db
+from services.storage import credentials
+from services.cleanup import dictionary
+from services.audio.recorder import AudioRecorder
 from services.runtime import (
     HotkeyRuntime,
     MeetingRuntime,
@@ -26,10 +27,16 @@ from services.runtime.command import CommandRuntime
 from services.runtime.components import ComponentRuntime
 from services.runtime.models import ModelRuntime
 from services.runtime.remote import RemoteRuntime
+from services.runtime.state import (
+    HotkeyWatchdogState,
+    MeetingState,
+    PendingTranscriptionState,
+    StreamingState,
+)
 from services.runtime.updater import UpdaterRuntime
 from services.runtime.walkthrough import WalkthroughRuntime
 from services.actions.runtime import ActionRuntime
-from services.dictation_pipeline import JobMode
+from services.speech.dictation_pipeline import JobMode
 from services.settings import (
     seed_new_install_settings,
     settings_manager,
@@ -175,14 +182,14 @@ class ApplicationController(QObject):
         self._shutdown_cancel = threading.Event()
         self._shutting_down = False
         self._backup_in_progress = False
-        self.backup_coordinator = None
+        self.backup_coordinator: Optional[Any] = None
         self.executor = ThreadPoolExecutor(max_workers=2)
         self._startup_executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="database-startup"
         )
         self._startup_database_requested = False
         self._startup_database_ready = False
-        self._startup_recovery_future = None
+        self._startup_recovery_future: Optional[Future[None]] = None
         self.persistence_executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="history-save"
         )
@@ -200,32 +207,20 @@ class ApplicationController(QObject):
         self._walkthrough_library_busy = False
 
         self.hotkey_manager = None
-        self.streaming_transcriber = None
-        self._streaming_backend = None
         self.transcription_backends: Dict[str, TranscriptionBackend] = {}
         self.current_backend: Optional[TranscriptionBackend] = None
         self._current_model_name = config.DEFAULT_BACKEND
 
-        self._streaming_enabled = False
-
-        self._pending_audio_path: Optional[str] = None
-        self._pending_audio_duration: Optional[float] = None
-        self._pending_file_size: Optional[int] = None
-        self._pending_source_name: Optional[str] = None
-        # The streaming preview's text for the current job, kept only so an
-        # empty full-pass result can still show the user what was said.
-        self._pending_streaming_text: str = ""
-        self._transcription_start_time: Optional[float] = None
-        self._transcription_elapsed: Optional[float] = None
-        # Where a remote engine's pass spent its time (a RemoteTiming).
-        self._remote_timing = None
+        self.streaming_state = StreamingState()
+        self.transcription_state = PendingTranscriptionState()
+        self.hotkey_watchdog_state = HotkeyWatchdogState()
+        self.meeting_state = MeetingState()
 
         # Debounced, background whisper reload. The ~1s model swap (cleanup +
         # load) must not run on the UI thread, and rapid combo changes are
         # coalesced into a single reload via this single-shot timer.
         self._engine_lock = threading.RLock()
         self._reload_in_flight = False
-        self._pending_streaming_setup = False
         # True while the local Whisper model has been released so a
         # Meeting Mode consumer can load its own. Only ``release_local_engine``
         # sets it, so an API-only user (whose local model never loaded) is
@@ -248,18 +243,20 @@ class ApplicationController(QObject):
 
         self.update_readiness_error = ""
 
-        # Exclusive mode: True while a meeting session runs; dictation start
-        # paths and engine reloads refuse while set (owned by MeetingRuntime).
-        self.meeting_active = False
-
-        self.hotkey_runtime = HotkeyRuntime(self)
-        self.streaming_runtime = StreamingRuntime(self)
-        self.transcription_runtime = TranscriptionRuntime(self)
+        self.hotkey_runtime = HotkeyRuntime(
+            self, watchdog_state=self.hotkey_watchdog_state
+        )
+        self.streaming_runtime = StreamingRuntime(self, state=self.streaming_state)
+        self.transcription_runtime = TranscriptionRuntime(
+            self,
+            state=self.transcription_state,
+            streaming_state=self.streaming_state,
+        )
         self.command_runtime = CommandRuntime(self)
         self.action_runtime = ActionRuntime(self)
         self.walkthrough_runtime = WalkthroughRuntime(self)
         self._preview_events = PreviewEvents(self.transcription_runtime.publish_preview)
-        self.meeting_runtime = MeetingRuntime(self)
+        self.meeting_runtime = MeetingRuntime(self, state=self.meeting_state)
         self.remote = RemoteRuntime(self)
         self.models = ModelRuntime(self)
         self.components = ComponentRuntime(self)
@@ -273,6 +270,191 @@ class ApplicationController(QObject):
         # Streaming (and its optional preview-model load) waits until the main
         # window is shown — see notify_main_ui_ready.
         self.hotkey_runtime.setup_hook_watchdog()
+
+    # ---- Explicit state compatibility accessors ----
+
+    def _get_streaming_state(self) -> StreamingState:
+        return self.__dict__.setdefault("streaming_state", StreamingState())
+
+    def _get_transcription_state(self) -> PendingTranscriptionState:
+        return self.__dict__.setdefault(
+            "transcription_state", PendingTranscriptionState()
+        )
+
+    def _get_meeting_state(self) -> MeetingState:
+        return self.__dict__.setdefault("meeting_state", MeetingState())
+
+    def _get_watchdog_state(self) -> HotkeyWatchdogState:
+        return self.__dict__.setdefault(
+            "hotkey_watchdog_state", HotkeyWatchdogState()
+        )
+
+    @property
+    def streaming_transcriber(self):
+        return self._get_streaming_state().transcriber
+
+    @streaming_transcriber.setter
+    def streaming_transcriber(self, value) -> None:
+        self._get_streaming_state().transcriber = value
+
+    @property
+    def _streaming_backend(self):
+        return self._get_streaming_state().backend
+
+    @_streaming_backend.setter
+    def _streaming_backend(self, value) -> None:
+        self._get_streaming_state().backend = value
+
+    @property
+    def _streaming_enabled(self) -> bool:
+        return self._get_streaming_state().enabled
+
+    @_streaming_enabled.setter
+    def _streaming_enabled(self, value: bool) -> None:
+        self._get_streaming_state().enabled = value
+
+    @property
+    def _pending_streaming_setup(self) -> bool:
+        return self._get_streaming_state().pending_setup
+
+    @_pending_streaming_setup.setter
+    def _pending_streaming_setup(self, value: bool) -> None:
+        self._get_streaming_state().pending_setup = value
+
+    @property
+    def _pending_audio_path(self) -> Optional[str]:
+        return self._get_transcription_state().audio_path
+
+    @_pending_audio_path.setter
+    def _pending_audio_path(self, value: Optional[str]) -> None:
+        self._get_transcription_state().audio_path = value
+
+    @property
+    def _pending_audio_duration(self) -> Optional[float]:
+        return self._get_transcription_state().audio_duration
+
+    @_pending_audio_duration.setter
+    def _pending_audio_duration(self, value: Optional[float]) -> None:
+        self._get_transcription_state().audio_duration = value
+
+    @property
+    def _pending_file_size(self) -> Optional[int]:
+        return self._get_transcription_state().file_size
+
+    @_pending_file_size.setter
+    def _pending_file_size(self, value: Optional[int]) -> None:
+        self._get_transcription_state().file_size = value
+
+    @property
+    def _pending_source_name(self) -> Optional[str]:
+        return self._get_transcription_state().source_name
+
+    @_pending_source_name.setter
+    def _pending_source_name(self, value: Optional[str]) -> None:
+        self._get_transcription_state().source_name = value
+
+    @property
+    def _pending_streaming_text(self) -> str:
+        return self._get_transcription_state().streaming_text
+
+    @_pending_streaming_text.setter
+    def _pending_streaming_text(self, value: str) -> None:
+        self._get_transcription_state().streaming_text = value
+
+    @property
+    def _transcription_start_time(self) -> Optional[float]:
+        return self._get_transcription_state().start_time
+
+    @_transcription_start_time.setter
+    def _transcription_start_time(self, value: Optional[float]) -> None:
+        self._get_transcription_state().start_time = value
+
+    @property
+    def _transcription_elapsed(self) -> Optional[float]:
+        return self._get_transcription_state().elapsed
+
+    @_transcription_elapsed.setter
+    def _transcription_elapsed(self, value: Optional[float]) -> None:
+        self._get_transcription_state().elapsed = value
+
+    @property
+    def _remote_timing(self):
+        return self._get_transcription_state().remote_timing
+
+    @_remote_timing.setter
+    def _remote_timing(self, value) -> None:
+        self._get_transcription_state().remote_timing = value
+
+    @property
+    def meeting_active(self) -> bool:
+        return self._get_meeting_state().active
+
+    @meeting_active.setter
+    def meeting_active(self, value: bool) -> None:
+        self._get_meeting_state().active = value
+
+    @property
+    def _watchdog_interval_ms(self) -> int:
+        return self._get_watchdog_state().interval_ms
+
+    @_watchdog_interval_ms.setter
+    def _watchdog_interval_ms(self, value: int) -> None:
+        self._get_watchdog_state().interval_ms = value
+
+    @property
+    def _sleep_gap_threshold_sec(self) -> float:
+        return self._get_watchdog_state().sleep_gap_threshold_sec
+
+    @_sleep_gap_threshold_sec.setter
+    def _sleep_gap_threshold_sec(self, value: float) -> None:
+        self._get_watchdog_state().sleep_gap_threshold_sec = value
+
+    @property
+    def _expected_watchdog_time(self) -> float:
+        return self._get_watchdog_state().expected_time
+
+    @_expected_watchdog_time.setter
+    def _expected_watchdog_time(self, value: float) -> None:
+        self._get_watchdog_state().expected_time = value
+
+    @property
+    def _last_rehook_time(self) -> float:
+        return self._get_watchdog_state().last_rehook_time
+
+    @_last_rehook_time.setter
+    def _last_rehook_time(self, value: float) -> None:
+        self._get_watchdog_state().last_rehook_time = value
+
+    @property
+    def _watchdog_timer(self):
+        return self._get_watchdog_state().timer
+
+    @_watchdog_timer.setter
+    def _watchdog_timer(self, value) -> None:
+        self._get_watchdog_state().timer = value
+
+    @property
+    def _periodic_refresh_interval_ms(self) -> int:
+        return self._get_watchdog_state().periodic_refresh_interval_ms
+
+    @_periodic_refresh_interval_ms.setter
+    def _periodic_refresh_interval_ms(self, value: int) -> None:
+        self._get_watchdog_state().periodic_refresh_interval_ms = value
+
+    @property
+    def _periodic_refresh_timer(self):
+        return self._get_watchdog_state().periodic_refresh_timer
+
+    @_periodic_refresh_timer.setter
+    def _periodic_refresh_timer(self, value) -> None:
+        self._get_watchdog_state().periodic_refresh_timer = value
+
+    def set_active_backend(self, model_value: str) -> TranscriptionBackend:
+        """Select ``model_value`` as the active speech backend and return it."""
+        backend = self.transcription_backends[model_value]
+        self.current_backend = backend
+        self._current_model_name = model_value
+        return backend
 
     def _setup_transcription_backends(
         self, local_backend: Optional[LocalWhisperBackend] = None
@@ -586,7 +768,7 @@ class ApplicationController(QObject):
         finally:
             self._finish_speech_reload(warm)
 
-    def _reload_selected_engine(self) -> Optional[TranscriptionBackend]:
+    def _reload_selected_engine(self) -> Optional[Any]:
         """Reload the selected engine under the engine lock.
 
         Returns the optional speech engine that ``_reload_worker`` still has
@@ -610,13 +792,13 @@ class ApplicationController(QObject):
                 self.engine_busy_changed.emit(False)
             return None
 
-    def _finish_speech_reload(self, selected) -> None:
+    def _finish_speech_reload(self, selected: Any) -> None:
         if self._shutting_down:
             return
         with self._reload_handoff_lock:
             self._reload_in_flight = False
             restore, self._restore_after_reload = self._restore_after_reload, False
-        unloaded = selected is self.current_backend and not selected.is_available()
+        unloaded = selected is self.current_backend and selected is not None and not selected.is_available()
         if restore and unloaded and not self.is_meeting_active():
             # A lease closed this worker during its warmup and was returned
             # before the reload finished, so nothing else would load it again.
@@ -651,7 +833,9 @@ class ApplicationController(QObject):
                 return
             local_backend = self.transcription_backends.get("local_whisper")
             if local_backend:
-                local_backend.reload_model()
+                reload_fn = getattr(local_backend, "reload_model", None)
+                if callable(reload_fn):
+                    reload_fn()
                 info = getattr(local_backend, "device_info", "")
                 self.device_info_update.emit(info, local_backend.is_available())
                 if (
@@ -661,7 +845,7 @@ class ApplicationController(QObject):
                     # Cache-first load found no local copy; route through the
                     # consent flow instead of downloading silently.
                     self.status_update.emit(
-                        f"Model '{local_backend.model_name}' is not downloaded"
+                        f"Model '{getattr(local_backend, 'model_name', '')}' is not downloaded"
                     )
                     self.ensure_local_model_available()
                 else:
@@ -791,7 +975,7 @@ class ApplicationController(QObject):
         return bool(backend and getattr(backend, "is_transcribing", False))
 
     def setup_backup(self) -> None:
-        from services.backup_manager import BackupCoordinator
+        from services.storage.backup_manager import BackupCoordinator
 
         self.backup_coordinator = BackupCoordinator(
             self, acquire=self._acquire_backup, release=self._release_backup,
@@ -876,7 +1060,7 @@ class ApplicationController(QObject):
     def _on_restore_staged(self, _path, error):
         if not error and not self._shutting_down:
             from PyQt6.QtWidgets import QApplication
-            from services.backup_startup import RESTART_EXIT_CODE
+            from services.storage.backup_startup import RESTART_EXIT_CODE
 
             # main.py relaunches only after bootstrap closes every data writer.
             QApplication.exit(RESTART_EXIT_CODE)
@@ -984,7 +1168,7 @@ class ApplicationController(QObject):
         load it.
         """
         try:
-            from services.cleanup_profiles import cleanup_may_run
+            from services.cleanup.cleanup_profiles import cleanup_may_run
 
             targets = []
             prepare = getattr(self.current_backend, "prepare_client", None)
@@ -1417,7 +1601,7 @@ class ApplicationController(QObject):
         _attempt(lambda: db.close(), "Error closing database")
 
         logger.info("Application controller cleaned up")
-        from services.diagnostics import record_metrics
+        from services.system.diagnostics import record_metrics
         record_metrics(shutdown_s=time.perf_counter() - shutdown_started)
 
     def _stop_automation(self) -> None:
@@ -1487,7 +1671,8 @@ def _cleanup_if_present(resource) -> None:
 
 
 def _stop_playback_and_focus_capture() -> None:
-    from services import audio_player, focus_context
+    from services.audio import audio_player
+    from services import focus_context
 
     audio_player.stop_playback()
     # Its capture threads hold accessibility (COM) objects that must
