@@ -437,7 +437,7 @@ def _steps(stage: str, job, settings: Mapping, *, saved: bool = True,
 def _context(job, settings: Mapping) -> tuple[Optional[str], Optional[dict]]:
     """The job's language and app, from what is known now (never waits)."""
     try:
-        from services import dictation_pipeline
+        from services.speech import dictation_pipeline
         from services.automation.catalog import app_from_fields
 
         fields = dictation_pipeline.history_fields(job, None, live=True, settings=settings)

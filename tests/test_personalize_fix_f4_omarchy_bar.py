@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from services.omarchy_controls import OmarchyControls
+from services.system.omarchy_controls import OmarchyControls
 
 ROOT = Path(__file__).resolve().parents[1]
 QML = (ROOT / "integrations" / "omarchy" / "OpenWhisper.qml").read_text(encoding="utf-8")

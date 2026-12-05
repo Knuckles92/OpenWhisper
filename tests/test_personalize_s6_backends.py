@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 import services.settings  # noqa: F401  (bind the real settings before stubbed configs)
-from services import _hotkey_common, _mouse_hook_win
+from services.input import _hotkey_common, _mouse_hook_win
 from services.settings import RecordingTriggerMode
 from tests.test_push_hold_recording import (
     SETTLE_SECONDS,
@@ -400,7 +400,7 @@ def test_mouse_hook_leaves_unclaimed_and_injected_buttons_to_the_app():
 def test_mouse_hook_thread_installs_dispatches_and_unhooks(monkeypatch):
     recorded = []
     monkeypatch.setattr(
-        "services.diagnostics.record_metrics", lambda **values: recorded.append(values)
+        "services.system.diagnostics.record_metrics", lambda **values: recorded.append(values)
     )
     user32 = _FakeUser32()
     delivered = _CallbackLog()
@@ -651,7 +651,7 @@ def _load_carbon_module():
     pynput_pkg = types.ModuleType("pynput")
     pynput_pkg.keyboard = keyboard_stub
     spec = importlib.util.spec_from_file_location(
-        "test_personalize_s6_carbon", ROOT / "services" / "_hotkey_carbon.py"
+        "test_personalize_s6_carbon", ROOT / "services" / "input" / "_hotkey_carbon.py"
     )
     module = importlib.util.module_from_spec(spec)
     with patch.dict(sys.modules, {"pynput": pynput_pkg, "pynput.keyboard": keyboard_stub}):
@@ -673,7 +673,7 @@ def test_carbon_skips_side_buttons_and_unset_actions():
 
 @pytest.mark.parametrize("hotkey", ["mouse4", "ctrl+mouse5"])
 def test_hyprland_refuses_side_buttons(hotkey):
-    from services.omarchy_controls import binding_key
+    from services.system.omarchy_controls import binding_key
 
     with pytest.raises(ValueError, match="Unsupported shortcut"):
         binding_key(hotkey)

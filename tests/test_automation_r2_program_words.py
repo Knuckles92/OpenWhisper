@@ -25,7 +25,7 @@ from services.actions.model import Action, ActionKind
 from services.actions.runtime import ActionResult, program_words_allowed
 from services.automation import catalog, filters
 from services.automation.models import AFTER_CLEANUP, BEFORE_CLEANUP
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.settings import SettingsKey
 from tests import test_automation_actions_runtime as base
 from tests.test_automation_hooks_webhooks import Answer, Receiver

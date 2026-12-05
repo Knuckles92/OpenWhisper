@@ -1,9 +1,9 @@
 """The Stats charts give screen readers each column's words."""
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from tests import test_personalize_s9_stats_dialog as stats_tests
 
-TODAY = date.today()
+TODAY = stats_tests.TODAY
 _stats = stats_tests._stats
 synchronous = stats_tests.synchronous
 

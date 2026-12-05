@@ -149,7 +149,7 @@ class WhisperEngine(HostEngine):
         }
 
     def transcribe(self, audio, language, *, phrases=()):
-        from services.recognition_context import hotwords
+        from services.speech.recognition_context import hotwords
 
         model = self.backend.model
         if model is None:
@@ -194,8 +194,8 @@ def host_models() -> list:
     for that engine. Each entry is ``{family, model, label}``, with labels
     as ``describe()`` gives them, grouped by engine with Whisper last.
     """
-    from services.components import is_installed
-    from services.hf_access import resolve_model_repo, scan_cached_models
+    from services.update.components import is_installed
+    from services.speech.hf_access import resolve_model_repo, scan_cached_models
     from services.local_asr import cache
     from services.local_asr.catalog import (
         BUILTIN_MODELS,

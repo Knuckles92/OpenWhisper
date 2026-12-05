@@ -15,9 +15,9 @@ from PyQt6.QtCore import QEvent, Qt, QMimeData, QUrl, QPointF
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 
 from config import config
-from services.audio_processor import AudioFilePreview, UnreadableAudioError
-from services.batch_upload import BatchRelation
-from services.format_utils import format_sample_rate
+from services.audio.audio_processor import AudioFilePreview, UnreadableAudioError
+from services.speech.batch_upload import BatchRelation
+from services.cleanup.format_utils import format_sample_rate
 from ui_qt.overlay_state import OverlayState
 from ui_qt.widgets.transcription_progress import (
     ProgressStage,
@@ -621,7 +621,7 @@ class TestUploadFileTab:
         assert viewer.shown_text() == ""
 
     def test_viewer_receives_completed_batch_structure(self, tmp_path):
-        from services.batch_upload import (
+        from services.speech.batch_upload import (
             BatchItem,
             BatchItemResult,
             BatchResult,
@@ -1890,7 +1890,7 @@ class TestChunkCountFollowsTheEngine:
 
     @pytest.fixture
     def decodes(self, monkeypatch):
-        from services.audio_processor import audio_processor
+        from services.audio.audio_processor import audio_processor
 
         decoded = []
         original = audio_processor._load_audio_metadata

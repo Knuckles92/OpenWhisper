@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy import inspect
 
-from services.models import FAILED_RECORDING_KIND, HISTORY_CONTEXT_COLUMNS, DictationStat, TranscriptionHistory
+from services.storage.models import FAILED_RECORDING_KIND, HISTORY_CONTEXT_COLUMNS, DictationStat, TranscriptionHistory
 
 CONTEXT = {
     "app_id": "outlook.exe",
@@ -60,9 +60,9 @@ def test_v16_database_gains_the_context_columns_and_stats_table(tmp_path):
     db_path = str(tmp_path / "legacy_v16.db")
     _v16_database(db_path)
 
-    from services.database import SCHEMA_VERSION, DatabaseManager
+    from services.storage.database import SCHEMA_VERSION, DatabaseManager
 
-    assert SCHEMA_VERSION == 22
+    assert SCHEMA_VERSION == 23
     manager = DatabaseManager(db_path=db_path)
     try:
         with manager.engine.connect() as connection:
@@ -120,7 +120,7 @@ def test_only_known_context_columns_reach_the_model():
 
 
 def test_history_manager_passes_context_through_and_drops_the_rest():
-    from services.history_manager import history_manager
+    from services.storage.history_manager import history_manager
 
     entry = history_manager.add_entry(
         text="Hello, world.",
@@ -138,7 +138,7 @@ def test_history_manager_passes_context_through_and_drops_the_rest():
 
 
 def test_failed_recording_retry_replaces_the_row_and_keeps_the_audio(db, tmp_path, monkeypatch):
-    from services import history_manager as history_module
+    from services.storage import history_manager as history_module
 
     sync = Mock()
     monkeypatch.setattr(history_module, "_record_sync", lambda: sync)
@@ -186,7 +186,7 @@ def test_dictation_stats_rows_round_trip(db):
 
 
 def test_history_export_carries_the_context_columns():
-    from services.history_export import serialize_history_entry
+    from services.storage.history_export import serialize_history_entry
 
     entry = TranscriptionHistory.create(text="Hello, world.", model="base", **CONTEXT)
     payload = serialize_history_entry(entry)

@@ -11,8 +11,8 @@ import pytest
 from PyQt6.QtCore import QCoreApplication, QEvent
 from PyQt6.QtWidgets import QApplication, QWidget
 
-from services import _hotkey_pynput as backend
-from services import accessibility_grant as grant
+from services.input import _hotkey_pynput as backend
+from services.input import accessibility_grant as grant
 from services.runtime import hotkeys
 from services.settings import SettingsKey, SettingsManager
 from ui_qt.dialogs import accessibility_dialog as setup
@@ -286,7 +286,7 @@ def test_reset_removes_only_this_apps_accessibility_entry(returncode, expected):
 
 
 def test_bundle_id_comes_from_the_frozen_app_only(tmp_path):
-    from services import app_update_macos
+    from services.update import app_update_macos
 
     with patch.object(app_update_macos, "running_bundle", return_value=None):
         assert grant._frozen_bundle_id() == ""

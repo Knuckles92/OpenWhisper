@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
-from services.models import FAILED_RECORDING_KIND, TranscriptionHistory
+from services.storage.models import FAILED_RECORDING_KIND, TranscriptionHistory
 from ui_qt.dialogs.history_entry_dialog import HistoryEntryDialog
 from ui_qt.widgets.history_sidebar import HistoryItemWidget
 

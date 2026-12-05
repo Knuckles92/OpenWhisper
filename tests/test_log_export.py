@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from config import config
-from services.log_export import (
+from services.system.log_export import (
     LEVEL_ERRORS,
     LEVEL_WARNINGS,
     available_log_dates,

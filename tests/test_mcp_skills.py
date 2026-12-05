@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from services.agent_mcp import setup, skills_ext
 from services.agent_mcp.app import create_app
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.settings import SettingsManager
 
 TOKEN = "mcp-skills-test-" + "b" * 32

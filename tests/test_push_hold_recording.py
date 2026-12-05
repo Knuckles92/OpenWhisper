@@ -67,7 +67,7 @@ def _load_windows_backend(held_modifiers=None):
             HOTKEY_DEBOUNCE_MS=300,
         )
     )
-    module_path = ROOT / "services" / "_hotkey_keyboard.py"
+    module_path = ROOT / "services" / "input" / "_hotkey_keyboard.py"
     spec = importlib.util.spec_from_file_location(
         "test_push_hold_keyboard_backend", module_path
     )
@@ -120,7 +120,7 @@ def _load_pynput_backend():
     pynput_pkg.keyboard = keyboard_ns
     pynput_kb = types.ModuleType("pynput.keyboard")
 
-    module_path = ROOT / "services" / "_hotkey_pynput.py"
+    module_path = ROOT / "services" / "input" / "_hotkey_pynput.py"
     spec = importlib.util.spec_from_file_location(
         "test_push_hold_pynput_backend", module_path
     )

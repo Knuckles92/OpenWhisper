@@ -13,8 +13,8 @@ import pytest
 from openai import OpenAI
 
 from config import config
-from services import typesafe
-from services.typesafe import TypeSafeJudge
+from services.ai import typesafe
+from services.ai.typesafe import TypeSafeJudge
 
 GOOD = {"answers": {"q": {"type": "noul", "noul": 0.9}}}
 
@@ -268,7 +268,7 @@ class TestCleanupRetryCap:
 
     @staticmethod
     def _cleaner(monkeypatch, status=500):
-        from services.transcript_cleanup import TranscriptCleanup
+        from services.cleanup.transcript_cleanup import TranscriptCleanup
 
         attempts = []
 
@@ -279,7 +279,7 @@ class TestCleanupRetryCap:
                                   json={"error": {"message": "synthetic"}})
 
         transport = httpx.MockTransport(handler)
-        monkeypatch.setattr("services.text_llm.OpenAI", functools.partial(
+        monkeypatch.setattr("services.ai.text_llm.OpenAI", functools.partial(
             OpenAI, http_client=httpx.Client(transport=transport)))
         return TranscriptCleanup(provider="openai", model="gpt-test", api_key="test-key"), attempts
 
@@ -313,7 +313,7 @@ class TestCleanupRetryCap:
 
     def test_other_clients_keep_the_sdk_default(self):
         from openai import DEFAULT_MAX_RETRIES
-        from services.text_llm import builtin_profile, create_openai_client
+        from services.ai.text_llm import builtin_profile, create_openai_client
 
         client = create_openai_client(builtin_profile("openai"), api_key="test-key")
         try:

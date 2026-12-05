@@ -8,7 +8,7 @@ from typing import Any
 from meeting.interfaces import OpResult, SavedMeetingRevision
 from meeting.state.patches import MAX_NAME_LEN, MAX_TEXT_LEN
 from meeting.stored import load_state, open_store
-from services.titles import TITLE_ERROR_MESSAGE
+from services.storage.titles import TITLE_ERROR_MESSAGE
 
 PAGE_SIZE = 50
 NOTE_CARDS = ("live_notes", "user_notes")

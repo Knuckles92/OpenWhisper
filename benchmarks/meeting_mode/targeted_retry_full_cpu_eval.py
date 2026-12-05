@@ -28,7 +28,7 @@ from benchmarks.meeting_mode.run import _load_pcm_wav, _score_result, decode_mee
 from benchmarks.meeting_mode.targeted_retry_cpu_slice_eval import _chunk_infos, _retry, _select
 from meeting.asr.engine import MeetingAsrEngine
 from meeting.persist.repository import SqlMeetingRepository
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "benchmarks" / "meeting_mode" / "data" / "ami"

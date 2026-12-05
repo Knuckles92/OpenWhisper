@@ -61,7 +61,7 @@ class TestSchema:
         conn.commit()
         conn.close()
 
-        from services.database import DatabaseManager, SCHEMA_VERSION
+        from services.storage.database import DatabaseManager, SCHEMA_VERSION
         from sqlalchemy import inspect, text
 
         for _ in range(3):
@@ -435,7 +435,7 @@ class TestWriteThrough:
         ])
         assert added.ok
 
-        from services.models import MeetingStateItem, MeetingEvent
+        from services.storage.models import MeetingStateItem, MeetingEvent
         with db.get_session() as session:
             items = session.query(MeetingStateItem).all()
             assert len(items) == 1
@@ -482,7 +482,7 @@ class TestWriteThrough:
             {"op": "upsert_participant", "display_name": "Sam",
              "evidence": ["sg_anchor"]},
         ])
-        from services.models import MeetingQuestion, MeetingParticipant
+        from services.storage.models import MeetingQuestion, MeetingParticipant
         with db.get_session() as session:
             assert session.query(MeetingQuestion).count() == 1
             participant = session.query(MeetingParticipant).one()

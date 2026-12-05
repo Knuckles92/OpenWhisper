@@ -24,16 +24,16 @@ from services.settings import (
     resolve_typesafe_enabled,
     resolve_typesafe_text_model,
 )
-from services.typesafe import OPENAI_ROUTE as OPENAI_DECISIONS_ROUTE
-from services.typesafe import OPENROUTER_ROUTE as JEV_OPENROUTER_ROUTE
-from services.typesafe import ROUTES as HOSTED_DECISION_ROUTES
-from services.typesafe import TEXT_MODEL_TIMEOUT_S
-from services.typesafe import TYPESAFE_ROUTE as JEV_TYPESAFE_ROUTE
-from services.typesafe import key_present as typesafe_key_present
-from services.typesafe import route_from_settings as typesafe_route_from_settings
-from services.typesafe import route_key as typesafe_route_key
-from services.typesafe import text_model_route as typesafe_text_model_route
-from services.typesafe import verify_key as typesafe_verify_key
+from services.ai.typesafe import OPENAI_ROUTE as OPENAI_DECISIONS_ROUTE
+from services.ai.typesafe import OPENROUTER_ROUTE as JEV_OPENROUTER_ROUTE
+from services.ai.typesafe import ROUTES as HOSTED_DECISION_ROUTES
+from services.ai.typesafe import TEXT_MODEL_TIMEOUT_S
+from services.ai.typesafe import TYPESAFE_ROUTE as JEV_TYPESAFE_ROUTE
+from services.ai.typesafe import key_present as typesafe_key_present
+from services.ai.typesafe import route_from_settings as typesafe_route_from_settings
+from services.ai.typesafe import route_key as typesafe_route_key
+from services.ai.typesafe import text_model_route as typesafe_text_model_route
+from services.ai.typesafe import verify_key as typesafe_verify_key
 from ui_qt.utils.icons import design_icon
 from ui_qt.utils.restyle import set_style_property
 from ui_qt.widgets import Button, InfoTile, SettingTile, WrappedLabel

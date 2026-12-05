@@ -5,7 +5,7 @@ import time
 import pytest
 from PyQt6.QtWidgets import QApplication, QDialog
 
-from services import speech_endpoints
+from services.speech import speech_endpoints
 from services.settings import SettingsKey, settings_manager
 from ui_qt.dialogs.speech_server_dialog import SpeechServerDialog
 from ui_qt.widgets import speech_server_controls

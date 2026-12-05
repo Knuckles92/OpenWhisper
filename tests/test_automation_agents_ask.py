@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from services import installed_agents
+from services.ai import installed_agents
 from services.actions import agents
-from services.installed_agents import InstalledAgent
+from services.ai.installed_agents import InstalledAgent
 
 WORDS = "What's 2+2? Ünïcödé 日本 \"quoted\" & | ; --help\nsecond line"
 CLAUDE = InstalledAgent("claude_code", "/agents/claude.exe", "2.1.296")

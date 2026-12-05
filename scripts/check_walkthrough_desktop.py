@@ -31,7 +31,7 @@ def _check_mac_auto_capture(app, card, keep_out):
     import AppKit
     import ScreenCaptureKit as sck
 
-    from services._mouse_monitor_mac import MouseClickMonitor
+    from services.input._mouse_monitor_mac import MouseClickMonitor
     from ui_qt.snap import export, macos
     from ui_qt.snap.annotations import Tool
     from ui_qt.snap.live import LiveAnnotations

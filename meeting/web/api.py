@@ -47,7 +47,7 @@ from meeting.stored import (
 from meeting.time_utils import meeting_duration_s
 from meeting.web.auth import resolve_role
 from meeting.web.ws import WsHub
-from services.titles import normalize_title
+from services.storage.titles import normalize_title
 
 logger = logging.getLogger(__name__)
 
@@ -829,7 +829,7 @@ def _register_insights_rerun_route(app: FastAPI, ctx: _AppContext) -> None:
                 detail="cannot re-run insights on the active meeting",
             )
         meeting = await ctx.saved_meeting(meeting_id)
-        from services.meeting_rerun import rerun_options
+        from services.ai.meeting_rerun import rerun_options
 
         options = await asyncio.to_thread(rerun_options, meeting)
         # Check-and-claim with no await between: a double-click cannot start
@@ -879,7 +879,7 @@ def _register_speakers_rerun_route(app: FastAPI, ctx: _AppContext) -> None:
                     "identification"
                 ),
             )
-        from services.meeting_rerun import resolve_speaker_pass
+        from services.ai.meeting_rerun import resolve_speaker_pass
 
         gate = await asyncio.to_thread(resolve_speaker_pass)
         if not gate.ok:
@@ -918,7 +918,7 @@ def _register_history_admin_routes(app: FastAPI, ctx: _AppContext) -> None:
         _refuse_rerun_while_busy(store)
         ctx.review_stores.pop(meeting_id, None)
         await ctx.saved_meeting(meeting_id)
-        from services.storage_paths import default_meetings_dir, meetings_dir
+        from services.storage.storage_paths import default_meetings_dir, meetings_dir
 
         options = getattr(engine, "options", None)
         meetings_root = getattr(options, "spool_root", None) or meetings_dir()

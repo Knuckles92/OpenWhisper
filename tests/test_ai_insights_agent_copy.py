@@ -8,8 +8,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication, QLabel
 
-from services import installed_agents
-from services.installed_agents import InstalledAgent
+from services.ai import installed_agents
+from services.ai.installed_agents import InstalledAgent
 from services.settings import MeetingAgentCore, SettingsKey, settings_manager
 from ui_qt.dialogs.meeting_consent_dialog import MeetingConsentDialog
 from ui_qt.widgets.meeting_mode_tab import ai_insights_destination

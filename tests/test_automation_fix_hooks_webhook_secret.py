@@ -3,7 +3,7 @@ secret back after Settings forgot it (review: lazy secret recreation)."""
 
 from __future__ import annotations
 
-from services import credentials
+from services.storage import credentials
 from services.automation import webhooks
 from services.automation.models import load_webhooks, webhook_secret_name
 from services.settings import SettingsKey

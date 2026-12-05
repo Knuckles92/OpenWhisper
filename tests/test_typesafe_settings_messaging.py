@@ -14,13 +14,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
 
-from services import credentials
+from services.storage import credentials
 from services.settings import SettingsKey, SettingsManager
 from ui_qt.dialogs import settings_api_keys
 from ui_qt.dialogs import settings_dialog as settings_dialog_module
 from ui_qt.dialogs import settings_fast_judgments
-from services.typesafe import CREDENTIAL_ENV as TYPESAFE_CREDENTIAL_ENV
-from services.typesafe import OPENAI_ROUTE, OPENROUTER_ROUTE
+from services.ai.typesafe import CREDENTIAL_ENV as TYPESAFE_CREDENTIAL_ENV
+from services.ai.typesafe import OPENAI_ROUTE, OPENROUTER_ROUTE
 from ui_qt.dialogs.settings_dialog import (
     MEETING_FAST,
     SettingsDialog,

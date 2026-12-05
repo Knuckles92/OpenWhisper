@@ -14,8 +14,8 @@ import pytest
 from PyQt6.QtWidgets import QApplication
 
 from meeting.persist.repository import SqlMeetingRepository
-from services import storage_paths
-from services.database import DatabaseManager
+from services.storage import storage_paths
+from services.storage.database import DatabaseManager
 from services.remote_asr.service import RemoteEngineService
 from services.remote_records.kinds import (
     DictationRecords,
@@ -24,7 +24,6 @@ from services.remote_records.kinds import (
 )
 from tests.fakes.remote import FakeEngine, no_real_tailscale  # noqa: F401
 from ui_qt.dialogs.settings_destinations import (
-    HOST_MODE,
     RECORDING,
     STORAGE,
     resolve_destination,

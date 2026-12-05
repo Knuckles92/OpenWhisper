@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from services.linux_deps import (
+from services.system.linux_deps import (
     MEETING_AUDIO_LIBRARIES,
     OPENWHISPER_RELEASES_URL,
     check_linux_dependencies,
@@ -179,7 +179,7 @@ class TestLinuxDeps(unittest.TestCase):
             ("libportaudio.so.2", {"apt": "libportaudio2"}),
         )
         with patch(
-            "services.linux_deps.probe_library",
+            "services.system.linux_deps.probe_library",
             side_effect=lambda name: name != "libEGL.so.1",
         ):
             missing = missing_libraries(required)
@@ -193,9 +193,9 @@ class TestLinuxDeps(unittest.TestCase):
         stream = io.StringIO()
         required = (("libEGL.so.1", {"apt": "libegl1", "dnf": "mesa-libEGL", "pacman": "libgl"}),)
         with patch.object(sys, "platform", "linux"), patch(
-            "services.linux_deps.REQUIRED_LIBRARIES", required
-        ), patch("services.linux_deps.probe_library", return_value=False), patch(
-            "services.linux_deps.detect_package_family", return_value="apt"
+            "services.system.linux_deps.REQUIRED_LIBRARIES", required
+        ), patch("services.system.linux_deps.probe_library", return_value=False), patch(
+            "services.system.linux_deps.detect_package_family", return_value="apt"
         ):
             status = check_linux_dependencies(stream=stream)
         self.assertEqual(status, 1)

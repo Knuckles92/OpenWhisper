@@ -19,8 +19,8 @@ _RUNTIME_FIELDS = {"device", "compute_type", "language"}
 
 def runtime_state(engine: dict) -> dict:
     """Describe saved choices separately from the device actually running."""
-    from services.components import gpu_runtime_available, is_installed
-    from services.gpu_info import nvidia_gpu
+    from services.update.components import gpu_runtime_available, is_installed
+    from services.system.gpu_info import nvidia_gpu
     from services.remote_asr.dependencies import dependency_options
 
     family = engine.get("family")

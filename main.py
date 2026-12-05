@@ -21,7 +21,7 @@ warnings.filterwarnings("ignore", message="pkg_resources is deprecated")
 def _is_client_only_edition() -> bool:
     """Return True when running the Client-Only OpenWhisper edition."""
     try:
-        from services.edition import is_client_only  # type: ignore[import-not-found]
+        from services.system.edition import is_client_only  # type: ignore[import-not-found]
 
         return bool(is_client_only())
     except ImportError:
@@ -32,7 +32,7 @@ def _run_package_self_test() -> None:
     """Import release-critical modules and initialize Qt without starting UI."""
     import importlib
 
-    from services.package_checks import check_multiprocessing
+    from services.system.package_checks import check_multiprocessing
 
     if getattr(sys, "frozen", False):
         check_multiprocessing()
@@ -40,7 +40,7 @@ def _run_package_self_test() -> None:
         # Source spawn reimports this entrypoint as __mp_main__, retaining
         # --self-test in argv. Use a clean interpreter so the probe cannot
         # recursively launch self-tests during its own bootstrap.
-        probe = "from services.package_checks import check_multiprocessing; check_multiprocessing()"
+        probe = "from services.system.package_checks import check_multiprocessing; check_multiprocessing()"
         subprocess.run(
             [sys.executable, "-c", probe],
             cwd=Path(__file__).resolve().parent,
@@ -55,7 +55,7 @@ def _run_package_self_test() -> None:
         "sqlalchemy.dialects.sqlite",
         "uvicorn",
         "services.agent_mcp.app",
-        "services.isolated_worker",
+        "services.audio.isolated_worker",
     ]
     if not _is_client_only_edition():
         modules = [
@@ -97,7 +97,7 @@ def _run_package_self_test() -> None:
 
     # The UI's lazy public exports and Settings pages are invisible to static
     # freeze analysis. Import each one so a missing screen also fails the build.
-    from services.package_checks import import_app_modules
+    from ui_qt.package_checks import import_app_modules
 
     import_app_modules()
 
@@ -108,7 +108,7 @@ def _run_package_self_test() -> None:
     from config import bundle_root
 
     root = Path(bundle_root())
-    from services.http_tls import verified_context
+    from services.system.http_tls import verified_context
 
     if not verified_context().get_ca_certs():
         raise RuntimeError("The application has no trusted HTTPS certificates.")
@@ -126,7 +126,7 @@ def _run_package_self_test() -> None:
     svg_icon = QIcon(str(root / "ui_qt/assets/check.svg"))
     if svg_icon.isNull():
         raise RuntimeError("Qt could not load the bundled SVG image plugin.")
-    from services.release_checks import run_workflow_smoke
+    from services.system.release_checks import run_workflow_smoke
 
     run_workflow_smoke()
     del qt_app
@@ -183,11 +183,11 @@ def _handle_early_cli() -> None:
         print(_USAGE, end="")
         raise SystemExit(0)
     if sys.argv[1:2] == ["--diagnostics"]:
-        from services.diagnostics import main as diagnostics_main
+        from services.system.diagnostics import main as diagnostics_main
 
         raise SystemExit(diagnostics_main(sys.argv[2:]))
     if sys.argv[1:2] == ["--export-log"]:
-        from services.log_export import main as export_log
+        from services.system.log_export import main as export_log
 
         raise SystemExit(export_log(sys.argv[2:]))
     if sys.argv[1:2] == ["--api"]:
@@ -206,7 +206,7 @@ def _handle_early_cli() -> None:
         main()
         raise SystemExit(0)
     if sys.argv[1:2] == ["--macos-update-helper"] and sys.platform == "darwin":
-        from services.app_update_macos import run_helper
+        from services.update.app_update_macos import run_helper
 
         raise SystemExit(run_helper(sys.argv[2:]))
     if sys.argv[1:] == ["--version"]:
@@ -219,12 +219,12 @@ def _handle_early_cli() -> None:
 def _handle_package_self_test() -> None:
     """Run the import test after platform DLL/library bootstrap is complete."""
     if sys.argv[1:] == ["--isolated-worker"]:
-        from services.isolated_worker import main as isolated_worker_main
+        from services.audio.isolated_worker import main as isolated_worker_main
 
         isolated_worker_main()
         raise SystemExit(0)
     if sys.argv[1:2] == ["--workflow-smoke"]:
-        from services.release_checks import run_workflow_smoke
+        from services.system.release_checks import run_workflow_smoke
         import json
 
         if len(sys.argv) > 3:
@@ -242,11 +242,11 @@ _handle_early_cli()
 
 # Turn off huggingface_hub telemetry before anything can import it; set_for_app
 # keeps the override off external programs and respects a user-set value.
-from services.process_env import set_for_app  # noqa: E402
+from services.system.process_env import set_for_app  # noqa: E402
 
 set_for_app("HF_HUB_DISABLE_TELEMETRY", "1", keep_existing=True)
 
-from services import native_libraries  # noqa: E402
+from services.system import native_libraries  # noqa: E402
 
 
 def _patch_subprocess_for_windows() -> None:
@@ -274,7 +274,7 @@ def _activate_downloadable_components() -> None:
     # only the app does it, since a mid-download staging dir is another
     # process's work in progress.
     try:
-        from services.components import prune_orphans
+        from services.update.components import prune_orphans
         prune_orphans()
     except Exception:
         # Logging is not configured yet; the last-resort handler prints this
@@ -283,7 +283,7 @@ def _activate_downloadable_components() -> None:
             "Could not settle interrupted component installs", exc_info=True
         )
     try:
-        from services.component_runtime import activate_components
+        from services.update.component_runtime import activate_components
         activate_components()
     except Exception:
         logging.getLogger(__name__).warning(
@@ -343,7 +343,7 @@ def _early_update_gate() -> None:
         return
     if sys.platform != "win32" or not getattr(sys, "frozen", False):
         return
-    from services.app_update_apply import (
+    from services.update.app_update_apply import (
         acquire_application_mutex_or_exit,
         maybe_exit_if_update_in_progress,
         recover_before_start,
@@ -367,7 +367,7 @@ _activate_downloadable_components()
 _patch_subprocess_for_windows()
 
 if sys.platform.startswith("linux"):
-    from services.linux_deps import check_linux_dependencies
+    from services.system.linux_deps import check_linux_dependencies
 
     if check_linux_dependencies() != 0:
         sys.exit(1)
@@ -379,7 +379,7 @@ _handle_package_self_test()
 # A restore must finish before the UI can import settings or open SQLite. Keep
 # the shared data lease for the process lifetime after any pending restore.
 from config import data_root
-from services.backup_startup import (
+from services.storage.backup_startup import (
     RESTART_EXIT_CODE,
     acquire_startup_data_lease,
     release_startup_data_lease,
@@ -606,7 +606,7 @@ __all__ = ["main"]
 
 
 if __name__ == "__main__":
-    from services.code_identity import remember_launch
+    from services.lifecycle.code_identity import remember_launch
 
     # What a later change on disk is measured against: see code_identity.
     remember_launch()
@@ -627,7 +627,7 @@ if __name__ == "__main__":
                 # The fresh process acquires these mutexes without waiting.
                 # Release them after cleanup or the child can exit before this
                 # process reaches os._exit().
-                from services.app_update_apply import release_application_mutex_for_setup
+                from services.update.app_update_apply import release_application_mutex_for_setup
 
                 release_application_mutex_for_setup()
             spawn_restart(__file__)

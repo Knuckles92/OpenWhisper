@@ -26,7 +26,7 @@ except ModuleNotFoundError as exc:  # pragma: no cover - exercised via runtime
 
 from meeting.web.api import create_app
 from meeting.web.ws import WsHub
-from services.asyncio_utils import quiet_connection_lost
+from services.system.asyncio_utils import quiet_connection_lost
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ def discover_lan_ipv4() -> Optional[str]:
     A LAN address over a VPN's, and never a Docker or VM bridge's; see
     ``services.lan_address``.
     """
-    from services.lan_address import discover_lan_ipv4 as discover
+    from services.system.lan_address import discover_lan_ipv4 as discover
 
     return discover()
 

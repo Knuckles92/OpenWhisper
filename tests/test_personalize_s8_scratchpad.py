@@ -15,9 +15,10 @@ from PyQt6.QtGui import QCursor, QTextCursor
 from PyQt6.QtWidgets import QApplication, QAbstractButton
 
 from config import config
-from services import focus_context, text_rewrite, text_transforms
+from services import focus_context
+from services.cleanup import text_rewrite, text_transforms
 from services.settings import SettingsKey, settings_manager
-from services.text_transforms import Transform
+from services.cleanup.text_transforms import Transform
 from ui_qt.widgets import scratchpad
 from ui_qt.widgets.scratchpad import ScratchpadWindow
 from tests.fakes.personalize import large_fonts

@@ -424,6 +424,7 @@ class RemoteConnection:
 
     def __init__(self, host: str, port: int, token: str, fingerprint: str, *,
                  alternates=(), timeout: float = CONNECT_TIMEOUT_S, history_enabled=None,
+                 meeting_intelligence_enabled=None,
                  reports_recording: bool = False):
         self.host = host
         self.port = port
@@ -432,6 +433,7 @@ class RemoteConnection:
         self._fingerprint = (fingerprint or "").upper()
         self._timeout = timeout
         self._history_enabled = history_enabled
+        self._meeting_intelligence_enabled = meeting_intelligence_enabled
         self._reports_recording = reports_recording
         self._lock = threading.Lock()
         self._state_lock = threading.Lock()
@@ -614,6 +616,10 @@ class RemoteConnection:
             }
             if self._history_enabled is not None:
                 hello.update(purpose="history", history_enabled=self._history_enabled is True)
+                if self._meeting_intelligence_enabled is not None:
+                    hello["meeting_intelligence_enabled"] = (
+                        self._meeting_intelligence_enabled is True
+                    )
             elif self._reports_recording:
                 hello["capabilities"] = {"recording_activity": True}
             try:

@@ -16,9 +16,9 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Tuple
-from services.agent_process import popen_agent
+from services.ai.agent_process import popen_agent
 
-from services.installed_agents import (
+from services.ai.installed_agents import (
     agent_child_env,
     agent_workspace_dir,
     kill_process_tree,

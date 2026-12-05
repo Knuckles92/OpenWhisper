@@ -45,7 +45,7 @@ def test_a_registered_gguf_is_a_model_of_its_engine_everywhere(tmp_path):
 
 
 def test_details_describe_the_file_without_inventing_a_publisher(tmp_path):
-    from services.model_catalog import get_model_details
+    from services.speech.model_catalog import get_model_details
 
     key = custom.register("nemotron", gguf(tmp_path / "n.gguf"), "Live one")
     details = get_model_details(key)
@@ -106,7 +106,7 @@ def test_moonshine_needs_its_size_and_passes_it_to_the_worker(tmp_path):
 
 
 def test_qwen_on_a_mac_takes_a_safetensors_folder(tmp_path):
-    with patch("services.components.current_platform_tag", return_value="darwin_arm64"):
+    with patch("services.update.components.current_platform_tag", return_value="darwin_arm64"):
         fmt = custom.model_format("qwen_asr")
         assert not fmt.gguf and fmt.weights == "*.safetensors"
         assert "config.json" in fmt.required and "model.safetensors" not in fmt.required
@@ -118,7 +118,7 @@ def test_qwen_on_a_mac_takes_a_safetensors_folder(tmp_path):
             custom.register("qwen_asr", folder)
         (folder / "model-00001-of-00002.safetensors").write_bytes(b"w")
         assert MODELS[custom.register("qwen_asr", folder)].backend == "qwen_asr"
-    with patch("services.components.current_platform_tag", return_value="win_amd64"):
+    with patch("services.update.components.current_platform_tag", return_value="win_amd64"):
         assert custom.model_format("qwen_asr").gguf
 
 
@@ -175,8 +175,8 @@ def test_a_host_never_offers_or_accepts_a_custom_model(tmp_path):
 
     assert key not in {choice["model"] for choice in model_choices()}
     # Runtime installed and the file present: it would load, yet isn't offered.
-    with patch("services.components.is_installed", return_value=True), \
-            patch("services.hf_access.scan_cached_models", return_value={}):
+    with patch("services.update.components.is_installed", return_value=True), \
+            patch("services.speech.hf_access.scan_cached_models", return_value={}):
         offered = engines.host_models()
     assert cache.is_cached(key)
     assert key not in {entry["model"] for entry in offered}
@@ -186,7 +186,7 @@ def test_a_host_never_offers_or_accepts_a_custom_model(tmp_path):
 
 def test_diagnostics_never_report_a_custom_model(tmp_path):
     from config import data_root
-    from services.diagnostics import collect_report
+    from services.system.diagnostics import collect_report
 
     key = custom.register("parakeet", gguf(tmp_path / "secret-name.gguf"), "Secret name")
     settings_manager.save_setting(SettingsKey.LOCAL_ASR_MODELS, {"parakeet": key})
@@ -197,7 +197,7 @@ def test_diagnostics_never_report_a_custom_model(tmp_path):
 
 
 def test_only_engines_with_a_runtime_here_can_take_a_custom_model():
-    with patch("services.components.current_platform_tag", return_value="win_amd64"):
+    with patch("services.update.components.current_platform_tag", return_value="win_amd64"):
         addable = custom.addable_backends()
     assert "parakeet" in addable and "parakeet_mlx" not in addable
 
@@ -211,14 +211,14 @@ def test_a_moved_custom_file_is_a_load_error_not_a_download_request(tmp_path):
     backend = LocalSpeechBackend("parakeet", key)
 
     assert not backend.is_model_missing
-    with patch("services.components.is_installed", return_value=True):
+    with patch("services.update.components.is_installed", return_value=True):
         backend.reload_model()
     assert not backend.is_available()
     assert "no longer at" in backend.last_error
 
 
 def test_downloads_lists_a_custom_model_with_remove_not_download(tmp_path, monkeypatch, qapp):
-    from services.hf_access import invalidate_cached_models_snapshot
+    from services.speech.hf_access import invalidate_cached_models_snapshot
     from ui_qt.dialogs import settings_downloads as downloads_module
 
     source = gguf(tmp_path / "mine.gguf")

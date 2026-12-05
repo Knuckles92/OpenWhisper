@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from services import _mouse_monitor_mac as mac
+from services.input import _mouse_monitor_mac as mac
 
 
 @pytest.fixture

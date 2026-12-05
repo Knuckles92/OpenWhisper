@@ -9,7 +9,7 @@ from benchmarks.live_preview import replay, aggregate
 from faster_whisper.audio import decode_audio
 import numpy as np
 from config import config
-from services.recognition_context import RecognitionContext
+from services.speech.recognition_context import RecognitionContext
 from transcriber.local_backend import LocalWhisperBackend
 
 

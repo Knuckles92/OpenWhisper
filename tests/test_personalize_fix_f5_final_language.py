@@ -4,7 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from services import dictation_language, dictation_pipeline, focus_context
+from services.speech import dictation_language, dictation_pipeline
+from services import focus_context
 from services.focus_context import FocusSnapshot
 from services.settings import SettingsKey
 from tests.test_personalize_foundation_runtime import OUTLOOK, FakeService, h  # noqa: F401

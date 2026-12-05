@@ -4,8 +4,8 @@ import threading
 import time
 import urllib.request
 
-from services import http_tls
-from services.http_tls import new_verified_context, verified_context
+from services.system import http_tls
+from services.system.http_tls import new_verified_context, verified_context
 
 
 def test_bundled_certificates_work_without_build_machine_paths(monkeypatch, tmp_path):

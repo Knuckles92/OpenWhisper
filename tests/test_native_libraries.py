@@ -1,5 +1,5 @@
 """Tests for the native-library search paths set up before Qt and CTranslate2."""
-from services import native_libraries
+from services.system import native_libraries
 
 
 def test_frozen_startup_reuses_cuda_dlls_from_an_older_bundle(

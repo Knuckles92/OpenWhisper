@@ -19,7 +19,7 @@ from ui_qt.walkthrough_paste import WalkthroughPaste
 
 @pytest.fixture
 def paste_case(tmp_path, _session_qt_application, monkeypatch):
-    from services import synthetic_keys
+    from services.input import synthetic_keys
     monkeypatch.setattr(synthetic_keys, "modifiers_held", lambda: False)
     folder = tmp_path / "walkthrough with spaces"
     folder.mkdir()
@@ -80,7 +80,7 @@ def test_ui_auto_paste_and_shortcut_share_two_part_delivery(paste_case, monkeypa
 
 
 def test_paste_requires_accessibility_permission(paste_case, monkeypatch):
-    monkeypatch.setattr("services.hotkey_manager.is_accessibility_trusted", lambda: False)
+    monkeypatch.setattr("services.input.hotkey_manager.is_accessibility_trusted", lambda: False)
     c = paste_case
     c.paste.start(c.result, c.target)
     assert c.sent == [] and not c.paste.busy
@@ -96,7 +96,7 @@ def test_interrupted_paste_never_sends_the_instructions(paste_case, monkeypatch,
     elif change == "clipboard":
         c.clipboard.setText("new user copy")
     elif change == "modifiers":
-        monkeypatch.setattr("services.synthetic_keys.modifiers_held", lambda: True)
+        monkeypatch.setattr("services.input.synthetic_keys.modifiers_held", lambda: True)
     else:
         c.paste.cancel()
     c.paste.timer.timeout.emit()
@@ -174,7 +174,7 @@ def test_virtual_key_shortcut_uses_os_modifiers(monkeypatch):
 
 
 def test_virtual_modifiers_are_waited_for_even_when_the_hook_misses_them(monkeypatch):
-    from services import synthetic_keys
+    from services.input import synthetic_keys
 
     monkeypatch.setattr(synthetic_keys, "_physical_key_reader", lambda: lambda vk: vk == 0x11)
     assert synthetic_keys._windows_modifiers_held()
@@ -185,7 +185,7 @@ def test_runtime_captures_target_and_waits_for_shortcut_release(monkeypatch, rel
     target = AppIdentity("chat", "Chat", pid=42, window="1")
     service = SimpleNamespace(current_identity=lambda: target)
     monkeypatch.setattr("services.focus_context.get_service", lambda: service)
-    monkeypatch.setattr("services.synthetic_keys.wait_for_modifiers_released", lambda: released)
+    monkeypatch.setattr("services.input.synthetic_keys.wait_for_modifiers_released", lambda: released)
     controller = SimpleNamespace(status_update=Mock())
     runtime = HotkeyRuntime(controller)
     runtime.paste_walkthrough_requested = Mock()

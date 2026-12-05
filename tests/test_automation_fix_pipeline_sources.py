@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import pytest
 
 from config import config
-from services.hotkey_conflicts import STANDARD, STANDARD_LABELS, hotkey_conflict
+from services.input.hotkey_conflicts import STANDARD, STANDARD_LABELS, hotkey_conflict
 from services.settings import SettingsKey
 
 # -- source (pipeline #8) --------------------------------------------------------
@@ -44,7 +44,7 @@ def test_the_tray_records_with_source_ui_and_the_shell_with_dbus():
 
 
 def test_an_omarchy_shell_click_records_with_source_dbus():
-    from services.omarchy_controls import OmarchyControls
+    from services.system.omarchy_controls import OmarchyControls
 
     ui = Mock()
     native = OmarchyControls(SimpleNamespace(
@@ -111,7 +111,7 @@ def test_http_client_loggers_only_warn(monkeypatch):
     monkeypatch.setattr(logging, "basicConfig", lambda **kw: None)
     monkeypatch.setattr(bootstrap, "_enable_crash_logging", lambda: None)
     monkeypatch.setattr(bootstrap, "_install_qt_message_handler", lambda: None)
-    import services.diagnostics as diagnostics
+    import services.system.diagnostics as diagnostics
 
     monkeypatch.setattr(diagnostics, "install_failure_capture", lambda: None)
     loggers = [logging.getLogger(name) for name in ("httpx", "httpcore")]

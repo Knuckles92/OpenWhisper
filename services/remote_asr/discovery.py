@@ -299,7 +299,7 @@ def broadcast_targets() -> List[str]:
     Windows sends 255.255.255.255 out of one card only, so each card's own
     broadcast address is what reaches the computers beside it.
     """
-    from services.lan_address import LAN, local_ipv4_addresses
+    from services.system.lan_address import LAN, local_ipv4_addresses
 
     targets = []
     for entry in local_ipv4_addresses():
@@ -398,7 +398,7 @@ def find_host(fingerprint: str, timeout: float = SEARCH_S) -> Optional[LanHost]:
 
 def sweep_addresses() -> List[str]:
     """Every other address of this computer's private /24s (its first two networks)."""
-    from services.lan_address import LAN, local_ipv4_addresses
+    from services.system.lan_address import LAN, local_ipv4_addresses
 
     networks = []
     addresses = []

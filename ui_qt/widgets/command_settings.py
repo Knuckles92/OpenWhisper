@@ -21,9 +21,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.hotkey_manager import format_hotkey_display
+from services.input.hotkey_manager import format_hotkey_display
 from services.settings import RecordingTriggerMode, SettingsKey, resolve_recording_trigger_mode
-from services.text_transforms import (
+from services.cleanup.text_transforms import (
     NAME_MAX_CHARS,
     STARTER_TRANSFORMS,
     Transform,

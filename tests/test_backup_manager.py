@@ -12,8 +12,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
 
-from services.backup import BackupCancelled, BackupInfo
-from services.backup_manager import BackupCoordinator, PREFERENCES_FILE
+from services.storage.backup import BackupCancelled, BackupInfo
+from services.storage.backup_manager import BackupCoordinator, PREFERENCES_FILE
 
 
 def _wait_for(predicate, timeout=3):

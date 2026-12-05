@@ -62,8 +62,8 @@ def bench_stop(results: dict, data: str, seconds: float, runs: int) -> None:
     import numpy as np
 
     from services.local_asr.audio import windows
-    from services.recorder import AudioRecorder
-    from services.recording_journal import RecordingJournal
+    from services.audio.recorder import AudioRecorder
+    from services.audio.recording_journal import RecordingJournal
 
     print(f"stop: a {seconds:g} s recording, stream closed -> audio ready to decode")
     rng = np.random.default_rng(0)
@@ -200,7 +200,7 @@ class _InstantTranscription(http.server.BaseHTTPRequestHandler):
 def bench_api(results: dict, data: str, seconds: float, runs: int) -> None:
     import wave
 
-    from services.isolated import IsolatedOpenAIClient
+    from services.audio.isolated import IsolatedOpenAIClient
 
     print(f"api: upload of a {seconds:g} s recording to a server on this computer")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _InstantTranscription)

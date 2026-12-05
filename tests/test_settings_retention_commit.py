@@ -14,7 +14,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from config import config
-from services.history_manager import HistoryManager
+from services.storage.history_manager import HistoryManager
 from services.settings import RecordingRetentionMode, SettingsKey, SettingsManager
 from ui_qt.dialogs import settings_dialog as settings_dialog_module
 from ui_qt.dialogs import settings_downloads as downloads_module
@@ -45,7 +45,7 @@ def open_settings(tmp_path):
         store.save_all_settings(values)
         manager = HistoryManager(recordings_folder=str(folder), max_recordings=None)
 
-        stack.enter_context(patch("services.history_manager.db", MagicMock()))
+        stack.enter_context(patch("services.storage.history_manager.db", MagicMock()))
         for module in (settings_dialog_module, models_module, downloads_module):
             stack.enter_context(patch.object(module, "settings_manager", store))
         stack.enter_context(

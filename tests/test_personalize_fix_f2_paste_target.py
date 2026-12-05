@@ -12,8 +12,9 @@ from concurrent.futures import Future
 import pytest
 from PyQt6.QtWidgets import QApplication
 
-from services import dictation_pipeline, focus_context
-from services.dictation_pipeline import DictationJob, JobMode, PasteTarget
+from services.speech import dictation_pipeline
+from services import focus_context
+from services.speech.dictation_pipeline import DictationJob, JobMode, PasteTarget
 from services.focus_context import FocusSnapshot, NullCaptureService, TextContext
 from services.focus_context._capture import CaptureService
 from services.settings import SettingsKey

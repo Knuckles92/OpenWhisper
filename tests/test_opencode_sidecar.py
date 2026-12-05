@@ -12,10 +12,10 @@ from meeting.agent.base import create_agent_core
 from meeting.agent.opencode_sidecar import OpenCodeSidecarAgent
 from meeting.agent.sidecar import PASS_NOTES, PASS_POLISH
 from meeting.interfaces import AgentConfig, CheckpointPayload, OpResult
-from services import components
-from services.component_leases import acquire_component, component_mutation
-from services.opencode_catalog import SDK_VERSION, BUN_VERSION
-from services.opencode_component import SUPPORTED_PLATFORMS, isolated_environment, runnable, runtime_name
+from services.update import components
+from services.update.component_leases import acquire_component, component_mutation
+from services.update.opencode_catalog import SDK_VERSION, BUN_VERSION
+from services.update.opencode_component import SUPPORTED_PLATFORMS, isolated_environment, runnable, runtime_name
 
 
 def test_factory_does_not_fall_back_when_opencode_missing():
@@ -186,7 +186,7 @@ def test_payload_resolution_and_initialize_are_platform_gated(monkeypatch):
 
 
 def test_catalog_offers_every_supported_platform_only_once_pinned():
-    from services.opencode_catalog import COMPONENT_VERSION, RELEASE_TAG
+    from services.update.opencode_catalog import COMPONENT_VERSION, RELEASE_TAG
     component = components.ComponentId.MEETING_AGENT_OPENCODE
     assert set(SUPPORTED_PLATFORMS) == {
         "win_amd64", "linux_x86_64", "linux_aarch64", "darwin_arm64", "darwin_x86_64",
@@ -206,7 +206,7 @@ def test_catalog_offers_every_supported_platform_only_once_pinned():
 
 
 def test_runtime_name_and_posix_executable_restore(tmp_path):
-    from services.opencode_component import restore_executable_bits
+    from services.update.opencode_component import restore_executable_bits
     assert runtime_name(True) == "bun.exe" and runtime_name(False) == "bun"
     (tmp_path / "bun").write_bytes(b"runtime")
     files = {"bun": "digest", "main.mjs": "digest"}
@@ -219,7 +219,7 @@ def test_runtime_name_and_posix_executable_restore(tmp_path):
 
 
 def test_payload_built_for_another_platform_is_rejected(monkeypatch, tmp_path):
-    from services.opencode_component import validate_payload
+    from services.update.opencode_component import validate_payload
     (tmp_path / "payload.json").write_text(json.dumps({
         "schema": 1, "sdk_version": SDK_VERSION, "bun_version": BUN_VERSION,
         "platform": "linux_aarch64", "files": {}}))
@@ -232,7 +232,7 @@ def test_payload_built_for_another_platform_is_rejected(monkeypatch, tmp_path):
 
 
 def test_payload_validation_rejects_incomplete_tree(tmp_path):
-    from services.opencode_component import validate_payload
+    from services.update.opencode_component import validate_payload
     assert not runnable(str(tmp_path))
     with pytest.raises(components.ComponentError):
         validate_payload(str(tmp_path))
@@ -308,7 +308,7 @@ def test_python_supervisor_with_packaged_sdk_all_meeting_passes():
 
 
 def test_stale_runtime_reaper_keeps_active_unmarked_and_linked_roots(monkeypatch, tmp_path):
-    from services.opencode_component import clean_stale_runtime_dirs
+    from services.update.opencode_component import clean_stale_runtime_dirs
     monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
     monkeypatch.setattr("meeting.recovery._pid_alive", lambda pid: pid == 111)
     for pid in (111, 222, 333):
@@ -370,8 +370,8 @@ def test_consolidation_gets_the_sidecar_budget_not_a_live_pass_limit(authorized_
 def test_pin_tool_copies_measured_pins_into_the_catalog(tmp_path):
     import importlib.util
     import runpy
-    from services import opencode_catalog
-    from services.opencode_catalog import COMPONENT_VERSION, archive_name
+    from services.update import opencode_catalog
+    from services.update.opencode_catalog import COMPONENT_VERSION, archive_name
     build = runpy.run_path(str(Path(__file__).resolve().parent.parent / "scripts/build_opencode_component.py"))
     catalog = tmp_path / "opencode_catalog.py"
     catalog.write_text(Path(opencode_catalog.__file__).read_text(encoding="utf-8"), encoding="utf-8")

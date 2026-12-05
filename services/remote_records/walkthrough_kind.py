@@ -316,7 +316,7 @@ class WalkthroughRecords:
         return os.path.join(self.root, "devices")
 
     def _device_folder(self, device_id: str) -> str:
-        from services.storage_paths import client_walkthroughs_dir
+        from services.storage.storage_paths import client_walkthroughs_dir
 
         safe_dev = _safe_device_id(device_id)
         folder = os.path.abspath(
@@ -327,7 +327,7 @@ class WalkthroughRecords:
         return folder
 
     def _device_folders(self, device_id: str) -> builtins.list[str]:
-        from services.storage_paths import client_known_walkthrough_dirs
+        from services.storage.storage_paths import client_known_walkthrough_dirs
 
         safe_dev = _safe_device_id(device_id)
         return client_known_walkthrough_dirs(safe_dev, default_captures_root=self.root)
@@ -440,7 +440,7 @@ class WalkthroughRecords:
             return False
 
     def owners(self) -> list:
-        from services.storage_paths import host_client_directories, host_save_directory
+        from services.storage.storage_paths import host_client_directories, host_save_directory
 
         candidate_ids: set[str] = set()
         base = self._devices_root()

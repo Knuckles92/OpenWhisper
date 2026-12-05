@@ -84,7 +84,7 @@ def child_env(extra: Optional[Mapping[str, str]] = None) -> dict[str, str]:
     removed (``services.installed_agents.agent_child_env``); ``extra`` is
     added on top.
     """
-    from services.installed_agents import agent_child_env
+    from services.ai.installed_agents import agent_child_env
 
     return agent_child_env({str(k): str(v) for k, v in (extra or {}).items()})
 
@@ -131,7 +131,7 @@ def run_once(argv: Sequence[str], stdin: bytes, *, timeout_s: float, cwd: str = 
     """
     import subprocess
 
-    from services.agent_process import kill_agent_process, popen_agent
+    from services.ai.agent_process import kill_agent_process, popen_agent
 
     args = [str(a) for a in (argv or ())]
     if not args or not args[0].strip():

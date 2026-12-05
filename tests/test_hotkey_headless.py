@@ -43,7 +43,7 @@ def test_ui_and_runtime_import_without_display_or_pynput_backend(wayland):
         """
 import sys
 
-import services.hotkey_manager as hotkeys
+import services.input.hotkey_manager as hotkeys
 import services.runtime.hotkeys
 import ui_qt.main_window
 
@@ -62,7 +62,7 @@ print("imports-ok")
 def test_wayland_hotkey_manager_degrades_to_local_controls():
     result = _run_without_display(
         """
-from services.hotkey_manager import HotkeyManager
+from services.input.hotkey_manager import HotkeyManager
 
 manager = HotkeyManager({"record_toggle": "ctrl+alt+r"})
 assert manager.backend_available is False

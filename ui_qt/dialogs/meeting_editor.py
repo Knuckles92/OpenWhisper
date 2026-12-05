@@ -33,7 +33,7 @@ from PyQt6.QtWidgets import (
 from meeting.editor import EditorPage
 from meeting.export.transcript_txt import format_clock, speaker_name
 from meeting.state.patches import MAX_NAME_LEN, MAX_TEXT_LEN
-from services.titles import normalize_title
+from services.storage.titles import normalize_title
 
 logger = logging.getLogger(__name__)
 

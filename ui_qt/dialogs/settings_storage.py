@@ -22,14 +22,13 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
-    QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from services import storage_paths
-from services.format_utils import format_file_size
+from services.cleanup.format_utils import format_file_size
+from services.storage import storage_paths
 from services.remote_asr import invite as remote_invite
 from ui_qt.dialogs.settings_destinations import HOST_MODE
 from ui_qt.dialogs.settings_host_mode import (

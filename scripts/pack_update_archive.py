@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from services.app_update_apply import (  # noqa: E402
+from services.update.app_update_apply import (  # noqa: E402
     UpdateApplyError,
     load_manifest,
     pack_tar_xz,
@@ -22,7 +22,7 @@ from services.app_update_apply import (  # noqa: E402
     verify_tree_against_manifest,
     write_manifest_file,
 )
-from services.update_contract import (  # noqa: E402
+from services.update.update_contract import (  # noqa: E402
     APP_EXE_NAME,
     EDITION_ENV_VAR,
     MANIFEST_NAME,

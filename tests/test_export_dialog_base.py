@@ -138,7 +138,7 @@ def test_changing_format_during_scope_animation_finishes_both_sections(export_di
 
 def test_format_values_match_both_export_services():
     from meeting.export import bulk
-    from services import history_export
+    from services.storage import history_export
     from ui_qt.dialogs import export_dialog_base as base
 
     for name in ("FORMAT_MARKDOWN", "FORMAT_TXT", "FORMAT_JSON"):

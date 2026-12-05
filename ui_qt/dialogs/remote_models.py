@@ -262,7 +262,7 @@ class _HostModelRow(DownloadRow):
     def _populate_static(self, entry: dict) -> None:
         summary = ""
         try:
-            from services.model_catalog import get_model_details
+            from services.speech.model_catalog import get_model_details
 
             profile = get_model_details(self.model_name)
             summary = f"{profile.description} · {profile.language_support}"
@@ -1242,7 +1242,7 @@ class RemoteModelsPane(QWidget):
         )
 
     def _update_context_banner(self) -> None:
-        from services.hf_access import format_size_bytes
+        from services.speech.hf_access import format_size_bytes
         from services.local_asr.catalog import BACKENDS, WHISPER_BACKEND
         from ui_qt.dialogs.settings_downloads import _engine_meta
 
@@ -1502,7 +1502,7 @@ class RemoteModelsPane(QWidget):
         description = ""
         if choice:
             try:
-                from services.model_catalog import get_model_details
+                from services.speech.model_catalog import get_model_details
 
                 profile = get_model_details(choice["model"])
                 description = profile.description + "\n" + profile.language_support
@@ -1519,7 +1519,7 @@ class RemoteModelsPane(QWidget):
             else ""
         )
         if dependency:
-            from services.hf_access import format_size_bytes
+            from services.speech.hf_access import format_size_bytes
 
             text = (
                 f"{dependency['label']} · Ready"
@@ -1712,7 +1712,7 @@ class RemoteModelsPane(QWidget):
             f"on {self._host_name}? This uses the host's network and disk space."
         )
         try:
-            from services.model_catalog import get_model_details
+            from services.speech.model_catalog import get_model_details
 
             notice = get_model_details(choice["model"]).notice
         except KeyError:

@@ -9,7 +9,8 @@ import pytest
 from meeting.engine import MeetingEngine, MeetingEngineOptions
 from meeting.state.schema import MeetingState
 from meeting.state.store import MeetingStateStore
-from services import settings, typesafe
+from services import settings
+from services.ai import typesafe
 
 
 class ManualExecutor:

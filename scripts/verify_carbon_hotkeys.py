@@ -23,8 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PyQt6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
-from services import _hotkey_carbon as carbon
-from services.hotkey_manager import is_accessibility_trusted
+from services.input import _hotkey_carbon as carbon
+from services.input.hotkey_manager import is_accessibility_trusted
 
 
 def main() -> int:

@@ -14,7 +14,7 @@ from PyQt6.QtCore import QCoreApplication, QEvent, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from services.audio_devices import InputDevice
+from services.audio.audio_devices import InputDevice
 from services.settings import SettingsKey
 from tests import test_personalize_s7_settings as s7
 from tests.test_personalize_s7_settings import DEVICES, LAPEL, MME, SNOWBALL, USB, _button, _rows

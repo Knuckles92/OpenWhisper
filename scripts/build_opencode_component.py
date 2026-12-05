@@ -21,7 +21,7 @@ import zipfile
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
-from services.opencode_catalog import (  # noqa: E402
+from services.update.opencode_catalog import (  # noqa: E402
     SDK_VERSION, BUN_VERSION, COMPONENT_VERSION, RELEASE_URL, archive_name,
 )
 
@@ -59,8 +59,8 @@ def run(command: list[str], cwd: Path, timeout=300):
 
 
 def build_meeting_agent_opencode() -> None:
-    from services.components import current_platform_tag
-    from services.opencode_component import runtime_name, validate_payload
+    from services.update.components import current_platform_tag
+    from services.update.opencode_component import runtime_name, validate_payload
     platform = current_platform_tag()
     if platform not in BUN_ARCHIVES:
         raise SystemExit(
@@ -171,7 +171,7 @@ def build_meeting_agent_opencode() -> None:
         print("Release archive: " + str(zip_path), flush=True)
 
 
-def pin_catalog(catalog_files: list[Path], catalog: Path = REPO / "services/opencode_catalog.py") -> None:
+def pin_catalog(catalog_files: list[Path], catalog: Path = REPO / "services/update/opencode_catalog.py") -> None:
     """Copy measured pins from built .catalog.json files into services/opencode_catalog.py.
 
     Run only after each archive is uploaded under RELEASE_TAG and downloaded back.

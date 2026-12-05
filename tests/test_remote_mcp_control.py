@@ -277,7 +277,7 @@ def test_the_page_link_works_end_to_end_over_real_tls(managed):
 
 
 def test_restoring_a_backup_never_carries_the_opt_in_over():
-    from services.backup import _sanitize_settings
+    from services.storage.backup import _sanitize_settings
 
     cleaned = _sanitize_settings({"remote_host_manage_mcp": True})
     assert cleaned["remote_host_manage_mcp"] is False

@@ -6,7 +6,7 @@ import pytest
 from meeting.live_signals import LiveSignals, window_request
 from meeting.state.schema import MeetingState
 from meeting.state.store import MeetingStateStore
-from services.typesafe import TypeSafeJudge
+from services.ai.typesafe import TypeSafeJudge
 from tests.test_meeting_fast_features import ManualExecutor, Repo, row
 
 

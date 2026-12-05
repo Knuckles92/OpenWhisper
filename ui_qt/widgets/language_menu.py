@@ -18,7 +18,7 @@ def populate(menu, ui) -> None:
     """Refill ``menu`` with the languages you dictate in, just before it opens."""
     menu.clear()
     try:
-        from services import dictation_language as languages
+        from services.speech import dictation_language as languages
 
         settings = settings_manager.load_all_settings()
         choices = languages.language_choices(settings)
@@ -64,7 +64,7 @@ def cycle(ui) -> None:
 
 def _switch(ui, change, *, notice: bool) -> None:
     try:
-        from services import dictation_language as languages
+        from services.speech import dictation_language as languages
 
         settings_manager.mutate_settings(lambda settings: change(languages, settings))
         settings = settings_manager.load_all_settings()

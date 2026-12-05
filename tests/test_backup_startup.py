@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from services import backup
-from services.backup_startup import (
+from services.storage import backup
+from services.storage.backup_startup import (
     DataLease,
     DataLeaseBusy,
     StartupRestoreError,
@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def _reader_process(data_dir: Path) -> subprocess.Popen:
     script = (
         "import sys\n"
-        "from services.backup_startup import DataLease\n"
+        "from services.storage.backup_startup import DataLease\n"
         "with DataLease.acquire(sys.argv[1]):\n"
         "    print('READY', flush=True)\n"
         "    sys.stdin.read()\n"

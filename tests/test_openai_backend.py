@@ -47,7 +47,7 @@ def make_backend(transcriptions, model="whisper-1"):
     Replacing ``backend.client`` afterwards keeps the replacement: the
     connection it stands for is unchanged.
     """
-    from services import credentials
+    from services.storage import credentials
 
     credentials.store().set("OPENAI_API_KEY", "sk-test")
     backend = OpenAIBackend(model)
@@ -75,7 +75,7 @@ def split(monkeypatch):
     Returns a function taking the chunk paths; what it returns counts the
     splits and temp-file cleanups ``transcribe`` asked for.
     """
-    from services.audio_processor import audio_processor
+    from services.audio.audio_processor import audio_processor
 
     record = SimpleNamespace(splits=[], cleanups=0)
 
@@ -227,7 +227,7 @@ class TestChunkedTranscription:
         assert backend.is_transcribing is False
 
     def test_unavailable_backend_refuses_before_splitting(self, chunks, split):
-        from services import credentials
+        from services.storage import credentials
 
         backend = make_backend(FakeTranscriptions())
         credentials.store().delete("OPENAI_API_KEY")

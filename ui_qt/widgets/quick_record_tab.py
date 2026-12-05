@@ -19,9 +19,9 @@ from ui_qt.widgets.upload_file_tab import (
 )
 from ui_qt.widgets.wrapped_label import WrappedLabel
 from ui_qt.widgets.engine_field import engine_combo
-from services import text_rewrite
-from services.cleanup_profiles import load_cleanup_profiles
-from services.hotkey_manager import format_hotkey_display
+from services.cleanup import text_rewrite
+from services.cleanup.cleanup_profiles import load_cleanup_profiles
+from services.input.hotkey_manager import format_hotkey_display
 from services.settings import (
     SettingsKey,
     settings_manager,

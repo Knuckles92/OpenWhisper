@@ -75,7 +75,7 @@ class TestConsentDialogCopy(_QtTestCase):
     def test_existing_qwen_download_explains_the_format_change(self, tmp_path, monkeypatch):
         from services.local_asr import cache
 
-        monkeypatch.setattr("services.components.current_platform_tag", lambda: "win_amd64")
+        monkeypatch.setattr("services.update.components.current_platform_tag", lambda: "win_amd64")
         monkeypatch.setattr(cache, "local_app_dir", lambda: str(tmp_path))
         target = cache.model_dir("qwen-1.7b")
         target.mkdir(parents=True)
@@ -84,7 +84,7 @@ class TestConsentDialogCopy(_QtTestCase):
         body = dialog._body_text()
         assert "Download the GGUF version once" in body
         assert "previous files will be replaced after the download succeeds" in body
-        monkeypatch.setattr("services.components.current_platform_tag", lambda: "darwin_arm64")
+        monkeypatch.setattr("services.update.components.current_platform_tag", lambda: "darwin_arm64")
         assert not cache.needs_qwen_redownload("qwen-1.7b")
         dialog.close()
 
@@ -243,14 +243,14 @@ def test_optional_model_consent_names_both_runtimes_when_the_gpu_is_offered():
 
 def _gpu_runtime_dialog(model_name, gpu_component, gpu):
     from ui_qt.dialogs.required_runtime_dialog import GpuRuntimeDialog
-    with patch('services.gpu_info.nvidia_gpu', return_value=gpu):
+    with patch('services.system.gpu_info.nvidia_gpu', return_value=gpu):
         return GpuRuntimeDialog(model_name, gpu_component, 'asr-nvidia-cpu')
 
 
 def test_gpu_runtime_offer_names_the_card_sizes_and_choices():
-    from services.components import catalog_entry_for_platform
-    from services.format_utils import format_size_bytes
-    from services.gpu_info import NvidiaGpu
+    from services.update.components import catalog_entry_for_platform
+    from services.cleanup.format_utils import format_size_bytes
+    from services.system.gpu_info import NvidiaGpu
 
     dialog = _gpu_runtime_dialog('parakeet-v3', 'asr-nvidia-cuda', NvidiaGpu('NVIDIA GeForce RTX 2060', 6144, (7, 5)))
     title = dialog.findChild(QLabel, 'headerLabel').text()
@@ -273,7 +273,7 @@ def test_gpu_runtime_offer_names_the_card_sizes_and_choices():
 
 
 def test_gpu_runtime_offer_cpu_and_later_answers():
-    from services.gpu_info import NvidiaGpu
+    from services.system.gpu_info import NvidiaGpu
 
     gtx = NvidiaGpu('NVIDIA GeForce GTX 1050 Ti', 4096, (6, 1))
     dialog = _gpu_runtime_dialog('nemotron-3.5', 'asr-nvidia-vulkan', gtx)

@@ -41,9 +41,9 @@ from PyQt6.QtWidgets import (
 )
 
 from config import config, parakeet_mlx_supported
-from services.components import ComponentState, component_coordinator
+from services.update.components import ComponentState, component_coordinator
 from services.remote_asr import invite as remote_invite
-from services.hf_access import (
+from services.speech.hf_access import (
     MODEL_DOWNLOAD_SIZE_MB,
     CachedModelInfo,
     custom_model_cache_info,
@@ -55,8 +55,8 @@ from services.hf_access import (
     resolve_model_repo,
     scan_cached_models,
 )
-from services.model_catalog import ModelDetails, custom_model_details, get_model_details
-from services.whisper_sources import custom_model_label, custom_models, is_custom_model, parse_source
+from services.speech.model_catalog import ModelDetails, custom_model_details, get_model_details
+from services.speech.whisper_sources import custom_model_label, custom_models, is_custom_model, parse_source
 from services.local_asr.discovery import (
     discover_existing_models,
     dismiss_discoveries,
@@ -1582,7 +1582,7 @@ class DownloadsPage(QWidget):
 
     def _runtime_for_backend(self, backend_id: str) -> Optional[str]:
         """Return the primary component ID associated with a speech backend."""
-        from services.components import component_is_published
+        from services.update.components import component_is_published
         from services.local_asr.catalog import (
             BACKENDS,
             WHISPER_BACKEND,
@@ -2014,7 +2014,7 @@ class DownloadsPage(QWidget):
             "cards. Speed and memory vary with hardware, compute type, audio, "
             "and decoding settings."
         )
-        from services.model_catalog import MODEL_SECURITY_NOTICE
+        from services.speech.model_catalog import MODEL_SECURITY_NOTICE
         self.inspector_source_note.setText(self.inspector_source_note.text() + "\n\n" + MODEL_SECURITY_NOTICE)
         self.inspector_source_note.setObjectName("downloadsSourceNote")
         detail.addWidget(self.inspector_source_note)
@@ -2224,7 +2224,7 @@ class DownloadsPage(QWidget):
         memory = details.memory_guidance
         if details.model_name not in MODELS:
             # For this computer's card: the compute type it will really run.
-            from services import gpu_info
+            from services.system import gpu_info
 
             memory = gpu_info.memory_guidance(details.model_name, gpu_info.nvidia_gpu()) or memory
 
@@ -2884,7 +2884,7 @@ class DownloadsPage(QWidget):
         context: _RowContext,
     ) -> None:
         from services.local_asr.cache import needs_qwen_redownload
-        from services.whisper_sources import model_revision
+        from services.speech.whisper_sources import model_revision
         revision = model_revision(model_name)
         row.update_state(
             _current_cache_info(info, revision),

@@ -13,8 +13,8 @@ import numpy as np
 import pytest
 
 from config import config
-from services.recording_journal import RecordingJournal, recover_recordings, recovery_directory
-from services.recorder import AudioRecorder
+from services.audio.recording_journal import RecordingJournal, recover_recordings, recovery_directory
+from services.audio.recorder import AudioRecorder
 
 
 def test_active_journal_is_skipped_and_recovery_is_idempotent(tmp_path):
@@ -37,7 +37,7 @@ def test_recovery_after_process_is_killed(tmp_path):
     output = str(tmp_path / 'capture.wav')
     code = '''
 import sys, time
-from services.recording_journal import RecordingJournal
+from services.audio.recording_journal import RecordingJournal
 j = RecordingJournal(sys.argv[1], 16000, 1, 2, print)
 j.append(b'\\x10\\x00' * 16000)
 j._queue.join()
@@ -79,7 +79,7 @@ time.sleep(60)
 
 
 def test_incomplete_retained_wav_is_rebuilt_before_journal_is_removed(tmp_path):
-    from services.recording_journal import _recovered_wav_path, _session_format
+    from services.audio.recording_journal import _recovered_wav_path, _session_format
 
     output = str(tmp_path / "capture.wav")
     saved = str(tmp_path / "recordings")
@@ -96,7 +96,7 @@ def test_incomplete_retained_wav_is_rebuilt_before_journal_is_removed(tmp_path):
 
 
 def test_disk_full_stops_recording_and_reports_once(tmp_path, monkeypatch):
-    monkeypatch.setattr('services.recorder.sd.InputStream', MagicMock())
+    monkeypatch.setattr('services.audio.recorder.sd.InputStream', MagicMock())
     recorder = AudioRecorder(output_file=str(tmp_path / 'capture.wav'))
     errors = []
     failed = threading.Event()
@@ -156,7 +156,7 @@ def test_slow_disk_never_blocks_enqueue_and_overflow_is_reported(tmp_path):
 
 def test_finish_wakes_a_writer_waiting_for_the_next_block(tmp_path, monkeypatch):
     # A poll far longer than the wait below: only finish()'s wake can end it.
-    monkeypatch.setattr('services.recording_journal.POLL_SECONDS', 30.0)
+    monkeypatch.setattr('services.audio.recording_journal.POLL_SECONDS', 30.0)
     journal = RecordingJournal(str(tmp_path / 'capture.wav'), 16000, 1, 2, lambda message: None)
     pcm = b'\x12\x00' * 1024
     try:
@@ -169,7 +169,7 @@ def test_finish_wakes_a_writer_waiting_for_the_next_block(tmp_path, monkeypatch)
 
 
 def test_finish_writes_every_block_queued_before_it(tmp_path, monkeypatch):
-    monkeypatch.setattr('services.recording_journal.POLL_SECONDS', 30.0)
+    monkeypatch.setattr('services.audio.recording_journal.POLL_SECONDS', 30.0)
     output = str(tmp_path / 'capture.wav')
     journal = RecordingJournal(output, 16000, 1, 2, lambda message: None)
     blocks = [bytes([index]) * 2048 for index in range(40)]
@@ -193,11 +193,11 @@ def test_explicit_cancel_removes_journal(tmp_path):
 def test_device_disconnect_without_another_microphone_is_reported_without_a_stop_press(tmp_path, monkeypatch):
     stream = MagicMock()
     stream.active = True
-    monkeypatch.setattr('services.recorder.sd.InputStream', lambda **kwargs: stream)
+    monkeypatch.setattr('services.audio.recorder.sd.InputStream', lambda **kwargs: stream)
     # The only microphone: nothing to switch to (tests/test_personalize_s7_recorder.py
     # covers the switch).
-    monkeypatch.setattr('services.recorder.audio_devices.ranked_candidates', lambda *args, **kwargs: [])
-    monkeypatch.setattr('services.recorder.audio_devices.default_input', lambda *args, **kwargs: None)
+    monkeypatch.setattr('services.audio.recorder.audio_devices.ranked_candidates', lambda *args, **kwargs: [])
+    monkeypatch.setattr('services.audio.recorder.audio_devices.default_input', lambda *args, **kwargs: None)
     recorder = AudioRecorder(output_file=str(tmp_path / 'capture.wav'))
     error = threading.Event()
     recorder.error_callback = lambda message: error.set()
@@ -214,7 +214,7 @@ def test_device_disconnect_without_another_microphone_is_reported_without_a_stop
 def test_start_keeps_previous_output_until_new_recording_is_saved(tmp_path, monkeypatch):
     output = tmp_path / 'capture.wav'
     output.write_bytes(b'previous unsaved audio')
-    monkeypatch.setattr('services.recorder.sd.InputStream', MagicMock())
+    monkeypatch.setattr('services.audio.recorder.sd.InputStream', MagicMock())
     recorder = AudioRecorder(output_file=str(output))
     try:
         assert recorder.start_recording()
@@ -283,7 +283,7 @@ def test_recovery_never_restores_canceled_session(tmp_path):
 
 
 def test_old_writer_error_cannot_stop_next_recording(tmp_path, monkeypatch):
-    monkeypatch.setattr('services.recorder.sd.InputStream', MagicMock())
+    monkeypatch.setattr('services.audio.recorder.sd.InputStream', MagicMock())
     recorder = AudioRecorder(output_file=str(tmp_path / 'capture.wav'))
     try:
         assert recorder.start_recording()
@@ -299,7 +299,7 @@ def test_old_writer_error_cannot_stop_next_recording(tmp_path, monkeypatch):
 
 
 def test_cancel_returns_while_cancellation_checkpoint_is_stalled(tmp_path, monkeypatch):
-    monkeypatch.setattr('services.recorder.sd.InputStream', MagicMock())
+    monkeypatch.setattr('services.audio.recorder.sd.InputStream', MagicMock())
     recorder = AudioRecorder(output_file=str(tmp_path / 'capture.wav'))
     entered, release = threading.Event(), threading.Event()
     try:
@@ -327,7 +327,7 @@ def test_cancel_returns_while_cancellation_checkpoint_is_stalled(tmp_path, monke
 
 @pytest.mark.parametrize('quiet_tail', [False, True])
 def test_stop_wait_allows_final_storage_checkpoint(tmp_path, monkeypatch, quiet_tail):
-    monkeypatch.setattr('services.recorder.sd.InputStream', MagicMock())
+    monkeypatch.setattr('services.audio.recorder.sd.InputStream', MagicMock())
     monkeypatch.setattr(config, 'POST_ROLL_MS', 50)
     monkeypatch.setattr(config, 'POST_ROLL_FINALIZE_GRACE_MS', 50)
     recorder = AudioRecorder(output_file=str(tmp_path / 'capture.wav'))
@@ -347,7 +347,7 @@ def test_stop_wait_allows_final_storage_checkpoint(tmp_path, monkeypatch, quiet_
                 assert release.wait(3)
             return fsync(fd)
 
-        monkeypatch.setattr('services.recording_journal.os.fsync', slow_checkpoint)
+        monkeypatch.setattr('services.audio.recording_journal.os.fsync', slow_checkpoint)
         with ThreadPoolExecutor(max_workers=1) as executor:
             try:
                 assert recorder.stop_recording()

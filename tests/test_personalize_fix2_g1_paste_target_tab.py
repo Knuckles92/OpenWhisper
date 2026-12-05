@@ -6,8 +6,9 @@ A browser's tabs share its window and pid; only the site named in the title
 
 import pytest
 
-from services import dictation_pipeline, focus_context
-from services.dictation_pipeline import JobMode, PasteTarget
+from services.speech import dictation_pipeline
+from services import focus_context
+from services.speech.dictation_pipeline import JobMode, PasteTarget
 from services.focus_context import AppIdentity, FocusSnapshot, TextContext, catalog
 from services.focus_context._capture import CaptureService
 from services.settings import SettingsKey

@@ -233,7 +233,7 @@ def download(key: str, progress_callback=None, cancel: threading.Event | None = 
     # policy gate before entering this function. The hard offline override also
     # applies to Moonshine's non-Hub file host.
     from services.settings import is_hf_hub_offline_env_set
-    from services.components import _download_verified, ComponentCanceled
+    from services.update.components import _download_verified, ComponentCanceled
     if is_hf_hub_offline_env_set():
         raise RuntimeError("Model downloads are disabled by HF_HUB_OFFLINE.")
     custom = _custom(key)
@@ -314,7 +314,7 @@ def delete(key: str) -> None:
 
 
 def inventory() -> dict:
-    from services.hf_access import CachedModelInfo
+    from services.speech.hf_access import CachedModelInfo
     result = {}
     for key in BUILTIN_MODELS:
         spec = artifacts(key)
@@ -361,7 +361,7 @@ def _custom_inventory() -> dict:
     ``hf_access.resolve_model_repo`` gives a key it has no repository for
     back unchanged, so Downloads finds these entries by the key.
     """
-    from services.hf_access import CachedModelInfo
+    from services.speech.hf_access import CachedModelInfo
     from services.local_asr.custom import is_present, registered, size_bytes
     result = {}
     for key, model in registered().items():

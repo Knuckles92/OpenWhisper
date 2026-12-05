@@ -220,14 +220,14 @@ class TestBootstrap:
         _mock_load_backend,
         _mock_hf_env,
     ):
-        from services.credentials import UNRESPONSIVE_KEYRING_STATUS
+        from services.storage.credentials import UNRESPONSIVE_KEYRING_STATUS
 
         qt_app = _FakeQtApplication()
         ui_controller = _FakeUIController()
         loading_screen = _FakeLoadingScreen()
 
         with patch(
-            "services.credentials.keyring_did_not_respond", return_value=True
+            "services.storage.credentials.keyring_did_not_respond", return_value=True
         ), patch.object(
             bootstrap,
             "get_early_runtime_components",
@@ -247,7 +247,8 @@ class TestCudaPreloadSummary:
     """Startup preloads before logging exists; the summary reports it later."""
 
     def _capture(self, libraries, caplog):
-        from services import component_runtime, native_libraries
+        from services.update import component_runtime
+        from services.system import native_libraries
 
         with patch.object(bootstrap.sys, "platform", "linux"), patch.object(
             native_libraries, "CUDA_PRELOADED_LIBRARIES", libraries
@@ -283,7 +284,7 @@ def test_update_health_requires_database_and_matching_transaction(monkeypatch, r
 
     from PyQt6.QtCore import QTimer
 
-    from services import app_update_apply
+    from services.update import app_update_apply
 
     timers = []
     qt_app = _FakeQtApplication()
@@ -332,7 +333,7 @@ def test_update_health_requires_database_and_matching_transaction(monkeypatch, r
 @patch.object(bootstrap, "setup_logging")
 def test_main_hands_off_to_the_running_ui(_mock_setup_logging, _mock_hf_env):
     with patch(
-        "services.ui_instance.acquire_ui_instance", return_value=None
+        "services.system.ui_instance.acquire_ui_instance", return_value=None
     ), patch.object(bootstrap, "get_early_runtime_components") as early:
         assert bootstrap.main() == 0
     early.assert_not_called()

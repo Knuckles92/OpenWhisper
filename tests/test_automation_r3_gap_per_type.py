@@ -23,7 +23,7 @@ from services.agent_mcp.app import create_app
 from services.automation import api, catalog, events
 from services.automation import channel_bridge as bridge
 from services.automation.events import EventBus
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings
 from tests.test_automation_fix_mcp_since import TOKEN, recent_events

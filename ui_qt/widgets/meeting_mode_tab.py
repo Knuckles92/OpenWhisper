@@ -54,7 +54,7 @@ from meeting.time_utils import (
     format_meeting_identity_meta,
     format_meeting_started_at,
 )
-from services.setting_types import BoolSetting
+from services.settings.types import BoolSetting
 from services.settings import SettingsKey, settings_manager
 from ui_qt.utils.icons import design_icon
 from ui_qt.utils.palette import token_color
@@ -126,7 +126,7 @@ def live_pulses_tile_state(
             resolve_typesafe_enabled,
             resolve_typesafe_feature_enabled,
         )
-        from services.typesafe import key_present, route_from_settings
+        from services.ai.typesafe import key_present, route_from_settings
 
         if settings is None:
             settings = settings_manager.load_all_settings()
@@ -373,12 +373,16 @@ class _NoteTakerCard(_LayoutButton):
         self.title_row.addWidget(self.title_label)
         self.title_row.addStretch(1)
         text_box.addLayout(self.title_row)
+        self.description_row = QHBoxLayout()
+        self.description_row.setContentsMargins(0, 0, 0, 0)
+        self.description_row.setSpacing(10)
         self.description_label = ElidingLabel(description, parent=self)
         self.description_label.setObjectName("meetingTileValue")
         self.description_label.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
         )
-        text_box.addWidget(self.description_label)
+        self.description_row.addWidget(self.description_label, 1)
+        text_box.addLayout(self.description_row)
         row.addLayout(text_box, 1)
 
     def add_link(self, link: _CardLink) -> None:
@@ -386,6 +390,11 @@ class _NoteTakerCard(_LayoutButton):
         link.setParent(self)
         self.title_row.takeAt(self.title_row.count() - 1)
         self.title_row.addWidget(link, 1, Qt.AlignmentFlag.AlignRight)
+
+    def add_secondary_link(self, link: _CardLink) -> None:
+        """Put a secondary status/toggle link at the right of the description row."""
+        link.setParent(self)
+        self.description_row.addWidget(link, 0, Qt.AlignmentFlag.AlignRight)
 
     def set_locked(self, locked: bool) -> None:
         """Show the card as one a running meeting cannot switch to."""
@@ -630,7 +639,7 @@ def ai_insights_destination(
             return installed_agent_destination(core, settings)
         profile = resolve_meeting_llm_profile(settings)
         model = resolve_meeting_llm_model(settings)
-        from services.typesafe import route_is_local
+        from services.ai.typesafe import route_is_local
 
         # Fast judgments elsewhere still receive excerpts under the same switch.
         judged_elsewhere = resolve_typesafe_enabled(settings) and not route_is_local(settings)
@@ -670,7 +679,7 @@ def installed_agent_destination(
     Reads only the cached scan, so the idle tab never waits on the agent's
     command line. Before any scan it names the choice without a verdict.
     """
-    from services.installed_agents import AGENT_SPECS, cached_scan, describe_choice
+    from services.ai.installed_agents import AGENT_SPECS, cached_scan, describe_choice
     from services.settings import resolve_meeting_agent_model
 
     spec = AGENT_SPECS[agent_id]
@@ -699,7 +708,7 @@ def live_pulses_status_text(
             resolve_typesafe_enabled,
             resolve_typesafe_feature_enabled,
         )
-        from services.typesafe import key_present, route_from_settings
+        from services.ai.typesafe import key_present, route_from_settings
 
         if settings is None:
             settings = settings_manager.load_all_settings()
@@ -1474,6 +1483,11 @@ class MeetingModeTab(QWidget):
         self._agent_prompt_timer.timeout.connect(self._reset_agent_prompt_label)
         own_card.add_link(self.agent_prompt_button)
 
+        self.agent_access_button = _CardLink("Allow writes")
+        self.agent_access_button.setAccessibleName("Enable Act as Meeting Intelligence")
+        self.agent_access_button.clicked.connect(self._toggle_agent_meeting_intelligence)
+        own_card.add_secondary_link(self.agent_access_button)
+
         self.note_taker_cards: Dict[str, _NoteTakerCard] = {
             NoteTaker.NONE: none_card,
             NoteTaker.BUILTIN: builtin_card,
@@ -1522,7 +1536,7 @@ class MeetingModeTab(QWidget):
         if kind != NoteTaker.NONE:
             own = kind == NoteTaker.OWN
             if own != self._own_agent:
-                from services.meeting_agent_route import builtin_core_to_restore
+                from services.ai.meeting_agent_route import builtin_core_to_restore
 
                 if not self._setting_up():
                     self._sync_note_taker()
@@ -1565,27 +1579,158 @@ class MeetingModeTab(QWidget):
 
     def _copy_or_setup_agent_prompt(self) -> None:
         """Copy the short MCP meeting prompt directly, or enable MCP once first."""
+        import socket
+
         from PyQt6.QtWidgets import QApplication
 
         from services.agent_mcp.runtime import runtime
         from services.agent_mcp.setup import meeting_notes_prompt
+        from services.remote_asr.settings import load_client_pairing
         from ui_qt.dialogs.meeting_agent_setup import (
             MeetingAgentSetupDialog,
             mcp_meeting_ready,
         )
 
         saved = settings_manager.load_all_settings()
-        if mcp_meeting_ready(saved, runtime.status()):
-            QApplication.clipboard().setText(meeting_notes_prompt())
+        machine_name = socket.gethostname()
+        current_mid = self._live_meeting_id or self._meeting_id
+        mi_enabled = SettingsKey.API_MEETING_INTELLIGENCE.read(saved) is True
+        try:
+            pairing = load_client_pairing()
+        except Exception:
+            pairing = None
+
+        if mcp_meeting_ready(saved, runtime.status()) or (pairing is not None and mi_enabled):
+            QApplication.clipboard().setText(
+                meeting_notes_prompt(
+                    machine_name=machine_name,
+                    meeting_id=current_mid,
+                )
+            )
             self._flash_agent_prompt_copied()
             return
 
-        dialog = MeetingAgentSetupDialog(self)
+        dialog = MeetingAgentSetupDialog(
+            self,
+            machine_name=machine_name,
+            meeting_id=current_mid,
+        )
         try:
             if dialog.exec():
                 self._flash_agent_prompt_copied()
         finally:
             dialog.deleteLater()
+        self._refresh_own_agent_access()
+
+    def _toggle_agent_meeting_intelligence(self) -> None:
+        """Toggle Act as Meeting Intelligence directly from the Meeting Mode page."""
+        import socket
+
+        from services.agent_mcp.runtime import runtime
+        from services.remote_asr.settings import load_client_pairing
+        from ui_qt.dialogs.meeting_agent_setup import MeetingAgentSetupDialog
+
+        saved = settings_manager.load_all_settings()
+        mi_enabled = SettingsKey.API_MEETING_INTELLIGENCE.read(saved) is True
+        mcp_running = getattr(runtime.status(), "state", "") == "running"
+        try:
+            pairing = load_client_pairing()
+        except Exception:
+            pairing = None
+
+        if mi_enabled:
+            settings_manager.save_setting(SettingsKey.API_MEETING_INTELLIGENCE, False)
+            self._refresh_own_agent_access()
+            return
+
+        if mcp_running or pairing is not None:
+            settings_manager.update_settings({
+                SettingsKey.API_MEETING_INTELLIGENCE: True,
+                SettingsKey.API_LIVE_EVENTS: True,
+            })
+            self._refresh_own_agent_access()
+            return
+
+        dialog = MeetingAgentSetupDialog(
+            self,
+            machine_name=socket.gethostname(),
+            meeting_id=self._live_meeting_id or self._meeting_id,
+        )
+        try:
+            if dialog.exec():
+                self._flash_agent_prompt_copied()
+        finally:
+            dialog.deleteLater()
+        self._refresh_own_agent_access()
+
+    def _refresh_own_agent_access(self) -> None:
+        """Reflect live MCP / Act as Meeting Intelligence readiness on the My own agent card."""
+        if not hasattr(self, "agent_access_button"):
+            return
+        from services.agent_mcp.runtime import runtime
+        from services.remote_asr.settings import load_client_pairing
+
+        saved = settings_manager.load_all_settings()
+        mi_enabled = SettingsKey.API_MEETING_INTELLIGENCE.read(saved) is True
+        mcp_running = getattr(runtime.status(), "state", "") == "running"
+        try:
+            pairing = load_client_pairing()
+        except Exception:
+            pairing = None
+        host_name = (getattr(pairing, "host_name", "") or "paired host") if pairing is not None else ""
+
+        own_card = self.note_taker_cards[NoteTaker.OWN]
+        if mi_enabled:
+            self.agent_access_button.set_value("Writes on", tone="success")
+            self.agent_access_button.setAccessibleName("Disable Act as Meeting Intelligence")
+            if pairing is not None and mcp_running:
+                desc = f"Ready · local MCP & {host_name}"
+                tip = (
+                    f"Act as Meeting Intelligence is ON for this computer's MCP and paired host "
+                    f"{host_name}. Click to turn off."
+                )
+            elif pairing is not None:
+                desc = f"Ready via {host_name} · local MCP off"
+                tip = (
+                    f"Act as Meeting Intelligence is ON for agents connected through {host_name}'s "
+                    "MCP (make sure Act as Meeting Intelligence is also on there). Click to turn off."
+                )
+            elif mcp_running:
+                desc = "MCP ready · agents can post notes"
+                tip = (
+                    "Act as Meeting Intelligence is ON. Connected MCP agents can follow this "
+                    "meeting and post notes. Click to turn off."
+                )
+            else:
+                desc = "Writes allowed · start MCP via Copy prompt"
+                tip = (
+                    "Act as Meeting Intelligence is ON, but MCP is stopped. Click Copy prompt to "
+                    "start MCP, or click here to turn writes off."
+                )
+        else:
+            self.agent_access_button.set_value("Allow writes", tone="default")
+            self.agent_access_button.setAccessibleName("Enable Act as Meeting Intelligence")
+            if pairing is not None:
+                desc = f"Agent writes off · enable for {host_name} or local MCP"
+                tip = (
+                    f"Act as Meeting Intelligence is OFF on this computer. Click to allow agents "
+                    f"(including via {host_name}'s MCP) to post notes to meetings here."
+                )
+            elif mcp_running:
+                desc = "MCP running · agent writes off"
+                tip = (
+                    "MCP is running, but Act as Meeting Intelligence is OFF. Click to allow "
+                    "connected agents to post notes to meetings."
+                )
+            else:
+                desc = "Claude Code, Codex or any MCP agent."
+                tip = (
+                    "MCP is off. Click to enable MCP and Act as Meeting Intelligence so your own "
+                    "agent can follow meetings and post notes."
+                )
+        own_card.description_label.setText(desc)
+        self.agent_access_button.setToolTip(tip)
+        self.agent_access_button.setAccessibleDescription(tip)
 
     def _flash_agent_prompt_copied(self) -> None:
         self.agent_prompt_button.set_value("Copied ✓", tone="success")
@@ -2259,6 +2404,7 @@ class MeetingModeTab(QWidget):
         Settings change.
         """
         self._refresh_pulses_status()
+        self._refresh_own_agent_access()
         if self._active:
             return
         from services.settings import resolve_meeting_speech
@@ -2291,7 +2437,7 @@ class MeetingModeTab(QWidget):
                 self._set_web_ui_checked(web_ui_saved, emit=False)
                 if self._built:
                     self._apply_layout_state()
-        from services.meeting_agent_route import builtin_core_to_restore, builtin_notes_off
+        from services.ai.meeting_agent_route import builtin_core_to_restore, builtin_notes_off
 
         own = builtin_notes_off(SettingsKey.MEETING_AGENT_CORE.read(saved))
         if own != self._own_agent:

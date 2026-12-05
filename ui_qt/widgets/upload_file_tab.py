@@ -20,18 +20,18 @@ from PyQt6.QtWidgets import (
 )
 
 from config import config
-from services.audio_processor import (
+from services.audio.audio_processor import (
     AudioFilePreview,
     UnreadableAudioError,
     audio_processor,
 )
-from services.batch_upload import (
+from services.speech.batch_upload import (
     BatchItem,
     BatchRelation,
     BatchResult,
     BatchUploadRequest,
 )
-from services.format_utils import format_audio_duration, format_sample_rate, format_short_duration
+from services.cleanup.format_utils import format_audio_duration, format_sample_rate, format_short_duration
 from services.runtime.transcription import EMPTY_ASR_MESSAGE
 from services.settings import (
     SettingsKey,

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from services import component_runtime, components
+from services.update import component_runtime, components
 
 
 @pytest.fixture

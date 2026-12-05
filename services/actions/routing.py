@@ -761,7 +761,7 @@ def decide(text: str, job, settings: Mapping, *, judge=None,
 
 def route_budget(settings: Mapping) -> float:
     """How long a dictation waits for the judge Settings → Fast judgments names."""
-    from services.typesafe import route_from_settings
+    from services.ai.typesafe import route_from_settings
 
     route = route_from_settings(dict(settings))
     return ROUTE_TIMEOUT_S if route.profile is None else TEXT_MODEL_ROUTE_TIMEOUT_S
@@ -778,7 +778,7 @@ def _ask(request: RoutePlan, settings: Mapping, judge,
         try:
             asking = judge
             if asking is None:
-                from services.typesafe import judge_from_settings
+                from services.ai.typesafe import judge_from_settings
 
                 asking = judge_from_settings(dict(settings))
             if asking is None:
@@ -871,7 +871,7 @@ def status(settings: Mapping) -> RoutingStatus:
 
 
 def _status(settings: Mapping) -> RoutingStatus:
-    from services import typesafe
+    from services.ai import typesafe
     from services.settings import (
         resolve_typesafe_enabled,
         resolve_voice_routing_enabled,

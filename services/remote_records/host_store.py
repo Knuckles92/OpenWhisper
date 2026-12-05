@@ -27,7 +27,7 @@ import time
 from typing import Callable, Dict, Optional, Protocol
 from weakref import WeakValueDictionary
 
-from services.format_utils import format_file_size
+from services.cleanup.format_utils import format_file_size
 from services.remote_asr.protocol import RECORD_CHUNK_BYTES
 
 logger = logging.getLogger(__name__)
@@ -539,7 +539,7 @@ class HostRecordStore:
                     f"({still_needed // (1024 ** 2)} MB needed)."
                 )
             try:
-                from services.storage_paths import client_root_dir
+                from services.storage.storage_paths import client_root_dir
 
                 dest_root = client_root_dir(device_id)
                 if dest_root:

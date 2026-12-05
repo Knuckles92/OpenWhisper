@@ -5,9 +5,9 @@ import os
 
 import pytest
 
-from services import installed_agents
+from services.ai import installed_agents
 from services.actions import agents
-from services.installed_agents import InstalledAgent
+from services.ai.installed_agents import InstalledAgent
 from tests import test_automation_agents_handoff as handoff_tests
 
 desk = handoff_tests.desk  # links, terminals and agent lookups, recorded

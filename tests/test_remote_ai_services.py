@@ -14,7 +14,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from services import text_rewrite, typesafe
+from services.cleanup import text_rewrite
+from services.ai import typesafe
 from services.actions.model import AgentMode
 from services.actions.runtime import ActionResult, _agent
 from services.remote_asr import ai_client, protocol
@@ -47,7 +48,7 @@ from services.settings import (
     resolve_transcript_cleanup_model,
     resolve_transcript_cleanup_provider,
 )
-from services.transcript_cleanup import CANCELED_REASON, TranscriptCleanup
+from services.cleanup.transcript_cleanup import CANCELED_REASON, TranscriptCleanup
 from services.walkthrough import write_up
 from services.walkthrough.session import Note, WalkthroughResult
 from tests.fakes.remote import _wait_for

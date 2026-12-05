@@ -29,8 +29,8 @@ from meeting.refs import (
 )
 from meeting.state.schema import parse_state_json
 from meeting.time_utils import utc_now_iso
-from services.titles import normalize_title
-from services.models import (
+from services.storage.titles import normalize_title
+from services.storage.models import (
     MeetingAgentDeliveryCursor,
     MeetingAudioChunk,
     MeetingEvent,
@@ -674,7 +674,7 @@ class SqlMeetingRepository:
 
     def __init__(self, db: Optional[Any] = None) -> None:
         if db is None:
-            from services.database import db as app_db
+            from services.storage.database import db as app_db
             db = app_db
         self._db = db
 
@@ -1005,7 +1005,7 @@ class SqlMeetingRepository:
         try:
             # Stats keep counting a meeting after it is deleted, so it needs
             # its row before its transcript goes.
-            from services.dictation_stats import count_features
+            from services.storage.dictation_stats import count_features
 
             count_features()
         except Exception:

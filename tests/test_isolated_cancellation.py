@@ -9,7 +9,7 @@ import time
 import numpy as np
 import pytest
 
-from services import isolated
+from services.audio import isolated
 from services.local_asr.process import SpeechProcess
 
 #: How long the fake worker and server below stay stuck, as a real one would.
@@ -118,7 +118,7 @@ def test_quit_during_native_model_construction_cannot_publish_model(native_worke
     started, processes = native_worker
     monkeypatch.setattr("transcriber.local_backend.WhisperModel", isolated.IsolatedWhisperModel)
     monkeypatch.setattr(LocalWhisperBackend, "_detect_hardware", lambda self: ("cpu", "int8", "block-load"))
-    monkeypatch.setattr("services.hf_access.is_model_cached", lambda _: True)
+    monkeypatch.setattr("services.speech.hf_access.is_model_cached", lambda _: True)
     backend = LocalWhisperBackend("block-load", load=False)
     with ThreadPoolExecutor() as executor:
         pending = executor.submit(backend._load_model)
@@ -137,7 +137,7 @@ def test_external_startup_cancel_interrupts_native_model_load(native_worker, mon
     started, processes = native_worker
     monkeypatch.setattr("transcriber.local_backend.WhisperModel", isolated.IsolatedWhisperModel)
     monkeypatch.setattr(LocalWhisperBackend, "_detect_hardware", lambda self: ("cpu", "int8", "block-load"))
-    monkeypatch.setattr("services.hf_access.is_model_cached", lambda _: True)
+    monkeypatch.setattr("services.speech.hf_access.is_model_cached", lambda _: True)
     backend = LocalWhisperBackend("block-load", load=False)
     cancel = threading.Event()
     try:
@@ -159,7 +159,7 @@ def test_deferred_meeting_stop_reaps_loading_native_model(native_worker, monkeyp
     started, processes = native_worker
     monkeypatch.setattr("transcriber.local_backend.WhisperModel", isolated.IsolatedWhisperModel)
     monkeypatch.setattr(LocalWhisperBackend, "_detect_hardware", lambda self: ("cpu", "int8", "block-load"))
-    monkeypatch.setattr("services.hf_access.is_model_cached", lambda _: True)
+    monkeypatch.setattr("services.speech.hf_access.is_model_cached", lambda _: True)
     engine = MeetingAsrEngine("block-load", "m_cancel", object(), defer_load=True)
     assert processes == []
     try:
@@ -178,7 +178,7 @@ def test_deferred_meeting_stop_reaps_loading_native_model(native_worker, monkeyp
 
 
 def test_hub_cancel_interrupts_download_without_waiting_for_next_byte(native_worker):
-    from services.hf_access import download_model_files
+    from services.speech.hf_access import download_model_files
     _, processes = native_worker
     progress = threading.Event()
     cancel = threading.Event()
@@ -210,7 +210,7 @@ def test_rejected_chunk_interrupts_other_stalled_uploads(native_worker, tmp_path
     paths = [tmp_path / name for name in ("stalled.wav", "reject.wav", "queued.wav")]
     for path in paths:
         path.write_bytes(b"RIFF" + b"0" * 64)
-    from services import credentials
+    from services.storage import credentials
     credentials.store().set("OPENAI_API_KEY", "test")
     backend = OpenAIBackend("whisper-1")
     backend.prepare_client()
@@ -227,7 +227,7 @@ def test_rejected_chunk_interrupts_other_stalled_uploads(native_worker, tmp_path
 
 def test_cancel_recording_interrupts_preview_and_next_recording_works(native_worker, monkeypatch):
     from types import SimpleNamespace
-    from services.streaming_transcriber import StreamingTranscriber
+    from services.speech.streaming_transcriber import StreamingTranscriber
 
     started, processes = native_worker
     monkeypatch.setenv("TEST_BLOCK_PREVIEW", "1")
@@ -303,7 +303,7 @@ def test_cloud_cancel_interrupts_stalled_http_and_fresh_job_succeeds(monkeypatch
     monkeypatch.setenv("OPENAI_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
     audio = tmp_path / "audio.wav"
     audio.write_bytes(b"RIFF" + b"0" * 64)
-    from services import credentials
+    from services.storage import credentials
     credentials.store().set("OPENAI_API_KEY", "test-only-local-server")
     backend = OpenAIBackend("whisper-1")
     try:

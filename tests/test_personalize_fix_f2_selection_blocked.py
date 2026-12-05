@@ -14,7 +14,7 @@ from ctypes import byref
 import pytest
 
 from services import focus_context
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.focus_context import AppIdentity, FocusSnapshot, TextContext
 from services.focus_context._capture import CaptureService
 from services.runtime.command import CommandRefused, UnreadSelection

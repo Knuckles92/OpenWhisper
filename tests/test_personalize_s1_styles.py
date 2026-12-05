@@ -4,10 +4,10 @@ from concurrent.futures import Future
 
 import pytest
 
-from services import app_styles
-from services.app_styles import NEW_INSTALL_TONES, AppCategory, AppStyle, Surface, Tone
-from services.cleanup_profiles import CleanupProfile, compose_profile_prompt
-from services.dictation_pipeline import (
+from services.cleanup import app_styles
+from services.cleanup.app_styles import NEW_INSTALL_TONES, AppCategory, AppStyle, Surface, Tone
+from services.cleanup.cleanup_profiles import CleanupProfile, compose_profile_prompt
+from services.speech.dictation_pipeline import (
     DictationJob,
     JobMode,
     compose_cleanup_prompt,

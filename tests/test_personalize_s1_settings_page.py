@@ -9,7 +9,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QAbstractButton, QComboBox, QLabel, QLineEdit
 
-from services.app_styles import NEW_INSTALL_TONES
+from services.cleanup.app_styles import NEW_INSTALL_TONES
 from services.focus_context import AppIdentity
 from services.settings import SettingsKey
 from ui_qt.dialogs import settings_metadata

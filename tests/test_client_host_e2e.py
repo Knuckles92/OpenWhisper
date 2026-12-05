@@ -409,8 +409,8 @@ def test_full_client_host_e2e_over_real_remote_engine_service(tmp_path, monkeypa
 
     # Keep client credentials isolated from real OS keyring.
     cred_store = _FakeCredentialStore()
-    monkeypatch.setattr("services.credentials.store", lambda: cred_store)
-    monkeypatch.setattr("services.credentials.resolve_credential", cred_store.get)
+    monkeypatch.setattr("services.storage.credentials.store", lambda: cred_store)
+    monkeypatch.setattr("services.storage.credentials.resolve_credential", cred_store.get)
     # Prevent host secrets from leaking into ready / replies.
     secret_key = "sk-e2e-never-leak-this-secret-9999"
     monkeypatch.setenv("OPENAI_API_KEY", secret_key)

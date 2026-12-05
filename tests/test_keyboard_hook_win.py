@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from services import _keyboard_hook_win as native
+from services.input import _keyboard_hook_win as native
 from services.runtime.hotkeys import HotkeyRuntime
 from services.settings import RecordingTriggerMode
 from tests.test_push_hold_recording import _key_event, _load_windows_backend
@@ -224,7 +224,7 @@ def test_watchdog_tick_retries_stopped_or_failed_hook_immediately(windows):
 def test_keyboard_hook_reports_worst_callback_latency_on_stop(monkeypatch):
     recorded = []
     monkeypatch.setattr(
-        "services.diagnostics.record_metrics", lambda **values: recorded.append(values)
+        "services.system.diagnostics.record_metrics", lambda **values: recorded.append(values)
     )
     api = User32()
     kernel = Mock()

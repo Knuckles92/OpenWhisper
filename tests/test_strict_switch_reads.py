@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from services import cleanup_profiles
+from services.cleanup import cleanup_profiles
 from services.runtime.hotkeys import HotkeyRuntime
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings

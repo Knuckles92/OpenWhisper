@@ -153,7 +153,7 @@ class InvitePairingDeclined(RuntimeError):
 def is_client_only_edition() -> bool:
     """Return True when running the Client-Only OpenWhisper edition."""
     try:
-        from services.edition import is_client_only
+        from services.system.edition import is_client_only
 
         return bool(is_client_only())
     except ImportError:
@@ -163,7 +163,7 @@ def is_client_only_edition() -> bool:
 def current_edition_name() -> str:
     """Return ``'client'`` or ``'full'``."""
     try:
-        from services.edition import current_edition
+        from services.system.edition import current_edition
 
         return str(current_edition())
     except ImportError:
@@ -173,7 +173,7 @@ def current_edition_name() -> str:
 def edition_display_label() -> str:
     """Return ``'OpenWhisper Client'`` or ``'OpenWhisper'``."""
     try:
-        from services.edition import edition_label
+        from services.system.edition import edition_label
 
         return str(edition_label())
     except ImportError:
@@ -758,8 +758,8 @@ def resolve_cached_installer(
 
 
 def _default_https_opener(url: str):
-    from services.http_tls import verified_context
-    from services.verified_download import open_url
+    from services.system.http_tls import verified_context
+    from services.update.verified_download import open_url
 
     return open_url(url, context=verified_context())
 

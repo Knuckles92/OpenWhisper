@@ -22,7 +22,7 @@ ORIGINAL = "hello from the laptop um"
 
 
 def _history():
-    return importlib.import_module("services.history_manager")
+    return importlib.import_module("services.storage.history_manager")
 
 
 @pytest.fixture

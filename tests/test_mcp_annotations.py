@@ -11,10 +11,10 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from services import annotations as record_annotations
+from services.storage import annotations as record_annotations
 from services.agent_mcp.controls import AgentControls, ControlError
-from services.database import SCHEMA_VERSION, DatabaseManager
-from services.models import MeetingSegment, MeetingSession, TranscriptionHistory
+from services.storage.database import SCHEMA_VERSION, DatabaseManager
+from services.storage.models import MeetingSegment, MeetingSession, TranscriptionHistory
 from services.settings import SettingsKey, SettingsManager
 
 T1 = "2026-11-24T10:00:00+00:00"
@@ -127,7 +127,7 @@ def test_v18_database_migrates_to_v19_with_record_annotations(tmp_path):
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 )
             }
-        assert version == SCHEMA_VERSION == 22
+        assert version == SCHEMA_VERSION == 23
         assert "record_annotations" in tables
     finally:
         manager.close()
@@ -310,7 +310,7 @@ def test_record_notes_dialog_saves_and_history_entry_dialog_shows_button(tmp_pat
 
     app = QApplication.instance() or QApplication([])
     db = DatabaseManager(str(tmp_path / "ui.db"))
-    monkeypatch.setattr("services.database.db", db)
+    monkeypatch.setattr("services.storage.database.db", db)
     try:
         db.add_history_entry(
             entry_id="ui_tx_1",

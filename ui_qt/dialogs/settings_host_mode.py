@@ -37,9 +37,9 @@ from PyQt6.QtWidgets import (
 )
 
 from config import config, user_data_path
-from services import storage_paths
-from services.format_utils import format_file_size
-from services.desktop_session import use_omarchy_ui
+from services.cleanup.format_utils import format_file_size
+from services.storage import storage_paths
+from services.system.desktop_session import use_omarchy_ui
 from services.remote_asr import invite as remote_invite
 from services.remote_asr import protocol
 from services.remote_asr import settings as remote_settings
@@ -1084,6 +1084,8 @@ class HostModeSettingsPage(QWidget):
 
     navigate_requested = pyqtSignal(str)
     open_host_dashboard_requested = pyqtSignal()
+    open_host_stats_requested = pyqtSignal()
+    host_mode_toggled = pyqtSignal(bool)
     state_refreshed = pyqtSignal()
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
@@ -1205,16 +1207,46 @@ class HostModeSettingsPage(QWidget):
         )
         self.overview_tile.add_body(self.stat_grid)
 
+        primary_frame = QFrame()
+        primary_frame.setObjectName("hostControlsList")
+        primary_frame.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        primary_col = QVBoxLayout(primary_frame)
+        primary_col.setContentsMargins(0, 0, 0, 0)
+        primary_col.setSpacing(0)
+        self.primary_host_switch = SettingsSwitch()
+        self.primary_host_switch.setObjectName("hostPrimaryModeSwitch")
+        self.primary_host_switch.setAccessibleName("Primarily use this computer as a host")
+        self.primary_host_switch.toggled.connect(self._on_primary_host_toggled)
+        primary_col.addWidget(
+            _HostControlRow(
+                "Primarily use this computer as a host",
+                "Launch directly into the Host dashboard instead of recording tabs, "
+                "and open Stats on the Host tab by default.",
+                self.primary_host_switch,
+                switch=self.primary_host_switch,
+                first=True,
+                last=True,
+            )
+        )
+        self.overview_tile.add_body(primary_frame)
+
         self.share_toggle_button = compact_primary_button(PrimaryButton("Start sharing"))
         self.share_toggle_button.setObjectName("hostShareToggleButton")
         self.share_toggle_button.clicked.connect(self._toggle_sharing)
 
-        self.open_dashboard_button = neutral_button(Button("Open Host Mode view"))
+        self.open_dashboard_button = neutral_button(Button("Host dashboard"))
         self.open_dashboard_button.setObjectName("hostOpenDashboardButton")
+        self.open_dashboard_button.setToolTip("Open the Host Mode dashboard in the main window")
         self.open_dashboard_button.clicked.connect(self.open_host_dashboard_requested.emit)
+
+        self.host_stats_button = neutral_button(Button("Host stats…"))
+        self.host_stats_button.setObjectName("hostOpenStatsButton")
+        self.host_stats_button.setToolTip("Open detailed Host stats with charts, clients, and history")
+        self.host_stats_button.clicked.connect(self.open_host_stats_requested.emit)
 
         self.all_sharing_button = neutral_button(Button("Sharing && AI settings…"))
         self.all_sharing_button.setObjectName("hostAllSharingButton")
+        self.all_sharing_button.setToolTip("Open Remote engine sharing and AI host settings")
         self.all_sharing_button.clicked.connect(lambda: self.navigate_requested.emit(REMOTE_ENGINE))
 
         self.refresh_button = neutral_button(Button("Refresh"))
@@ -1224,6 +1256,7 @@ class HostModeSettingsPage(QWidget):
         self.overview_actions_row = _FlowBox(object_name="hostFlowRow", spacing=8)
         self.overview_actions_row.add_widget(self.share_toggle_button)
         self.overview_actions_row.add_widget(self.open_dashboard_button)
+        self.overview_actions_row.add_widget(self.host_stats_button)
         self.overview_actions_row.add_widget(self.all_sharing_button)
         self.overview_actions_row.add_widget(self.refresh_button)
         self.overview_tile.add_body(self.overview_actions_row)
@@ -1680,6 +1713,21 @@ class HostModeSettingsPage(QWidget):
                 else remote_settings.host_save_directory()
             )
             self._sync_main_host_folder_ui(host_save_dir)
+            try:
+                from services.settings import SettingsKey, settings_manager
+
+                host_mode = bool(SettingsKey.HOST_MODE.read(settings_manager.load_all_settings()))
+            except Exception:
+                host_mode = False
+            self.primary_host_switch.setChecked(host_mode)
+        finally:
+            self._syncing_controls = False
+
+    def sync_host_mode(self, enabled: bool) -> None:
+        """Keep the primary-host toggle in sync when changed outside Settings."""
+        self._syncing_controls = True
+        try:
+            self.primary_host_switch.setChecked(bool(enabled))
         finally:
             self._syncing_controls = False
 
@@ -1990,6 +2038,20 @@ class HostModeSettingsPage(QWidget):
             done.emit(token, msg)
 
         self.run_in_background(work)
+
+    def _on_primary_host_toggled(self, checked: bool) -> None:
+        if self._syncing_controls:
+            return
+        if self.receivers(self.host_mode_toggled) > 0:
+            self.host_mode_toggled.emit(bool(checked))
+        else:
+            try:
+                from services.settings import SettingsKey, settings_manager
+
+                settings_manager.save_setting(SettingsKey.HOST_MODE, bool(checked))
+            except Exception:
+                logger.warning("Could not save host mode preference", exc_info=True)
+        self.state_refreshed.emit()
 
     def _on_keep_records_toggled(self, checked: bool) -> None:
         if self._syncing_controls or self._service is None:

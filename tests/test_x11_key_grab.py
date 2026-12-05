@@ -18,8 +18,8 @@ import time
 
 import pytest
 
-from services import _hotkey_pynput
-from services._x11_key_grab import keysym_for
+from services.input import _hotkey_pynput
+from services.input._x11_key_grab import keysym_for
 
 #: The fewest clients an X server can be limited to, so a test can fill it.
 MAX_CLIENTS = 64
@@ -207,7 +207,7 @@ def _take_every_free_slot(display_name) -> list:
 def test_closing_the_grabber_ends_its_thread_and_gives_back_its_connection(x_server, x_clients):
     from Xlib import display as xdisplay
 
-    from services._x11_key_grab import X11KeyGrabber
+    from services.input._x11_key_grab import X11KeyGrabber
 
     clients = x_clients()
     # A close that strands the drain does so about every other time.
@@ -348,7 +348,7 @@ def test_a_grabbed_shortcut_never_reaches_the_focused_window(xvfb):
     from Xlib import X
     from Xlib import display as xdisplay
 
-    from services._x11_key_grab import X11KeyGrabber
+    from services.input._x11_key_grab import X11KeyGrabber
 
     app = xdisplay.Display(xvfb)
     screen = app.screen()

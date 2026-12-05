@@ -16,8 +16,8 @@ import numpy as np
 import pytest
 
 from meeting.persist.repository import SqlMeetingRepository
-from services.database import DatabaseManager
-from services.models import MeetingParticipant, MeetingSegment, TranscriptionHistory
+from services.storage.database import DatabaseManager
+from services.storage.models import MeetingParticipant, MeetingSegment, TranscriptionHistory
 from services.remote_asr import settings as remote_settings
 from services.remote_asr.client import RemoteConnection, pair_with_host
 from services.remote_asr.service import RemoteEngineService

@@ -23,8 +23,8 @@ if str(PROJECT_ROOT) not in sys.path:
 # same native-runtime path or it silently falls back to CPU and measures a
 # configuration the desktop app does not use. Importing this module does it, so
 # scripts that reuse decode_meeting get it too; it never starts the app.
-from services import native_libraries  # noqa: E402
-from services.component_runtime import activate_components  # noqa: E402
+from services.system import native_libraries  # noqa: E402
+from services.update.component_runtime import activate_components  # noqa: E402
 
 native_libraries.register_cuda_dll_directories()
 native_libraries.preload_cuda_libraries()
@@ -53,7 +53,7 @@ from meeting.capture.spool import (  # noqa: E402
 )
 from meeting.interfaces import SpooledChunk  # noqa: E402
 from meeting.persist.repository import SqlMeetingRepository  # noqa: E402
-from services.database import DatabaseManager  # noqa: E402
+from services.storage.database import DatabaseManager  # noqa: E402
 
 BENCHMARK_VERSION = 5
 

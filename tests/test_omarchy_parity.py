@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services import desktop_session, hyprland
+from services.system import desktop_session, hyprland
 from ui_qt.utils import desktop
 from ui_qt.utils.omarchy_theme import desktop_stylesheet
 from ui_qt.widgets.buttons import literal_ampersands

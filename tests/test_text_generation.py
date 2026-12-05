@@ -7,8 +7,8 @@ import httpx
 import pytest
 from openai import OpenAI
 
-from services.text_generation import TextGenerationError, generate
-from services.text_llm import (
+from services.ai.text_generation import TextGenerationError, generate
+from services.ai.text_llm import (
     get_profile,
     list_profiles,
     provider_headers,
@@ -16,8 +16,8 @@ from services.text_llm import (
     snapshot_from_profile,
     upsert_custom_profile,
 )
-from services.text_model_catalog import model_spec
-from services.transcript_cleanup import TranscriptCleanup
+from services.ai.text_model_catalog import model_spec
+from services.cleanup.transcript_cleanup import TranscriptCleanup
 
 CASES = [
     ("openai", "gpt-6-luna", "responses", "/v1/responses"),
@@ -138,7 +138,7 @@ def test_cleanup_preserves_raw_on_truncation(provider, model, protocol, path):
     else:
         raw["candidates"][0]["finishReason"] = "MAX_TOKENS"
     profile, client = client_for(provider, [raw], [])
-    with patch("services.transcript_cleanup.create_openai_client", return_value=client):
+    with patch("services.cleanup.transcript_cleanup.create_openai_client", return_value=client):
         cleanup = TranscriptCleanup(provider, model, api_key="test-secret")
         assert cleanup.cleanup("raw transcript") == "raw transcript"
         assert cleanup.last_error
@@ -212,7 +212,7 @@ def test_openai_routes_migrate_stale_meeting_metadata(model, protocol, reasoning
 
 
 def test_empty_new_provider_model_does_not_reuse_previous_model():
-    with patch("services.transcript_cleanup.create_openai_client"):
+    with patch("services.cleanup.transcript_cleanup.create_openai_client"):
         cleaner = TranscriptCleanup("openai", "gpt-test", api_key="test")
         cleaner.configure("ollama", "")
         assert cleaner.model == ""
@@ -276,8 +276,8 @@ def test_custom_responses_cleanup_and_saved_meeting_tools(model, reasoning):
         return httpx.Response(200, json=responses.pop(0))
     client = OpenAI(api_key="dummy", base_url=profile.base_url, max_retries=0,
                     http_client=httpx.Client(transport=httpx.MockTransport(handler)))
-    with client, patch("services.text_llm._load_settings", return_value=settings), patch(
-        "services.transcript_cleanup.create_openai_client", return_value=client
+    with client, patch("services.ai.text_llm._load_settings", return_value=settings), patch(
+        "services.cleanup.transcript_cleanup.create_openai_client", return_value=client
     ):
         cleaner = TranscriptCleanup(profile.id, model)
         assert cleaner.cleanup("raw transcript") == "Clean text."
@@ -354,7 +354,7 @@ def test_pi_endpoint_metadata_and_old_bundle_detection(provider, model, protocol
 
 
 def test_ollama_catalog_filters_embeddings_and_snapshots_capabilities(local_server):
-    from services.text_llm import list_chat_models
+    from services.ai.text_llm import list_chat_models
     profile = get_profile("ollama", {})
     def handler(request):
         if request.url.path == "/v1/models":
@@ -378,7 +378,7 @@ def test_provider_http_failures_preserve_raw(status):
     client = OpenAI(api_key="synthetic", base_url=profile.base_url, max_retries=0,
                     http_client=httpx.Client(transport=httpx.MockTransport(
                         lambda request: httpx.Response(status, json={"error": {"message": "Synthetic failure"}}))))
-    with patch("services.transcript_cleanup.create_openai_client", return_value=client):
+    with patch("services.cleanup.transcript_cleanup.create_openai_client", return_value=client):
         cleaner = TranscriptCleanup("groq", "llama-3.3-70b-versatile", api_key="synthetic")
         assert cleaner.cleanup("Keep this transcript") == "Keep this transcript"
         assert cleaner.last_error
@@ -448,12 +448,12 @@ def test_pi_has_a_custom_localhost_model_call_the_test_tool():
     agent = PiSidecarAgent(payload_dir="unused-test-payload")
     agent._cfg = config(LOCAL_BOX)
     requests = []
-    with patch("services.text_llm.create_openai_client", return_value=_prose_client(LOCAL_BOX, requests)):
+    with patch("services.ai.text_llm.create_openai_client", return_value=_prose_client(LOCAL_BOX, requests)):
         with pytest.raises(RuntimeError, match="did not call the test tool"):
             agent._require_tool_calls("dummy")
     assert len(requests) == 1
     agent._cfg = config(get_profile("openrouter", {}))
-    with patch("services.text_llm.create_openai_client", side_effect=AssertionError("probed")):
+    with patch("services.ai.text_llm.create_openai_client", side_effect=AssertionError("probed")):
         agent._require_tool_calls("key")
 
 
@@ -466,7 +466,7 @@ def test_luna_cleanup_serializes_presets_custom_prompts_and_reasoning(level, rea
               else config.TRANSCRIPT_CLEANUP_LEVEL_PROMPTS[level])
     requests = []
     _, client = client_for("openai", [reply("responses")], requests)
-    with client, patch("services.transcript_cleanup.create_openai_client", return_value=client):
+    with client, patch("services.cleanup.transcript_cleanup.create_openai_client", return_value=client):
         cleanup = TranscriptCleanup("openai", api_key="test-secret", reasoning=reasoning)
         assert cleanup.cleanup("raw transcript", system_prompt=prompt) == "Clean text."
         assert cleanup.last_error is None
@@ -500,7 +500,7 @@ def test_luna_cleanup_failure_keeps_raw_transcript(failure):
         return httpx.Response(200, json=raw)
     client = OpenAI(api_key="test-secret", max_retries=0,
                     http_client=httpx.Client(transport=httpx.MockTransport(handler)))
-    with client, patch("services.transcript_cleanup.create_openai_client", return_value=client):
+    with client, patch("services.cleanup.transcript_cleanup.create_openai_client", return_value=client):
         cleanup = TranscriptCleanup("openai", api_key="test-secret")
         assert cleanup.cleanup("raw transcript") == "raw transcript"
         assert cleanup.last_error
@@ -514,7 +514,7 @@ def test_luna_off_mapping_does_not_change_other_models_or_custom_endpoints():
 
 
 def test_custom_responses_luna_off_keeps_existing_endpoint_behavior():
-    from services.text_llm import TextLLMProfile
+    from services.ai.text_llm import TextLLMProfile
 
     profile = TextLLMProfile("custom_test", "Local endpoint", "custom",
                              "http://localhost:1234/v1", "", protocol="responses")
@@ -532,7 +532,7 @@ def test_custom_responses_luna_off_keeps_existing_endpoint_behavior():
 
 def test_every_capability_entry_is_reachable_through_a_route():
     """A model without a route is rejected before its capabilities are read."""
-    from services import text_model_catalog as catalog
+    from services.ai import text_model_catalog as catalog
 
     for kind, capabilities in catalog._CAPABILITIES.items():
         routed = set().union(*catalog._ROUTES[kind].values())
@@ -540,7 +540,7 @@ def test_every_capability_entry_is_reachable_through_a_route():
 
 
 def test_every_capability_reasoning_format_survives_a_saved_snapshot():
-    from services import text_model_catalog as catalog
+    from services.ai import text_model_catalog as catalog
 
     formats = {
         entry["reasoning_format"]

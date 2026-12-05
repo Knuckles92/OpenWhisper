@@ -13,7 +13,7 @@ from meeting.state.schema import MeetingState
 from meeting.state.store import MeetingStateStore
 from meeting.voice_actions import correction_op
 from services.settings import resolve_typesafe_feature_enabled
-from services.typesafe import ChoiceAnswer, MAX_STATE_CHARS
+from services.ai.typesafe import ChoiceAnswer, MAX_STATE_CHARS
 
 
 class ManualExecutor:
@@ -275,7 +275,7 @@ def test_persisted_signals_round_trip():
 
 
 def test_semantic_without_a_key_names_the_chosen_routes_key(monkeypatch):
-    from services import typesafe
+    from services.ai import typesafe
 
     monkeypatch.setattr("meeting.semantic_search.resolve_typesafe_feature_enabled", lambda _: True)
     monkeypatch.setattr("meeting.semantic_search.judge_from_settings", lambda: None)

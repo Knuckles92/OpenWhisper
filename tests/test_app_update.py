@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 import pytest
 
-from services import app_update
-from services.app_update import (
+from services.update import app_update
+from services.update.app_update import (
     AppUpdateError,
     ApplyMode,
     InstallChannel,
@@ -36,8 +36,8 @@ from services.app_update import (
     source_update_hint,
     update_check_failure_status,
 )
-from services.app_update_apply import InstallRegistration
-from services.update_contract import archive_asset_name, setup_asset_name
+from services.update.app_update_apply import InstallRegistration
+from services.update.update_contract import archive_asset_name, setup_asset_name
 from services.settings import SettingsKey, SettingsManager
 
 
@@ -142,7 +142,7 @@ class TestDetectChannel:
 
 class TestCompareVersions:
     def test_padded_patch_release_preserves_update_asset_names(self):
-        from services.update_contract import is_newer_version, parse_strict_version
+        from services.update.update_contract import is_newer_version, parse_strict_version
 
         assert compare_versions("2.6.0", "v2.6.01") == UpdateStatus.UPDATE_AVAILABLE
         assert compare_versions("2.6.01", "v2.6.1") == UpdateStatus.UP_TO_DATE
@@ -643,17 +643,17 @@ class TestDualAssetsAndApplyMode:
         # Patching sys.platform to win32 on Linux must not reach a real winreg
         # import; discovery is isolated and returns no registration by default.
         with patch.object(app_update.sys, "platform", "win32"), patch(
-            "services.app_update_apply.discover_install_registration",
+            "services.update.app_update_apply.discover_install_registration",
             return_value=None,
         ), patch(
-            "services.app_update_apply.is_process_elevated", return_value=False
+            "services.update.app_update_apply.is_process_elevated", return_value=False
         ), patch(
-            "services.app_update_apply._is_under_program_files",
+            "services.update.app_update_apply._is_under_program_files",
             return_value=False,
         ), patch(
-            "services.app_update_apply.reject_reparse_chain"
+            "services.update.app_update_apply.reject_reparse_chain"
         ), patch(
-            "services.app_update_apply.registered_uninstaller_path",
+            "services.update.app_update_apply.registered_uninstaller_path",
             return_value=str(tmp_path / "unins000.exe"),
         ):
             assert resolve_release_apply_mode(

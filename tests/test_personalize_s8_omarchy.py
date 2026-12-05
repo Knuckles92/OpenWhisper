@@ -6,8 +6,8 @@ from unittest.mock import Mock
 import pytest
 from PyQt6.QtCore import Qt
 
-from services import dictation_language
-from services.omarchy_controls import OmarchyControls
+from services.speech import dictation_language
+from services.system.omarchy_controls import OmarchyControls
 from services.settings import SettingsKey, settings_manager
 
 

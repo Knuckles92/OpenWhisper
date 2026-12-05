@@ -10,7 +10,7 @@ import pytest
 
 
 def _module():
-    return importlib.import_module("services.audio_player")
+    return importlib.import_module("services.audio.audio_player")
 
 
 class FakeStream:

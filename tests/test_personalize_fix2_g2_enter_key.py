@@ -17,7 +17,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QPushButton
 
-from services import app_styles, dictionary
+from services.cleanup import app_styles, dictionary
 from services.settings import SettingsKey
 from ui_qt.dialogs import settings_metadata
 from ui_qt.dialogs import settings_styles

@@ -31,7 +31,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import config, is_frozen
-from services.components import (
+from services.update.components import (
     component_coordinator,
     current_platform_tag,
     meeting_agent_needs_update,
@@ -40,17 +40,18 @@ from services.components import (
     speaker_model_error,
     speaker_model_path,
 )
-from services import installed_agents, openai_retirement
+from services.ai import installed_agents
+from services.speech import openai_retirement
 from services.remote_asr import invite as remote_invite
-from services.hf_access import (
+from services.speech.hf_access import (
     CachedModelInfo,
     custom_model_cache_info,
     peek_cached_models,
     resolve_model_repo,
     scan_cached_models,
 )
-from services.installed_agents import AGENT_SPECS
-from services.whisper_sources import custom_models
+from services.ai.installed_agents import AGENT_SPECS
+from services.speech.whisper_sources import custom_models
 from ui_qt.dialogs.custom_whisper_dialog import add_custom_models
 from services.settings import (
     MeetingAgentCore,
@@ -78,7 +79,7 @@ from services.settings import (
     resolve_transcript_cleanup_reasoning,
     settings_manager,
 )
-from services.text_llm import (
+from services.ai.text_llm import (
     LOCAL_SERVER_DEFAULT_URLS,
     LOCAL_SERVER_PROFILE_IDS,
     get_profile,
@@ -143,7 +144,7 @@ def _fill_thinking_combo(combo, offered, saved: str):
     With nothing offered the combo shows the provider default, disabled.
     Returns the level shown. Filling never saves.
     """
-    from services.thinking_levels import LABELS, nearest
+    from services.ai.thinking_levels import LABELS, nearest
 
     shown = nearest(saved, tuple(offered))
     blocker = combo.blockSignals(True)
@@ -201,7 +202,7 @@ def agent_core_label(core: str) -> str:
 
 def _opencode_in_downloads() -> bool:
     """Whether Downloads offers the packaged OpenCode component."""
-    from services.components import ComponentId, component_is_published
+    from services.update.components import ComponentId, component_is_published
     return component_is_published(ComponentId.MEETING_AGENT_OPENCODE)
 
 
@@ -256,7 +257,7 @@ def _check_engine_runtime(key: tuple[str, str], token: int, checked) -> None:
     # Auto detection can import CTranslate2/PyTorch. Keep it off the Qt
     # thread even when the user only opens Overview or General.
     try:
-        from services.components import is_installed
+        from services.update.components import is_installed
         from services.local_asr.catalog import resolve_runtime
 
         component, _device = resolve_runtime(*key)
@@ -915,7 +916,7 @@ class ModelAssignments(QObject):
     def _opencode_label(self) -> str:
         if self._opencode_payload_available:
             return "OpenCode SDK"
-        from services.opencode_component import SUPPORTED_PLATFORMS
+        from services.update.opencode_component import SUPPORTED_PLATFORMS
         if current_platform_tag() not in SUPPORTED_PLATFORMS:
             return "OpenCode SDK (Windows and Linux only)"
         if not _opencode_in_downloads():
@@ -963,7 +964,7 @@ class ModelAssignments(QObject):
 
         def detect():
             try:
-                from services.local_text_servers import detect_running_servers
+                from services.ai.local_text_servers import detect_running_servers
 
                 found = detect_running_servers(urls)
             except Exception:
@@ -1334,7 +1335,7 @@ class ModelAssignments(QObject):
 
     def _refresh_meeting_thinking(self, core: str) -> None:
         """Offer the levels the chosen installed agent supports."""
-        from services.thinking_levels import LABELS, agent_levels
+        from services.ai.thinking_levels import LABELS, agent_levels
         settings = self._settings_snapshot()
         combos = (self.meeting_live_thinking_combo, self.meeting_final_thinking_combo)
         if core not in MeetingAgentCore.INSTALLED:
@@ -1670,7 +1671,7 @@ class ModelAssignments(QObject):
 
         def worker():
             try:
-                from services.transcript_cleanup import list_cleanup_models
+                from services.cleanup.transcript_cleanup import list_cleanup_models
 
                 models = list_cleanup_models(provider, sort=sort)
                 error = ""
@@ -1749,7 +1750,7 @@ class ModelAssignments(QObject):
 
         ``refill`` False keeps the list, for a choice made in it.
         """
-        from services.thinking_levels import LABELS, agent_levels, endpoint_levels
+        from services.ai.thinking_levels import LABELS, agent_levels, endpoint_levels
         settings = self._settings_snapshot()
         provider = self._active_text_provider
         if provider in TranscriptCleanupProvider.INSTALLED:
@@ -1776,7 +1777,7 @@ class ModelAssignments(QObject):
         self.cleanup_reasoning_note.setText(note)
 
     def _validate_text_model(self, provider: str, model: str) -> bool:
-        from services.text_model_catalog import model_spec
+        from services.ai.text_model_catalog import model_spec
         if not model:
             return False
         try:
@@ -2268,7 +2269,7 @@ class ModelAssignments(QObject):
 
         def download():
             try:
-                from services.components import ensure_speaker_model
+                from services.update.components import ensure_speaker_model
 
                 ensure_speaker_model()
             except Exception:
@@ -2423,7 +2424,7 @@ class ModelAssignments(QObject):
                 model = SettingsKey.WHISPER_MODEL.read(self._settings_snapshot())
             return f"Local Whisper · {model}"
         if engine_value == "api":
-            from services import speech_endpoints
+            from services.speech import speech_endpoints
 
             settings = self._settings_snapshot()
             endpoint = speech_endpoints.selected_endpoint(settings)
@@ -2441,7 +2442,7 @@ class ModelAssignments(QObject):
         """Where dictation runs, for the Overview card."""
         engine_value = self._engine_value()
         if engine_value == "api":
-            from services import speech_endpoints
+            from services.speech import speech_endpoints
 
             endpoint = speech_endpoints.selected_endpoint(self._settings_snapshot())
             if endpoint.is_local:
@@ -2466,7 +2467,7 @@ class ModelAssignments(QObject):
         """True when dictation audio goes to an API server off this computer."""
         if self._engine_value() != "api":
             return False
-        from services import speech_endpoints
+        from services.speech import speech_endpoints
 
         return not speech_endpoints.selected_endpoint(self._settings_snapshot()).is_local
 

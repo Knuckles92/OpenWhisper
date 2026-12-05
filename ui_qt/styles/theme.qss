@@ -6482,6 +6482,77 @@ QLabel#statsInsight {
     font-size: 12px;
     font-weight: 600;
 }
+
+QFrame#statsHostBar {
+    background-color: @slate-surface;
+    border: 1px solid @slate-border;
+    border-radius: 10px;
+}
+
+QFrame#statsHostBar[active="true"] {
+    background-color: rgba(@success-rgb, 0.08);
+    border: 1px solid rgba(@success-rgb, 0.35);
+}
+
+QLabel#statsHostBarTitle {
+    color: @slate-text;
+    background-color: transparent;
+    border: none;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QLabel#statsHostBarDetail {
+    color: @slate-text-3;
+    background-color: transparent;
+    border: none;
+    font-size: 11px;
+}
+
+QLabel#statsHostPill {
+    color: @slate-text-2;
+    background-color: rgba(@slate-text-3-rgb, 0.16);
+    border: none;
+    border-radius: 9px;
+    padding: 2px 9px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QLabel#statsHostPill[tone="on"] {
+    color: @success-text;
+    background-color: rgba(@success-rgb, 0.16);
+}
+
+QLabel#statsHostPill[tone="error"] {
+    color: @warning-text;
+    background-color: rgba(@warning-rgb, 0.16);
+}
+
+QLabel#statsLiveBadge {
+    color: @success-text;
+    background-color: rgba(@success-rgb, 0.16);
+    border: none;
+    border-radius: 7px;
+    padding: 1px 7px;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+QPushButton#statsLink {
+    background: transparent;
+    border: none;
+    color: @accent;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 0px;
+    text-align: left;
+}
+
+QPushButton#statsLink:hover {
+    color: @accent-soft;
+    text-decoration: underline;
+}
 /* personalize:S9 end */
 
 /* automation:G begin */

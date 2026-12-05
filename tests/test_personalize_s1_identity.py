@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from services import desktop_session, hyprland
+from services.system import desktop_session, hyprland
 from services.focus_context import AppIdentity, TextContext, _linux, _mac
 
 

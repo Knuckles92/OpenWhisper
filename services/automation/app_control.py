@@ -182,7 +182,7 @@ def _start(
         _enabled_action(action_id)
         start = partial(controller.start_action_recording, action_id, source=source)
     elif profile_id:
-        from services.cleanup_profiles import find_cleanup_profile
+        from services.cleanup.cleanup_profiles import find_cleanup_profile
         from services.settings import settings_manager
 
         if find_cleanup_profile(settings_manager.load_all_settings(), profile_id) is None:

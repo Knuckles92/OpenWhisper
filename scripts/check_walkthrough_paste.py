@@ -19,7 +19,7 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
 from services.focus_context import get_service, shutdown_service  # noqa: E402
-from services.hotkey_manager import HotkeyManager, send_paste  # noqa: E402
+from services.input.hotkey_manager import HotkeyManager, send_paste  # noqa: E402
 from services.runtime.hotkeys import HotkeyRuntime  # noqa: E402
 from services.walkthrough.library import load_result  # noqa: E402
 from ui_qt.clipboard import TemporaryClipboard  # noqa: E402
@@ -62,7 +62,7 @@ def main():
             def _handle_keyboard_event(self, event):
                 if event.name == args.shortcut.split("+")[-1]:
                     modifiers = [key for key in ("ctrl", "alt", "shift", "win") if keyboard.is_pressed(key)]
-                    from services.synthetic_keys import native_windows_modifiers
+                    from services.input.synthetic_keys import native_windows_modifiers
                     native = sorted(native_windows_modifiers() or ())
                     print(f"Shortcut key: {event.event_type}; scan: {event.scan_code}; modifiers: {modifiers}; OS: {native}", flush=True)
                 return super()._handle_keyboard_event(event)

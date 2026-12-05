@@ -36,7 +36,7 @@ def main(argv=None):
     requested_database = os.path.normcase(os.path.realpath(args.database or config.DATABASE_FILE))
     use_primary_data = requested_database == primary_database
     if use_primary_data:
-        from services.backup_startup import acquire_startup_data_lease, release_startup_data_lease
+        from services.storage.backup_startup import acquire_startup_data_lease, release_startup_data_lease
 
         try:
             acquire_startup_data_lease(data_root())

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from services import openai_retirement
+from services.speech import openai_retirement
 from services.settings import (
     MeetingSpeakerIdBackend,
     SettingsKey,

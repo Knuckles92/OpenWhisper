@@ -534,7 +534,7 @@ def find_draft_audio(folder: Path, recordings: Path, *, recording_file: str | No
     journal = read_json(local_file(folder, DRAFT_NAME)).get("journal_id")
     if isinstance(journal, str) and re.fullmatch(r"[0-9a-f]{32}", journal):
         if recording_file is not None:
-            from services.recording_journal import recover_recordings
+            from services.audio.recording_journal import recover_recordings
 
             recover_recordings(recording_file, str(recordings), journal_id=journal)
         matches = list(recordings.glob(f"recording_*-recovered-{journal}.wav"))

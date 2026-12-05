@@ -30,7 +30,7 @@ def isolated_models(tmp_path, monkeypatch):
         assert sha == hashlib.sha256(data).hexdigest()
         assert size == len(data)
         Path(target).write_bytes(data)
-    monkeypatch.setattr("services.components._download_verified", download)
+    monkeypatch.setattr("services.update.components._download_verified", download)
     monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
     return spec
 
@@ -73,9 +73,9 @@ def test_linux_x86_64_offers_only_the_native_runtimes():
 
 def test_linux_parakeet_offers_cpu_and_gpu_runtimes(monkeypatch):
     monkeypatch.setattr(LocalSpeechBackend, "_settings", staticmethod(lambda: {}))
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: "linux_x86_64")
-    monkeypatch.setattr("services.gpu_info.nvidia_gpu", lambda: None)
-    monkeypatch.setattr("services.components.is_installed", lambda _: False)
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: "linux_x86_64")
+    monkeypatch.setattr("services.system.gpu_info.nvidia_gpu", lambda: None)
+    monkeypatch.setattr("services.update.components.is_installed", lambda _: False)
     backend = LocalSpeechBackend("parakeet", device="cuda")
     backend.reload_model()
     assert backend.runtime_component == "asr-nvidia-cuda"
@@ -87,10 +87,10 @@ def test_linux_parakeet_offers_cpu_and_gpu_runtimes(monkeypatch):
 
 
 def test_only_pre_turing_gpus_run_the_vulkan_runtime(monkeypatch):
-    from services import gpu_info
+    from services.system import gpu_info
     from services.local_asr.catalog import runtime_id
 
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: "linux_x86_64")
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: "linux_x86_64")
     for gpu, expected in (
         (None, "asr-nvidia-cuda"),
         (gpu_info.NvidiaGpu("NVIDIA GeForce RTX 2060", 6144, (7, 5)), "asr-nvidia-cuda"),
@@ -102,7 +102,7 @@ def test_only_pre_turing_gpus_run_the_vulkan_runtime(monkeypatch):
         assert runtime_id("parakeet", "cpu") == "asr-nvidia-cpu"
         assert runtime_id("qwen_asr", "cuda") == "asr-transcribe"
     # Without a Vulkan release for the platform, the card keeps CUDA.
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: "win_amd64")
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: "win_amd64")
     assert runtime_id("parakeet", "cuda") == "asr-nvidia-cuda"
 
 
@@ -110,7 +110,7 @@ def test_only_pre_turing_gpus_run_the_vulkan_runtime(monkeypatch):
 def test_qwen_runtime_and_weights_match_on_each_platform(platform, monkeypatch):
     from services.local_asr.catalog import resolve_runtime
 
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: platform)
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: platform)
     runtime, device = resolve_runtime("qwen_asr", "auto")
     if platform == "darwin_arm64":
         assert (runtime, device) == ("asr-qwen", "mps")
@@ -128,7 +128,7 @@ def test_qwen_runtime_and_weights_match_on_each_platform(platform, monkeypatch):
 
 @pytest.mark.parametrize("platform", ["win_amd64", "linux_x86_64", "darwin_arm64"])
 def test_fourier_is_the_publishers_pinned_gguf_with_its_model_card(platform, monkeypatch):
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: platform)
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: platform)
     spec = artifacts("fourier-2b")
     assert spec["repo"] == "oruk/oruk-fourier-2b"
     gguf, card = spec["files"]
@@ -142,7 +142,7 @@ def test_fourier_is_the_publishers_pinned_gguf_with_its_model_card(platform, mon
     assert model_supported_here("fourier-2b", platform) == (platform != "darwin_arm64")
     assert model_language_choices("fourier-2b") == ("en",)
     from services.local_asr.catalog import BUILTIN_MODELS
-    from services.model_catalog import _speech_model_details, get_model_details
+    from services.speech.model_catalog import _speech_model_details, get_model_details
 
     fresh = _speech_model_details("fourier-2b", BUILTIN_MODELS["fourier-2b"])
     assert fresh.runtime_format == "GGUF Q8"
@@ -153,7 +153,7 @@ def test_fourier_is_the_publishers_pinned_gguf_with_its_model_card(platform, mon
 
 
 def test_qwen_download_replaces_legacy_weights_only_after_success(isolated_models, monkeypatch):
-    from services import components
+    from services.update import components
 
     monkeypatch.setattr(components, "current_platform_tag", lambda: "win_amd64")
     monkeypatch.setattr(components, "is_installed", lambda _: True)
@@ -184,12 +184,12 @@ def test_qwen_download_replaces_legacy_weights_only_after_success(isolated_model
 
 
 def test_auto_uses_the_vulkan_runtime_only_once_installed(monkeypatch):
-    from services import gpu_info
+    from services.system import gpu_info
     from services.local_asr.catalog import resolve_runtime
 
     installed = {"asr-nvidia-cpu"}
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: "linux_x86_64")
-    monkeypatch.setattr("services.components.is_installed", lambda key: key in installed)
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: "linux_x86_64")
+    monkeypatch.setattr("services.update.components.is_installed", lambda key: key in installed)
     # No GPU Acceleration: CTranslate2 can't count the card, Vulkan doesn't need it to.
     monkeypatch.setattr("ctranslate2.get_cuda_device_count", lambda: 0)
     monkeypatch.setattr(gpu_info, "nvidia_gpu", lambda: gpu_info.NvidiaGpu("GTX 1050 Ti", 4096, (6, 1)))
@@ -209,11 +209,11 @@ def test_auto_uses_the_vulkan_runtime_only_once_installed(monkeypatch):
 @pytest.fixture
 def fresh_gpu_install(monkeypatch):
     """No speech runtime yet, on an RTX 2060 that CTranslate2 can count."""
-    from services import gpu_info
+    from services.system import gpu_info
 
     installed = set()
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: "win_amd64")
-    monkeypatch.setattr("services.components.is_installed", lambda key: key in installed)
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: "win_amd64")
+    monkeypatch.setattr("services.update.components.is_installed", lambda key: key in installed)
     monkeypatch.setattr("ctranslate2.get_cuda_device_count", lambda: 1)
     monkeypatch.setattr(gpu_info, "nvidia_gpu", lambda: gpu_info.NvidiaGpu("NVIDIA GeForce RTX 2060", 6144, (7, 5)))
     monkeypatch.setattr("services.local_asr.catalog._vulkan_loader_present", lambda: True)
@@ -224,7 +224,7 @@ def fresh_gpu_install(monkeypatch):
 def test_first_use_offers_the_gpu_runtime_auto_would_pick(fresh_gpu_install, monkeypatch, platform):
     from services.local_asr.catalog import gpu_runtime_offer, missing_runtime
 
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: platform)
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: platform)
     for model in ("parakeet-v3", "orukeet-v0.1", "nemotron-3.5"):
         assert gpu_runtime_offer(model, {}) == "asr-nvidia-cuda"
         # Auto's fallback is still what's missing; the GPU one is the offer.
@@ -257,7 +257,7 @@ def test_gpu_runtime_offer_is_first_use_only(fresh_gpu_install):
 
 
 def test_no_gpu_runtime_offer_where_auto_would_not_use_it(fresh_gpu_install, monkeypatch):
-    from services import gpu_info
+    from services.system import gpu_info
     from services.local_asr.catalog import gpu_runtime_offer
 
     monkeypatch.setattr(gpu_info, "nvidia_gpu", lambda: None)
@@ -271,7 +271,7 @@ def test_no_gpu_runtime_offer_where_auto_would_not_use_it(fresh_gpu_install, mon
 
 @pytest.mark.parametrize("capability", [(6, 1), None])
 def test_windows_offers_cuda_only_to_a_known_turing_or_newer_card(fresh_gpu_install, monkeypatch, capability):
-    from services import gpu_info
+    from services.system import gpu_info
     from services.local_asr.catalog import gpu_runtime_offer
 
     # Windows has no Vulkan release, so these cards' runtime is CUDA, which needs Turing.
@@ -280,10 +280,10 @@ def test_windows_offers_cuda_only_to_a_known_turing_or_newer_card(fresh_gpu_inst
 
 
 def test_linux_offers_vulkan_to_an_older_card_with_the_loader(fresh_gpu_install, monkeypatch):
-    from services import gpu_info
+    from services.system import gpu_info
     from services.local_asr.catalog import gpu_runtime_offer
 
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: "linux_x86_64")
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: "linux_x86_64")
     monkeypatch.setattr("ctranslate2.get_cuda_device_count", lambda: 0)
     monkeypatch.setattr(gpu_info, "nvidia_gpu", lambda: gpu_info.NvidiaGpu("NVIDIA GeForce GTX 1050 Ti", 4096, (6, 1)))
     assert gpu_runtime_offer("nemotron-3.5", {}) == "asr-nvidia-vulkan"
@@ -294,10 +294,10 @@ def test_linux_offers_vulkan_to_an_older_card_with_the_loader(fresh_gpu_install,
 def test_no_gpu_runtime_offer_this_computer_cannot_load(fresh_gpu_install, monkeypatch):
     from services.local_asr.catalog import gpu_runtime_offer
 
-    monkeypatch.setattr("services.components.check_compatibility", lambda entry: "Built for another app")
+    monkeypatch.setattr("services.update.components.check_compatibility", lambda entry: "Built for another app")
     assert gpu_runtime_offer("parakeet-v3", {}) is None
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: "darwin_arm64")
-    monkeypatch.setattr("services.components.check_compatibility", lambda entry: None)
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: "darwin_arm64")
+    monkeypatch.setattr("services.update.components.check_compatibility", lambda entry: None)
     # Apple Silicon's Auto is already the Metal runtime.
     assert gpu_runtime_offer("parakeet-v3", {}) is None
 
@@ -360,8 +360,8 @@ def test_linux_vulkan_runtime_passes_the_nvidia_cards_index(monkeypatch, tmp_pat
 def test_linux_worker_runs_on_the_apps_own_python(monkeypatch, tmp_path):
     monkeypatch.setattr(LocalSpeechBackend, "_settings", staticmethod(lambda: {}))
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr("services.components.is_installed", lambda _: True)
-    monkeypatch.setattr("services.components.component_dir", lambda key: str(tmp_path / key))
+    monkeypatch.setattr("services.update.components.is_installed", lambda _: True)
+    monkeypatch.setattr("services.update.components.component_dir", lambda key: str(tmp_path / key))
     monkeypatch.setattr(cache, "is_cached", lambda key: True)
     monkeypatch.setattr(cache, "load_path", lambda key: str(tmp_path / "model.gguf"))
     started = []
@@ -449,7 +449,7 @@ def test_hard_offline_blocks_all_model_hosts(isolated_models, monkeypatch):
 def test_failed_download_cannot_publish_cache(isolated_models, monkeypatch):
     def fail(*args, **kwargs):
         raise OSError("network interrupted")
-    monkeypatch.setattr("services.components._download_verified", fail)
+    monkeypatch.setattr("services.update.components._download_verified", fail)
     with pytest.raises(OSError):
         cache.download("parakeet-v3")
     assert not cache.is_cached("parakeet-v3")
@@ -472,7 +472,7 @@ def test_cache_swap_rolls_back_previous_tree(isolated_models, monkeypatch):
 
 def test_missing_runtime_does_not_import_optional_packages(monkeypatch):
     monkeypatch.setattr(LocalSpeechBackend, "_settings", staticmethod(lambda: {}))
-    monkeypatch.setattr("services.components.is_installed", lambda _: False)
+    monkeypatch.setattr("services.update.components.is_installed", lambda _: False)
     backend = LocalSpeechBackend("qwen_asr", device="cpu")
     backend.reload_model()
     assert not backend.is_available()
@@ -482,10 +482,10 @@ def test_missing_runtime_does_not_import_optional_packages(monkeypatch):
 
 
 def test_auto_can_use_cpu_runtime_but_explicit_cuda_cannot(monkeypatch):
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: "win_amd64")
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: "win_amd64")
     monkeypatch.setattr(LocalSpeechBackend, "_settings", staticmethod(lambda: {}))
     monkeypatch.setattr("ctranslate2.get_cuda_device_count", lambda: 1)
-    monkeypatch.setattr("services.components.is_installed", lambda key: key.endswith("cpu"))
+    monkeypatch.setattr("services.update.components.is_installed", lambda key: key.endswith("cpu"))
     monkeypatch.setattr(cache, "is_cached", lambda key: False)
     backend = LocalSpeechBackend("parakeet")
     backend.reload_model()
@@ -499,8 +499,8 @@ def test_auto_can_use_cpu_runtime_but_explicit_cuda_cannot(monkeypatch):
 def test_unsupported_runtime_does_not_point_to_downloads(monkeypatch):
     monkeypatch.setattr(LocalSpeechBackend, "_settings", staticmethod(lambda: {}))
     # Qwen has Windows and Apple Silicon runtimes, but none for Linux ARM64.
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: "linux_aarch64")
-    monkeypatch.setattr("services.components.is_installed", lambda _: False)
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: "linux_aarch64")
+    monkeypatch.setattr("services.update.components.is_installed", lambda _: False)
     backend = LocalSpeechBackend("qwen_asr", device="cpu")
     backend.reload_model()
     assert backend.runtime_component is None
@@ -510,8 +510,8 @@ def test_unsupported_runtime_does_not_point_to_downloads(monkeypatch):
 
 def test_mac_parakeet_offers_native_runtime(monkeypatch):
     monkeypatch.setattr(LocalSpeechBackend, "_settings", staticmethod(lambda: {}))
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: "darwin_arm64")
-    monkeypatch.setattr("services.components.is_installed", lambda _: False)
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: "darwin_arm64")
+    monkeypatch.setattr("services.update.components.is_installed", lambda _: False)
     backend = LocalSpeechBackend("parakeet", device="cpu")
     backend.reload_model()
     assert backend.runtime_component == "asr-nvidia-cpu"
@@ -532,8 +532,8 @@ def test_cancel_discards_worker_and_speech_decoder(monkeypatch):
 def test_cancel_during_load_cannot_publish_stale_model(monkeypatch):
     entered, resume = threading.Event(), threading.Event()
     monkeypatch.setattr(LocalSpeechBackend, "_settings", staticmethod(lambda: {}))
-    monkeypatch.setattr("services.components.is_installed", lambda _: True)
-    monkeypatch.setattr("services.components.component_dir", lambda _: ".")
+    monkeypatch.setattr("services.update.components.is_installed", lambda _: True)
+    monkeypatch.setattr("services.update.components.component_dir", lambda _: ".")
     monkeypatch.setattr(cache, "is_cached", lambda _: True)
     monkeypatch.setattr(cache, "load_path", lambda _: "model.gguf")
     class Process:
@@ -582,7 +582,7 @@ def _write_recording(path, seconds: float, *, channels: int = 1) -> None:
     """A WAV as Quick Record saves it: 16-bit PCM at 44.1 kHz with its origination tags."""
     import wave
     from datetime import datetime
-    from services.wav_metadata import append_origination
+    from services.audio.wav_metadata import append_origination
 
     samples = np.random.default_rng(5).integers(-9000, 9000, int(seconds * 44100) * channels)
     with open(path, "wb") as handle:
@@ -809,7 +809,7 @@ def test_meeting_preview_copies_capture_and_flushes_last_audio():
 
 
 def test_native_runtime_swap_retries_short_windows_lock(tmp_path, monkeypatch):
-    from services import components
+    from services.update import components
     source, target = tmp_path/"staging", tmp_path/"installed"
     source.mkdir()
     (source/"model").write_text("ready")
@@ -832,7 +832,7 @@ def test_native_runtime_swap_retries_short_windows_lock(tmp_path, monkeypatch):
 
 
 def test_native_runtime_swap_cancellation_keeps_staging(tmp_path):
-    from services import components
+    from services.update import components
     source, target = tmp_path/"staging", tmp_path/"installed"
     source.mkdir()
     canceled = threading.Event()
@@ -872,7 +872,7 @@ def test_a_tab_keeps_local_controls_visible(backend):
 
 def test_cancel_during_runtime_check_does_not_start_worker(monkeypatch):
     from transcriber.optional_backend import LocalSpeechBackend
-    from services import components
+    from services.update import components
     from services.local_asr import cache, process
     backend = LocalSpeechBackend("parakeet", "parakeet-v3", "cpu")
     def installed(_component):

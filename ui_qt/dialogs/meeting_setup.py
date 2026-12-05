@@ -20,7 +20,7 @@ from meeting.platform import (
     system_audio_permission_granted,
     system_audio_permission_required,
 )
-from services.meeting_setup import check_audio, inspect_models, prepare_models
+from services.ai.meeting_setup import check_audio, inspect_models, prepare_models
 from services.settings import SettingsKey, settings_manager
 from ui_qt.widgets.buttons import Button, SuccessButton
 from ui_qt.widgets.wrapped_label import WrappedLabel

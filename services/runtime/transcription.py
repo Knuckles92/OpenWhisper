@@ -8,26 +8,27 @@ import os
 import sys
 import threading
 import time
-from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 from config import config
-from services import audio_player, dictation_pipeline, recognition_context
+from services.audio import audio_player
+from services.speech import dictation_pipeline, recognition_context
 from services.actions.model import AGENT_NAMES, ActionKind
 from services.automation import catalog as event_catalog
 from services.automation.events import publish as publish_event
-from services.dictation_pipeline import JobMode
-from services.hotkey_manager import is_accessibility_trusted, send_paste
+from services.speech.dictation_pipeline import JobMode
+from services.input.hotkey_manager import is_accessibility_trusted, send_paste
 from services.runtime.command import CommandRefused
-from services.history_manager import history_manager
-from services.models import FAILED_RECORDING_KIND
-from services.transcript_cleanup import (
+from services.storage.history_manager import history_manager
+from services.storage.models import FAILED_RECORDING_KIND
+from services.cleanup.transcript_cleanup import (
     CANCELED_REASON,
     CleanupInfo,
     TranscriptCleanup,
 )
-from services.cleanup_profiles import find_cleanup_profile
-from services.incremental_dictation import IncrementalDictation
-from services.batch_upload import (
+from services.cleanup.cleanup_profiles import find_cleanup_profile
+from services.speech.incremental_dictation import IncrementalDictation
+from services.speech.batch_upload import (
     BatchItemResult,
     BatchResult,
     BatchUploadRequest,
@@ -47,10 +48,14 @@ from services.settings import (
     settings_manager,
 )
 
-from ui_qt.overlay_state import OverlayState
-
-if TYPE_CHECKING:
-    from services.application_controller import ApplicationController
+from services.runtime.overlay_state import OverlayState
+from services.runtime.protocols import TranscriptionHost
+from services.runtime.state import (
+    PendingTranscriptionStateLike,
+    StreamingStateLike,
+    resolve_pending_state,
+    resolve_streaming_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -152,8 +157,15 @@ EMPTY_PREVIEW_FALLBACK_MESSAGE = (
 class TranscriptionRuntime:
     """Owns recording flow and transcription job orchestration."""
 
-    def __init__(self, controller: "ApplicationController"):
+    def __init__(
+        self,
+        controller: TranscriptionHost,
+        state: Optional[PendingTranscriptionStateLike] = None,
+        streaming_state: Optional[StreamingStateLike] = None,
+    ):
         self.controller = controller
+        self._state = resolve_pending_state(controller, state)
+        self._streaming_state = resolve_streaming_state(controller, streaming_state)
         self._job_lock = threading.Lock()
         self._capture_lock = threading.RLock()
         self._job_active = False
@@ -342,7 +354,7 @@ class TranscriptionRuntime:
             loaded = settings if settings is not None else settings_manager.load_all_settings()
             if not SettingsKey.AUDIO_ECHO_CANCELLATION.read(loaded):
                 return False
-            from services.echo_cancellation import LoopbackReferenceCapture, is_available
+            from services.audio.echo_cancellation import LoopbackReferenceCapture, is_available
 
             if not is_available():
                 logger.warning(
@@ -379,7 +391,7 @@ class TranscriptionRuntime:
         if reference is None or self._cancel_requested.is_set():
             return
         try:
-            from services.echo_cancellation import cancel_echo_in_wav
+            from services.audio.echo_cancellation import cancel_echo_in_wav
 
             recorder = self.controller.recorder
             mic_start = getattr(recorder, "first_block_mono", None)
@@ -470,7 +482,7 @@ class TranscriptionRuntime:
         job clears it; by then the canceled job has given up the slot.
         """
         backend = getattr(self.controller, "current_backend", None)
-        if getattr(backend, "is_remote", False) and backend.should_cancel:
+        if backend is not None and getattr(backend, "is_remote", False) and backend.should_cancel:
             backend.reset_cancel_flag()
 
     def _finish_job(self) -> None:
@@ -479,7 +491,7 @@ class TranscriptionRuntime:
             self._end_walkthrough(keep=True)
         self._stop_started_at = 0.0
         if self._cancel_started_at:
-            from services.diagnostics import record_metrics
+            from services.system.diagnostics import record_metrics
             record_metrics(cancel_s=time.monotonic() - self._cancel_started_at)
             self._cancel_started_at = 0.0
         self._release_remote_recording()
@@ -514,10 +526,10 @@ class TranscriptionRuntime:
 
     def recover_recordings(self) -> None:
         """Startup worker: make interrupted dictation audio available in Recordings."""
-        from services.isolated import cleanup_orphaned_preview_audio
-        from services.recording_journal import recover_recordings
+        from services.audio.isolated import cleanup_orphaned_preview_audio
+        from services.audio.recording_journal import recover_recordings
         cleanup_orphaned_preview_audio()
-        from services.storage_paths import recordings_dir
+        from services.storage.storage_paths import recordings_dir
         rec_dir = recordings_dir()
         recovered = recover_recordings(config.RECORDED_AUDIO_FILE, rec_dir)
         from pathlib import Path
@@ -668,16 +680,18 @@ class TranscriptionRuntime:
         except Exception:
             logger.warning("Could not stop playback before recording", exc_info=True)
         backend = self.controller.current_backend
-        if getattr(backend, "is_remote", False) is True:
-            try:
-                recording_id = backend.reserve_recording()
-            except RuntimeError as exc:
-                message = str(exc)
-                self.controller.status_update.emit(message)
-                self._notify(message)
-                return False
-            if recording_id:
-                self._remote_recording = (backend, recording_id)
+        if backend is not None and getattr(backend, "is_remote", False) is True:
+            reserve_recording = getattr(backend, "reserve_recording", None)
+            if callable(reserve_recording):
+                try:
+                    recording_id = reserve_recording()
+                except RuntimeError as exc:
+                    message = str(exc)
+                    self.controller.status_update.emit(message)
+                    self._notify(message)
+                    return False
+                if recording_id:
+                    self._remote_recording = (backend, recording_id)
         try:
             started = (self.controller.recorder.start_recording(prepared_journal=prepared_journal)
                        if prepared_journal is not None else self.controller.recorder.start_recording())
@@ -856,12 +870,12 @@ class TranscriptionRuntime:
         if walkthrough is not None:
             # No screenshot may land after the audio it belongs in has ended.
             walkthrough.close()
-        if self.controller._streaming_enabled:
+        if self._streaming_state.enabled:
             # Dismiss preview overlay immediately so the classic waveform
             # processing/transcribing states are the only post-stop UI.
             self.controller.streaming_runtime.streaming_overlay_hide.emit()
 
-        self.controller._pending_streaming_text = ""
+        self._state.streaming_text = ""
         self.controller.streaming_runtime.begin_stop_streaming_session()
 
         if not self.controller.recorder.stop_recording():
@@ -935,7 +949,7 @@ class TranscriptionRuntime:
                 # decoded only if the transcript comes back empty (see
                 # _complete_preview_fallback). A native stream still flushes
                 # here, which can block, so this stays off Qt.
-                self.controller._pending_streaming_text = (
+                self._state.streaming_text = (
                     self.controller.streaming_runtime.stop_streaming_session()
                 )
                 if echo_reference is None:
@@ -960,7 +974,7 @@ class TranscriptionRuntime:
                 if os.path.exists(config.RECORDED_AUDIO_FILE):
                     file_size = os.path.getsize(config.RECORDED_AUDIO_FILE)
 
-            self.controller._pending_audio_path = config.RECORDED_AUDIO_FILE
+            self._state.audio_path = config.RECORDED_AUDIO_FILE
             # A partial capture or an unavailable engine can end this job before
             # decoding starts. Keep the WAV with the screenshots first.
             with self._job_lock:
@@ -970,11 +984,11 @@ class TranscriptionRuntime:
                     walkthrough.preserve_audio(config.RECORDED_AUDIO_FILE)
                 except OSError:
                     logger.exception("Could not keep the walkthrough's recovery audio")
-            self.controller._pending_audio_duration = (
+            self._state.audio_duration = (
                 self.controller.recorder.get_recording_duration()
             )
-            self.controller._pending_file_size = file_size
-            self.controller._pending_source_name = self._recording_source_name(self._active_job)
+            self._state.file_size = file_size
+            self._state.source_name = self._recording_source_name(self._active_job)
 
             capture_error = getattr(self.controller.recorder, 'last_capture_error', None)
             if isinstance(capture_error, str) and capture_error:
@@ -1056,7 +1070,8 @@ class TranscriptionRuntime:
             self._raise_if_canceled()
             job = self._active_job
             backend = self.controller.current_backend
-            if (getattr(backend, "is_remote", False) is True and not backend.is_available()
+            if (backend is not None and getattr(backend, "is_remote", False) is True
+                    and not backend.is_available()
                     and (job is None or job.mode == JobMode.DICTATION)):
                 self._retry_remote_for_recording(backend)
             else:
@@ -1189,12 +1204,14 @@ class TranscriptionRuntime:
         self.controller.status_update.emit("Recording canceled")
         logger.info("Recording canceled")
         if not self.has_active_job and self._cancel_started_at:
-            from services.diagnostics import record_metrics
+            from services.system.diagnostics import record_metrics
             record_metrics(cancel_s=time.monotonic() - self._cancel_started_at)
             self._cancel_started_at = 0.0
 
     def _cancel_transcription(self, cancel_state: OverlayState) -> None:
-        self.controller.current_backend.cancel_transcription()
+        backend = self.controller.current_backend
+        if backend is not None:
+            backend.cancel_transcription()
         self.controller.overlay_state_update.emit(cancel_state)
         self.controller.status_update.emit("Transcription canceled")
         logger.info("Transcription canceled")
@@ -1223,18 +1240,18 @@ class TranscriptionRuntime:
 
         logger.info("Re-transcribing audio file: %s", audio_path)
         self._retranscription = True
-        self.controller._pending_audio_path = None
-        self.controller._pending_source_name = os.path.basename(audio_path)
+        self._state.audio_path = None
+        self._state.source_name = os.path.basename(audio_path)
         self.controller.overlay_state_update.emit(OverlayState.PROCESSING)
         self.controller.status_update.emit("Processing...")
 
         try:
             failed = history_manager.failed_recording_for_path(audio_path)
-            self.controller._pending_file_size = os.path.getsize(audio_path)
-            self.controller._pending_audio_duration = failed.audio_duration if failed else None
+            self._state.file_size = os.path.getsize(audio_path)
+            self._state.audio_duration = failed.audio_duration if failed else None
             if failed:
                 self._retry_entry_id = failed.id
-                self.controller._pending_source_name = failed.source_name
+                self._state.source_name = failed.source_name
                 self._deliver_to_clipboard = False
                 self.controller.executor.submit(self._run_transcription_job, audio_path)
             else:
@@ -1273,11 +1290,11 @@ class TranscriptionRuntime:
         with self._job_lock:
             self._walkthrough = session
         self._deliver_to_clipboard = True
-        self.controller._pending_audio_path = None
-        self.controller._pending_audio_duration = duration
-        self.controller._pending_file_size = file_size
-        self.controller._pending_streaming_text = ""
-        self.controller._pending_source_name = WALKTHROUGH_LABEL
+        self._state.audio_path = None
+        self._state.audio_duration = duration
+        self._state.file_size = file_size
+        self._state.streaming_text = ""
+        self._state.source_name = WALKTHROUGH_LABEL
         self.controller.status_update.emit("Recovering walkthrough...")
         try:
             self._submit_transcription_job(str(audio))
@@ -1312,14 +1329,14 @@ class TranscriptionRuntime:
 
         logger.info(f"Processing uploaded audio file: {audio_path}")
         self._deliver_to_clipboard = False
-        self.controller._pending_audio_path = None
-        self.controller._pending_source_name = os.path.basename(audio_path)
+        self._state.audio_path = None
+        self._state.source_name = os.path.basename(audio_path)
         self.controller.overlay_state_update.emit(OverlayState.PROCESSING)
         self.controller.status_update.emit("Processing uploaded file...")
 
         try:
-            self.controller._pending_file_size = os.path.getsize(audio_path)
-            self.controller._pending_audio_duration = duration_seconds
+            self._state.file_size = os.path.getsize(audio_path)
+            self._state.audio_duration = duration_seconds
             self._submit_transcription_job(audio_path)
         except Exception as exc:
             logger.error(f"Failed to process uploaded audio: {exc}", exc_info=True)
@@ -1509,6 +1526,8 @@ class TranscriptionRuntime:
     def _transcribe_path(self, audio_path: str) -> str:
         """ASR for one file of a batch, on the worker thread."""
         backend = self.controller.current_backend
+        if backend is None:
+            raise RuntimeError("No transcription backend is configured")
         self.controller.overlay_state_update.emit(OverlayState.PROCESSING)
         self._announce_transcription(backend, audio_path)
         return backend.transcribe(audio_path)
@@ -1769,8 +1788,8 @@ class TranscriptionRuntime:
         job = self._active_job
         try:
             self._raise_if_canceled()
-            if self.controller._pending_file_size is None:
-                self.controller._pending_file_size = os.path.getsize(audio_path)
+            if self._state.file_size is None:
+                self._state.file_size = os.path.getsize(audio_path)
             backend = self.controller.current_backend
             walkthrough = job is not None and job.mode == JobMode.WALKTHROUGH
             if walkthrough:
@@ -1806,17 +1825,17 @@ class TranscriptionRuntime:
 
     def _timed_decode(self, backend, decode):
         """``decode()``'s result, with its time kept for the stats line."""
-        self.controller._transcription_start_time = time.time()
+        self._state.start_time = time.time()
         # Windows decoded while recording aren't this pass's time, so
         # only the requests from here on count toward the stats line.
         mark = backend.timing_mark() if getattr(backend, "is_remote", False) else None
         result = decode()
-        self.controller._transcription_elapsed = (
-            time.time() - self.controller._transcription_start_time
+        self._state.elapsed = (
+            time.time() - self._state.start_time
         )
-        self.controller._transcription_start_time = None
+        self._state.start_time = None
         if mark is not None:
-            self.controller._remote_timing = backend.timing_since(mark)
+            self._state.remote_timing = backend.timing_since(mark)
         return result
 
     def _decode_and_complete(self, backend, audio_path: str, recognition, job):
@@ -1829,7 +1848,7 @@ class TranscriptionRuntime:
         try:
             raw = self._timed_decode(backend, decode)
         except RemoteDecodeNotStarted:
-            has_saved_audio = self.controller._pending_audio_path or self._retry_entry_id
+            has_saved_audio = self._state.audio_path or self._retry_entry_id
             if not has_saved_audio or (job is not None and job.mode != JobMode.DICTATION):
                 raise
             self._retry_remote_for_recording(backend)
@@ -1878,7 +1897,7 @@ class TranscriptionRuntime:
         try:
             result = finish.build_documents(
                 session, shots, cleaned, raws,
-                duration_s=self.controller._pending_audio_duration or 0.0,
+                duration_s=self._state.audio_duration or 0.0,
                 notes=notes,
             )
         except OSError as exc:
@@ -2134,7 +2153,9 @@ class TranscriptionRuntime:
             with self._job_lock:
                 self._route_failed = True
             return job, text
-        action = find_action(settings, decision.action_id) if decision is not None else None
+        if decision is None:
+            return job, text
+        action = find_action(settings, decision.action_id)
         if action is None or not action.enabled:
             return job, text
         routed = dataclasses.replace(
@@ -2143,7 +2164,7 @@ class TranscriptionRuntime:
         with self._job_lock:
             if self._active_job is job:
                 self._active_job = routed
-        self.controller._pending_source_name = f"Action · {action.name}"
+        self._state.source_name = f"Action · {action.name}"
         payload = decision.payload if (decision.payload or "").strip() else text
         return routed, payload
 
@@ -2177,7 +2198,7 @@ class TranscriptionRuntime:
         transform_id = action.transform_id()
         if not transform_id or not (fixed or "").strip():
             return fixed, raw_text, info
-        from services.text_transforms import find_transform
+        from services.cleanup.text_transforms import find_transform
 
         transform = find_transform(settings, transform_id)
         if transform is None:
@@ -2278,7 +2299,7 @@ class TranscriptionRuntime:
         self.controller.transcription_failed.emit(message)
 
     def _drop_instruction_audio(self) -> None:
-        pending = self.controller._pending_audio_path
+        pending = self._state.audio_path
         if pending and os.path.abspath(pending) == os.path.abspath(config.RECORDED_AUDIO_FILE):
             acknowledge = getattr(self.controller.recorder, "acknowledge_recording", None)
             if acknowledge:
@@ -2287,7 +2308,7 @@ class TranscriptionRuntime:
                 except Exception:
                     logger.exception("Could not drop the Command Mode recording")
         # The held slot keeps other jobs off both until on_transcription_error.
-        self.controller._pending_audio_path = None
+        self._state.audio_path = None
 
     def _abandon_canceled_job(self, stage: str) -> None:
         """Release a dictation job canceled before any transcript existed.
@@ -2333,11 +2354,11 @@ class TranscriptionRuntime:
         """
         if (raw or "").strip() or self._cancel_requested.is_set():
             return
-        if self.controller._pending_audio_path != audio_path:
+        if self._state.audio_path != audio_path:
             return
         text = self.controller.streaming_runtime.finalize_streaming_text()
         if text:
-            self.controller._pending_streaming_text = text
+            self._state.streaming_text = text
 
     def on_transcription_complete(
         self,
@@ -2347,7 +2368,7 @@ class TranscriptionRuntime:
     ) -> None:
         job = self._active_job
         if self._stop_started_at:
-            from services.diagnostics import record_metrics
+            from services.system.diagnostics import record_metrics
             record_metrics(stop_to_result_s=time.monotonic() - self._stop_started_at)
             self._stop_started_at = 0.0
         # From here the result is delivered and only saving holds the slot:
@@ -2380,12 +2401,12 @@ class TranscriptionRuntime:
         self.controller.overlay_state_update.emit(OverlayState.NONE)
 
         transcription_time = getattr(self.controller, "_transcription_elapsed", None)
-        self.controller._transcription_elapsed = None
-        if transcription_time is None and self.controller._transcription_start_time is not None:
-            transcription_time = time.time() - self.controller._transcription_start_time
-            self.controller._transcription_start_time = None
+        self._state.elapsed = None
+        if transcription_time is None and self._state.start_time is not None:
+            transcription_time = time.time() - self._state.start_time
+            self._state.start_time = None
         remote_timing = getattr(self.controller, "_remote_timing", None)
-        self.controller._remote_timing = None
+        self._state.remote_timing = None
 
         cleanup_time = (
             cleanup_info.elapsed_s
@@ -2396,8 +2417,8 @@ class TranscriptionRuntime:
         if transcription_time is not None:
             self.controller.ui_controller.set_transcription_stats(
                 transcription_time,
-                self.controller._pending_audio_duration or 0.0,
-                self.controller._pending_file_size or 0,
+                self._state.audio_duration or 0.0,
+                self._state.file_size or 0,
                 cleanup_time=cleanup_time,
                 remote=remote_timing,
             )
@@ -2431,10 +2452,10 @@ class TranscriptionRuntime:
         entry: Dict[str, Any] = dict(
                     text=transcript,
                     model=self._model_info_for_history(),
-                    source_audio_path=self.controller._pending_audio_path,
+                    source_audio_path=self._state.audio_path,
                     transcription_time=transcription_time,
-                    audio_duration=self.controller._pending_audio_duration,
-                    file_size=self.controller._pending_file_size,
+                    audio_duration=self._state.audio_duration,
+                    file_size=self._state.file_size,
                     raw_text=raw_text,
                     cleanup_provider=cleanup_info.provider if cleanup_info else None,
                     cleanup_model=cleanup_info.model if cleanup_info else None,
@@ -2445,7 +2466,7 @@ class TranscriptionRuntime:
         )
         # Only a recording's own WAV is dictated live; a re-transcription is
         # delivered like one but read from a file.
-        live = bool(self.controller._pending_audio_path)
+        live = bool(self._state.audio_path)
         context = self._history_context(job, cleanup_info, live=live)
         # Lets history.saved name the job; dropped before the entry is saved.
         entry["job_id"] = job.id if job is not None else ""
@@ -2813,11 +2834,11 @@ class TranscriptionRuntime:
 
     def _clear_pending_audio_metadata(self) -> None:
         """Drop one-shot metadata attached to the current transcription job."""
-        self.controller._pending_audio_path = None
-        self.controller._pending_audio_duration = None
-        self.controller._pending_file_size = None
-        self.controller._pending_source_name = None
-        self.controller._pending_streaming_text = ""
+        self._state.audio_path = None
+        self._state.audio_duration = None
+        self._state.file_size = None
+        self._state.source_name = None
+        self._state.streaming_text = ""
 
     def _model_info_for_history(self) -> str:
         model_info = self.controller._current_model_name
@@ -2989,7 +3010,7 @@ class TranscriptionRuntime:
             self._rewrite_pending = True
             self._deliver_to_clipboard = True
         self._clear_pending_audio_metadata()
-        self.controller._pending_source_name = source_name
+        self._state.source_name = source_name
         self.controller.overlay_state_update.emit(OverlayState.REWRITING)
         self.controller.status_update.emit("Rewriting...")
         return True
@@ -3097,16 +3118,16 @@ class TranscriptionRuntime:
             # A Cancel throws a walkthrough's screenshots away whenever it
             # comes, as it does while recording.
             self._end_walkthrough(keep=False)
-        pending_audio = self.controller._pending_audio_path
+        pending_audio = self._state.audio_path
         status = self._error_status(error_message, job, refused=refused)
         if self._retry_entry_id:
             status += " — recording kept in History"
         self.controller.ui_controller.set_status(status)
         self.controller.ui_controller.show_transcription_error(status)
         self.controller.overlay_state_update.emit(OverlayState.NONE)
-        self.controller._transcription_start_time = None
-        self.controller._transcription_elapsed = None
-        self.controller._remote_timing = None
+        self._state.start_time = None
+        self._state.elapsed = None
+        self._state.remote_timing = None
         self.controller.ui_controller.discard_clipboard_prefetch()
         if pending_audio:
             try:
@@ -3141,9 +3162,9 @@ class TranscriptionRuntime:
         try:
             entry = history_manager.add_entry(
                 text="", model=self._model_info_for_history(), source_audio_path=path,
-                audio_duration=self.controller._pending_audio_duration,
-                file_size=self.controller._pending_file_size,
-                source_name=self.controller._pending_source_name,
+                audio_duration=self._state.audio_duration,
+                file_size=self._state.file_size,
+                source_name=self._state.source_name,
                 entry_kind=FAILED_RECORDING_KIND,
             )
             if entry.audio_file:
@@ -3192,10 +3213,12 @@ class TranscriptionRuntime:
         model_value = config.MODEL_VALUE_MAP.get(model_name)
         if model_value and model_value in self.controller.transcription_backends:
             previous = self.controller.current_backend
-            self.controller.current_backend = self.controller.transcription_backends[
-                model_value
-            ]
-            self.controller._current_model_name = model_value
+            if callable(getattr(type(self.controller), "set_active_backend", None)):
+                active_backend = self.controller.set_active_backend(model_value)
+            else:
+                active_backend = self.controller.transcription_backends[model_value]
+                self.controller.current_backend = active_backend
+                self.controller._current_model_name = model_value
             settings_manager.save_model_selection(model_value)
             logger.info(f"Switched to model: {model_value}")
 
@@ -3218,17 +3241,19 @@ class TranscriptionRuntime:
             # Whisper may have been released before an intervening API selection.
             needs_whisper_load = (
                 model_value == "local_whisper"
-                and not self.controller.current_backend.is_available()
+                and not active_backend.is_available()
             )
             if (
                 needs_whisper_load
-                or isinstance(self.controller.current_backend, LocalSpeechBackend)
+                or isinstance(active_backend, LocalSpeechBackend)
                 or isinstance(previous, LocalSpeechBackend)
             ):
                 self.controller.reload_whisper_model()
 
     def _require_backend_ready(self) -> None:
         backend = self.controller.current_backend
+        if backend is None:
+            raise EngineNotReadyError("No transcription backend is configured")
         if backend.is_available():
             return
         from transcriber.optional_backend import LocalSpeechBackend

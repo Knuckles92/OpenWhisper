@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from services.component_runtime import activate_component
-from services.components import (
+from services.update.component_runtime import activate_component
+from services.update.components import (
     ComponentCanceled,
     ComponentError,
     ComponentId,
@@ -26,7 +26,7 @@ from services.components import (
 from services.settings import SettingsKey, settings_manager
 
 if TYPE_CHECKING:
-    from services.application_controller import ApplicationController
+    from services.runtime.protocols import ComponentHost
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ class ComponentRuntime(QObject):
     component_install_finished = pyqtSignal(str, bool, str)
     component_state_changed = pyqtSignal()
 
-    def __init__(self, controller: "ApplicationController"):
+    def __init__(self, controller: "ComponentHost"):
         super().__init__()
         self.controller = controller
 

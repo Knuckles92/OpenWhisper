@@ -6,7 +6,7 @@ import time
 import types
 from unittest.mock import MagicMock, patch
 
-from services.hf_access import (
+from services.speech.hf_access import (
     AccessDecision,
     CachedModelInfo,
     HuggingFaceAccessCoordinator,
@@ -96,7 +96,7 @@ class TestHelpers:
         with patch("huggingface_hub.snapshot_download", side_effect=fake_snapshot), patch(
             "faster_whisper.utils._MODELS", {"base": "Systran/faster-whisper-base"}
         ):
-            from services.hf_access import _download_model_files_in_process
+            from services.speech.hf_access import _download_model_files_in_process
             path = _download_model_files_in_process("base", progress_callback=lambda *_: None)
 
         assert path == "/cache/base"
@@ -106,8 +106,8 @@ class TestHelpers:
         assert captured["kwargs"]["tqdm_class"] is not None
 
 
-@patch("services.hf_access.is_hf_hub_offline_env_set", return_value=False)
-@patch("services.hf_access.is_model_cached", return_value=False)
+@patch("services.speech.hf_access.is_hf_hub_offline_env_set", return_value=False)
+@patch("services.speech.hf_access.is_model_cached", return_value=False)
 class TestEvaluateAccess:
     """Policy/grant/env evaluation for a model missing from the cache."""
 
@@ -316,7 +316,7 @@ class TestDeleteModelFromCache:
         cache_info.delete_revisions.return_value = strategy
 
         with patch(
-            "services.hf_access.scan_cached_models",
+            "services.speech.hf_access.scan_cached_models",
             return_value=self._cached_base(),
         ), patch("huggingface_hub.scan_cache_dir", return_value=cache_info):
             delete_model_from_cache("base")
@@ -325,7 +325,7 @@ class TestDeleteModelFromCache:
         strategy.execute.assert_called_once_with()
 
     def test_uncached_model_raises_value_error(self):
-        with patch("services.hf_access.scan_cached_models", return_value={}):
+        with patch("services.speech.hf_access.scan_cached_models", return_value={}):
             with pytest.raises(ValueError):
                 delete_model_from_cache("base")
 
@@ -337,7 +337,7 @@ class TestDeleteModelFromCache:
         cache_info.delete_revisions.return_value = strategy
 
         with patch(
-            "services.hf_access.scan_cached_models",
+            "services.speech.hf_access.scan_cached_models",
             return_value=self._cached_base(),
         ), patch("huggingface_hub.scan_cache_dir", return_value=cache_info):
             with pytest.raises(PermissionError):
@@ -367,7 +367,7 @@ class TestRequestDeduplication:
         assert self.coordinator.begin_request("never-claimed")
 
 
-@patch("services.hf_access.is_model_cached", return_value=False)
+@patch("services.speech.hf_access.is_model_cached", return_value=False)
 class TestClaimBatch:
     """Batch planning: skip cached/duplicate/in-flight models, hold slots."""
 

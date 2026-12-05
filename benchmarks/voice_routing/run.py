@@ -83,7 +83,7 @@ class _UsageTap:
     """Records the usage block of each response (OpenRouter adds ``cost``)."""
 
     def __init__(self) -> None:
-        from services import typesafe
+        from services.ai import typesafe
 
         self._module = typesafe
         self._original = typesafe._http_post
@@ -328,7 +328,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         cases = [c for c in cases if c.id in wanted]
     judge = None
     if args.live:
-        from services.typesafe import judge_from_settings
+        from services.ai.typesafe import judge_from_settings
 
         judge = judge_from_settings({"typesafe_enabled": True,
                                      "typesafe_provider": args.provider})

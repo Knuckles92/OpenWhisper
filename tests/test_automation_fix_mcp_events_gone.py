@@ -8,11 +8,11 @@ events/unsubscribe, expiry or Clear end a subscription.
 import pytest
 from fastapi.testclient import TestClient
 
-from services import credentials
+from services.storage import credentials
 from services.agent_mcp import events_ext
 from services.agent_mcp.app import create_app
 from services.automation import catalog, events, signing
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.settings import SettingsKey
 from tests.fakes.settings import InMemorySettings
 from tests.test_automation_mcp_events import (

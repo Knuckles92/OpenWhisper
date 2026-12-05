@@ -21,8 +21,8 @@ import time
 
 from meeting.citation_verifier import CRITERIA
 from meeting.insight_review import CONSENT, assess
-from services.credentials import resolve_credential
-from services.typesafe import CREDENTIAL_ENV, MODEL, TypeSafeJudge
+from services.storage.credentials import resolve_credential
+from services.ai.typesafe import CREDENTIAL_ENV, MODEL, TypeSafeJudge
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "benchmarks/meeting_mode/results/typesafe-real-20260918"

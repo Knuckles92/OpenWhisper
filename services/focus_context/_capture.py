@@ -117,7 +117,7 @@ def _load_settings() -> dict:
 
 
 def _record_metrics(**values) -> None:
-    from services.diagnostics import record_metrics
+    from services.system.diagnostics import record_metrics
 
     record_metrics(**values)
 

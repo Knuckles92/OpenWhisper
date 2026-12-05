@@ -21,8 +21,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
-from config import config
-from services.components import (
+from services.update.components import (
     ensure_speaker_model,
     speaker_model_path,
 )
@@ -51,9 +50,11 @@ from services.settings import (
     settings_manager,
 )
 
+from services.runtime.protocols import MeetingHost
+from services.runtime.state import MeetingStateLike, resolve_meeting_state
+
 if TYPE_CHECKING:
     from meeting.engine import MeetingEngine
-    from services.application_controller import ApplicationController
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +147,7 @@ class _FinalizationRetry:
         self.meeting_id = meeting_id
         self.step_key = step_key
         self.generation = generation
-        self.claim = None
+        self.claim: Optional[Any] = None
         # Where the outcome is published; None once another run owns the meeting.
         self.publish_engine = engine
 
@@ -186,15 +187,22 @@ class MeetingRuntime(QObject):
     _call_auto_start_requested = pyqtSignal(object)
     _call_end_stop_requested = pyqtSignal(str)
 
-    def __init__(self, controller: "ApplicationController"):
+    def __init__(
+        self,
+        controller: MeetingHost,
+        state: Optional[MeetingStateLike] = None,
+    ):
         super().__init__()
         self.controller = controller
+        self._meeting_state: Optional[MeetingStateLike] = resolve_meeting_state(
+            controller, state
+        )
         self._lock = threading.RLock()
         self._engine: Optional["MeetingEngine"] = None
-        self._repo = None
+        self._repo: Optional[Any] = None
         self._host_url: Optional[str] = None
         self._guest_url: Optional[str] = None
-        self._archive_dashboard = None
+        self._archive_dashboard: Optional[Any] = None
         self._archive_starting = False
         self._open_meeting_editors: set[str] = set()
         # Claimed by start_meeting for the whole start attempt (including the
@@ -205,7 +213,7 @@ class MeetingRuntime(QObject):
         self._finalizing = False
         self._retry_generation = 0
         self._retry_meeting_id: Optional[str] = None
-        self._retry_claim = None
+        self._retry_claim: Optional[Any] = None
         self._background_ready = False
         self._background_engines: Dict[str, "MeetingEngine"] = {}
         self._background_workers: Dict[str, threading.Thread] = {}
@@ -235,11 +243,19 @@ class MeetingRuntime(QObject):
         #: Optional per-start override for the browser dashboard server.
         self._pending_web_ui_enabled: Optional[bool] = None
         # Call detection & auto-stop state.
-        self._call_watcher = None
+        self._call_watcher: Optional[Any] = None
         self._pending_call_app_id: Optional[str] = None
         self._pending_call_app_label: Optional[str] = None
         self._pending_call_title: str = ""
         self._pending_call_auto_started: bool = False
+
+    @property
+    def _state(self) -> MeetingStateLike:
+        state = self.__dict__.get("_meeting_state")
+        if state is None:
+            state = resolve_meeting_state(self.controller)
+            self._meeting_state = state
+        return state
 
     def connect_signals(self) -> None:
         ui = self.controller.ui_controller
@@ -358,7 +374,7 @@ class MeetingRuntime(QObject):
                 get_default_policy=resolve_meeting_call_detection_policy,
                 get_app_policies=resolve_meeting_call_detection_apps,
                 get_auto_stop_enabled=resolve_meeting_call_auto_stop,
-                is_meeting_busy=lambda: self.is_claimed or self.controller.meeting_active,
+                is_meeting_busy=lambda: self.is_claimed or self._state.active,
                 on_offer=lambda cand, oid: self.meeting_call_detected.emit(cand, oid),
                 on_offer_withdrawn=lambda oid: self.meeting_call_offer_withdrawn.emit(oid),
                 on_auto_record=lambda cand: self._call_auto_start_requested.emit(cand),
@@ -386,13 +402,13 @@ class MeetingRuntime(QObject):
             if provider_key in apps:
                 return
             apps[provider_key] = {"label": provider_label, "policy": "default"}
-            settings_manager.set(SettingsKey.MEETING_CALL_DETECTION_APPS, apps)
+            settings_manager.save_setting(SettingsKey.MEETING_CALL_DETECTION_APPS, apps)
         except Exception:
             logger.debug("Could not persist seen call provider %s", provider_key, exc_info=True)
 
     def _on_call_auto_start_requested(self, candidate: Any) -> None:
         """Start Meeting Mode automatically for a detected call (Qt main thread)."""
-        if self.is_claimed or self.controller.meeting_active:
+        if self.is_claimed or self._state.active:
             return
         with self._lock:
             self._pending_call_app_id = getattr(candidate, "application", None)
@@ -455,7 +471,7 @@ class MeetingRuntime(QObject):
             try:
                 apps = dict(resolve_meeting_call_detection_apps())
                 apps[provider.key] = {"label": provider.label, "policy": policy}
-                settings_manager.set(SettingsKey.MEETING_CALL_DETECTION_APPS, apps)
+                settings_manager.save_setting(SettingsKey.MEETING_CALL_DETECTION_APPS, apps)
             except Exception:
                 logger.exception("Could not save call provider policy")
         if policy == "always_record":
@@ -527,7 +543,7 @@ class MeetingRuntime(QObject):
         ).start()
 
     def _restore_last_finalization_worker(self) -> None:
-        if self.is_active or self.controller.meeting_active:
+        if self.is_active or self._state.active:
             return
         try:
             repo = self._repository()
@@ -576,7 +592,7 @@ class MeetingRuntime(QObject):
         )
         with self._lock:
             if (
-                self._starting or self.is_active or self.controller.meeting_active
+                self._starting or self.is_active or self._state.active
                 or self._finalizing or meeting_id in self._background_engines
             ):
                 return False
@@ -700,7 +716,7 @@ class MeetingRuntime(QObject):
                 return True
             engine = self._engine
         if (engine is not None and getattr(engine, "meeting_id", None) == meeting_id
-                and (self.is_active or self._finalizing or self.controller.meeting_active)):
+                and (self.is_active or self._finalizing or self._state.active)):
             return True
         return is_running(meeting_id)
 
@@ -732,9 +748,9 @@ class MeetingRuntime(QObject):
             # A matching owner holds the authoritative in-memory state. Other
             # dashboards may hold a historical review store for this meeting.
             owners.sort(key=lambda owner: getattr(owner, "meeting_id", None) != meeting_id)
-            servers = [getattr(owner, "_server", None) for owner in owners if owner is not None]
-            servers = list(dict.fromkeys(server for server in servers
-                                         if server is not None and server.is_running()))
+            raw_servers = [getattr(owner, "_server", None) for owner in owners if owner is not None]
+            servers: list[Any] = list(dict.fromkeys(server for server in raw_servers
+                                                    if server is not None and server.is_running()))
         if servers:
             server = servers[0]
             if not server.retitle_saved_meeting(meeting_id, title):
@@ -771,9 +787,9 @@ class MeetingRuntime(QObject):
             engine = self._engine
             meeting_id = getattr(engine, "meeting_id", None)
             if (
-                not meeting_id or not self._finalizing
+                engine is None or not meeting_id or not self._finalizing
                 or not self._background_ready or self._starting
-                or self.is_active or self.controller.meeting_active
+                or self.is_active or self._state.active
             ):
                 return False
             if not self._persist_card_deferred(meeting_id, True):
@@ -858,7 +874,7 @@ class MeetingRuntime(QObject):
             meeting_id = self._card_meeting_id
             busy = (
                 self._starting
-                or self.controller.meeting_active
+                or self._state.active
                 or self.is_active
             )
         if finalizing or status == "running":
@@ -923,7 +939,7 @@ class MeetingRuntime(QObject):
         and rule dictation unlock once capture ends.
         """
         with self._lock:
-            return self._starting or self.controller.meeting_active or self.is_active
+            return self._starting or self._state.active or self.is_active
 
     @property
     def is_finalizing(self) -> bool:
@@ -991,7 +1007,7 @@ class MeetingRuntime(QObject):
         # second Whisper model, second web server — and leak the first.
         with self._lock:
             finalizing = self._finalizing
-            busy = self._starting or self.controller.meeting_active or self.is_active
+            busy = self._starting or self._state.active or self.is_active
             update_active = getattr(self.controller, "host_update_active", None)
             if callable(update_active) and update_active() is True:
                 self.meeting_status_update.emit("OpenWhisper is preparing an update. Try again shortly.")
@@ -1024,7 +1040,7 @@ class MeetingRuntime(QObject):
                 return
             if (
                 self._starting
-                or self.controller.meeting_active
+                or self._state.active
                 or self.is_active
                 or self._finalizing
             ):
@@ -1054,7 +1070,7 @@ class MeetingRuntime(QObject):
         self._pending_web_ui_enabled = (
             None if web_ui_enabled is None else bool(web_ui_enabled)
         )
-        from services.titles import MAX_TITLE_LENGTH
+        from services.storage.titles import MAX_TITLE_LENGTH
 
         clean_title = "".join(
             ch for ch in str(title or "").strip() if ord(ch) >= 32 and ord(ch) != 127
@@ -1126,7 +1142,7 @@ class MeetingRuntime(QObject):
 
         """
         try:
-            from services.audio_player import stop_playback
+            from services.audio.audio_player import stop_playback
 
             # Before capture opens: the meeting would record History playback.
             stop_playback()
@@ -1160,7 +1176,7 @@ class MeetingRuntime(QObject):
             else resolve_meeting_web_ui_enabled()
         )
 
-        self.controller.meeting_active = False
+        self._state.active = False
         with self._lock:
             # A new meeting replaces any retained post-meeting finalization.
             self._finalizing = False
@@ -1259,7 +1275,7 @@ class MeetingRuntime(QObject):
             self._finalization = None
             self._card_meeting_id = None
             self._deferred_start_errors = []
-        self.controller.meeting_active = False
+        self._state.active = False
         with self._lock:
             self._pending_call_app_id = None
             self._pending_call_app_label = None
@@ -1333,7 +1349,7 @@ class MeetingRuntime(QObject):
             "Demo meeting loaded — End to test cleanup and the report"
             if demo else "Meeting in progress"
         )
-        self.controller.meeting_active = True
+        self._state.active = True
         with self._lock:
             app_id = self._pending_call_app_id
             app_label = self._pending_call_app_label
@@ -1396,14 +1412,14 @@ class MeetingRuntime(QObject):
         web_ui_enabled: Optional[bool] = None,
     ):
         from meeting.engine import MeetingEngineOptions
-        from services.audio_devices import load_priority
+        from services.audio.audio_devices import load_priority
 
         settings = settings_manager.load_all_settings()
         remote = None
         if not demo and resolve_meeting_asr_source(settings) == "remote":
             from meeting.asr.remote import remote_route
             remote = remote_route(settings)
-        from services.meeting_agent_route import resolve_meeting_agent_route
+        from services.ai.meeting_agent_route import resolve_meeting_agent_route
 
         route = resolve_meeting_agent_route(settings)
         backup_agent = resolve_meeting_backup_agent(settings)
@@ -1601,7 +1617,7 @@ class MeetingRuntime(QObject):
         with self._lock:
             if (
                 self._starting
-                or self.controller.meeting_active
+                or self._state.active
                 or self.is_active
                 or self._finalizing
                 or getattr(self.controller, "_backup_in_progress", False) is True
@@ -1690,7 +1706,7 @@ class MeetingRuntime(QObject):
     def _rerun_finalization(self, retry: _FinalizationRetry) -> Dict[str, Any]:
         """Run the post-meeting steps; their final snapshot, with status and message set."""
         from meeting.refinalize import rerun_finalization
-        from services.meeting_rerun import rerun_options
+        from services.ai.meeting_rerun import rerun_options
 
         engine, meeting_id, claim = retry.engine, retry.meeting_id, retry.claim
         repo = self._repository()
@@ -1706,7 +1722,7 @@ class MeetingRuntime(QObject):
                 )
 
         def _progress(snapshot: Dict[str, Any]) -> None:
-            if not claim.is_active:
+            if claim is not None and not claim.is_active:
                 return
             self._publish_finalization(
                 meeting_id, snapshot, engine=engine,
@@ -2044,7 +2060,7 @@ class MeetingRuntime(QObject):
         target_id = str(meeting_id or "").strip()
         if not target_id:
             return
-        if self.is_active or self.controller.meeting_active:
+        if self.is_active or self._state.active:
             self.meeting_status_update.emit(
                 "Finish the current meeting first."
             )
@@ -2140,7 +2156,7 @@ class MeetingRuntime(QObject):
                 from meeting.web.archive import ArchivedMeetingDashboard
                 from meeting.web.server import MeetingWebServer
 
-                from services.meeting_agent_route import resolve_meeting_agent_route
+                from services.ai.meeting_agent_route import resolve_meeting_agent_route
 
                 settings = settings_manager.load_all_settings()
                 route = resolve_meeting_agent_route(settings, meeting)
@@ -2212,7 +2228,7 @@ class MeetingRuntime(QObject):
         """
         if self.is_active:
             return
-        from services.meeting_agent_route import hand_notes_to_own_agent
+        from services.ai.meeting_agent_route import hand_notes_to_own_agent
 
         try:
             hand_notes_to_own_agent(bool(own))
@@ -2512,7 +2528,7 @@ class MeetingRuntime(QObject):
             )
             return
         if (
-            (self.is_active or self.controller.meeting_active)
+            (self.is_active or self._state.active)
             and live_id == target_id
         ):
             self.meeting_status_update.emit(
@@ -2583,7 +2599,7 @@ class MeetingRuntime(QObject):
                 skip_ids = set(self._background_engines)
             live_id = getattr(self._engine, "meeting_id", None)
             if (
-                (self.is_active or self.controller.meeting_active)
+                (self.is_active or self._state.active)
                 and live_id
             ):
                 skip_ids.add(str(live_id))
@@ -2796,7 +2812,7 @@ class MeetingRuntime(QObject):
             # flip active. Finalization rides along for the Meeting tab.
             if "active" not in state_payload and not self.is_active:
                 # After end, keep active=False while finalization updates.
-                if self.controller.meeting_active is False:
+                if self._state.active is False:
                     state_payload.setdefault("active", False)
             self.meeting_state_changed.emit(state_payload)
 
@@ -2906,7 +2922,7 @@ class MeetingRuntime(QObject):
         self.controller.restore_local_engine()
 
     def _on_ended_event(self, payload: Dict[str, Any]) -> None:
-        self.controller.meeting_active = False
+        self._state.active = False
         status = str(payload.get("status") or "ended")
         with self._lock:
             finalization = dict(self._finalization or {})
@@ -3030,7 +3046,7 @@ class MeetingRuntime(QObject):
         if worker.is_alive():
             # Name the wait that held it up; the budget alone cannot say which
             # of the engine's teardown steps stalled.
-            frame = sys._current_frames().get(worker.ident)
+            frame = sys._current_frames().get(worker.ident) if worker.ident is not None else None
             stack = "".join(traceback.format_stack(frame)) if frame else ""
             logger.warning(
                 f"Meeting engine shutdown still running after {timeout:.1f}s; "
@@ -3046,25 +3062,21 @@ class MeetingRuntime(QObject):
 
     @staticmethod
     def _meetings_root(settings=None) -> str:
-        from services.storage_paths import meetings_dir
+        from services.storage.storage_paths import meetings_dir
 
         return meetings_dir(settings)
 
     @staticmethod
     def _allowed_meetings_roots() -> tuple[str, ...]:
-        from services.storage_paths import (
+        import os
+
+        from services.storage.storage_paths import (
             default_meetings_dir,
             host_client_directories,
-            host_save_directory,
             meetings_dir,
         )
 
         roots = [meetings_dir(), default_meetings_dir()]
-        host_main = host_save_directory()
-        if host_main:
-            # Individual client folders live under <host_main>/<id>/meetings
-            # and are handled separately, while local meetings live in meetings_dir/default.
-            pass
         for custom in host_client_directories().values():
             roots.append(os.path.join(custom, "meetings"))
         return tuple(dict.fromkeys(roots))
@@ -3099,12 +3111,12 @@ class MeetingRuntime(QObject):
             state = stored_state_dict(row or {}) if isinstance(row, dict) else {}
         except Exception:
             state = {}
-        participants = (
-            state.get("participants")
-            if isinstance(state.get("participants"), dict)
-            else {}
+        raw_participants = state.get("participants")
+        participants: Dict[str, Dict[str, Any]] = (
+            raw_participants if isinstance(raw_participants, dict) else {}
         )
-        cards = state.get("cards") if isinstance(state.get("cards"), dict) else {}
+        raw_cards = state.get("cards")
+        cards: Dict[str, Any] = raw_cards if isinstance(raw_cards, dict) else {}
 
         def _card_count(card_key: str) -> int:
             items = cards.get(card_key)
@@ -3185,7 +3197,7 @@ class MeetingRuntime(QObject):
         gate before anything is uploaded.
         """
         try:
-            from services.meeting_rerun import resolve_speaker_pass
+            from services.ai.meeting_rerun import resolve_speaker_pass
 
             gate = resolve_speaker_pass()
         except Exception:
@@ -3220,4 +3232,4 @@ class MeetingRuntime(QObject):
             workers = list(self._background_workers.values())
         for worker in workers:
             worker.join(max(0.0, deadline - time.monotonic()))
-        self.controller.meeting_active = False
+        self._state.active = False

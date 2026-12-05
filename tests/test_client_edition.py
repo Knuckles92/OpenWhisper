@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from services import edition as edition_mod
-from services.edition import (
+from services.system import edition as edition_mod
+from services.system.edition import (
     EDITION_CLIENT,
     EDITION_ENV_VAR,
     EDITION_FULL,

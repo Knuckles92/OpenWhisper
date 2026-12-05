@@ -60,7 +60,7 @@ import numpy as np
 
 from meeting.clock import MeetingClock
 from meeting.interfaces import CaptureBlock, SpooledChunk
-from services.streaming_transcriber import fft_resample
+from services.speech.streaming_transcriber import fft_resample
 
 logger = logging.getLogger(__name__)
 

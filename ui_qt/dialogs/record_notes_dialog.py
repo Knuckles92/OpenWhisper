@@ -20,8 +20,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from services import annotations as record_annotations
-from services.format_utils import format_timestamp
+from services.storage import annotations as record_annotations
+from services.cleanup.format_utils import format_timestamp
 from ui_qt.widgets import Button, DangerButton, PrimaryButton
 from ui_qt.widgets.buttons import literal_ampersands, neutral_button
 from ui_qt.utils.font_scale import apply_scaled_font

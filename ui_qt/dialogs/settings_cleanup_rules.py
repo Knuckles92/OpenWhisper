@@ -20,14 +20,14 @@ from PyQt6.QtCore import QObject, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QVBoxLayout
 
 from config import config
-from services.recorder import AudioRecorder
+from services.audio.recorder import AudioRecorder
 from services.settings import (
     resolve_transcript_cleanup_model,
     resolve_transcript_cleanup_provider,
     resolve_transcript_cleanup_reasoning,
     resolve_transcript_cleanup_rules,
 )
-from services.text_llm import profile_display_name
+from services.ai.text_llm import profile_display_name
 from ui_qt.dialogs import settings_microphones
 from ui_qt.dialogs.cleanup_rule_dialog import CleanupRuleDialog
 from ui_qt.utils.icons import design_icon
@@ -425,7 +425,7 @@ class CleanupRulesSection(QObject):
 
         def worker():
             try:
-                from services.transcript_cleanup import polish_cleanup_rule
+                from services.cleanup.transcript_cleanup import polish_cleanup_rule
 
                 polished, error = polish_cleanup_rule(
                     raw, provider=provider, model=model, reasoning=reasoning

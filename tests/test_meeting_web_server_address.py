@@ -6,7 +6,7 @@ covered in test_lan_address.py; the dashboard uses the same answer.
 from unittest.mock import patch
 
 from meeting.web.server import MeetingWebServer, discover_lan_ipv4
-from services import lan_address
+from services.system import lan_address
 
 
 def _machine(route, hostname=()):

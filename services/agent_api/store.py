@@ -41,13 +41,13 @@ from services.agent_api.models import (
     Transcription,
     TranscriptionSummary,
 )
-from services.history_refs import (
+from services.storage.history_refs import (
     format_transcription_ref,
     load_local_transcription_numbers,
     parse_transcription_ref,
     resolve_transcription_id_in_conn,
 )
-from services.models import MeetingSegment, MeetingSession, TranscriptionHistory
+from services.storage.models import MeetingSegment, MeetingSession, TranscriptionHistory
 
 H = TranscriptionHistory.__table__
 M = MeetingSession.__table__
@@ -176,7 +176,7 @@ class HistoryStore:
         self.engine = create_engine("sqlite://", creator=connect, poolclass=NullPool)
         try:
             # Never run migrations from a second process against a live app.
-            from services.database import SCHEMA_VERSION
+            from services.storage.database import SCHEMA_VERSION
 
             with self.engine.connect() as conn:
                 version = conn.exec_driver_sql(

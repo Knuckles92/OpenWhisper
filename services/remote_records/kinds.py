@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 
 from sqlalchemy import Boolean, Float, Integer, LargeBinary, String, Text, func
 
-from services.models import FAILED_RECORDING_KIND
+from services.storage.models import FAILED_RECORDING_KIND
 from services.remote_records.host_store import MANIFEST, safe_name
 
 logger = logging.getLogger(__name__)
@@ -229,7 +229,7 @@ class DictationRecords:
     @property
     def db(self):
         if self._db is None:
-            from services.database import db
+            from services.storage.database import db
 
             self._db = db
         return self._db
@@ -237,18 +237,18 @@ class DictationRecords:
     @property
     def root(self) -> str:
         if self._folder is None:
-            from services.storage_paths import recordings_dir
+            from services.storage.storage_paths import recordings_dir
 
             return os.path.abspath(recordings_dir())
         return os.path.abspath(self._folder)
 
     def _device_folder(self, device_id: str) -> str:
-        from services.storage_paths import client_dictation_dir
+        from services.storage.storage_paths import client_dictation_dir
 
         return client_dictation_dir(device_id, default_recordings_root=self.root)
 
     def _device_folders(self, device_id: str) -> List[str]:
-        from services.storage_paths import client_known_dictation_dirs
+        from services.storage.storage_paths import client_known_dictation_dirs
 
         return client_known_dictation_dirs(device_id, default_recordings_root=self.root)
 
@@ -286,7 +286,7 @@ class DictationRecords:
         return entry is not None and entry.origin_device_id == device_id
 
     def owners(self) -> list:
-        from services.models import TranscriptionHistory as Model
+        from services.storage.models import TranscriptionHistory as Model
 
         with self.db.get_session() as session:
             rows = session.query(Model.origin_device_id, func.max(Model.origin_device_name),
@@ -322,7 +322,7 @@ class DictationRecords:
         ).hexdigest()
 
     def delete_local(self, record_id: str) -> None:
-        from services.history_manager import history_manager
+        from services.storage.history_manager import history_manager
 
         history_manager.delete_entry(record_id, delete_audio_file=True, kept_on_host=True)
 
@@ -358,7 +358,7 @@ class DictationRecords:
         return bundle.files
 
     def import_record(self, record_id: str, files_dir: str, record: dict, device: Optional[dict]) -> dict:
-        from services.models import TranscriptionHistory
+        from services.storage.models import TranscriptionHistory
 
         origin = device.get("id") if device else None
         values = _row_from_json(
@@ -408,7 +408,7 @@ class DictationRecords:
         else:
             dest = _free_path(folder, parts[1])
         _move(source, dest)
-        from services.storage_paths import is_same_or_inside
+        from services.storage.storage_paths import is_same_or_inside
 
         if is_same_or_inside(dest, self.root):
             return os.path.relpath(dest, self.root).replace(os.sep, "/")
@@ -425,8 +425,8 @@ class DictationRecords:
         max_count, max_bytes = limits
         if max_count is None and max_bytes is None:
             return
-        from services.history_manager import HistoryManager
-        from services.storage_paths import is_same_or_inside
+        from services.storage.history_manager import HistoryManager
+        from services.storage.storage_paths import is_same_or_inside
 
         folder = self._device_folder(device_id)
         if not os.path.isdir(folder):
@@ -522,7 +522,7 @@ _LOCAL_SESSION_COLUMNS = ("host_token", "guest_token", "app_pid", "app_heartbeat
 
 
 def _meeting_models() -> dict:
-    from services.models import (
+    from services.storage.models import (
         MeetingAudioChunk,
         MeetingEvent,
         MeetingParticipant,
@@ -579,7 +579,7 @@ class MeetingRecords:
     @property
     def root(self) -> str:
         if self._root is None:
-            from services.storage_paths import meetings_dir
+            from services.storage.storage_paths import meetings_dir
 
             return os.path.abspath(meetings_dir())
         return os.path.abspath(self._root)
@@ -587,17 +587,17 @@ class MeetingRecords:
     def _device_meetings_root(self, device_id: Optional[str]) -> str:
         if not device_id:
             return self.root
-        from services.storage_paths import client_meetings_dir
+        from services.storage.storage_paths import client_meetings_dir
 
         return client_meetings_dir(device_id, default_meetings_root=self.root)
 
     def _allowed_spool_roots(self, origin: Optional[str] = None) -> List[str]:
         if not origin:
-            from services.storage_paths import default_meetings_dir
+            from services.storage.storage_paths import default_meetings_dir
 
             roots = [self.root, default_meetings_dir()]
             return list(dict.fromkeys(os.path.abspath(r) for r in roots))
-        from services.storage_paths import client_known_meetings_dirs
+        from services.storage.storage_paths import client_known_meetings_dirs
 
         return client_known_meetings_dirs(origin, default_meetings_root=self.root)
 
@@ -858,7 +858,7 @@ class MeetingRecords:
         )
 
     def delete_all(self, device_id: str) -> int:
-        from services.storage_paths import _rmdir_if_empty, same_path
+        from services.storage.storage_paths import _rmdir_if_empty, same_path
 
         removed = 0
         for meeting_id, _spool in self.repository.origin_spools(device_id):

@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import pytest
 
 from config import config
-from services import isolated, isolated_worker
-from services.recognition_context import RecognitionContext
+from services.audio import isolated, isolated_worker
+from services.speech.recognition_context import RecognitionContext
 from tests.test_openai_backend import LARGE_FILE, chunks, make_backend, split  # noqa: F401  (fixtures)
-from services.speech_endpoints import OPENAI_ENDPOINT_ID, configured_endpoint
+from services.speech.speech_endpoints import OPENAI_ENDPOINT_ID, configured_endpoint
 from transcriber.openai_backend import transcription_hints
 
 OPENAI = configured_endpoint(OPENAI_ENDPOINT_ID)

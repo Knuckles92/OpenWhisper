@@ -49,7 +49,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.desktop_session import use_omarchy_ui
+from services.system.desktop_session import use_omarchy_ui
 from ui_qt.utils.icons import design_icon
 from ui_qt.utils.palette import current_palette, token_color
 from ui_qt.widgets.context_menu import context_menu

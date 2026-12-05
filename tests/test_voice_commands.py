@@ -12,7 +12,7 @@ from meeting.voice_commands import (
     referent_rows,
 )
 from services.settings import DEFAULT_VOICE_COMMAND_NAMES
-from services.typesafe import ChoiceAnswer
+from services.ai.typesafe import ChoiceAnswer
 
 PATTERN = compile_wake_pattern(DEFAULT_VOICE_COMMAND_NAMES)
 

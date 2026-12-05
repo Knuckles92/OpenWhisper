@@ -4,8 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from services import typesafe
-from services.typesafe import (
+from services.ai import typesafe
+from services.ai.typesafe import (
     ChoiceAnswer,
     TypeSafeError,
     TypeSafeJudge,
@@ -108,7 +108,7 @@ class TestJudge:
         clock = [0.0]
         transport = RecordingTransport(status=500, body="")
         judge = TypeSafeJudge("k", transport=transport, monotonic=lambda: clock[0])
-        with caplog.at_level("WARNING", logger="services.typesafe"):
+        with caplog.at_level("WARNING", logger="services.ai.typesafe"):
             judge.noul("x", "a")
             clock[0] = 1.0
             judge.noul("x", "a")
@@ -212,7 +212,7 @@ class TestOpenRouterRoute:
     """The same model through OpenRouter: only endpoint, key, model id and a header differ."""
 
     def test_route_reuses_the_openrouter_text_profile(self):
-        from services.text_llm import OPENROUTER_PROFILE_ID, builtin_profile
+        from services.ai.text_llm import OPENROUTER_PROFILE_ID, builtin_profile
 
         profile = builtin_profile(OPENROUTER_PROFILE_ID)
         route = typesafe.OPENROUTER_ROUTE

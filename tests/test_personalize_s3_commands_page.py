@@ -15,10 +15,10 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 
-from services import text_rewrite
-from services.hotkey_manager import format_hotkey_display
+from services.cleanup import text_rewrite
+from services.input.hotkey_manager import format_hotkey_display
 from services.settings import SettingsKey
-from services.text_transforms import STARTER_TRANSFORMS, load_transforms
+from services.cleanup.text_transforms import STARTER_TRANSFORMS, load_transforms
 from ui_qt.dialogs import settings_commands
 from ui_qt.dialogs import settings_dialog as settings_dialog_module
 from ui_qt.dialogs import settings_metadata

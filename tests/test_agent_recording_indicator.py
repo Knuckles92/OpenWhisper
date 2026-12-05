@@ -5,7 +5,7 @@ from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import QWidget
 
 from services.actions.model import AGENT_NAMES, Action, ActionKind, AgentMode
-from services.dictation_pipeline import JobMode
+from services.speech.dictation_pipeline import JobMode
 from services.runtime import transcription
 from services.settings import SettingsKey
 from tests import test_automation_foundation_pipeline as foundation

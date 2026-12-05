@@ -152,7 +152,7 @@ def token_credential() -> str:
 
 
 def load_client_token() -> Optional[str]:
-    from services.credentials import resolve_credential
+    from services.storage.credentials import resolve_credential
 
     name = token_credential()
     token = resolve_credential(name)
@@ -166,7 +166,7 @@ def load_client_token() -> Optional[str]:
 
 def save_client_pairing(host: str, port: int, result) -> ClientPairing:
     """Store a fresh pairing: token first, so settings never name a host we can't use."""
-    from services.credentials import store
+    from services.storage.credentials import store
 
     store().set(token_credential(), result.token)
     pairing = ClientPairing(
@@ -267,7 +267,7 @@ def rename_client_host(name) -> Optional[ClientPairing]:
 
 
 def forget_client_pairing() -> None:
-    from services.credentials import store
+    from services.storage.credentials import store
     from services.settings import SettingsKey, settings_manager
 
     with _PAIRING_LOCK:
@@ -410,21 +410,21 @@ def host_max_client_storage_gb(settings: Optional[Dict[str, Any]] = None) -> int
 
 def host_save_directory(settings: Optional[Dict[str, Any]] = None) -> str:
     """Main save folder housing all paired clients' stored files, or ``""``."""
-    from services.storage_paths import host_save_directory as _host_save_dir
+    from services.storage.storage_paths import host_save_directory as _host_save_dir
 
     return _host_save_dir(settings)
 
 
 def host_client_directories(settings: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
     """Per-client custom save directory overrides ``{device_id: abs_dir}``."""
-    from services.storage_paths import host_client_directories as _client_dirs
+    from services.storage.storage_paths import host_client_directories as _client_dirs
 
     return _client_dirs(settings)
 
 
 def host_client_directory(device_id: str, settings: Optional[Dict[str, Any]] = None) -> str:
     """Custom save directory for ``device_id``, or ``""`` when inheriting."""
-    from services.storage_paths import client_custom_dir
+    from services.storage.storage_paths import client_custom_dir
 
     return client_custom_dir(device_id, settings)
 

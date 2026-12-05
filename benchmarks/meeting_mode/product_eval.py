@@ -34,7 +34,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from meeting.agent.base import create_agent_core, find_provider_api_key  # noqa: E402
-from services.components import meeting_agent_payload_dir  # noqa: E402
+from services.update.components import meeting_agent_payload_dir  # noqa: E402
 from meeting.agent.prompts import build_system_prompt, render_state_compact  # noqa: E402
 from meeting.agent.scheduler import ConsolidationOutcome  # noqa: E402
 from meeting.interfaces import (  # noqa: E402
@@ -46,8 +46,8 @@ from meeting.interfaces import (  # noqa: E402
 from meeting.state.repair import repair_meeting_state  # noqa: E402
 from meeting.state.schema import CARD_KEYS, MeetingState  # noqa: E402
 from meeting.state.store import MeetingStateStore  # noqa: E402
-from services.text_generation import generate  # noqa: E402
-from services.text_llm import get_profile  # noqa: E402
+from services.ai.text_generation import generate  # noqa: E402
+from services.ai.text_llm import get_profile  # noqa: E402
 
 from benchmarks.meeting_mode.ami import (  # noqa: E402
     annotation_root,

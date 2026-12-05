@@ -40,7 +40,7 @@ def stub_backend(monkeypatch):
 
         monkeypatch.setattr(module, "WhisperModel", fake_whisper_model)
         monkeypatch.setattr(
-            "services.components.gpu_runtime_available", fake_probe
+            "services.update.components.gpu_runtime_available", fake_probe
         )
         monkeypatch.setattr(
             module.LocalWhisperBackend, "_detect_hardware", lambda self: detected
@@ -50,7 +50,7 @@ def stub_backend(monkeypatch):
             "_get_supported_compute_types",
             lambda self, device: {"int8", "float32", "float16"},
         )
-        monkeypatch.setattr("services.hf_access.is_model_cached", lambda name: True)
+        monkeypatch.setattr("services.speech.hf_access.is_model_cached", lambda name: True)
         return built, probes
 
     return install
@@ -252,7 +252,7 @@ def test_reload_after_fixing_the_gpu_clears_the_fallback_state(stub_backend):
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(
-            "services.components.gpu_runtime_available", lambda: True
+            "services.update.components.gpu_runtime_available", lambda: True
         )
         # Skip cleanup()'s CUDA-destructor sleeps; only the reload matters here.
         backend.model = None
@@ -300,7 +300,7 @@ def test_cpu_load_failure_still_reports_unavailable(stub_backend):
 @pytest.fixture
 def hardware(monkeypatch):
     """Drive the real _detect_hardware against a fake card and settings."""
-    from services import gpu_info
+    from services.system import gpu_info
     from services.settings import SettingsKey, settings_manager
 
     def install(settings, *, cuda=True, supported=frozenset({"float32", "int8", "int8_float32"}),
@@ -346,7 +346,7 @@ def test_auto_with_float16_keeps_float16(hardware):
 
 
 def test_a_chosen_model_keeps_its_name_and_gets_a_fitting_compute_type(hardware):
-    from services import gpu_info
+    from services.system import gpu_info
 
     backend = hardware(
         {"whisper_model": "large-v3"},

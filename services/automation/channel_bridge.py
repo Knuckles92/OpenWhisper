@@ -204,7 +204,7 @@ def _saved_settings() -> Mapping[str, Any]:
 
 def _saved_token() -> Optional[str]:
     from services.agent_mcp.runtime import CREDENTIAL_NAME
-    from services.credentials import CredentialStore
+    from services.storage.credentials import CredentialStore
 
     # A fresh store on every read: the shared one remembers a missing key,
     # and the app creates the token on first use while this keeps running.
@@ -535,8 +535,8 @@ def update_in_progress() -> bool:
     """
     if sys.platform != "win32" or not getattr(sys, "frozen", False):
         return False
-    from services.app_update_apply import mutex_exists
-    from services.update_contract import SETUP_MUTEX_NAME, UPDATE_MUTEX_NAMES
+    from services.update.app_update_apply import mutex_exists
+    from services.update.update_contract import SETUP_MUTEX_NAME, UPDATE_MUTEX_NAMES
 
     return any(mutex_exists(name) for name in (*UPDATE_MUTEX_NAMES, SETUP_MUTEX_NAME))
 

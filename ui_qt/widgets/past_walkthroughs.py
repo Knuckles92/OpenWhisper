@@ -31,7 +31,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services import annotations as record_annotations
+from services.storage import annotations as record_annotations
 from services.walkthrough import library
 from services.walkthrough.document import clock
 from services.walkthrough.storage import captures_root

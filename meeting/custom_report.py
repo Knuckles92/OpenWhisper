@@ -832,7 +832,7 @@ class _ReportPass:
                 })
 
     def _generate(self, messages: List[Dict[str, Any]], remaining: float, last_round: Any) -> Any:
-        from services.text_generation import TextGenerationError, generate
+        from services.ai.text_generation import TextGenerationError, generate
 
         client = self.client
         try:
@@ -965,7 +965,7 @@ def _clean_markdown(markdown: str) -> str:
 
 def _supports_tools(profile: Any, model: str) -> bool:
     try:
-        from services.text_model_catalog import model_spec
+        from services.ai.text_model_catalog import model_spec
 
         return bool(model_spec(profile, model).tools)
     except Exception:
@@ -975,7 +975,7 @@ def _supports_tools(profile: Any, model: str) -> bool:
 
 def _default_model(profile: Any) -> str:
     try:
-        from services.text_llm import default_model_for_profile
+        from services.ai.text_llm import default_model_for_profile
 
         return default_model_for_profile(profile) or ""
     except Exception:
@@ -987,7 +987,7 @@ def _build_client(provider: str, model: str, endpoint: Optional[Dict[str, Any]],
                   timeout_s: float) -> Tuple[Any, Any]:
     """Resolve the meeting's text endpoint into a profile and client."""
     try:
-        from services.text_llm import create_openai_client, profile_from_agent_config
+        from services.ai.text_llm import create_openai_client, profile_from_agent_config
     except ImportError as exc:  # pragma: no cover - app dependency
         raise ReportUnavailable("The text endpoint layer is unavailable.") from exc
     profile = profile_from_agent_config(provider, endpoint)

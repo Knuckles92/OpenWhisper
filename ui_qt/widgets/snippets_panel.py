@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import config
-from services.snippets import (
+from services.cleanup.snippets import (
     MAX_TRIGGER_CHARS,
     Snippet,
     delete_snippet,

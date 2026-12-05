@@ -9,9 +9,9 @@ import pytest
 from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtWidgets import QApplication, QDialog
 
-from services import hf_access
+from services.speech import hf_access
 from services.settings import SettingsKey, resolve_meeting_whisper_model
-from services.whisper_sources import (
+from services.speech.whisper_sources import (
     cached_model_path,
     custom_models,
     discover_cached_models,

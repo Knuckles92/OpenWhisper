@@ -16,9 +16,9 @@ from PyQt6.QtCore import QObject, QPoint, QRectF, QTimer, pyqtSignal
 from PyQt6.QtGui import QPainter, QPainterPath
 from PyQt6.QtWidgets import QLabel, QPushButton, QSizePolicy, QToolTip, QWidget
 
-from services import audio_player
-from services.desktop_session import use_omarchy_ui
-from services.history_manager import history_manager
+from services.audio import audio_player
+from services.system.desktop_session import use_omarchy_ui
+from services.storage.history_manager import history_manager
 from ui_qt.utils.icons import tabler_icon
 from ui_qt.utils.palette import current_palette, token_color
 

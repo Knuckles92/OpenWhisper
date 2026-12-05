@@ -11,15 +11,15 @@ from fastapi.testclient import TestClient
 
 from services.agent_api.app import create_app as create_history_app
 from services.agent_mcp.controls import AgentControls
-from services.database import SCHEMA_VERSION, DatabaseManager
-from services.history_calendar import entry_item, meeting_item
-from services.history_refs import (
+from services.storage.database import SCHEMA_VERSION, DatabaseManager
+from services.storage.history_calendar import entry_item, meeting_item
+from services.storage.history_refs import (
     assign_transcription_numbers,
     format_transcription_ref,
     parse_transcription_ref,
     transcription_ref_prefix,
 )
-from services.models import FAILED_RECORDING_KIND, MeetingSession, TranscriptionHistory
+from services.storage.models import FAILED_RECORDING_KIND, MeetingSession, TranscriptionHistory
 from services.settings import SettingsKey
 from services.walkthrough import library as wt_library
 
@@ -160,7 +160,7 @@ def test_v21_to_v22_migration_backfills_R_and_U_and_preserves_monotonicity(tmp_p
     migrated = DatabaseManager(str(db_path))
     try:
         with closing(sqlite3.connect(str(db_path))) as conn:
-            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == SCHEMA_VERSION == 22
+            assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == SCHEMA_VERSION == 23
 
         assert migrated.get_history_entry_by_id("h_rec_1").ref == "R-001"
         assert migrated.get_history_entry_by_id("h_rec_2").ref == "R-002"
@@ -204,7 +204,7 @@ def test_v21_to_v22_migration_backfills_R_and_U_and_preserves_monotonicity(tmp_p
 
 
 def test_history_manager_assigns_refs_and_failed_retry_preserves_ref(tmp_path, monkeypatch):
-    from services import history_manager as hm_mod
+    from services.storage import history_manager as hm_mod
 
     db_mgr = DatabaseManager(str(tmp_path / "hm.db"))
     monkeypatch.setattr(hm_mod, "db", db_mgr)

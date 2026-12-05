@@ -273,7 +273,7 @@ class RemoteEngineService:
         """Addresses a paired client can fall back on: LAN, then Tailscale."""
         addresses = []
         try:
-            from services.lan_address import LAN, best_lan_address
+            from services.system.lan_address import LAN, best_lan_address
 
             # Not a VPN's address: the computers at home can't reach it.
             lan = best_lan_address()
@@ -463,8 +463,15 @@ class RemoteEngineService:
                 meeting_ai_handler=self.meeting_ai_request,
                 file_decode_handler=self.file_decode_request,
                 record_kinds=self.record_kinds,
+                on_stat=self._record_host_stat,
             )
         return self._host
+
+    @staticmethod
+    def _record_host_stat(payload: dict) -> None:
+        from services.storage.host_stats import record_event
+
+        record_event(payload)
 
     # ---- host-facilitated AI & pluggable Phase 2/4 slots ----
 
@@ -951,7 +958,7 @@ class RemoteEngineService:
 
     def _prune_client_save_directories(self, owner_ids) -> None:
         from services.settings import SettingsKey, settings_manager
-        from services.storage_paths import host_client_directories
+        from services.storage.storage_paths import host_client_directories
 
         current = host_client_directories()
         changed = False
@@ -980,7 +987,7 @@ class RemoteEngineService:
         Clients with their own individual custom save folder are unaffected.
         """
         from services.settings import SettingsKey, settings_manager
-        from services.storage_paths import (
+        from services.storage.storage_paths import (
             client_dictation_dir,
             client_known_dictation_dirs,
             client_known_walkthrough_dirs,
@@ -1054,7 +1061,7 @@ class RemoteEngineService:
     ) -> dict:
         """Set or reset an individual client's save folder on this host."""
         from services.settings import SettingsKey, settings_manager
-        from services.storage_paths import (
+        from services.storage.storage_paths import (
             client_dictation_dir,
             client_known_dictation_dirs,
             client_known_walkthrough_dirs,
@@ -1383,7 +1390,7 @@ class RemoteEngineService:
             self._notify("state")
 
     def _reachability_notes(self, lan, discovery_error: str) -> list:
-        from services.lan_address import local_ipv4_addresses
+        from services.system.lan_address import local_ipv4_addresses
         from services.remote_asr.reachability import host_notes
 
         try:
@@ -1542,7 +1549,7 @@ class RemoteEngineService:
         if running:
             lan = None
             try:
-                from services.lan_address import best_lan_address
+                from services.system.lan_address import best_lan_address
 
                 lan = best_lan_address()
                 if lan is not None:
@@ -1593,9 +1600,12 @@ class RemoteEngineService:
         from services.settings import SettingsKey, settings_manager
 
         settings_manager.save_setting(SettingsKey.REMOTE_CLIENT_HISTORY, enabled is True)
+        self.refresh_client_history()
+        self._notify("client")
+
+    def refresh_client_history(self):
         if self._history_client is not None:
             self._history_client.refresh()
-        self._notify("client")
 
     # ---- client ----
 
@@ -1630,7 +1640,7 @@ class RemoteEngineService:
         return self._paired(host, port, result)
 
     def _paired(self, host: str, port: int, result) -> remote_settings.ClientPairing:
-        from services.credentials import CredentialStoreError
+        from services.storage.credentials import CredentialStoreError
 
         with self._pairing_save_lock:
             try:
@@ -1659,7 +1669,7 @@ class RemoteEngineService:
 
     def retry_pairing_save(self) -> remote_settings.ClientPairing:
         """Ask for credential access and save the already-approved pairing. Blocking."""
-        from services.credentials import store
+        from services.storage.credentials import store
 
         with self._pairing_save_lock:
             with self._lock:

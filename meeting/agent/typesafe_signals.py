@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Mapping, Optional, Sequence
 
-from services.typesafe import ChoiceAnswer, Judge
+from services.ai.typesafe import ChoiceAnswer, Judge
 
 # -- topic boundary --------------------------------------------------------------
 

@@ -356,7 +356,7 @@ def test_a_draft_with_notes_out_of_order_is_refused(tmp_path):
 
 
 def test_hard_process_exit_recovers_audio_and_screenshot_timing(tmp_path):
-    from services.recording_journal import recover_recordings
+    from services.audio.recording_journal import recover_recordings
 
     root = tmp_path / "captures"
     folder = root / "2026-10-21_14-32-05"
@@ -366,7 +366,7 @@ def test_hard_process_exit_recovers_audio_and_screenshot_timing(tmp_path):
 import os, sys
 from pathlib import Path
 from PyQt6.QtGui import QImage, QColor
-from services.recording_journal import RecordingJournal
+from services.audio.recording_journal import RecordingJournal
 from services.walkthrough.session import WalkthroughSession
 journal = RecordingJournal(sys.argv[1], 16000, 1, 2, print)
 journal.append(b'\\x10\\x00' * 16000)
@@ -433,14 +433,14 @@ from pathlib import Path
 from unittest.mock import patch
 import numpy as np
 from PyQt6.QtGui import QImage
-from services.recorder import AudioRecorder
+from services.audio.recorder import AudioRecorder
 from services.walkthrough.library import recovery_session
 folder = Path(sys.argv[1])
 recorder = AudioRecorder(output_file=sys.argv[2])
 recorder.rate = 16000
 session = recovery_session(folder, resume=True)
 journal = recorder.prepare_resume(folder / session.audio_name)
-with patch('services.recorder.sd.InputStream'):
+with patch('services.audio.recorder.sd.InputStream'):
     assert recorder.start_recording(prepared_journal=journal)
     session.checkpoint_recording(journal.directory.name)
     assert recorder.get_recording_duration() == 3.0

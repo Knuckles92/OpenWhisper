@@ -13,9 +13,9 @@ import pytest
 
 from meeting.persist.data_lifecycle import delete_meeting_data
 from meeting.persist.repository import SqlMeetingRepository
-from services import storage_paths
-from services.database import DatabaseManager
-from services.history_manager import HistoryManager
+from services.storage import storage_paths
+from services.storage.database import DatabaseManager
+from services.storage.history_manager import HistoryManager
 from services.remote_asr.service import RemoteEngineService
 from services.remote_records.kinds import (
     DictationRecords,
@@ -23,7 +23,6 @@ from services.remote_records.kinds import (
     WalkthroughRecords,
 )
 from services.remote_records.storage_inspector import inspect_host_storage
-from services.settings import SettingsKey, settings_manager
 from services.walkthrough.storage import captures_root
 from tests.fakes.remote import FakeEngine, no_real_tailscale  # noqa: F401
 

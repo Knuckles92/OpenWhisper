@@ -5,7 +5,8 @@ import sys
 
 import pytest
 
-from services import installed_agents, process_env
+from services.ai import installed_agents
+from services.system import process_env
 
 
 @pytest.fixture(autouse=True)

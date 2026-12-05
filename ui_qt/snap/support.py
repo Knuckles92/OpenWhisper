@@ -12,8 +12,8 @@ from __future__ import annotations
 import shutil
 import sys
 
-from services import hyprland
-from services.desktop_session import is_wayland_session
+from services.system import hyprland
+from services.system.desktop_session import is_wayland_session
 from ui_qt.snap import macos
 from ui_qt.utils.desktop import is_wayland
 

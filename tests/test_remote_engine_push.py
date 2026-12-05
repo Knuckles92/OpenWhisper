@@ -220,7 +220,7 @@ def test_service_refreshes_the_page_and_pushes_the_change(tmp_path, monkeypatch)
 
 
 def test_host_state_labels_a_vpn_address(tmp_path, monkeypatch):
-    from services import lan_address
+    from services.system import lan_address
     from services.remote_asr.service import RemoteEngineService
 
     service = RemoteEngineService(lambda: None, identity_dir=str(tmp_path / "id"), bind="127.0.0.1")

@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from services import credentials
+from services.storage import credentials
 from services.agent_mcp import events_ext
 from services.automation import catalog
 

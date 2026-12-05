@@ -2,7 +2,7 @@
 from pathlib import Path
 from unittest.mock import patch
 
-from services import dictation_language
+from services.speech import dictation_language
 from services.local_asr import catalog, custom, languages
 from services.settings import SettingsKey, settings_manager
 
@@ -33,7 +33,7 @@ class TestPerModelCapabilitiesAndPlatforms:
 
         # Custom transcribe.cpp GGUF with speech-gated VAD turned off vs on. Qwen3-ASR
         # loads a GGUF only on Windows and Linux (a Safetensors folder on a Mac).
-        with patch("services.components.current_platform_tag", return_value="win_amd64"):
+        with patch("services.update.components.current_platform_tag", return_value="win_amd64"):
             key_gated = custom.register(
                 "qwen_asr", _gguf(tmp_path / "fourier.gguf"), "Fourier 2B", vad_gate=True)
             key_ungated = custom.register(
@@ -113,7 +113,7 @@ class TestRuntimeFormatCustomSpeechDialog:
     def test_transcribe_gguf_format_toggles_vad_gate_and_backend(self, tmp_path, qapp):
         from ui_qt.dialogs.custom_speech_dialog import CustomSpeechModelDialog
 
-        with patch("services.components.current_platform_tag", return_value="win_amd64"):
+        with patch("services.update.components.current_platform_tag", return_value="win_amd64"):
             dialog = CustomSpeechModelDialog()
             assert dialog.format_combo.isVisibleTo(dialog) or dialog.format_combo.count() >= 2
             assert dialog.format_combo.currentData().id == "transcribe_gguf"

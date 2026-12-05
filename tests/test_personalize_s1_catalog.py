@@ -2,7 +2,7 @@
 
 import pytest
 
-from services.app_styles import AppCategory, Surface
+from services.cleanup.app_styles import AppCategory, Surface
 from services.focus_context import AppIdentity, catalog
 
 

@@ -15,7 +15,7 @@ from services.agent_mcp.app import create_app
 from services.automation import app_control, permissions
 from services.automation.control import app_control as registered
 from services.automation.control import set_app_control
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.settings import settings_manager
 from tests.test_automation_api_app_control import FakeController, in_worker, save_actions
 from tests.test_automation_api_routes import FakeControl, FakeSettings

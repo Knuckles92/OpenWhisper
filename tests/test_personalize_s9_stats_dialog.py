@@ -13,7 +13,7 @@ from PyQt6 import sip
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QLabel, QMessageBox
 from tests.fakes.personalize import assert_wrapped_labels_fit, large_fonts
 
-TODAY = date.today()
+TODAY = date(2026, 10, 6)
 
 
 def _dialog_module():
@@ -21,7 +21,7 @@ def _dialog_module():
 
 
 def _stats():
-    return importlib.import_module("services.dictation_stats")
+    return importlib.import_module("services.storage.dictation_stats")
 
 
 def _pump(until, timeout=3.0):
@@ -52,6 +52,16 @@ def _seed():
 def synchronous(monkeypatch):
     """Run the window's background work inline, as the worker would."""
     module = _dialog_module()
+    stats = _stats()
+    real_load_summary = stats.load_summary
+    monkeypatch.setattr(
+        stats,
+        "load_summary",
+        lambda today=None, tz=None: real_load_summary(
+            today=TODAY if today is None else today,
+            tz=tz,
+        ),
+    )
     monkeypatch.setattr(
         module, "_run",
         lambda work, token: module._relay().loaded.emit(token, work(), ""),
@@ -123,8 +133,9 @@ def test_a_new_dictation_refreshes_the_open_window(synchronous):
     _seed()
     dialog = synchronous.StatsDialog()
     dialog.show()
+    moment = datetime(TODAY.year, TODAY.month, TODAY.day, 12).astimezone(timezone.utc)
     _stats().record({"text": "one more for the road", "entry_kind": "dictation",
-                     "timestamp": datetime.now(timezone.utc).isoformat()}, None)
+                     "timestamp": moment.isoformat()}, None)
     assert _pump(lambda: dialog.hero_value.text() == "21 words")
     dialog.close()
 

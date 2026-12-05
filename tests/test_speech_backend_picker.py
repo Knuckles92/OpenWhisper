@@ -18,7 +18,7 @@ def test_engine_picker_orders_names_and_recommends_only_supported_macs(monkeypat
     from services.local_asr.catalog import backend_supported_here
 
     monkeypatch.setattr(picker, "parakeet_mlx_supported", lambda: supported)
-    monkeypatch.setattr("services.components.current_platform_tag", lambda: platform_tag)
+    monkeypatch.setattr("services.update.components.current_platform_tag", lambda: platform_tag)
     combo = QComboBox()
     picker.populate_backend_combo(combo)
     expected = [

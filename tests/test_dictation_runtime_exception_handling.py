@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import Future
 
-from services import dictation_pipeline
+from services.speech import dictation_pipeline
 from services.runtime import command
 
 

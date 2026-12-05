@@ -9,17 +9,17 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-import services
+import services.speech
 from ui_qt.ui_controller import UIController
 from ui_qt.widgets import language_menu
 
 
 @pytest.fixture
 def broken(monkeypatch):
-    """Make ``services.<name>`` fail to import, as a broken dependency would."""
+    """Make ``services.speech.<name>`` fail to import, as a broken dependency would."""
     def install(name):
-        monkeypatch.delattr(services, name, raising=False)
-        monkeypatch.setitem(sys.modules, f"services.{name}", None)
+        monkeypatch.delattr(services.speech, name, raising=False)
+        monkeypatch.setitem(sys.modules, f"services.speech.{name}", None)
     return install
 
 

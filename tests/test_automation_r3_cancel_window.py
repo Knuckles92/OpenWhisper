@@ -17,7 +17,7 @@ from services.actions.model import Action, ActionKind
 from services.actions.runtime import ActionRuntime
 from services.automation import app_control, catalog
 from services.automation.control import ControlError
-from services.dictation_pipeline import DictationJob, JobMode
+from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.settings import SettingsKey
 from tests import test_automation_foundation_pipeline as foundation
 from tests.test_automation_actions_runtime import _wait

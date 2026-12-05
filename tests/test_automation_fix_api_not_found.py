@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from services.agent_mcp.app import create_app
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 
 TOKEN = "not-found-token-" + "n" * 32
 AUTH = {"Authorization": f"Bearer {TOKEN}"}

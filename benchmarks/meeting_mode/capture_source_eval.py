@@ -419,7 +419,7 @@ def sources(model_name: str = "auto", parallel_headsets: bool = False,
     from benchmarks.meeting_mode.ami import MeetingSpec
     from meeting.asr.engine import MeetingAsrEngine
     from meeting.persist.repository import SqlMeetingRepository
-    from services.database import DatabaseManager
+    from services.storage.database import DatabaseManager
 
     RESULTS.mkdir(parents=True, exist_ok=True)
     db = DatabaseManager(db_path=str(RESULTS / f"source_pilot_{model_name}.db"))

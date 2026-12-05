@@ -10,8 +10,8 @@ from unittest.mock import MagicMock
 import pytest
 from PyQt6.QtWidgets import QApplication
 
-from services import text_rewrite
-from services.text_transforms import Transform
+from services.cleanup import text_rewrite
+from services.cleanup.text_transforms import Transform
 from ui_qt.widgets import scratchpad
 
 POLISH = Transform("polish", "Polish", "Improve the flow.")
@@ -41,7 +41,7 @@ class FakeCleaner:
 def pad(monkeypatch):
     monkeypatch.setattr(text_rewrite, "provider_ready", lambda settings: True)
     monkeypatch.setattr(text_rewrite, "provider_readiness", lambda settings: True)
-    monkeypatch.setattr("services.transcript_cleanup.TranscriptCleanup", FakeCleaner)
+    monkeypatch.setattr("services.cleanup.transcript_cleanup.TranscriptCleanup", FakeCleaner)
     ui = SimpleNamespace(copy_to_clipboard=MagicMock(return_value=True))
     scratchpad.toggle(ui)
     window = ui._scratchpad

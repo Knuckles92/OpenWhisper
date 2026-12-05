@@ -13,7 +13,7 @@ from unittest.mock import Mock
 import numpy as np
 
 from config import config
-from services.streaming_transcriber import StreamingTranscriber
+from services.speech.streaming_transcriber import StreamingTranscriber
 
 TARGET = config.WHISPER_TARGET_SAMPLE_RATE
 
@@ -132,7 +132,7 @@ def test_finalize_matches_the_old_drain_across_a_kept_window_and_queued_blocks()
 
     The worker loop runs on this thread so which blocks it took is exact.
     """
-    from services.streaming_transcriber import _WAKE
+    from services.speech.streaming_transcriber import _WAKE
 
     blocks = _blocks(500 * config.CHUNK_SIZE / config.SAMPLE_RATE, seed=8)
     decoder = _Decoder()

@@ -442,7 +442,7 @@ class TestRerunSpeakers:
             lambda settings=None: True,
         )
         monkeypatch.setattr(
-            "services.transcript_cleanup.find_api_key",
+            "services.cleanup.transcript_cleanup.find_api_key",
             lambda provider: "",
         )
         r = tc.post("/api/meetings/m_test/respeakers", params={"token": HOST_TOKEN})
@@ -474,7 +474,7 @@ class TestRerunSpeakers:
             lambda settings=None: True,
         )
         monkeypatch.setattr(
-            "services.transcript_cleanup.find_api_key",
+            "services.cleanup.transcript_cleanup.find_api_key",
             lambda provider: "sk-test",
         )
         calls = {}
@@ -509,7 +509,7 @@ class TestRerunSpeakers:
             lambda settings=None: True,
         )
         monkeypatch.setattr(
-            "services.transcript_cleanup.find_api_key",
+            "services.cleanup.transcript_cleanup.find_api_key",
             lambda provider: "sk-test",
         )
         uploads = []
@@ -560,7 +560,7 @@ class TestRerunInsights:
 
         monkeypatch.setattr("meeting.web.api.rerun_finalization", fake_rerun)
         monkeypatch.setattr(
-            "services.meeting_rerun.rerun_options",
+            "services.ai.meeting_rerun.rerun_options",
             lambda meeting: {"provider": "p", "model": "m", "language": "de",
                              "redecode_coverage_guard": True},
         )

@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.batch_upload import BatchResult, format_batch_transcript
+from services.speech.batch_upload import BatchResult, format_batch_transcript
 from ui_qt.utils.font_scale import current_ui_font_scale
 from ui_qt.utils.markdown_render import READER_STYLE, render_markdown
 from ui_qt.widgets.eliding_label import ElidingLabel

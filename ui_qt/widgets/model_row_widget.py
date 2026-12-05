@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from services.hf_access import (
+from services.speech.hf_access import (
     CachedModelInfo,
     MODEL_DOWNLOAD_SIZE_MB,
     format_download_size,
@@ -183,7 +183,7 @@ class ModelRowWidget(DownloadRow):
         identity.setSpacing(2)
 
         from services.local_asr.catalog import MODELS
-        from services.whisper_sources import custom_model_label, is_custom_model
+        from services.speech.whisper_sources import custom_model_label, is_custom_model
         label = (speech_model_picker_label(self.model_name) if self.model_name in MODELS else
                  custom_model_label(self.model_name) if is_custom_model(self.model_name) else self.model_name)
 
@@ -277,7 +277,7 @@ class ModelRowWidget(DownloadRow):
         self.progress.hide()
 
     def _model_summary(self) -> str:
-        from services.whisper_sources import is_custom_model
+        from services.speech.whisper_sources import is_custom_model
         if is_custom_model(self.model_name):
             return "Custom Whisper / CTranslate2"
         from services.local_asr.catalog import MODELS

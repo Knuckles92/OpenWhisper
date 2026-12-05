@@ -6,7 +6,7 @@ import pytest
 
 from benchmarks.cleanup_levels import run as bench
 from config import config
-from services.cleanup_profiles import STARTER_PROFILES
+from services.cleanup.cleanup_profiles import STARTER_PROFILES
 
 PRESETS = config.TRANSCRIPT_CLEANUP_LEVEL_PROMPTS
 
@@ -137,7 +137,7 @@ def test_main_stops_without_a_provider(monkeypatch, capsys):
         def is_available(self):
             return False
 
-    monkeypatch.setattr("services.transcript_cleanup.TranscriptCleanup", Unavailable)
+    monkeypatch.setattr("services.cleanup.transcript_cleanup.TranscriptCleanup", Unavailable)
 
     assert bench.main(["--case", "corrections-time"]) == 2
     assert "not set up" in capsys.readouterr().out

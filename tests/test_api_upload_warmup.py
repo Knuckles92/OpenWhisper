@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from services import isolated, isolated_worker
+from services.audio import isolated, isolated_worker
 from services.local_asr.process import SpeechProcess
 
 
@@ -302,7 +302,7 @@ def test_preparing_again_closes_the_client_prepared_before(sdk, tmp_path):
 # ---- the backend and the recording's start ----
 
 def test_the_api_backend_readies_its_client_and_never_raises(monkeypatch):
-    from services import credentials
+    from services.storage import credentials
     from transcriber.openai_backend import OpenAIBackend
 
     warmed = []
@@ -319,7 +319,7 @@ def test_the_api_backend_readies_its_client_and_never_raises(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr("services.isolated.IsolatedOpenAIClient", Client)
+    monkeypatch.setattr("services.audio.isolated.IsolatedOpenAIClient", Client)
     credentials.store().set("OPENAI_API_KEY", "sk-test")
     backend = OpenAIBackend("whisper-1")
     assert backend.prepares_for_transcription is True

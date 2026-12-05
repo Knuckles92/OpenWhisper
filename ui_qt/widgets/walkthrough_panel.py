@@ -51,6 +51,10 @@ from PyQt6.QtWidgets import QApplication, QToolTip, QWidget
 
 from services.settings import WalkthroughSnapMode
 from services.walkthrough.document import clock
+from services.walkthrough.session import (
+    WALKTHROUGH_PANEL_WIDTH,
+    WALKTHROUGH_THUMB_PX,
+)
 from ui_qt.snap import macos, pointed
 from ui_qt.utils.desktop import compositor_managed
 from ui_qt.utils.drag_move import DragToMove
@@ -60,7 +64,7 @@ from ui_qt.widgets.screenshot_flight import FLIGHT_S, ScreenshotFlight
 from ui_qt.widgets.walkthrough_icons import paint_icon
 
 #: The column's width, and its gap from the screen's right edge.
-WIDTH = 296
+WIDTH = WALKTHROUGH_PANEL_WIDTH
 SCREEN_MARGIN = 22
 #: The column's share of the screen's height, and the most it grows to.
 HEIGHT_SHARE = 0.74
@@ -84,7 +88,7 @@ LINE_H = 5.0
 GAP = 14.0
 SHOT_MAX_H = 190.0
 #: Screenshots are kept this many pixels wide: sharp at 2x.
-THUMB_PX = 2 * WIDTH
+THUMB_PX = WALKTHROUGH_THUMB_PX
 
 #: The open slot of the section being spoken.
 SLOT_PAD_X = 10.0

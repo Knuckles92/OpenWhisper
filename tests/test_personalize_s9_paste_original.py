@@ -15,7 +15,7 @@ def _actions():
 
 
 def _history():
-    return importlib.import_module("services.history_manager")
+    return importlib.import_module("services.storage.history_manager")
 
 
 class FakeUI:
@@ -121,7 +121,7 @@ def test_the_controller_gives_the_ui_its_paste(monkeypatch):
     settings = harness.FakeSettingsManager()
     temp_dir = tempfile.TemporaryDirectory()
     monkeypatch.setattr(config, "RECORDED_AUDIO_FILE", str(Path(temp_dir.name) / "recorded.wav"))
-    for name in ("transcriber.optional_backend", "services.local_asr.process", "services.isolated"):
+    for name in ("transcriber.optional_backend", "services.local_asr.process", "services.audio.isolated"):
         importlib.import_module(name)
     speech_cache = importlib.import_module("services.local_asr.cache")
     monkeypatch.setattr(speech_cache, "model_dir",

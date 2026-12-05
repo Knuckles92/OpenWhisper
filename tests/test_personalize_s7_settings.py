@@ -13,8 +13,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QCoreApplication, QEvent
 from PyQt6.QtWidgets import QAbstractButton, QApplication, QComboBox, QLabel, QPushButton
 
-from services import audio_devices
-from services.audio_devices import InputDevice
+from services.audio import audio_devices
+from services.audio.audio_devices import InputDevice
 from services.settings import SettingsKey
 from ui_qt.dialogs import settings_cleanup_rules
 from ui_qt.dialogs import settings_dialog as settings_dialog_module

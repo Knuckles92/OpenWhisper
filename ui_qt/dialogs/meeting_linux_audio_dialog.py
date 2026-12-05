@@ -36,7 +36,7 @@ from meeting.capture.linux_audio import (
     LinuxAudioCapability,
     probe_linux_audio,
 )
-from services.linux_deps import (
+from services.system.linux_deps import (
     LINUX_SYSTEM_AUDIO_GUIDE,
     meeting_audio_remediation,
 )

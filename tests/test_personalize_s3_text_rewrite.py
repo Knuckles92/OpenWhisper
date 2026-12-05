@@ -2,15 +2,16 @@
 
 import pytest
 
-from services import credentials, dictionary, text_rewrite
+from services.storage import credentials
+from services.cleanup import dictionary, text_rewrite
 from services.settings import SettingsKey
-from services.text_rewrite import (
+from services.cleanup.text_rewrite import (
     NEEDS_SELECTION,
     NEEDS_SELECTION_MESSAGE,
     compose_rewrite_prompt,
     rewrite_with,
 )
-from services.transcript_cleanup import CANCELED_REASON
+from services.cleanup.transcript_cleanup import CANCELED_REASON
 
 
 class FakeCleaner:
@@ -188,7 +189,7 @@ def test_standalone_rewrite_uses_its_own_client(monkeypatch):
             return True
 
     monkeypatch.setattr(text_rewrite, "provider_ready", lambda settings: True)
-    monkeypatch.setattr("services.transcript_cleanup.TranscriptCleanup", Cleaner)
+    monkeypatch.setattr("services.cleanup.transcript_cleanup.TranscriptCleanup", Cleaner)
 
     assert text_rewrite.rewrite_standalone("rough", "polish", _openai_settings()) == ("Polished.", None)
     assert built[0].configured == ("openai", "gpt-test", "off")

@@ -23,7 +23,7 @@ from meeting.agent.base import (
 from meeting.agent.prompts import build_system_prompt
 from meeting.agent.scheduler import CheckpointScheduler
 from meeting.interfaces import AgentConfig, CheckpointPayload
-from services.components import meeting_agent_payload_dir
+from services.update.components import meeting_agent_payload_dir
 from services.settings import (
     MeetingAgentCore,
     resolve_meeting_llm_endpoint,

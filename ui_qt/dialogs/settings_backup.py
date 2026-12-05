@@ -28,7 +28,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config import config
-from services.format_utils import UNKNOWN_DATE, format_file_size
+from services.cleanup.format_utils import UNKNOWN_DATE, format_file_size
 from services.walkthrough.storage import captures_root
 from ui_qt.dialogs.settings_fields import settings_caption
 from ui_qt.utils.icons import design_icon
@@ -537,7 +537,7 @@ class BackupSettingsPage(QWidget):
                 if not folder.is_dir():
                     self._schedule_error("The automatic backup destination must be an existing folder.")
                     return
-                from services.storage_paths import all_protected_storage_folders
+                from services.storage.storage_paths import all_protected_storage_folders
 
                 owned_folders = (
                     Path(config.RECORDINGS_FOLDER).resolve(),

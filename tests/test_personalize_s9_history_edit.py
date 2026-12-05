@@ -4,7 +4,7 @@ import importlib
 
 import pytest
 
-from services.history_manager import (
+from services.storage.history_manager import (
     AI_VERSION,
     ORIGINAL_VERSION,
     ai_text,
@@ -12,7 +12,7 @@ from services.history_manager import (
     history_manager,
     kind_of,
 )
-from services.models import TranscriptionHistory
+from services.storage.models import TranscriptionHistory
 
 
 class _Sync:
@@ -33,7 +33,7 @@ class _Sync:
 @pytest.fixture
 def db():
     """The app's own database, which history_manager writes to."""
-    return importlib.import_module("services.database").db
+    return importlib.import_module("services.storage.database").db
 
 
 @pytest.fixture
@@ -108,7 +108,7 @@ def test_only_this_computers_entries_with_an_ai_edit_can_change(db, sync):
         entry_id="laptop", text="Theirs.", raw_text="theirs", timestamp="2026-01-01T09:00:00+00:00",
         model="base",
     )
-    from services.models import TranscriptionHistory as Model
+    from services.storage.models import TranscriptionHistory as Model
 
     with db.get_session() as session:
         session.get(Model, "laptop").origin_device_id = "device-1"
@@ -147,7 +147,7 @@ def test_the_database_only_edits_the_text_fields(db):
 
 def test_export_and_agents_read_the_chosen_text(db, sync, tmp_path):
     from services.agent_api.store import HistoryStore
-    from services.history_export import serialize_history_entry
+    from services.storage.history_export import serialize_history_entry
 
     entry = _cleaned()
     history_manager.use_version(entry.id, ORIGINAL_VERSION)

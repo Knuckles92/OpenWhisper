@@ -23,7 +23,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.hf_access import (
+from services.speech.hf_access import (
     ConsentAction,
     format_download_size,
     resolve_model_repo,
@@ -209,15 +209,15 @@ class HuggingFaceConsentDialog(QDialog):
             self._safe_button.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _body_text(self) -> str:
-        from services.component_catalog import get_component_details
+        from services.update.component_catalog import get_component_details
         from services.local_asr.cache import needs_qwen_redownload
         from services.local_asr.catalog import MODELS, gpu_runtime_offer, missing_runtime
         from services.settings import settings_manager
 
-        from services.model_catalog import (
+        from services.speech.model_catalog import (
             CUSTOM_MODEL_NOTICE, MODEL_SECURITY_NOTICE, custom_model_details, get_model_details,
         )
-        from services.whisper_sources import is_custom_model
+        from services.speech.whisper_sources import is_custom_model
 
         custom = is_custom_model(self.model_name)
         try:

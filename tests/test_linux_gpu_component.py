@@ -12,8 +12,8 @@ from unittest.mock import patch
 
 import pytest
 
-from services import component_runtime, components
-from services.components import ComponentError, ComponentId
+from services.update import component_runtime, components
+from services.update.components import ComponentError, ComponentId
 
 
 @pytest.fixture
@@ -157,7 +157,7 @@ def test_linux_activation_reports_libraries_that_do_not_load(tmp_path, on_linux,
 
 
 def test_downloads_copy_is_not_windows_only():
-    from services.component_catalog import get_component_details
+    from services.update.component_catalog import get_component_details
 
     details = get_component_details(ComponentId.GPU_ACCEL)
     assert "Linux" in details.best_for

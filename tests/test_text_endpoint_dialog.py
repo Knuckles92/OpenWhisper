@@ -1,5 +1,5 @@
 """Custom endpoint API choices survive saving and reopening the editor."""
-from services.text_llm import get_profile, upsert_custom_profile
+from services.ai.text_llm import get_profile, upsert_custom_profile
 from ui_qt.dialogs.text_endpoint_dialog import TextEndpointDialog
 
 

@@ -49,7 +49,8 @@ def engine():
 
 @pytest.fixture(autouse=True)
 def hardware(monkeypatch):
-    from services import components, gpu_info
+    from services.update import components
+    from services.system import gpu_info
 
     installed = {"asr-nvidia-cpu", "asr-nvidia-cuda", "asr-moonshine", "asr-qwen"}
     monkeypatch.setattr(components, "is_installed", lambda key: key in installed)
@@ -327,7 +328,7 @@ def test_legacy_runtime_fields_are_read_only(engine):
 
 
 def test_missing_gpu_runtime_has_setup_route_in_main_card(engine, monkeypatch):
-    from services import components
+    from services.update import components
     from ui_qt.widgets.upload_file_tab import UploadFileTab
 
     # The simulated NVIDIA host offers Windows runtimes even on a macOS client.

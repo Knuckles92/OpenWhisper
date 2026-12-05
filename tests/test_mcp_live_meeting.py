@@ -20,7 +20,7 @@ from meeting.web.server import MeetingWebServer
 from services.agent_mcp.app import create_app
 from services.automation import app_control_ext
 from services.automation.control import ControlError, set_app_control
-from services.database import DatabaseManager
+from services.storage.database import DatabaseManager
 from services.runtime.meeting import MeetingRuntime
 from services.settings import SettingsKey, settings_manager
 from tests.fakes.settings import InMemorySettings
@@ -78,7 +78,7 @@ class _LiveEngineHarness:
             guest_token=f"g_{meeting_id}",
             spool_dir="",
         )
-        from services.models import MeetingParticipant
+        from services.storage.models import MeetingParticipant
 
         me_pid = "p_me" if active else f"p_me_{meeting_id}"
         spk_pid = "p_spk1" if active else f"p_spk1_{meeting_id}"

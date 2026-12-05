@@ -5,7 +5,7 @@ import logging
 import time
 
 from services.settings import resolve_typesafe_feature_enabled
-from services.typesafe import judge_from_settings, route_from_settings
+from services.ai.typesafe import judge_from_settings, route_from_settings
 
 logger = logging.getLogger(__name__)
 MAX_CANDIDATES = 48

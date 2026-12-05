@@ -56,7 +56,7 @@ const valid = ['x', 'x'.repeat(120), 'x'.repeat(121), 'x'.repeat(200), '📝'.re
 const invalid = ['', '   ', 'x'.repeat(201), '📝'.repeat(201), 'bad\nname', 'bad\x00name', 'bad\x7fname'];
 
 test('dashboard title contract matches the Python boundary, including Unicode and controls', () => {
-  const python = fs.readFileSync(path.join(__dirname, '../../services/titles.py'), 'utf8');
+  const python = fs.readFileSync(path.join(__dirname, '../../services/storage/titles.py'), 'utf8');
   assert.equal(MAX_TITLE_LENGTH, Number(python.match(/^MAX_TITLE_LENGTH = (\d+)$/m)[1]));
   for (const value of valid) assert.equal(titleError(value), null);
   for (const value of invalid) assert.match(titleError(value), /1–200/);
@@ -118,7 +118,7 @@ test('the speaker banner waits for a reason, then says why it fell back', async 
 
 test('the dashboard and the desktop app name a missing date the same way', () => {
   const {UNKNOWN_DATE, friendlyStart} = require('../src/components/HistoryPane.tsx');
-  const python = fs.readFileSync(path.join(__dirname, '../../services/format_utils.py'), 'utf8');
+  const python = fs.readFileSync(path.join(__dirname, '../../services/cleanup/format_utils.py'), 'utf8');
   assert.equal(UNKNOWN_DATE, python.match(/^UNKNOWN_DATE = "(.+)"$/m)[1]);
   assert.equal(friendlyStart(null), UNKNOWN_DATE);
 });
