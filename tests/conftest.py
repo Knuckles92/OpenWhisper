@@ -46,6 +46,27 @@ def _disable_tqdm_monitor() -> None:
 _disable_tqdm_monitor()
 
 
+def _avoid_http_server_reverse_dns() -> None:
+    """Skip reverse-DNS lookup in stdlib HTTPServer.server_bind during tests.
+
+    Python's HTTPServer.server_bind() calls socket.getfqdn(host), which stalls
+    for ~35 seconds per lookup on macOS CI runners when reverse DNS times out.
+    """
+    import http.server
+    import socketserver
+
+    def _fast_server_bind(self) -> None:
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = int(port)
+
+    http.server.HTTPServer.server_bind = _fast_server_bind  # type: ignore[method-assign]
+
+
+_avoid_http_server_reverse_dns()
+
+
 _session_status: list[int] = []
 
 

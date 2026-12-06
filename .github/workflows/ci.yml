@@ -18,11 +18,14 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ inputs.source_ref || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
+env:
+  UV_PYTHON_PREFERENCE: only-system
+
 jobs:
-  python:
-    name: Python and Qt tests
+  lint:
+    name: Python lint, types and lockfile
     runs-on: ubuntu-22.04
-    timeout-minutes: 25
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -30,12 +33,44 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-          cache: pip
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.8"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
       - name: Check uv dependency metadata and lockfile
         run: |
           python scripts/sync_uv_dependencies.py --check
-          python -m pip install uv==0.11.8
           uv lock --check
+      - name: Install locked dev environment
+        run: |
+          uv sync --frozen --group dev
+          uv pip check
+      - name: Check Python correctness and unused code
+        run: uv run --no-sync ruff check --select F .
+      - name: Type-check the settings layer and the modules that read it
+        run: uv run --no-sync mypy
+
+  python-shard:
+    name: Python and Qt tests (shard ${{ matrix.shard }}/3)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.8"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
       - name: Install test runtime
         run: |
           sudo apt-get update
@@ -43,98 +78,160 @@ jobs:
             libegl1 libgl1 libportaudio2 libxcb-cursor0 \
             libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
             libxkbcommon-x11-0 xauth xvfb
-          python -m pip install --upgrade pip
-          python -m pip install \
-            -r requirements.txt -r requirements-build.txt \
-            -c requirements-release-constraints.txt
-          python -m pip check
-      - name: Check Python correctness and unused code
-        run: |
-          python -m pip install ruff==0.16.4
-          python -m ruff check --select F .
-      - name: Type-check the settings layer and the modules that read it
-        run: |
-          python -m pip install mypy==2.4.1
-          python -m mypy
-      - name: Run test suite with a hard hang guard
+          uv sync --frozen --no-default-groups --group build
+      - name: Run test suite shard with a hard hang guard
         env:
           QT_QPA_PLATFORM: offscreen
         # -noreset: by default Xvfb resets whenever its last client
         # disconnects, dropping connections other xdist workers have in flight
         # ("Connection reset by peer" from pynput's import-time display check).
-        run: timeout 20m xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" python -m pytest -n auto -v --durations=20 -o faulthandler_timeout=120
+        run: >-
+          timeout 15m xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"
+          uv run --no-sync python scripts/run_pytest_shard.py
+          --shard ${{ matrix.shard }} --total 3
+          -- -n auto -q --durations=20 -o faulthandler_timeout=120
 
-  macos:
-    # The full suite on Apple Silicon. Mac-only failures used to surface only
-    # in the release build, costing a whole rebuild; here they show on push.
-    name: macOS tests
-    runs-on: macos-15
-    timeout-minutes: 30
+  python:
+    name: Python and Qt tests
+    needs: [lint, python-shard]
+    if: always() && !cancelled()
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Verify lint and all Ubuntu shards passed
+        run: |
+          if [[ "${{ needs.lint.result }}" != "success" || "${{ needs.python-shard.result }}" != "success" ]]; then
+            echo "lint=${{ needs.lint.result }} python-shard=${{ needs.python-shard.result }}"
+            exit 1
+          fi
+
+  macos-shard:
+    # The full suite on Apple Silicon, sharded across runners. Mac-only
+    # failures used to surface only in the release build, costing a whole
+    # rebuild; here they show on push.
+    name: macOS tests (shard ${{ matrix.shard }}/2)
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.source_ref || github.sha }}
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-          cache: pip
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.8"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
       - name: Configure loopback alias for MCP listener tests
         # macOS needs an explicit alias for the second IPv4 loopback listener.
         run: sudo ifconfig lo0 alias 127.0.0.2 netmask 255.255.255.255 up
       - name: Install test runtime
-        # A clean venv: the runner image's own tools live in its Python and
-        # can require versions the release pins don't, failing pip check.
+        run: uv sync --frozen --no-default-groups --group build
+      - name: Verify environment and ASGI test stack compatibility
+        if: matrix.shard == 1
         run: |
-          python -m venv venv
-          ./venv/bin/python -m pip install --upgrade pip
-          ./venv/bin/python -m pip install \
-            -r requirements.txt -r requirements-build.txt \
-            -c requirements-release-constraints.txt
-          ./venv/bin/python -m pip check
-      - name: Check ASGI test stack compatibility
-        run: ./venv/bin/python scripts/check_testclient_compat.py --timeout 15
-      - name: Run test suite
-        timeout-minutes: 20
+          uv pip check
+          uv run --no-sync python scripts/check_testclient_compat.py --timeout 15
+      - name: Run test suite shard
+        timeout-minutes: 15
         env:
           QT_QPA_PLATFORM: offscreen
-        run: ./venv/bin/python -m pytest -n auto -v --durations=20 -o faulthandler_timeout=120
+        run: >-
+          uv run --no-sync python scripts/run_pytest_shard.py
+          --shard ${{ matrix.shard }} --total 2
+          -- -n auto -q --durations=20 -o faulthandler_timeout=120
 
-  windows:
-    # The full suite on Windows, plus the OpenCode adapter checks and the
-    # Windows OpenCode component build. Windows has its own hotkey, paste,
-    # audio and installer/updater code; every test file runs here, so new
-    # ones need no list to be covered.
-    name: Windows tests
-    runs-on: windows-2022
-    timeout-minutes: 40
+  macos:
+    name: macOS tests
+    needs: [macos-shard]
+    if: always() && !cancelled()
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Verify all macOS shards passed
+        run: |
+          if [[ "${{ needs.macos-shard.result }}" != "success" ]]; then
+            echo "macos-shard=${{ needs.macos-shard.result }}"
+            exit 1
+          fi
+
+  windows-shard:
+    # The full suite on Windows, sharded across runners. Windows has its own
+    # hotkey, paste, audio and installer/updater code; every test file runs
+    # here, so new ones need no list to be covered.
+    name: Windows tests (shard ${{ matrix.shard }}/4)
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.source_ref || github.sha }}
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-          cache: pip
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.8"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
       - name: Install test runtime
         shell: pwsh
-        run: |
-          python -m venv venv
-          . .\venv\Scripts\Activate.ps1
-          python -m pip install -r requirements.txt -r requirements-build.txt -c requirements-release-constraints.txt
-      - name: Run test suite
+        run: uv sync --frozen --no-default-groups --group build
+      - name: Verify dependency consistency
+        if: matrix.shard == 1
+        shell: pwsh
+        run: uv pip check
+      - name: Run test suite shard
         # Hang guard: Windows has no coreutils timeout; the step limit kills a
         # stuck run and faulthandler dumps every thread's stack first.
-        timeout-minutes: 20
+        timeout-minutes: 15
         shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
-        run: |
-          . .\venv\Scripts\Activate.ps1
-          python -m pytest -n auto -v --durations=20 -o faulthandler_timeout=120
+        run: >-
+          uv run --no-sync python scripts/run_pytest_shard.py
+          --shard ${{ matrix.shard }} --total 4
+          -- -n auto -q --durations=20 -o faulthandler_timeout=120
 
+  windows-opencode:
+    # Runs in parallel with windows-shard instead of blocking behind the full
+    # Windows pytest run.
+    name: Windows OpenCode adapter and component
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.8"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.3.14"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/bun-cache
+          key: bun-${{ runner.os }}-${{ hashFiles('sidecar-opencode/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
       - name: Check OpenCode SDK adapter
         working-directory: sidecar-opencode
         shell: pwsh
@@ -144,19 +241,35 @@ jobs:
           bun run typecheck
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           bun test
+      - name: Install Python build environment
+        shell: pwsh
+        run: uv sync --frozen --no-default-groups --group build
       - name: Build and verify the Windows OpenCode component
         shell: pwsh
         run: |
-          . .\venv\Scripts\Activate.ps1
-          python scripts/build_component.py meeting-agent-opencode
+          uv run --no-sync python scripts/build_component.py meeting-agent-opencode
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           # The full suite skipped this: it needs the payload just built.
-          python -m pytest -q -rs tests/test_opencode_sidecar.py::test_python_supervisor_with_packaged_sdk_all_meeting_passes
+          uv run --no-sync python -m pytest -q -rs tests/test_opencode_sidecar.py::test_python_supervisor_with_packaged_sdk_all_meeting_passes
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: opencode-component-windows
           path: dist/components/meeting-agent-opencode-*
           if-no-files-found: error
+
+  windows:
+    name: Windows tests
+    needs: [windows-shard, windows-opencode]
+    if: always() && !cancelled()
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify Windows shards and OpenCode build passed
+        run: |
+          if [[ "${{ needs.windows-shard.result }}" != "success" || "${{ needs.windows-opencode.result }}" != "success" ]]; then
+            echo "windows-shard=${{ needs.windows-shard.result }} windows-opencode=${{ needs.windows-opencode.result }}"
+            exit 1
+          fi
 
   desktop-core:
     name: Core lifecycle (${{ matrix.os }}, ${{ matrix.dependencies }})
@@ -177,18 +290,23 @@ jobs:
             dependencies: source
             python: "3.12"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 20
     env:
       QT_QPA_PLATFORM: offscreen
       HF_HUB_OFFLINE: "1"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.source_ref || github.sha }}
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python }}
-          cache: pip
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.8"
+          enable-cache: true
+          cache-dependency-glob: ${{ matrix.dependencies == 'release' && 'requirements*.txt' || 'requirements.txt' }}
+          cache-suffix: core-${{ matrix.dependencies }}-${{ matrix.python }}
       - name: Install native macOS audio library
         if: runner.os == 'macOS'
         run: brew install portaudio
@@ -197,7 +315,7 @@ jobs:
         # require versions the release pins don't, failing pip check.
         shell: bash
         run: |
-          python -m venv "$RUNNER_TEMP/venv"
+          uv venv --seed --python "${{ matrix.python }}" "$RUNNER_TEMP/venv"
           if [ "$RUNNER_OS" = "Windows" ]; then
             echo "$RUNNER_TEMP/venv/Scripts" >> "$GITHUB_PATH"
           else
@@ -205,20 +323,25 @@ jobs:
           fi
       - name: Install pinned release environment
         if: matrix.dependencies == 'release'
-        run: python -m pip install -r requirements.txt -r requirements-build.txt -c requirements-release-constraints.txt
+        shell: bash
+        run: uv pip install --python "$RUNNER_TEMP/venv" -r requirements.txt -r requirements-build.txt -c requirements-release-constraints.txt
       - name: Install documented source dependencies without release constraints
         if: matrix.dependencies == 'source'
-        run: python -m pip install -r requirements.txt pytest pypdfium2
-      - run: python -m pip check
+        shell: bash
+        run: uv pip install --python "$RUNNER_TEMP/venv" -r requirements.txt pytest pytest-xdist pypdfium2
+      - name: Verify dependency consistency
+        shell: bash
+        run: uv pip check --python "$RUNNER_TEMP/venv"
       - name: Run cross-platform recording, cancellation and persistence regressions
-        # The windows job runs the whole suite with the release pins, so the
-        # Windows release leg skips this list. It stays for the source legs:
-        # they install the documented source dependencies without release
-        # constraints (Python 3.11 on Windows), which no full-suite job does.
-        if: matrix.dependencies == 'source' || runner.os != 'Windows'
+        # Both Windows tests and macOS tests run the whole suite with the
+        # release pins, so both release legs skip this list and go straight to
+        # the fresh-process lifecycle gate. It stays for the source legs: they
+        # install documented source dependencies without release constraints
+        # (Python 3.11 on Windows), which no full-suite job does.
+        if: matrix.dependencies == 'source'
         timeout-minutes: 10
         run: >-
-          python -m pytest -q -o faulthandler_timeout=90
+          python -m pytest -n auto -q -o faulthandler_timeout=90
           tests/test_recorder.py tests/test_recorder_postroll.py
           tests/test_recording_journal.py tests/test_isolated_cancellation.py
           tests/test_recording_isolation.py tests/test_audio_processor.py
@@ -244,8 +367,9 @@ jobs:
         run: python scripts/check_release_health.py --output release-health.json --timeout 45
       - name: Preserve environment and timing evidence
         if: always()
-        run: python -m pip freeze > installed-dependencies.txt
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        shell: bash
+        run: uv pip freeze --python "$RUNNER_TEMP/venv" > installed-dependencies.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: core-health-${{ matrix.os }}-${{ matrix.dependencies }}

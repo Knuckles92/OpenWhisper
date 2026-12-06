@@ -32,6 +32,7 @@ import os
 import re
 import secrets
 import socket
+import socketserver
 import stat
 import threading
 import time
@@ -1191,6 +1192,14 @@ def _render_join_html(
 class _QuietThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+    def server_bind(self) -> None:
+        # Skip HTTPServer's socket.getfqdn() reverse-DNS lookup, which stalls
+        # for ~35s on macOS hosts when reverse lookup times out.
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = int(port)
 
 
 class HostInviteServer:
