@@ -7,15 +7,34 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.06] - 2026-12-05
+
+### Added
+
+- **Configurable save folders for recordings, meetings, and captures.** Choose where OpenWhisper stores local recordings, meetings, and walkthrough captures in Settings, set a host-wide save folder in Host Mode, or override save locations per paired client—with optional file migration that updates history and meeting paths automatically. ([#180](https://github.com/Knuckles92/OpenWhisper/pull/180))
+- **Host Mode storage panel, quotas, and usage statistics.** Manage paired clients' storage folders, retention, and disk quotas directly in the Host Mode settings panel, and inspect persistent host usage statistics in the new usage dashboard. ([#171](https://github.com/Knuckles92/OpenWhisper/pull/171), [#177](https://github.com/Knuckles92/OpenWhisper/pull/177))
+- **Remote Meeting Mode intelligence across paired clients.** Paired clients can now read live meeting state and proxy Meeting Mode AI intelligence actions through the host with per-client capability controls and MCP coverage. ([#178](https://github.com/Knuckles92/OpenWhisper/pull/178))
+- **Unified record references (`R-001`, `U-001`, `M-001`, `W-001`) and History pill UI.** Recordings, uploads, meetings, and walkthroughs now share consistent monotonic references across the History list, pills, and exported JSON. ([#168](https://github.com/Knuckles92/OpenWhisper/pull/168))
+
+### Changed
+
+- **File uploads are now part of the Quick Record tab.** Drop or choose audio files directly inside Quick Record with an inline file results card instead of switching to a separate Upload File tab.
+- **Polished Host Mode and remote capability settings.** Framed capability rows, status badges, capability chips, and clearer meeting note-taker and browser-sharing labels across light and dark themes. ([#172](https://github.com/Knuckles92/OpenWhisper/pull/172), [#173](https://github.com/Knuckles92/OpenWhisper/pull/173), [#175](https://github.com/Knuckles92/OpenWhisper/pull/175))
+- **Stronger live blur and pixelate redaction previews.** Walkthrough screenshot redaction now previews against live screen backdrops with stronger blur/pixelation, fractional-DPI handling, and an opaque fallback when backdrop capture is unavailable. ([#174](https://github.com/Knuckles92/OpenWhisper/pull/174))
+- **System-audio echo cancellation is now a standard feature** (beta labels removed), and Settings font-size transitions are faster and smoother.
+- **Reorganized internal `services` modules into domain subpackages** (`ai`, `audio`, `cleanup`, `input`, `speech`, `storage`, `system`, `update`, `lifecycle`). ([#179](https://github.com/Knuckles92/OpenWhisper/pull/179))
+
 ### Fixed
 
-- **On Omarchy, a detected call is offered inside the OpenWhisper window.** A tiling desktop does not let an app place a corner card, so the "Record this call?" offer, the "Recording…" notice and the end-of-call countdown now sit in the bottom-right corner of the main window with every button they have elsewhere, and wrap to fit a narrow tile. When the window is not in front, a desktop notification says so, and clicking it brings the window up.
-- **On Omarchy, large dialogs open on screen.** Hyprland centres a dialog over its parent window; next to a main window tiled into a half or a corner, a large dialog such as Settings or a saved transcript could open with its title or an edge off the monitor. OpenWhisper now moves such a dialog back onto the monitor as it opens.
-- **Labels with an ampersand show as written.** "Models & engines", "Notes & Insights", "Storage & folders", "Skip & finish now" and other buttons and menu items drew as "Models _engines" on Linux and lost the "&" on Windows.
-- **Quick Record's AI cleanup, Live preview and Echo cancel stay readable in a narrow window.** They move to their own line under the engine status when the window or a large font leaves no room beside it, where their labels used to be cut short.
-- **Logs, paths and code keep a fixed-width font on Omarchy.**
-- **Choosing a project folder from Send to opens over the window it was asked from** on a tiling desktop, not as a separate tile.
-- **Call detection's app list uses the full width of its Settings page.** Its hint sat beside it as a tile of its own and left the list half the page.
+- **Windows call detection toast no longer passes clicks through.** Replaced native window-opacity fade animations on the translucent toast with paint-level fades so hover and button clicks register reliably on Windows. ([#169](https://github.com/Knuckles92/OpenWhisper/pull/169))
+- **Settings startup and tab-switch stability.** Guarded Settings responsive chrome sync during staged startup builds, stopped flashing child windows when loading Past Meetings, and kept the Walkthrough tab active when starting a walkthrough. ([#170](https://github.com/Knuckles92/OpenWhisper/pull/170))
+- **On Omarchy, a detected call is offered inside the OpenWhisper window.** A tiling desktop does not let an app place a corner card, so the "Record this call?" offer, the "Recording…" notice and the end-of-call countdown now sit in the bottom-right corner of the main window with every button they have elsewhere, and wrap to fit a narrow tile. When the window is not in front, a desktop notification says so, and clicking it brings the window up. ([#176](https://github.com/Knuckles92/OpenWhisper/pull/176))
+- **On Omarchy, large dialogs open on screen.** Hyprland centres a dialog over its parent window; next to a main window tiled into a half or a corner, a large dialog such as Settings or a saved transcript could open with its title or an edge off the monitor. OpenWhisper now moves such a dialog back onto the monitor as it opens. ([#176](https://github.com/Knuckles92/OpenWhisper/pull/176))
+- **Labels with an ampersand show as written.** "Models & engines", "Notes & Insights", "Storage & folders", "Skip & finish now" and other buttons and menu items drew as "Models _engines" on Linux and lost the "&" on Windows. ([#176](https://github.com/Knuckles92/OpenWhisper/pull/176))
+- **Quick Record's AI cleanup, Live preview and Echo cancel stay readable in a narrow window.** They move to their own line under the engine status when the window or a large font leaves no room beside it, where their labels used to be cut short. ([#176](https://github.com/Knuckles92/OpenWhisper/pull/176))
+- **Logs, paths and code keep a fixed-width font on Omarchy.** ([#176](https://github.com/Knuckles92/OpenWhisper/pull/176))
+- **Choosing a project folder from Send to opens over the window it was asked from** on a tiling desktop, not as a separate tile. ([#176](https://github.com/Knuckles92/OpenWhisper/pull/176))
+- **Call detection's app list uses the full width of its Settings page.** Its hint sat beside it as a tile of its own and left the list half the page. ([#176](https://github.com/Knuckles92/OpenWhisper/pull/176))
 
 ## [2.9.05] - 2026-12-02
 

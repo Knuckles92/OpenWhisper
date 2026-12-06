@@ -31,12 +31,12 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-02",
+    updated="2026-12-05",
     text=(
-        "Meeting Mode now runs lightly in the desktop app with live transcripts, "
-        "quick notes, and a native report reader—toggle Web UI on only when sharing "
-        "with others. View or export logs from the Help menu, and long meetings "
-        "stay smooth across sleep and device switches."
+        "Choose custom save folders for recordings, meetings, and captures, "
+        "manage Host Mode storage quotas and usage stats, and proxy Meeting Mode "
+        "intelligence to paired clients. File uploads now live inside Quick Record, "
+        "and history items share unified R/U/M/W refs."
     ),
 )
 
