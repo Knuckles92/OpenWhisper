@@ -63,6 +63,9 @@ _K_AUDIO_TAP_PROPERTY_FORMAT = 0x74666D74  # 'tfmt'
 _K_AUDIO_DEVICE_PROPERTY_STREAM_FORMAT = 0x73666D74  # 'sfmt'
 _K_AUDIO_DEVICE_PROPERTY_SCOPE_INPUT = 0x696E7074  # 'inpt'
 
+#: ``kAudioTimeStampHostTimeValid``.
+_K_AUDIO_TIME_STAMP_HOST_TIME_VALID = 0x02
+
 #: ``CATapUnmuted`` (tap does not silence speakers/headphones).
 _CA_TAP_UNMUTED = 0
 
@@ -417,7 +420,7 @@ class CoreAudioTapLoopbackSource:
         self._callback_errors = 0
         self._logged_first_block = False
         self._last_block_mono = 0.0
-        self._start_mono = time.monotonic()
+        self._start_mono = 0.0
         try:
             self._start_tap()
         except Exception:
@@ -533,6 +536,10 @@ class CoreAudioTapLoopbackSource:
             return
         self._io_proc_id = io_proc_id
 
+        # Start the first-block grace clock only after AudioDeviceCreateIOProcID
+        # returns: on macOS 15 Sequoia, coreaudiod may block inside CreateIOProcID
+        # while the user responds to the native System Audio Recording prompt.
+        self._start_mono = time.monotonic()
         self._started = True
         status = ca.AudioDeviceStart(self._agg_id, self._io_proc_id)
         if status != 0:
@@ -630,6 +637,7 @@ class CoreAudioTapLoopbackSource:
             host_time = (
                 int(in_input_time.contents.mHostTime)
                 if in_input_time
+                and (in_input_time.contents.mFlags & _K_AUDIO_TIME_STAMP_HOST_TIME_VALID)
                 else 0
             )
             t_mono = (

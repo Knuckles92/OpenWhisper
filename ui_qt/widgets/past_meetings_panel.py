@@ -24,7 +24,7 @@ from ui_qt.widgets.context_menu import context_menu
 from ui_qt.widgets.history_calendar import CalendarGlyphButton
 
 from PyQt6.QtCore import QObject, Qt, QTimer, QUrl, pyqtSignal
-from PyQt6.QtGui import QDesktopServices, QFont
+from PyQt6.QtGui import QDesktopServices, QFont, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -543,7 +543,10 @@ class PastMeetingsPanel(QWidget):
         header.addStretch()
 
         self.calendar_btn = CalendarGlyphButton()
-        self.calendar_btn.setToolTip("See meetings and history on a calendar (Ctrl+Shift+D)")
+        cal_key = QKeySequence("Ctrl+Shift+D").toString(
+            QKeySequence.SequenceFormat.NativeText
+        )
+        self.calendar_btn.setToolTip(f"See meetings and history on a calendar ({cal_key})")
         self.calendar_btn.clicked.connect(self.calendar_requested.emit)
         header.addWidget(self.calendar_btn)
         layout.addLayout(header)

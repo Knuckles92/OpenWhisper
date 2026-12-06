@@ -328,7 +328,10 @@ class LogsDialog(QDialog):
 
         self.search_input = QLineEdit()
         self.search_input.setObjectName("logsSearchInput")
-        self.search_input.setPlaceholderText("Filter logs (Ctrl+F)…")
+        find_key = QKeySequence(QKeySequence.StandardKey.Find).toString(
+            QKeySequence.SequenceFormat.NativeText
+        ) or "Ctrl+F"
+        self.search_input.setPlaceholderText(f"Filter logs ({find_key})…")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self._on_search_changed)
         filter_row.addWidget(self.search_input, stretch=1)

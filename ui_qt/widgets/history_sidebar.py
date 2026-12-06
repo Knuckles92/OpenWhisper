@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import (
     QEvent, QObject, Qt, pyqtSignal, QPropertyAnimation, pyqtProperty, QSize, QTimer, QUrl,
 )
-from PyQt6.QtGui import QFont, QDesktopServices
+from PyQt6.QtGui import QFont, QDesktopServices, QKeySequence
 
 from config import config
 from services.storage import annotations as record_annotations
@@ -844,7 +844,10 @@ class HistorySidebar(QWidget):
         header_layout.addStretch()
 
         self.calendar_btn = CalendarGlyphButton()
-        self.calendar_btn.setToolTip("See history on a calendar (Ctrl+Shift+D)")
+        cal_key = QKeySequence("Ctrl+Shift+D").toString(
+            QKeySequence.SequenceFormat.NativeText
+        )
+        self.calendar_btn.setToolTip(f"See history on a calendar ({cal_key})")
         self.calendar_btn.clicked.connect(self.calendar_requested.emit)
         header_layout.addWidget(self.calendar_btn)
 

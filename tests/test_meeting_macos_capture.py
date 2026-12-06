@@ -329,6 +329,69 @@ class TestCoreAudioTapSource(unittest.TestCase):
         with patch("meeting.platform.sys.platform", "win32"):
             self.assertFalse(uses_coreaudio_tap())
 
+    def test_io_callback_respects_host_time_valid_flag(self):
+        import ctypes
+        from meeting.capture.coreaudio_tap import (
+            _AudioBuffer,
+            _AudioBufferList,
+            _AudioTimeStamp,
+            _K_AUDIO_TIME_STAMP_HOST_TIME_VALID,
+        )
+
+        delivered = []
+        source = CoreAudioTapLoopbackSource()
+        source._started = True
+        source._samplerate = 48000
+        source._channels = 1
+        source._timebase_scale = 1e-9
+        source._on_block = delivered.append
+
+        pcm = (ctypes.c_float * 4)(0.25, -0.25, 0.5, -0.5)
+        buf_list = _AudioBufferList()
+        buf_list.mNumberBuffers = 1
+        buf_list.mBuffers[0] = _AudioBuffer(
+            mNumberChannels=1,
+            mDataByteSize=ctypes.sizeof(pcm),
+            mData=ctypes.cast(pcm, ctypes.c_void_p),
+        )
+
+        # Invalid mFlags must fall back to time.monotonic() instead of mHostTime.
+        invalid_ts = _AudioTimeStamp(mHostTime=123_000_000_000, mFlags=0)
+        with patch("meeting.capture.coreaudio_tap.time.monotonic", return_value=500.0):
+            source._io_callback(
+                0, None, ctypes.pointer(buf_list), ctypes.pointer(invalid_ts), None, None, None
+            )
+        self.assertEqual(len(delivered), 1)
+        self.assertEqual(delivered[0].t_mono, 500.0)
+
+        # Valid mFlags uses mHostTime * timebase_scale.
+        valid_ts = _AudioTimeStamp(
+            mHostTime=123_000_000_000, mFlags=_K_AUDIO_TIME_STAMP_HOST_TIME_VALID
+        )
+        with patch("meeting.capture.coreaudio_tap.time.monotonic", return_value=500.0):
+            source._io_callback(
+                0, None, ctypes.pointer(buf_list), ctypes.pointer(valid_ts), None, None, None
+            )
+        self.assertEqual(len(delivered), 2)
+        self.assertAlmostEqual(delivered[1].t_mono, 123.0, places=6)
+
+    def test_first_block_grace_starts_after_create_io_proc(self):
+        # Blocking in AudioDeviceCreateIOProcID while macOS 15 shows the TCC
+        # prompt must not consume the first-block grace window.
+        source = CoreAudioTapLoopbackSource()
+        now = [100.0]
+
+        def slow_start_tap():
+            now[0] = 110.0  # 10s spent waiting for user to click Allow
+            source._agg_id = 42
+            source._start_mono = now[0]
+            source._started = True
+
+        with patch("meeting.capture.coreaudio_tap.time.monotonic", side_effect=lambda: now[0]), \
+                patch.object(source, "_start_tap", side_effect=slow_start_tap):
+            source.start(lambda _block: None)
+            self.assertTrue(source.is_active())
+
 
 class TestPermissionPolicy(unittest.TestCase):
     def test_only_macos_requires_a_grant(self):

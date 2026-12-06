@@ -331,7 +331,10 @@ class HistoryEntryDialog(QDialog):
         primary_actions.setSpacing(8)
 
         self.copy_button = PrimaryButton("Copy")
-        self.copy_button.setToolTip("Copy the currently shown transcript (Ctrl+C)")
+        copy_key = QKeySequence(QKeySequence.StandardKey.Copy).toString(
+            QKeySequence.SequenceFormat.NativeText
+        ) or "Ctrl+C"
+        self.copy_button.setToolTip(f"Copy the currently shown transcript ({copy_key})")
         self.copy_button.set_base_minimum_size(96, 40)
         self.copy_button.clicked.connect(self._copy_shown_text)
         self.copy_button.setVisible(not self._failed_recording)
