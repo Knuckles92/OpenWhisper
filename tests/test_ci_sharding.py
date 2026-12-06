@@ -141,6 +141,14 @@ def test_ci_workflow_preserves_required_checks_and_shard_integrity():
             assert f"--total {len(shards)}" in run_text
             assert "scripts/run_pytest_shard.py" in run_text
 
+    # Source legs in desktop-core must pass --no-config so uv does not apply
+    # pyproject.toml's [tool.uv].constraint-dependencies (which target Python 3.12).
+    source_install = next(
+        step for step in jobs["desktop-core"]["steps"]
+        if step.get("name") == "Install documented source dependencies without release constraints"
+    )
+    assert "--no-config" in source_install["run"]
+
     # OpenCode Windows artifact upload stays intact on the dedicated parallel job.
     uploads = [
         step["with"]["name"]
