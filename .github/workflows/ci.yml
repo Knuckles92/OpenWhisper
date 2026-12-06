@@ -209,8 +209,6 @@ jobs:
     name: Windows OpenCode adapter and component
     runs-on: windows-2022
     timeout-minutes: 20
-    env:
-      BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -235,6 +233,8 @@ jobs:
       - name: Check OpenCode SDK adapter
         working-directory: sidecar-opencode
         shell: pwsh
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: |
           bun install --frozen-lockfile --ignore-scripts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -246,6 +246,8 @@ jobs:
         run: uv sync --frozen --no-default-groups --group build
       - name: Build and verify the Windows OpenCode component
         shell: pwsh
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: |
           uv run --no-sync python scripts/build_component.py meeting-agent-opencode
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

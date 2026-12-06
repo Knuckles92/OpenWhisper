@@ -123,6 +123,10 @@ def test_ci_workflow_preserves_required_checks_and_shard_integrity():
     # Each sharded job's matrix must match its --total count and check out source_ref.
     sha_pin = re.compile(r"^[^@]+@[0-9a-f]{40}$")
     for job_id, job in jobs.items():
+        # GitHub Actions does not expose the `runner` context in job-level env.
+        assert "runner." not in str(job.get("env", {})), (
+            f"{job_id} must not reference runner.* in job-level env"
+        )
         for step in job.get("steps", []):
             uses = step.get("uses")
             if uses:
