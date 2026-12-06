@@ -1067,7 +1067,7 @@ class HotkeyManager:
         if self._carbon_registrar is None and self._x11_grabber is None:
             return
         all_hotkeys = self._all_hotkeys()
-        if not force and all_hotkeys == self._last_registered_hotkeys:
+        if not force and all_hotkeys == getattr(self, "_last_registered_hotkeys", None):
             return
         if self._carbon_registrar is not None:
             self._carbon_registrar.register_hotkeys(all_hotkeys)

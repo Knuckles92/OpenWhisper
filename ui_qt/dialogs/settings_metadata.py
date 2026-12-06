@@ -270,7 +270,7 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_history_tile',
                 'Off by default. Captures system audio alongside your microphone during dictation '
                 'and uses WebRTC echo cancellation to strip out speakers (shows, videos, music) '
                 'before transcription. Skips automatically when no speaker bleed is detected, '
-                'such as with headphones. On macOS, requires Screen Recording permission.'),
+                'such as with headphones. On macOS, requires System Audio Recording permission.'),
                ('recording_retention_tile',
                 'Keep recordings',
                 'Keep a set number of recordings or cap the recordings folder size. The oldest '
