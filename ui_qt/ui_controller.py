@@ -328,11 +328,14 @@ class UIController(QObject):
         if prompter is not None:
             prompter.detach()
         self._pair_prompter = PairRequestPrompter(service, self.main_window) if service is not None else None
-        # Host Mode's dashboard reads the same service.
+        # Host Mode's dashboard and Quick Record's inline discovery read the same service.
         if isinstance(getattr(self.main_window, "_screen_widgets", None), dict):
             self.main_window.bind_host_service(service)
         else:
             self.main_window.host_dashboard.bind(service)
+            quick_tab = getattr(self.main_window, "quick_record_tab", None)
+            if quick_tab is not None and hasattr(quick_tab, "bind_remote_service"):
+                quick_tab.bind_remote_service(service)
 
     def _setup_connections(self):
         self.main_window.record_toggled.connect(self._on_record_toggled)

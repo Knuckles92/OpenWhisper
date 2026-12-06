@@ -875,6 +875,7 @@ class MainWindow(QMainWindow):
         host = self._screen_widgets.get("host")
         if host is not None:
             host.bind(service)
+        self.update_transcription_tabs("bind_remote_service", service)
 
     def meeting_is_active(self):
         meeting = self._screen_widgets.get("meeting")

@@ -6,7 +6,8 @@ and accessibility, and may carry a second line of text that can change while
 shown (``set_detail``).
 """
 
-from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QPointF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QGridLayout,
@@ -20,6 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from ui_qt.utils.palette import token_color
 from ui_qt.utils.restyle import set_style_property
 
 
@@ -43,6 +45,7 @@ class SegmentButton(QPushButton):
         self._title = None
         self._wrapping = False
         self._natural = None
+        self._indicator = False
         for text, name in ((title, "mcpChoiceTitle"), (detail, "mcpChoiceDetail")):
             if not text:
                 continue
@@ -135,12 +138,29 @@ class SegmentButton(QPushButton):
         if self._wrapping and event.oldSize().width() != event.size().width():
             self.updateGeometry()
 
+    def set_indicator(self, active: bool) -> None:
+        """Show a subtle availability dot on the button while unselected."""
+        active = bool(active)
+        if active != self._indicator:
+            self._indicator = active
+            self.update()
+
     def paintEvent(self, event):
         option = QStyleOptionButton()
         self.initStyleOption(option)
         option.text = ""  # Child labels provide the title and supporting text.
         painter = QStylePainter(self)
         painter.drawControl(QStyle.ControlElement.CE_PushButton, option)
+        if self._indicator and not self.isChecked() and self._title is not None:
+            text_width = self._title.fontMetrics().horizontalAdvance(self._title.text())
+            dot_x = min(self.width() - 9.0, self.width() / 2.0 + text_width / 2.0 + 9.0)
+            dot_y = self._title.geometry().center().y() + 0.5
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(token_color("success", 58))
+            painter.drawEllipse(QPointF(dot_x, dot_y), 5.0, 5.0)
+            painter.setBrush(token_color("success"))
+            painter.drawEllipse(QPointF(dot_x, dot_y), 3.0, 3.0)
 
 
 class SegmentedBar(QWidget):
@@ -183,6 +203,10 @@ class SegmentedBar(QWidget):
     def set_title(self, index, text):
         self.buttons[index].set_title(text)
         self._reflow_timer.start(0)
+
+    def set_indicator(self, index: int, active: bool) -> None:
+        if 0 <= index < len(self.buttons):
+            self.buttons[index].set_indicator(active)
 
     def _place(self, columns):
         if columns == self._columns:

@@ -38,6 +38,7 @@ from ui_qt.widgets.engine_field import (
 from ui_qt.widgets.stats_display import TranscriptionStatsWidget
 from ui_qt.widgets.local_engine_controls import LocalEngineControls
 from ui_qt.widgets.reflow import Reflow
+from ui_qt.widgets.remote_discovery_card import RemoteDiscoveryCard
 from ui_qt.widgets.remote_link import RemoteLinkGlyph
 from ui_qt.widgets.remote_engine_controls import RemoteEngineControls
 from ui_qt.widgets.remote_model_notice import RemoteModelNotice
@@ -199,6 +200,8 @@ class TranscriptionTabBase(QWidget):
         # status dot while Remote is selected; None until the controller says.
         self._remote_link = None
         self._remote_shown = False
+        self._remote_discovery_status = ""
+        self._remote_discovery_busy = False
         # Host side: whether a paired computer's request was being served,
         # and how many have been, so each finished one flies home.
         self._serving_busy = False
@@ -316,6 +319,19 @@ class TranscriptionTabBase(QWidget):
         self._field_row.addWidget(self.remote_model_field, stretch=3)
         self._field_row.addWidget(self.remote_engine, stretch=3)
         engine_layout.addLayout(self._field_row)
+
+        self.remote_discovery = RemoteDiscoveryCard()
+        self.remote_discovery.hide()
+        self.remote_discovery.status_changed.connect(self._on_remote_discovery_status)
+        self.remote_discovery.manual_setup_requested.connect(
+            lambda: self.help_requested.emit("remote_engine")
+        )
+        self.remote_discovery.pairing_succeeded.connect(self._on_remote_discovery_paired)
+        self.remote_discovery.pairing_state_changed.connect(self._on_remote_pairing_state_changed)
+        self.remote_discovery.hosts_available_changed.connect(
+            lambda count: self.source_bar.set_indicator(2, count > 0)
+        )
+        engine_layout.addWidget(self.remote_discovery)
 
         self.remote_runtime_label = WrappedLabel("")
         self.remote_runtime_label.setObjectName("engineResolvedLabel")
@@ -752,6 +768,7 @@ class TranscriptionTabBase(QWidget):
         self.model_combo.setEnabled(enabled)
         self.local_engine.set_busy((not enabled) or self._engine_busy)
         self.api_server.setEnabled(enabled)
+        self.remote_discovery.setEnabled(enabled)
         self._backend_enabled = enabled
         self._sync_remote_model_enabled()
 
@@ -860,8 +877,17 @@ class TranscriptionTabBase(QWidget):
             OverlayState.CLEANING, OverlayState.REWRITING, OverlayState.CANCELING,
         )
         idle_message = self._device_info
-        link_text = self._link_text() if self._remote_shown else ""
-        if link_text and not (self._engine_busy and self._remote_link.state != "connecting"):
+        discovery_active = self._showing_remote_discovery()
+        link_text = ""
+        if discovery_active:
+            link_text = self._remote_discovery_status
+        elif self._remote_shown:
+            link_text = self._link_text()
+        if link_text and not (
+            self._engine_busy
+            and not discovery_active
+            and (self._remote_link is None or self._remote_link.state != "connecting")
+        ):
             # The link says what the busy state would: "Connecting to jed...".
             idle_message = link_text
         elif self._engine_busy:
@@ -869,7 +895,7 @@ class TranscriptionTabBase(QWidget):
         elif self._model_downloads:
             idle_message = f"Downloading model '{next(iter(self._model_downloads))}'..."
         message = self._status_message or idle_message
-        showing_link = self._remote_shown and self._remote_link is not None
+        showing_link = self._remote_shown and (self._remote_link is not None or discovery_active)
         placeholders = _LINK_SAYS_IT_BETTER + ((self.INITIAL_STATUS,) if self.INITIAL_STATUS else ())
         if link_text and self._status_message in placeholders:
             # "Connecting to jed..." beats a generic loading line; a specific
@@ -881,10 +907,20 @@ class TranscriptionTabBase(QWidget):
         self.status_dot.set_busy(busy)
         self.status_dot.setVisible(not showing_link and (self._engine_dot_visible or busy))
         self.link_glyph.setVisible(showing_link)
-        if showing_link and message == link_text:
+        if discovery_active:
+            self.link_glyph.set_link("connecting" if self._remote_discovery_busy else "unpaired")
+            self.link_glyph.setToolTip(self._remote_discovery_status)
+            if message == link_text:
+                self.resolved_label.setToolTip(self._remote_discovery_status)
+        elif showing_link and message == link_text:
             # Status messages keep their full text even while Remote is shown.
             self.resolved_label.setToolTip(self._link_tooltip())
-        counting = showing_link and self._remote_link.retry_at is not None
+        counting = (
+            showing_link
+            and not discovery_active
+            and self._remote_link is not None
+            and self._remote_link.retry_at is not None
+        )
         if counting and not self._link_countdown.isActive():
             self._link_countdown.start()
         elif not counting:
@@ -893,17 +929,62 @@ class TranscriptionTabBase(QWidget):
             EngineStatus.UNKNOWN if self._engine_busy else self._engine_status
         )
 
+    # ---- inline remote host discovery ----
+
+    def bind_remote_service(self, service) -> None:
+        """Attach ``RemoteEngineService`` so unpaired Remote tabs can discover hosts."""
+        self.remote_discovery.bind(service)
+        self._sync_remote_discovery_visibility(trigger_scan=self._remote_shown)
+
+    def _showing_remote_discovery(self) -> bool:
+        return (
+            self._remote_shown
+            and self.remote_discovery.has_service
+            and not self.remote_discovery.is_paired
+        )
+
+    def _sync_remote_discovery_visibility(self, *, trigger_scan: bool = False) -> None:
+        show_discovery = self._showing_remote_discovery()
+        if self._remote_shown:
+            self.remote_discovery.setVisible(show_discovery)
+            self.remote_model_field.setVisible(not show_discovery)
+            self.remote_engine.setVisible(not show_discovery)
+            self.remote_manage_button.setVisible(not show_discovery)
+            if show_discovery and trigger_scan:
+                self.remote_discovery.activate_for_remote_tab()
+            elif not show_discovery:
+                self.remote_discovery.deactivate_for_other_tab()
+        else:
+            self.remote_discovery.hide()
+            self.remote_discovery.deactivate_for_other_tab()
+        self._show_remote_runtime()
+        self._refresh_engine_status()
+
+    def _on_remote_discovery_status(self, message: str, busy: bool) -> None:
+        self._remote_discovery_status = message
+        self._remote_discovery_busy = busy
+        if self._showing_remote_discovery():
+            self._refresh_engine_status()
+
+    def _on_remote_discovery_paired(self, _pairing) -> None:
+        self._sync_remote_discovery_visibility(trigger_scan=False)
+        self._show_remote_models()
+
+    def _on_remote_pairing_state_changed(self) -> None:
+        self._sync_remote_discovery_visibility(trigger_scan=self._remote_shown)
+        if self._remote_shown and not self._showing_remote_discovery():
+            self._show_remote_models()
+
     # ---- the Remote engine's link ----
 
     def set_remote_link(self, link) -> None:
         """The connection to the paired computer (a RemoteLink) changed."""
         self._remote_link = link
-        if link is not None:
+        if link is not None and not self._showing_remote_discovery():
             self.link_glyph.set_link(link.state, busy=link.busy, replies=link.replies, beat=link.beat)
             self.link_glyph.setToolTip(self._link_tooltip())
         self._sync_remote_model_enabled()
-        self._show_remote_runtime()
-        self._refresh_engine_status()
+        self._sync_remote_discovery_visibility(trigger_scan=False)
 
     def _show_remote_runtime(self) -> None:
         link = self._remote_link
@@ -1006,17 +1087,24 @@ class TranscriptionTabBase(QWidget):
         """Switch between the local runtime fields and a single Model field.
 
         Without local fields, the API backend offers its server and model and
-        the Remote backend shows the model the paired computer runs.
+        the Remote backend shows the model the paired computer runs (or an
+        inline host discovery prompt when unpaired).
         """
         remote = not visible and config.MODEL_VALUE_MAP.get(self.current_model) == "remote"
         self._remote_shown = remote
         self.local_engine.setVisible(visible)
         self.api_server.setVisible(not visible and not remote)
-        self.remote_model_field.setVisible(remote)
-        self.remote_engine.setVisible(remote)
-        self.remote_manage_button.setVisible(remote)
+        show_discovery = self._showing_remote_discovery()
+        self.remote_model_field.setVisible(remote and not show_discovery)
+        self.remote_engine.setVisible(remote and not show_discovery)
+        self.remote_manage_button.setVisible(remote and not show_discovery)
+        self.remote_discovery.setVisible(show_discovery)
+        if show_discovery:
+            self.remote_discovery.activate_for_remote_tab()
+        else:
+            self.remote_discovery.deactivate_for_other_tab()
         self._show_remote_runtime()
-        if remote:
+        if remote and not show_discovery:
             self._show_remote_models()
         # A remote engine is connected or it isn't; the API has no engine here.
         self._engine_dot_visible = visible or remote
@@ -1033,6 +1121,7 @@ class TranscriptionTabBase(QWidget):
         dependencies = (getattr(choices, "runtime", None) or {}).get("dependencies", [])
         missing = [item["label"] for item in dependencies if item.get("installable")]
         self.remote_manage_button.set_available(missing)
+        self._sync_remote_discovery_visibility(trigger_scan=False)
         self._show_remote_models()
         # The host's engine decides whether the Remote engine can preview.
         self._sync_live_preview()

@@ -2761,6 +2761,147 @@ QLabel#remoteServingLabel {
     background-color: transparent;
 }
 
+/* Inline Remote Engine discovery & pairing card inside Quick Record's engineCard */
+QFrame#remoteDiscoveryCard {
+    background-color: @bg;
+    border: 1px solid @border;
+    border-radius: 10px;
+}
+
+QFrame#remoteDiscoveryCard[tone="highlight"] {
+    background-color: @accent-tint;
+    border: 1px solid @accent-tint-border;
+}
+
+QFrame#remoteDiscoveryCard[tone="waiting"] {
+    background-color: @accent-tint;
+    border: 1px solid @accent;
+}
+
+QFrame#remoteDiscoveryCard[tone="empty"] {
+    background-color: @surface-sunken;
+    border: 1px solid @border;
+}
+
+QWidget#remoteDiscoveryTransparent {
+    background-color: transparent;
+    border: none;
+}
+
+QFrame#remoteDiscoveryIconBadge {
+    background-color: rgba(@accent-rgb, 0.14);
+    border: 1px solid rgba(@accent-rgb, 0.32);
+    border-radius: 9px;
+}
+
+QFrame#remoteDiscoveryIconBadge[tone="success"] {
+    background-color: rgba(@success-rgb, 0.14);
+    border: 1px solid rgba(@success-rgb, 0.34);
+}
+
+QFrame#remoteDiscoveryIconBadge[tone="muted"] {
+    background-color: @surface;
+    border: 1px solid @border;
+}
+
+QLabel#remoteDiscoveryTitle {
+    color: @text-heading;
+    font-size: 13px;
+    font-weight: 600;
+    background-color: transparent;
+}
+
+QLabel#remoteDiscoverySubtitle {
+    color: @text-secondary;
+    font-size: 11px;
+    background-color: transparent;
+}
+
+QLabel#remoteDiscoveryBadge {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background-color: rgba(@success-rgb, 0.14);
+    color: @success-text;
+    border: 1px solid rgba(@success-rgb, 0.32);
+}
+
+QLabel#remoteDiscoveryBadge[route="tailscale"] {
+    background-color: rgba(@accent-cyan-rgb, 0.14);
+    color: @accent-cyan;
+    border: 1px solid rgba(@accent-cyan-rgb, 0.34);
+}
+
+QFrame#remoteDiscoveryHostRow {
+    background-color: @surface;
+    border: 1px solid @border;
+    border-radius: 8px;
+}
+
+QFrame#remoteDiscoveryHostRow:hover {
+    background-color: @surface-hover;
+    border-color: @accent-tint-border;
+}
+
+QLabel#remoteDiscoveryHostDot {
+    background-color: @text-muted;
+    border-radius: 4px;
+}
+
+QLabel#remoteDiscoveryHostDot[ready="true"] {
+    background-color: @success;
+}
+
+QLabel#remoteDiscoveryHostName {
+    color: @text-heading;
+    font-size: 12px;
+    font-weight: 600;
+    background-color: transparent;
+}
+
+QLabel#remoteDiscoveryHostMeta {
+    color: @text-secondary;
+    font-size: 11px;
+    background-color: transparent;
+}
+
+QLabel#remoteDiscoverySasCode {
+    background-color: @surface;
+    border: 1px solid @accent;
+    border-radius: 8px;
+    color: @text-heading;
+    font-family: "Cascadia Code", "Consolas", "SF Mono", monospace;
+    font-size: 17px;
+    font-weight: 700;
+    padding: 6px 12px;
+}
+
+QLabel#remoteDiscoveryError {
+    color: @danger-text;
+    font-size: 11px;
+    background-color: transparent;
+}
+
+QPushButton#remoteDiscoveryLink {
+    color: @accent;
+    background-color: transparent;
+    border: none;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 4px;
+    min-height: 0;
+}
+
+QPushButton#remoteDiscoveryLink:hover {
+    color: @accent-soft;
+    text-decoration: underline;
+}
+
+QPushButton#remoteDiscoveryLink:pressed {
+    color: @accent;
+}
+
 QCheckBox#engineCleanupCheck,
 QCheckBox#engineLivePreviewCheck,
 QCheckBox#engineEchoCancelCheck {
