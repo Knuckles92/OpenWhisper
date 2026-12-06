@@ -244,6 +244,7 @@ def check_audio(
     """Check for real signal without saving any samples or starting a meeting."""
     from contextlib import ExitStack
 
+    from meeting.capture.coreaudio_tap import CoreAudioTapLoopbackSource
     from meeting.capture.devices import find_loopback_device, find_mic_device
     from meeting.capture.health import SIGNAL_RMS_INT16, CaptureSignalMonitor
     from meeting.capture.sck_stream import ScreenCaptureKitLoopbackSource
@@ -279,7 +280,12 @@ def check_audio(
                     channel, device["index"], device["samplerate"], device["channels"],
                 )
 
-            def mac_loopback():
+            def mac_coreaudio_tap():
+                if CoreAudioTapLoopbackSource.available():
+                    return CoreAudioTapLoopbackSource(include_app_audio=True)
+                return None
+
+            def mac_sck_loopback():
                 if ScreenCaptureKitLoopbackSource.available():
                     return ScreenCaptureKitLoopbackSource(include_app_audio=True)
                 return None
@@ -330,7 +336,9 @@ def check_audio(
 
             loopback = None
             if sys.platform == "darwin":
-                loopback = open_source(CHANNEL_LOOPBACK, mac_loopback)
+                loopback = open_source(CHANNEL_LOOPBACK, mac_coreaudio_tap)
+                if loopback is None:
+                    loopback = open_source(CHANNEL_LOOPBACK, mac_sck_loopback)
             elif sys.platform.startswith("linux"):
                 loopback = open_source(CHANNEL_LOOPBACK, SoundcardLoopbackSource)
             elif sys.platform == "win32":

@@ -630,10 +630,11 @@ _paste_controller: Optional[Any] = None
 
 
 def send_paste() -> None:
-    """Simulate a paste keystroke via pynput.
+    """Simulate a paste keystroke.
 
-    Uses Cmd+V on macOS and Ctrl+V on Linux. Requires Accessibility permission
-    for the host process to post synthetic key events on macOS.
+    Uses Quartz CGEvent Cmd+V with a private event source on macOS (so held
+    physical modifiers from the hotkey cannot corrupt the paste) and pynput
+    Ctrl+V on X11 Linux. Requires Accessibility permission on macOS.
     """
     global _paste_controller
     if is_wayland_session():
@@ -643,15 +644,15 @@ def send_paste() -> None:
             hyprland.send_paste()
             return
         raise RuntimeError("This Wayland compositor does not support OpenWhisper auto-paste")
+    if sys.platform == "darwin":
+        from services.input.synthetic_keys import _MAC_VK_V, post_mac_command_key
+
+        post_mac_command_key(_MAC_VK_V)
+        return
     keyboard_module = _load_pynput_keyboard()
     if _paste_controller is None:
         _paste_controller = keyboard_module.Controller()
-    modifier = (
-        keyboard_module.Key.cmd
-        if sys.platform == "darwin"
-        else keyboard_module.Key.ctrl
-    )
-    with _paste_controller.pressed(modifier):
+    with _paste_controller.pressed(keyboard_module.Key.ctrl):
         _paste_controller.press("v")
         _paste_controller.release("v")
 
@@ -714,6 +715,7 @@ class HotkeyManager:
         self._use_carbon = sys.platform == "darwin"
         # X11: passive grabs that keep shortcuts out of the focused app.
         self._x11_grabber = None
+        self._last_registered_hotkeys: Optional[Dict[str, str]] = None
         self.backend_available = False
         self.backend_name = "unavailable"
         self.backend_error = ""
@@ -806,7 +808,9 @@ class HotkeyManager:
                 on_action=self.trigger_action
             )
         if not self.capture_suspended:
-            self._carbon_registrar.register_hotkeys(self._all_hotkeys())
+            all_hotkeys = self._all_hotkeys()
+            self._carbon_registrar.register_hotkeys(all_hotkeys)
+            self._last_registered_hotkeys = dict(all_hotkeys)
         logger.info("Carbon global hotkeys registered (no Accessibility required)")
         return True
 
@@ -1056,14 +1060,20 @@ class HotkeyManager:
             },
         }
 
-    def _register_carbon_hotkeys(self) -> None:
+    def _register_carbon_hotkeys(self, *, force: bool = False) -> None:
         """Register the shortcuts with the OS: Carbon on macOS, X11 grabs on Linux."""
         if self.capture_suspended:
             return
+        if self._carbon_registrar is None and self._x11_grabber is None:
+            return
+        all_hotkeys = self._all_hotkeys()
+        if not force and all_hotkeys == self._last_registered_hotkeys:
+            return
         if self._carbon_registrar is not None:
-            self._carbon_registrar.register_hotkeys(self._all_hotkeys())
+            self._carbon_registrar.register_hotkeys(all_hotkeys)
         if self._x11_grabber is not None:
-            self._x11_grabber.register_hotkeys(self._all_hotkeys())
+            self._x11_grabber.register_hotkeys(all_hotkeys)
+        self._last_registered_hotkeys = dict(all_hotkeys)
 
     def set_dynamic_hotkeys(
         self, namespace: str, hotkeys: Dict[str, str], callback: Callable[[str], None]
@@ -1091,14 +1101,20 @@ class HotkeyManager:
         if self._carbon_registrar is not None:
             if suspended:
                 self._carbon_registrar.unregister_all()
+                self._last_registered_hotkeys = None
             else:
-                self._carbon_registrar.register_hotkeys(self._all_hotkeys())
+                all_hotkeys = self._all_hotkeys()
+                self._carbon_registrar.register_hotkeys(all_hotkeys)
+                self._last_registered_hotkeys = dict(all_hotkeys)
         if self._x11_grabber is not None:
             # A shortcut field must receive the keys the user presses.
             if suspended:
                 self._x11_grabber.unregister_all()
+                self._last_registered_hotkeys = None
             else:
-                self._x11_grabber.register_hotkeys(self._all_hotkeys())
+                all_hotkeys = self._all_hotkeys()
+                self._x11_grabber.register_hotkeys(all_hotkeys)
+                self._last_registered_hotkeys = dict(all_hotkeys)
         self._sync_mouse_listener()
 
     def _on_release(self, key) -> None:
@@ -1190,6 +1206,7 @@ class HotkeyManager:
 
     def cleanup(self):
         """Stop global hotkey detection (Carbon unregister and/or pynput stop)."""
+        self._last_registered_hotkeys = None
         if self._carbon_registrar is not None:
             try:
                 self._carbon_registrar.unregister_all()

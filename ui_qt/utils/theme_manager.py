@@ -130,9 +130,12 @@ class ThemeManager(QObject):
     @property
     def stylesheet(self) -> str:
         """The stylesheet resolved against the current theme."""
+        from ui_qt.utils.font_scale import _platform_font_stylesheet
         from ui_qt.utils.omarchy_theme import desktop_stylesheet
 
-        return desktop_stylesheet(self._palette.resolve(self._template))
+        return _platform_font_stylesheet(
+            desktop_stylesheet(self._palette.resolve(self._template))
+        )
 
     def scaled_stylesheet(self, scale: float) -> str:
         """The resolved theme with every ``font-size`` multiplied by ``scale``."""

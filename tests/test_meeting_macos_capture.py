@@ -15,6 +15,11 @@ from unittest.mock import patch
 
 import numpy as np
 
+from meeting.capture.coreaudio_tap import (
+    CoreAudioTapLoopbackSource,
+    _decode_float32_buffer,
+    _macos_version,
+)
 from meeting.capture.sck_stream import (
     _FIRST_BLOCK_GRACE_S,
     _STALL_TIMEOUT_S,
@@ -23,8 +28,10 @@ from meeting.capture.sck_stream import (
 )
 from meeting.interfaces import CHANNEL_LOOPBACK
 from meeting.platform import (
+    reset_stale_system_audio_grant,
     system_audio_permission_granted,
     system_audio_permission_required,
+    uses_coreaudio_tap,
 )
 
 
@@ -206,14 +213,24 @@ class TestEngineFallbackChain(unittest.TestCase):
         )
         return engine
 
-    def _run(self, sck_available, soundcard_available, started=None):
+    def _run(self, sck_available, soundcard_available, started=None, *, tap_available=False):
         started = started if started is not None else []
-        with patch.object(ScreenCaptureKitLoopbackSource, "available",
-                          return_value=sck_available), \
+        with patch.object(CoreAudioTapLoopbackSource, "available",
+                          return_value=tap_available), \
+                patch.object(ScreenCaptureKitLoopbackSource, "available",
+                             return_value=sck_available), \
                 patch("meeting.capture.soundcard_stream."
                       "SoundcardLoopbackSource.available",
                       return_value=soundcard_available):
             return self._engine(started).start_fallback_loopback(), started
+
+    def test_coreaudio_tap_is_preferred_over_screencapturekit_when_available(self):
+        ok, started = self._run(
+            sck_available=True, soundcard_available=True, tap_available=True
+        )
+        self.assertTrue(ok)
+        self.assertEqual(len(started), 1)
+        self.assertIsInstance(started[0], CoreAudioTapLoopbackSource)
 
     def test_screencapturekit_is_preferred_when_available(self):
         ok, started = self._run(sck_available=True, soundcard_available=True)
@@ -243,12 +260,74 @@ class TestEngineFallbackChain(unittest.TestCase):
         engine.start_fallback_loopback = (
             MeetingCapture.start_fallback_loopback.__get__(engine)
         )
-        with patch.object(ScreenCaptureKitLoopbackSource, "available",
-                          side_effect=RuntimeError("bindings exploded")), \
+        with patch.object(CoreAudioTapLoopbackSource, "available",
+                          side_effect=RuntimeError("tap probe failed")), \
+                patch.object(ScreenCaptureKitLoopbackSource, "available",
+                             side_effect=RuntimeError("bindings exploded")), \
                 patch("meeting.capture.soundcard_stream."
                       "SoundcardLoopbackSource.available", return_value=True):
             self.assertTrue(engine.start_fallback_loopback())
         self.assertEqual(len(started), 1)
+
+
+class TestCoreAudioTapSource(unittest.TestCase):
+    def test_macos_version_parsing(self):
+        self.assertEqual(_macos_version("14.2"), (14, 2))
+        self.assertEqual(_macos_version("14.1.2"), (14, 1))
+        self.assertEqual(_macos_version("26.7.3"), (26, 7))
+        self.assertEqual(_macos_version(""), (0, 0))
+
+    def test_unavailable_off_macos_or_before_14_2(self):
+        with patch("meeting.capture.coreaudio_tap.sys.platform", "win32"):
+            self.assertFalse(CoreAudioTapLoopbackSource.available())
+        with patch("meeting.capture.coreaudio_tap.sys.platform", "darwin"), \
+                patch("meeting.capture.coreaudio_tap._macos_version", return_value=(14, 1)):
+            self.assertFalse(CoreAudioTapLoopbackSource.available())
+
+    def test_decode_float32_mono_and_stereo(self):
+        mono = np.array([0.5, -0.5, 2.0, -2.0], dtype=np.float32)
+        frames = _decode_float32_buffer(mono.tobytes(), channels=1, non_interleaved=False)
+        self.assertEqual(frames.dtype, np.int16)
+        self.assertTrue((frames >= -32768).all() and (frames <= 32767).all())
+
+        interleaved = np.array([1.0, -1.0, 0.5, 0.5], dtype=np.float32)
+        frames = _decode_float32_buffer(interleaved.tobytes(), channels=2, non_interleaved=False)
+        np.testing.assert_array_equal(frames, np.array([0, 16383], dtype=np.int16))
+
+        planar = np.array([1.0, 1.0, -1.0, -1.0], dtype=np.float32)
+        frames = _decode_float32_buffer(planar.tobytes(), channels=2, non_interleaved=True)
+        np.testing.assert_array_equal(frames, np.array([0, 0], dtype=np.int16))
+
+    def test_contract_and_start_failure_degradation(self):
+        source = CoreAudioTapLoopbackSource()
+        self.assertEqual(source.channel, CHANNEL_LOOPBACK)
+        self.assertNotIsInstance(source.device_id, int)
+        self.assertTrue(source.is_default_device_current())
+        self.assertFalse(source.is_active())
+        with patch.object(CoreAudioTapLoopbackSource, "_start_tap",
+                          side_effect=RuntimeError("no audio")):
+            source.start(lambda _block: None)
+        self.assertFalse(source.is_active())
+
+    def test_reset_stale_system_audio_grant_skips_dev_and_resets_frozen(self):
+        with patch("meeting.platform.sys.platform", "darwin"), \
+                patch("services.input.accessibility_grant._frozen_bundle_id", return_value=""), \
+                patch("meeting.platform.subprocess.run") as run:
+            self.assertFalse(reset_stale_system_audio_grant())
+            run.assert_not_called()
+        with patch("meeting.platform.sys.platform", "darwin"), \
+                patch("services.input.accessibility_grant._frozen_bundle_id",
+                      return_value="tech.fiorilabs.openwhisper"), \
+                patch("meeting.platform.uses_coreaudio_tap", return_value=True), \
+                patch("meeting.platform.subprocess.run",
+                      return_value=SimpleNamespace(returncode=0, stdout="", stderr="")) as run:
+            self.assertTrue(reset_stale_system_audio_grant())
+            self.assertEqual(
+                run.call_args.args[0],
+                ["/usr/bin/tccutil", "reset", "AudioCapture", "tech.fiorilabs.openwhisper"],
+            )
+        with patch("meeting.platform.sys.platform", "win32"):
+            self.assertFalse(uses_coreaudio_tap())
 
 
 class TestPermissionPolicy(unittest.TestCase):

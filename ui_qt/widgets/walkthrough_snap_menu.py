@@ -59,6 +59,7 @@ class SnapMenu(QWidget):
         if sys.platform == "darwin":
             self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
             macos.make_nonactivating(self)
+            macos.join_all_spaces(self)
         self.setMouseTracking(True)
         # Where the pointer may go without closing the menu: the column.
         self._near = QRect()

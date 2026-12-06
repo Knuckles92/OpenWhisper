@@ -17,9 +17,12 @@ from meeting.interfaces import CHANNEL_MIC
 from meeting.platform import (
     SCREEN_RECORDING_SETTINGS_URL,
     request_system_audio_permission,
+    reset_stale_system_audio_grant,
     system_audio_permission_granted,
     system_audio_permission_required,
+    uses_coreaudio_tap,
 )
+from services.input import accessibility_grant
 from services.ai.meeting_setup import check_audio, inspect_models, prepare_models
 from services.settings import SettingsKey, settings_manager
 from ui_qt.widgets.buttons import Button, SuccessButton
@@ -42,6 +45,7 @@ class MeetingSetupDialog(QDialog):
         self._permission_missing = False
         self._system_audio_verified = False
         self._microphone_verified = False
+        self._stale_audio_entry_cleared = False
         self._future = None
         self._checking_audio = False
         self._pending_result = None
@@ -96,6 +100,13 @@ class MeetingSetupDialog(QDialog):
         )
         self.audio_settings.hide()
         layout.addWidget(self.audio_settings)
+        self.repair_audio_button = Button("Repair old audio permission…")
+        self.repair_audio_button.setToolTip(
+            "Removes only OpenWhisper's stale system-audio entry so macOS can ask again."
+        )
+        self.repair_audio_button.clicked.connect(self._repair_audio_permission)
+        self.repair_audio_button.hide()
+        layout.addWidget(self.repair_audio_button)
 
         # Stack actions so enlarged fonts and the microphone-only action fit
         # without squeezing button labels in a narrow dialog.
@@ -207,10 +218,19 @@ class MeetingSetupDialog(QDialog):
         self._system_audio_verified = False
         self._microphone_verified = False
         allowed = True
-        if system_audio_permission_required() and not system_audio_permission_granted():
+        if (
+            system_audio_permission_required()
+            and not uses_coreaudio_tap()
+            and not system_audio_permission_granted()
+        ):
             allowed = request_system_audio_permission()
         self._permission_missing = not allowed
         self.audio_settings.setVisible(self._permission_missing)
+        self.repair_audio_button.setVisible(
+            self._permission_missing
+            and not self._stale_audio_entry_cleared
+            and bool(accessibility_grant._frozen_bundle_id())
+        )
         self.audio_status.setText("Checking microphone… Say a few words.")
         for meter in self.audio_meters:
             meter.setValue(0)
@@ -250,8 +270,25 @@ class MeetingSetupDialog(QDialog):
         mic = f"Microphone ({audio.microphone_name})" if audio.microphone_name else "Microphone"
         message = f"{mic} · {audio.microphone}\nSystem audio · {audio.system_audio}"
         self.audio_button.setText("Check audio again")
+        macos_tap_missing = (
+            not self._permission_missing
+            and not self._system_audio_verified
+            and uses_coreaudio_tap()
+        )
+        show_macos_settings = self._permission_missing or macos_tap_missing
+        self.audio_settings.setVisible(show_macos_settings)
+        self.repair_audio_button.setVisible(
+            show_macos_settings
+            and not self._stale_audio_entry_cleared
+            and bool(accessibility_grant._frozen_bundle_id())
+        )
         if self._permission_missing:
             message += "\nGrant access in System Settings. You may need to relaunch OpenWhisper before retrying."
+        elif macos_tap_missing and audio.system_audio == "No signal detected":
+            message += (
+                "\nAllow OpenWhisper under Privacy & Security → Screen & System Audio Recording "
+                "(System Audio Recording Only), check your speaker or headphone volume, then try again."
+            )
         elif audio.system_audio in ("No signal detected", "Could not play the test sound"):
             message += "\nSelect the speakers or headphones you use for calls as the default output, check the volume, then try again."
         elif sys.platform.startswith("linux") and not self._system_audio_verified:
@@ -263,6 +300,23 @@ class MeetingSetupDialog(QDialog):
         elif audio.microphone != "Signal detected":
             message += "\nCheck the selected microphone and microphone access, then retry."
         self.audio_status.setText(message)
+
+    def _repair_audio_permission(self):
+        if self._stale_audio_entry_cleared:
+            return
+        if reset_stale_system_audio_grant():
+            self._stale_audio_entry_cleared = True
+            self.repair_audio_button.hide()
+            self.audio_status.setText(
+                "Old system-audio entry removed. Click “Check audio again” to allow this copy, "
+                "or enable OpenWhisper in System Settings."
+            )
+        else:
+            self.audio_status.setText(
+                "Couldn't remove the old entry automatically. Open System Settings, remove the old "
+                "OpenWhisper entry with −, then run Check audio again."
+            )
+        QDesktopServices.openUrl(QUrl(SCREEN_RECORDING_SETTINGS_URL))
 
     def _update_buttons(self):
         idle = self._future is None

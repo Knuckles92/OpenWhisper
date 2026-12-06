@@ -444,3 +444,30 @@ class TestRealFramework(unittest.TestCase):
             if carbon.keycode_for(main_key) is None:
                 unmappable[action] = hotkey
         self.assertEqual(unmappable, {})
+
+
+class TestCarbonDeduplication(unittest.TestCase):
+    def test_unchanged_dynamic_hotkeys_skip_redundant_carbon_reregistration(self):
+        from services.input import _hotkey_pynput
+
+        registrar = unittest.mock.Mock()
+        manager = _hotkey_pynput.HotkeyManager.__new__(_hotkey_pynput.HotkeyManager)
+        manager.hotkeys = {"record_toggle": "ctrl+alt+r"}
+        manager._dynamic_hotkeys = {}
+        manager._dynamic_callbacks = {}
+        manager._dynamic_held = {"profile": {}, "transform": {}, "action": {}}
+        manager.capture_suspended = False
+        manager._carbon_registrar = registrar
+        manager._x11_grabber = None
+        manager._listener = None
+        manager._mouse_listener = None
+        manager._last_registered_hotkeys = None
+
+        manager._register_carbon_hotkeys()
+        manager.set_dynamic_hotkeys("profile", {}, lambda _id: None)
+        manager.set_dynamic_hotkeys("transform", {}, lambda _id: None)
+        manager.set_dynamic_hotkeys("action", {}, lambda _id: None)
+        self.assertEqual(registrar.register_hotkeys.call_count, 1)
+
+        manager.set_dynamic_hotkeys("profile", {"p1": "ctrl+alt+1"}, lambda _id: None)
+        self.assertEqual(registrar.register_hotkeys.call_count, 2)

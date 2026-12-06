@@ -23,6 +23,7 @@ from meeting.platform import (
     request_system_audio_permission,
     system_audio_permission_granted,
     system_audio_permission_required,
+    uses_coreaudio_tap,
 )
 from ui_qt.widgets.buttons import Button, compact_primary_button, neutral_button
 
@@ -127,6 +128,8 @@ def ensure_meeting_system_audio_permission(parent=None) -> bool:
         True when the grant is held, or the user accepted a mic-only meeting.
     """
     if not system_audio_permission_required():
+        return True
+    if uses_coreaudio_tap():
         return True
     if system_audio_permission_granted():
         return True

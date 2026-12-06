@@ -227,3 +227,38 @@ def test_hyprland_copy_refuses_our_own_window_and_no_window(monkeypatch, client,
     with pytest.raises(RuntimeError, match=message):
         hyprland.send_copy()
     evaluate.assert_not_called()
+
+
+def test_macos_copy_and_paste_use_private_quartz_cgevent(monkeypatch):
+    from services.input import _hotkey_pynput, hotkey_manager
+
+    posted = []
+    flags_set = []
+    fake_quartz = types.SimpleNamespace(
+        kCGEventSourceStatePrivate=1,
+        kCGEventFlagMaskCommand=0x100000,
+        kCGHIDEventTap=0,
+        CGEventSourceCreate=Mock(return_value="priv-src"),
+        CGEventCreateKeyboardEvent=Mock(
+            side_effect=lambda src, keycode, down: (src, keycode, down)
+        ),
+        CGEventSetFlags=Mock(side_effect=lambda ev, flags: flags_set.append((ev, flags))),
+        CGEventPost=Mock(side_effect=lambda tap, ev: posted.append((tap, ev))),
+    )
+    monkeypatch.setitem(sys.modules, "Quartz", fake_quartz)
+    monkeypatch.setattr(synthetic_keys.sys, "platform", "darwin")
+    monkeypatch.setattr(_hotkey_pynput.sys, "platform", "darwin")
+    monkeypatch.setattr(hotkey_manager, "is_accessibility_trusted", lambda: True)
+    monkeypatch.setattr(_hotkey_pynput, "is_wayland_session", lambda: False)
+    monkeypatch.setattr("services.system.desktop_session.is_wayland_session", lambda: False)
+
+    synthetic_keys.send_copy()
+    _hotkey_pynput.send_paste()
+
+    assert posted == [
+        (0, ("priv-src", 0x08, True)),
+        (0, ("priv-src", 0x08, False)),
+        (0, ("priv-src", 0x09, True)),
+        (0, ("priv-src", 0x09, False)),
+    ]
+    assert all(flags == 0x100000 for _, flags in flags_set)

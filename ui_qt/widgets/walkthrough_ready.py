@@ -184,8 +184,12 @@ class WalkthroughReadyCard(QWidget):
             | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus
         )
         if sys.platform == "darwin":
+            from ui_qt.snap import macos
+
             # Keep Open, Copy and the drag chip available in the destination app.
             self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
+            macos.make_nonactivating(self)
+            macos.join_all_spaces(self)
         self._result = None
         #: The send in flight for this card's walkthrough, or 0.
         self._send_token = 0

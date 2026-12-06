@@ -323,20 +323,27 @@ class MeetingCapture:
         """Open system audio through the best fallback for this OS.
 
         Reached when no WASAPI ``[Loopback]`` *input* device could be opened,
-        which is always the case off Windows. ScreenCaptureKit is tried first
-        because it is the only macOS path; SoundCard covers Windows fallback
-        and Linux Pulse/PipeWire-Pulse monitors. Each backend's ``available()``
-        rules itself out elsewhere, so the order is a preference rather than a
+        which is always the case off Windows. On macOS 14.2+, Core Audio
+        Process Taps are preferred because they need only "System Audio
+        Recording Only" rather than Screen Recording; ScreenCaptureKit covers
+        macOS 13–14.1, and SoundCard covers Windows fallback and Linux
+        Pulse/PipeWire-Pulse monitors. Each backend's ``available()`` rules
+        itself out elsewhere, so the order is a preference rather than a
         platform switch.
 
         Returns:
             True when a loopback source is delivering audio; False degrades
             the meeting to mic-only rather than failing it.
         """
+        from meeting.capture.coreaudio_tap import CoreAudioTapLoopbackSource
         from meeting.capture.sck_stream import ScreenCaptureKitLoopbackSource
         from meeting.capture.soundcard_stream import SoundcardLoopbackSource
 
-        backends = (ScreenCaptureKitLoopbackSource, SoundcardLoopbackSource)
+        backends = (
+            CoreAudioTapLoopbackSource,
+            ScreenCaptureKitLoopbackSource,
+            SoundcardLoopbackSource,
+        )
         for backend in backends:
             try:
                 if backend.available() and self.start_source(

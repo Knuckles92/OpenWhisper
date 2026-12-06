@@ -4,8 +4,9 @@ AppKit comes with pynput's pyobjc frameworks. Importing it costs far more
 than an identity read may, so a first call starts the import in the
 background and reports no app until it is ready.
 
-Text near the cursor through the Accessibility API is written but stays off
-(``_AX_TEXT_ENABLED``) until it has been tested on a Mac.
+Text near the cursor through the Accessibility API is enabled on macOS once
+Accessibility permission is granted (verified on macOS 26 with PyObjC CFRange
+tuple marshaling).
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from services.focus_context import MAX_SELECTION_CHARS, AppIdentity, TextContext
 
 logger = logging.getLogger(__name__)
 
-_AX_TEXT_ENABLED = False
+_AX_TEXT_ENABLED = True
 
 _import_lock = threading.Lock()
 _import_started = False
@@ -151,9 +152,15 @@ class AxTextReader:
         if span is None:
             return None
         ok, selection = hi.AXValueGetValue(span, hi.kAXValueCFRangeType, None)
-        if not ok:
+        if not ok or selection is None:
             return None
-        return int(selection.location), int(selection.length)
+        # PyObjC returns CFRange as a (location, length) tuple on macOS, while
+        # tests or alternative wrappers may expose .location / .length.
+        if hasattr(selection, "location") and hasattr(selection, "length"):
+            return int(selection.location), int(selection.length)
+        if isinstance(selection, (tuple, list)) and len(selection) == 2:
+            return int(selection[0]), int(selection[1])
+        return None
 
     def _text_around(self, focused, start: int, length: int) -> tuple[str, str]:
         """The text before ``start`` and after the selection, within the context limits."""

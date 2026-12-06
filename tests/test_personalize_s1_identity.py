@@ -217,14 +217,21 @@ class FakeAX(types.ModuleType):
         return 0, self.text[location:location + length]
 
 
-def test_macos_text_stays_off_until_tested_on_a_mac(monkeypatch):
+def test_macos_text_reader_enabled_and_handles_pyobjc_tuple_range(monkeypatch):
     sample = "Lunch with Siobhan tomorrow"
-    monkeypatch.setitem(sys.modules, "HIServices", FakeAX(sample, 11, 7))
+    fake = FakeAX(sample, 11, 7)
+    # PyObjC on macOS returns CFRange as a (location, length) tuple.
+    fake.AXValueGetValue = lambda _span, _kind, _out: (True, (11, 7))
+    monkeypatch.setitem(sys.modules, "HIServices", fake)
+    monkeypatch.setitem(sys.modules, "objc", SimpleNamespace(autorelease_pool=contextlib.nullcontext))
+    monkeypatch.setattr(_mac, "_secure_input_enabled", lambda: False)
     reader = _mac.AxTextReader()
     identity = AppIdentity("com.apple.mail", "Mail", pid=4242)
 
-    assert _mac._AX_TEXT_ENABLED is False
-    assert reader.read(identity, include_text=True, include_selection=True) is None
+    assert _mac._AX_TEXT_ENABLED is True
+    assert reader.read(identity, include_text=True, include_selection=True) == TextContext(
+        "Lunch with ", "Siobhan", " tomorrow", caret_known=True, selection_known=True, source="ax"
+    )
 
 
 def test_macos_text_reader_logic_with_a_fake_accessibility_api(monkeypatch):

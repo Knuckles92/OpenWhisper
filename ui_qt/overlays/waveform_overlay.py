@@ -176,6 +176,9 @@ class WaveformOverlay(QWidget):
             QApplication.platformName() != "cocoa"
             or (not (self._embedded or preview) and macos.make_nonactivating(self))
         )
+        if sys.platform == "darwin" and not (self._embedded or preview):
+            # Stay visible over full-screen Spaces (browsers, editors, calls).
+            macos.join_all_spaces(self)
 
         self.overlay_width = config.WAVEFORM_OVERLAY_WIDTH
         self.overlay_height = config.WAVEFORM_OVERLAY_HEIGHT
