@@ -36,7 +36,7 @@ WHATS_NEW: Final[WhatsNew] = WhatsNew(
         "Choose custom save folders for recordings, meetings, and captures, "
         "manage Host Mode storage quotas and usage stats, and proxy Meeting Mode "
         "intelligence to paired clients. File uploads now live inside Quick Record, "
-        "and history items share unified R/U/M/W refs."
+        "and history items use unified R/U/M/W refs."
     ),
 )
 
