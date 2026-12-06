@@ -31,12 +31,12 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-05",
+    updated="2026-12-06",
     text=(
-        "Choose custom save folders for recordings, meetings, and captures, "
-        "manage Host Mode storage quotas and usage stats, and proxy Meeting Mode "
-        "intelligence to paired clients. File uploads now live inside Quick Record, "
-        "and history items use unified R/U/M/W refs."
+        "Discover and pair remote engines over LAN or Tailscale right inside "
+        "Quick Record. On macOS 14.2+, Meeting Mode captures system audio "
+        "via Core Audio without Screen Recording permission, alongside "
+        "cleaner auto-paste, Accessibility focus context, and native ⌘ polish."
     ),
 )
 

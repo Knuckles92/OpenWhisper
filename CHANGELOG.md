@@ -7,6 +7,24 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.07] - 2026-12-06
+
+### Added
+
+- **Inline remote engine discovery and pairing in Quick Record.** Scan your local network and Tailscale hosts directly inside Quick Record, connect with single-host or multi-host flows, review approval codes and pairing status inline, or open manual setup without leaving the tab. ([#182](https://github.com/Knuckles92/OpenWhisper/pull/182))
+- **Core Audio Process Taps for macOS Meeting Mode (macOS 14.2+).** System audio capture now uses Core Audio Process Taps (`AudioHardwareCreateProcessTap`) with the lighter "System Audio Recording Only" permission instead of requiring full Screen Recording access or an app restart, falling back to ScreenCaptureKit on macOS 13–14.1. ([#183](https://github.com/Knuckles92/OpenWhisper/pull/183))
+- **Accessibility focus context on macOS.** Enabled `AxTextReader` caret and selection context reading via the macOS Accessibility API once Accessibility permission is granted. ([#183](https://github.com/Knuckles92/OpenWhisper/pull/183))
+
+### Changed
+
+- **Native macOS UI polish.** Resolved `.AppleSystemUIFont` across stylesheets with zero missing `"Segoe UI"` warnings, switched menu/tooltip/dialog shortcut labels to native `⌘` glyphs, kept floating overlays (`WaveformOverlay`, `CallDetectionCard`, `WalkthroughReadyCard`) visible across all Spaces and full-screen apps, and updated Meeting Setup and echo-cancellation copy for System Audio Recording permission. ([#183](https://github.com/Knuckles92/OpenWhisper/pull/183))
+- **Optional local Keychain code signing for macOS builds.** `scripts/build_installer_macos.sh` now supports `OPENWHISPER_MACOS_LOCAL_CODESIGN_IDENTITY` so personal macOS rebuilds preserve Accessibility and System Audio permissions. ([#183](https://github.com/Knuckles92/OpenWhisper/pull/183))
+
+### Fixed
+
+- **Reliable macOS auto-paste and synthetic copy.** Switched synthetic `⌘V`/`⌘C` keystrokes to a private Quartz `CGEventSource` so releasing recording hotkey modifiers never corrupts paste or copy, and fixed `HotkeyManager` singleton initialization. ([#183](https://github.com/Knuckles92/OpenWhisper/pull/183))
+- **Settings dialog placement on compact MacBook displays.** Clamped `SettingsDialog` within the display's available geometry before showing so it no longer opens under or above the menu bar. ([#183](https://github.com/Knuckles92/OpenWhisper/pull/183))
+
 ## [2.9.06] - 2026-12-05
 
 ### Added
