@@ -123,6 +123,10 @@ def test_ci_workflow_preserves_required_checks_and_shard_integrity():
     # Each sharded job's matrix must match its --total count and check out source_ref.
     sha_pin = re.compile(r"^[^@]+@[0-9a-f]{40}$")
     for job_id, job in jobs.items():
+        # GitHub Actions does not expose the `runner` context in job-level env.
+        assert "runner." not in str(job.get("env", {})), (
+            f"{job_id} must not reference runner.* in job-level env"
+        )
         for step in job.get("steps", []):
             uses = step.get("uses")
             if uses:
@@ -136,6 +140,14 @@ def test_ci_workflow_preserves_required_checks_and_shard_integrity():
             run_text = "\n".join(step.get("run", "") for step in job["steps"])
             assert f"--total {len(shards)}" in run_text
             assert "scripts/run_pytest_shard.py" in run_text
+
+    # Source legs in desktop-core must pass --no-config so uv does not apply
+    # pyproject.toml's [tool.uv].constraint-dependencies (which target Python 3.12).
+    source_install = next(
+        step for step in jobs["desktop-core"]["steps"]
+        if step.get("name") == "Install documented source dependencies without release constraints"
+    )
+    assert "--no-config" in source_install["run"]
 
     # OpenCode Windows artifact upload stays intact on the dedicated parallel job.
     uploads = [

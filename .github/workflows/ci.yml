@@ -209,8 +209,6 @@ jobs:
     name: Windows OpenCode adapter and component
     runs-on: windows-2022
     timeout-minutes: 20
-    env:
-      BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -235,6 +233,8 @@ jobs:
       - name: Check OpenCode SDK adapter
         working-directory: sidecar-opencode
         shell: pwsh
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: |
           bun install --frozen-lockfile --ignore-scripts
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -246,6 +246,8 @@ jobs:
         run: uv sync --frozen --no-default-groups --group build
       - name: Build and verify the Windows OpenCode component
         shell: pwsh
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache
         run: |
           uv run --no-sync python scripts/build_component.py meeting-agent-opencode
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -315,7 +317,7 @@ jobs:
         # require versions the release pins don't, failing pip check.
         shell: bash
         run: |
-          uv venv --seed --python "${{ matrix.python }}" "$RUNNER_TEMP/venv"
+          uv venv --no-config --seed --python "${{ matrix.python }}" "$RUNNER_TEMP/venv"
           if [ "$RUNNER_OS" = "Windows" ]; then
             echo "$RUNNER_TEMP/venv/Scripts" >> "$GITHUB_PATH"
           else
@@ -324,14 +326,14 @@ jobs:
       - name: Install pinned release environment
         if: matrix.dependencies == 'release'
         shell: bash
-        run: uv pip install --python "$RUNNER_TEMP/venv" -r requirements.txt -r requirements-build.txt -c requirements-release-constraints.txt
+        run: uv pip install --no-config --python "$RUNNER_TEMP/venv" -r requirements.txt -r requirements-build.txt -c requirements-release-constraints.txt
       - name: Install documented source dependencies without release constraints
         if: matrix.dependencies == 'source'
         shell: bash
-        run: uv pip install --python "$RUNNER_TEMP/venv" -r requirements.txt pytest pytest-xdist pypdfium2
+        run: uv pip install --no-config --python "$RUNNER_TEMP/venv" -r requirements.txt pytest pytest-xdist pypdfium2
       - name: Verify dependency consistency
         shell: bash
-        run: uv pip check --python "$RUNNER_TEMP/venv"
+        run: uv pip check --no-config --python "$RUNNER_TEMP/venv"
       - name: Run cross-platform recording, cancellation and persistence regressions
         # Both Windows tests and macOS tests run the whole suite with the
         # release pins, so both release legs skip this list and go straight to
@@ -368,7 +370,7 @@ jobs:
       - name: Preserve environment and timing evidence
         if: always()
         shell: bash
-        run: uv pip freeze --python "$RUNNER_TEMP/venv" > installed-dependencies.txt
+        run: uv pip freeze --no-config --python "$RUNNER_TEMP/venv" > installed-dependencies.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
