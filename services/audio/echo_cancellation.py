@@ -614,7 +614,8 @@ class LoopbackReferenceCapture:
             logger.info("Echo cancellation: loopback reference started (%s)", backend)
 
     def _start_best_source(self) -> tuple[Any, str]:
-        """Try WASAPI loopback first on Windows, then ScreenCaptureKit / SoundCard."""
+        """Try WASAPI loopback on Windows, then Core Audio Tap / SCK / SoundCard."""
+        from meeting.capture.coreaudio_tap import CoreAudioTapLoopbackSource
         from meeting.capture.devices import find_loopback_device
         from meeting.capture.sck_stream import ScreenCaptureKitLoopbackSource
         from meeting.capture.sd_stream import SdCaptureSource
@@ -648,6 +649,7 @@ class LoopbackReferenceCapture:
                 self._safe_stop_source(source)
 
         for cls, name in (
+            (CoreAudioTapLoopbackSource, "coreaudio_tap"),
             (ScreenCaptureKitLoopbackSource, "screencapturekit"),
             (SoundcardLoopbackSource, "soundcard"),
         ):

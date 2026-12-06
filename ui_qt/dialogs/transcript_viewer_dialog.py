@@ -165,9 +165,18 @@ class TranscriptViewerDialog(QDialog):
         self.version_toggle.hide()
         bar.addWidget(self.version_toggle)
 
-        self.zoom_out_btn = self._zoom_button("−", "Smaller text (Ctrl+-)")
+        zoom_out_key = QKeySequence(QKeySequence.StandardKey.ZoomOut).toString(
+            QKeySequence.SequenceFormat.NativeText
+        ) or "Ctrl+-"
+        zoom_in_key = QKeySequence(QKeySequence.StandardKey.ZoomIn).toString(
+            QKeySequence.SequenceFormat.NativeText
+        ) or "Ctrl++"
+        copy_key = QKeySequence(QKeySequence.StandardKey.Copy).toString(
+            QKeySequence.SequenceFormat.NativeText
+        ) or "Ctrl+C"
+        self.zoom_out_btn = self._zoom_button("−", f"Smaller text ({zoom_out_key})")
         self.zoom_out_btn.clicked.connect(lambda: self.zoom(-1))
-        self.zoom_in_btn = self._zoom_button("+", "Larger text (Ctrl++)")
+        self.zoom_in_btn = self._zoom_button("+", f"Larger text ({zoom_in_key})")
         self.zoom_in_btn.clicked.connect(lambda: self.zoom(1))
         bar.addWidget(self.zoom_out_btn)
         bar.addWidget(self.zoom_in_btn)
@@ -175,7 +184,7 @@ class TranscriptViewerDialog(QDialog):
         self.copy_btn = QPushButton("Copy")
         self.copy_btn.setObjectName("transcriptViewerCopyButton")
         self.copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.copy_btn.setToolTip("Copy the transcript as text (Ctrl+C)")
+        self.copy_btn.setToolTip(f"Copy the transcript as text ({copy_key})")
         self.copy_btn.clicked.connect(self._copy_shown_text)
         bar.addWidget(self.copy_btn)
 

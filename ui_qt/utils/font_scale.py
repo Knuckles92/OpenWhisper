@@ -17,6 +17,7 @@ a compact font-size-only override to visible subtrees only, syncing hidden
 from __future__ import annotations
 
 import re
+import sys
 from typing import Callable, Optional
 
 from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
@@ -44,6 +45,27 @@ _BASE_APP_POINT_SIZE = 10
 _APP_STYLESHEET_WIDGET_LIMIT = 25
 
 
+_SEGOE_UI_RE = re.compile(r"""["']Segoe UI["']""", re.IGNORECASE)
+
+
+def _default_ui_font_family() -> str:
+    """Native UI font family for this platform (avoids missing-font alias scans)."""
+    from services.system.desktop_session import use_omarchy_ui
+
+    if use_omarchy_ui():
+        return "Noto Sans"
+    if sys.platform == "darwin":
+        return ".AppleSystemUIFont"
+    return "Segoe UI"
+
+
+def _platform_font_stylesheet(stylesheet: str) -> str:
+    """Replace missing Windows font references with macOS's native UI font."""
+    if sys.platform == "darwin" and stylesheet and "segoe ui" in stylesheet.lower():
+        return _SEGOE_UI_RE.sub('".AppleSystemUIFont"', stylesheet)
+    return stylesheet
+
+
 def ui_font_family(app: Optional[QApplication] = None) -> str:
     """Return the active UI font family, respecting platform/Omarchy setup."""
     instance = app or QApplication.instance()
@@ -51,9 +73,7 @@ def ui_font_family(app: Optional[QApplication] = None) -> str:
         family = instance.font().family()
         if family:
             return family
-    from services.system.desktop_session import use_omarchy_ui
-
-    return "Noto Sans" if use_omarchy_ui() else "Segoe UI"
+    return _default_ui_font_family()
 
 
 def scaled_font(
@@ -142,12 +162,17 @@ def resolve_stylesheet(source: str, scale: Optional[float] = None) -> str:
 
     if scale is None:
         scale = current_ui_font_scale()
-    return scale_qss_fonts(desktop_stylesheet(resolve_tokens(source)), scale)
+    resolved = _platform_font_stylesheet(desktop_stylesheet(resolve_tokens(source)))
+    return scale_qss_fonts(resolved, scale)
 
 
 def _needs_resolution(sheet: str) -> bool:
     lowered = sheet.lower()
-    return "font-size" in lowered or "@" in sheet
+    return (
+        "font-size" in lowered
+        or "@" in sheet
+        or (sys.platform == "darwin" and "segoe ui" in lowered)
+    )
 
 
 def _is_deleted(widget: Optional[QWidget]) -> bool:
@@ -615,9 +640,7 @@ def apply_ui_font_scale(
     manager = _theme_manager
     theme_key = _current_theme_key(manager)
 
-    from services.system.desktop_session import use_omarchy_ui
-
-    family = "Noto Sans" if use_omarchy_ui() else "Segoe UI"
+    family = _default_ui_font_family()
     instance.setFont(QFont(family, max(6, int(round(_BASE_APP_POINT_SIZE * scale)))))
 
     all_widgets = instance.allWidgets()

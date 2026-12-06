@@ -178,7 +178,11 @@ class CallDetectionCard(QWidget):
                 | Qt.WindowType.WindowDoesNotAcceptFocus
             )
             if sys.platform == "darwin":
+                from ui_qt.snap import macos
+
                 self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
+                macos.make_nonactivating(self)
+                macos.join_all_spaces(self)
 
         self._mode: str = "idle"  # "idle" | "offer" | "auto_started" | "call_ended"
         self._candidate = None

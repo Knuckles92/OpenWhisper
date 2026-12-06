@@ -30,6 +30,11 @@ Environment:
   OPENWHISPER_MACOS_CODESIGN_IDENTITY
       Optional Developer ID Application identity. When unset, PyInstaller
       ad-hoc-signs the bundle (the default for the unnotarized preview).
+  OPENWHISPER_MACOS_LOCAL_CODESIGN_IDENTITY
+      Optional local Keychain code-signing certificate (e.g. a self-signed
+      certificate for personal builds on your own Mac). Ignored when
+      OPENWHISPER_MACOS_CODESIGN_IDENTITY is set. Preserves macOS TCC
+      permissions (Accessibility, System Audio) across local rebuilds.
   OPENWHISPER_MACOS_NOTARY_PROFILE
       notarytool keychain profile (xcrun notarytool store-credentials), or:
   OPENWHISPER_MACOS_NOTARY_KEY, OPENWHISPER_MACOS_NOTARY_KEY_ID,
@@ -211,6 +216,8 @@ if [[ -n "${OPENWHISPER_MACOS_CODESIGN_IDENTITY:-}" ]]; then
     else
         echo "    Notary : no (set OPENWHISPER_MACOS_NOTARY_* to notarize)"
     fi
+elif [[ -n "${OPENWHISPER_MACOS_LOCAL_CODESIGN_IDENTITY:-}" ]]; then
+    echo "    Sign   : $OPENWHISPER_MACOS_LOCAL_CODESIGN_IDENTITY (local Keychain cert)"
 else
     echo "    Sign   : ad-hoc (unnotarized preview)"
 fi
@@ -327,6 +334,9 @@ actual_version_cli="$("$APP_BIN" --version)"
 "$PYTHON" scripts/check_release_health.py --executable "$APP_BIN" --output "$HEALTH_OUTPUT" --timeout 45
 
 step "Verifying code signature"
+if [[ -z "${OPENWHISPER_MACOS_CODESIGN_IDENTITY:-}" && -n "${OPENWHISPER_MACOS_LOCAL_CODESIGN_IDENTITY:-}" ]]; then
+    codesign --force --deep --sign "$OPENWHISPER_MACOS_LOCAL_CODESIGN_IDENTITY" "$DIST_APP"
+fi
 # Ad-hoc signatures are expected for the unnotarized preview. Do not gate on
 # Gatekeeper/spctl success: Apple rejects unnotarized downloads by design.
 codesign --verify --deep --strict --verbose=2 "$DIST_APP"
@@ -341,6 +351,10 @@ if [[ -n "${OPENWHISPER_MACOS_CODESIGN_IDENTITY:-}" ]]; then
     # Notarization requires the hardened runtime on every signed binary.
     grep -Eq 'flags=0x[0-9a-f]*\(runtime\)' "$CODESIGN_DV" \
         || fail "the Developer ID build is missing the hardened runtime"
+elif [[ -n "${OPENWHISPER_MACOS_LOCAL_CODESIGN_IDENTITY:-}" ]]; then
+    grep -q "Identifier=$BUNDLE_ID" "$CODESIGN_DV" \
+        || fail "codesign details missing expected bundle identifier"
+    echo "    local Keychain signature verified ($OPENWHISPER_MACOS_LOCAL_CODESIGN_IDENTITY)"
 else
     if grep -Eqi 'Signature=adhoc|flags=0x[0-9a-f]*adhoc|Authority=\(ad hoc\)|signed by|adhoc' \
         "$CODESIGN_DV"; then

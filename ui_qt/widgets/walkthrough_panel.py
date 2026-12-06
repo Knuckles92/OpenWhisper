@@ -360,6 +360,7 @@ class WalkthroughPanel(QWidget):
             self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow, True)
             # A click on a button leaves that app in front, as on Windows.
             macos.make_nonactivating(self)
+            macos.join_all_spaces(self)
         self.setMouseTracking(True)
         self._drag = DragToMove(self)
         self.state = self.HIDDEN

@@ -14,7 +14,7 @@ import sys
 from dataclasses import dataclass, replace
 
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFontMetrics, QPainter, QPen
+from PyQt6.QtGui import QColor, QFontMetrics, QKeySequence, QPainter, QPen
 from PyQt6.QtWidgets import QToolTip, QWidget
 
 from ui_qt.snap import pointed
@@ -106,8 +106,14 @@ def _layout(
         add("tool", tool.value, tip)
     separate()
     if not live or not auto_mode:
-        add("undo", "undo", "Undo (Ctrl+Z)")
-        add("redo", "redo", "Redo (Ctrl+Shift+Z)")
+        undo_key = QKeySequence(QKeySequence.StandardKey.Undo).toString(
+            QKeySequence.SequenceFormat.NativeText
+        ) or ("⌘Z" if sys.platform == "darwin" else "Ctrl+Z")
+        redo_key = QKeySequence("Ctrl+Shift+Z").toString(
+            QKeySequence.SequenceFormat.NativeText
+        )
+        add("undo", "undo", f"Undo ({undo_key})")
+        add("redo", "redo", f"Redo ({redo_key})")
         separate()
     for index, swatch in enumerate(SWATCHES):
         add("color", str(index), f"{swatch.name} ({index + 1})", SWATCH)

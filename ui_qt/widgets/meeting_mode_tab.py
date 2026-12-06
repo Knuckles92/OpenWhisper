@@ -566,11 +566,21 @@ def meeting_audio_support_copy(platform: Optional[str] = None) -> tuple[str, str
     if platform.startswith("win"):
         hint = "System audio uses Windows WASAPI loopback when available."
     elif platform == "darwin" and meeting_mode_supported(platform):
-        hint = (
-            "System audio uses macOS ScreenCaptureKit, which needs Screen "
-            "Recording permission. Without it, meetings capture microphone "
-            "audio only."
-        )
+        from meeting.platform import uses_coreaudio_tap
+
+        if uses_coreaudio_tap(platform):
+            hint = (
+                "System audio uses macOS Core Audio Process Taps, which need "
+                "System Audio Recording Only permission (no Screen Recording "
+                "permission required). Without it, meetings capture microphone "
+                "audio only."
+            )
+        else:
+            hint = (
+                "System audio uses macOS ScreenCaptureKit, which needs Screen "
+                "Recording permission. Without it, meetings capture microphone "
+                "audio only."
+            )
     elif platform.startswith("linux"):
         from meeting.platform import linux_meeting_implementation_ready
         if linux_meeting_implementation_ready():

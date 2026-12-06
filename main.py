@@ -80,6 +80,8 @@ def _run_package_self_test() -> None:
                 "ScreenCaptureKit",
                 "CoreMedia",
                 "Quartz",
+                # Core Audio Process Tap system-audio capture (macOS 14.2+).
+                "meeting.capture.coreaudio_tap",
                 # Snap: window levels, capture exclusion, handing focus back.
                 "AppKit",
             )

@@ -10,6 +10,7 @@ reads the same in a compact preview and in a full reading window.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import sys
 from typing import Final, List, Tuple
 
 from PyQt6.QtGui import (
@@ -66,7 +67,7 @@ class MarkdownStyle:
     code_background: str
     quote_background: str
     heading_scale: Tuple[float, ...] = (1.55, 1.3, 1.15, 1.05, 1.0, 1.0)
-    family: str = "Segoe UI"
+    family: str = ".AppleSystemUIFont" if sys.platform == "darwin" else "Segoe UI"
 
     def heading_pt(self, level: int) -> float:
         index = max(1, min(level, len(self.heading_scale))) - 1

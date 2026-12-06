@@ -1966,10 +1966,40 @@ class SettingsDialog(QDialog):
         if position != frame.topLeft():
             self.move(position)
 
+    def _center_on_screen_before_show(self) -> None:
+        """Pre-place the dialog inside the screen before QDialog's showEvent.
+
+        QDialog.showEvent centers an unmoved dialog over its parent without
+        clamping to the top of the screen: on compact MacBook displays with a
+        menu bar, that placed the dialog at a negative Y (outside any known
+        screen) before ``_place_on_screen`` could recover it.
+        """
+        from ui_qt.utils.desktop import compositor_managed, on_screen_position
+
+        if compositor_managed() or self.testAttribute(Qt.WidgetAttribute.WA_Moved):
+            return
+        parent = self.parentWidget()
+        screen = (parent.screen() if parent is not None else None) or self.screen()
+        if screen is None:
+            return
+        available = screen.availableGeometry()
+        size = self.size()
+        if parent is not None:
+            center = parent.frameGeometry().center()
+            x = center.x() - size.width() // 2
+            y = center.y() - size.height() // 2
+        else:
+            x = available.x() + (available.width() - size.width()) // 2
+            y = available.y() + (available.height() - size.height()) // 2
+        frame = QRect(x, y - self.TITLE_BAR_ALLOWANCE, size.width(), size.height() + self.TITLE_BAR_ALLOWANCE)
+        pos = on_screen_position(frame, available)
+        self.move(pos.x(), pos.y() + self.TITLE_BAR_ALLOWANCE)
+
     def showEvent(self, event):
         if not event.spontaneous():
             # Before QDialog's own showEvent, which centres by the size.
             self._fit_to_screen()
+            self._center_on_screen_before_show()
         super().showEvent(event)
         if not event.spontaneous():
             self._place_on_screen()
@@ -2023,7 +2053,7 @@ class SettingsDialog(QDialog):
             "during dictation and uses WebRTC echo cancellation to strip out "
             "speakers (shows, videos, music) before transcription. Skips "
             "automatically when no speaker bleed is detected, such as with "
-            "headphones. On macOS, requires Screen Recording permission.",
+            "headphones. On macOS, requires System Audio Recording permission.",
             design_icon("filter-purple.svg"),
         )
         self.audio_echo_cancellation_check = (

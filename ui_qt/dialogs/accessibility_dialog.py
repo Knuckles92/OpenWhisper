@@ -95,7 +95,10 @@ class AccessibilityDialog(QDialog):
             "with −, add this copy, and enable it. "
             "If access still isn’t detected, quit and reopen OpenWhisper."
         )
-        self.recovery.setVisible(False)
+        # When access was lost after an update, show recovery steps right away
+        # so the user doesn't waste time toggling a stale System Settings entry.
+        self.recovery.setVisible(bool(lost))
+        help_button.setChecked(bool(lost))
         help_button.toggled.connect(self.recovery.setVisible)
         self.repair_button = neutral_button(Button("Repair old Accessibility entry…"))
         self.repair_button.setAutoDefault(False)

@@ -149,6 +149,7 @@ elif sys.platform == "darwin":
             "ApplicationServices",
             "CoreText",
             "Cocoa",
+            "meeting.capture.coreaudio_tap",
         )
     )
 else:
@@ -525,6 +526,10 @@ if sys.platform == "darwin":
             "NSAudioCaptureUsageDescription": (
                 "OpenWhisper captures system audio in Meeting Mode so the "
                 "other side of a call can appear in the transcript."
+            ),
+            "NSAppleEventsUsageDescription": (
+                "OpenWhisper optionally checks the active browser tab title "
+                "when Call Detection notices a microphone call."
             ),
         },
     )

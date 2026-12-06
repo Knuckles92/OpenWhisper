@@ -413,3 +413,16 @@ class TestSettingsFontScaleControl:
                 assert "rail_pane" in dialog.__dict__
             finally:
                 dialog.close()
+
+
+def test_macos_replaces_missing_segoe_ui_with_system_font(monkeypatch):
+    from ui_qt.utils import font_scale
+
+    monkeypatch.setattr(font_scale.sys, "platform", "darwin")
+    monkeypatch.setattr("services.system.desktop_session.use_omarchy_ui", lambda: False)
+    resolved = font_scale.resolve_stylesheet(
+        'QWidget { font-family: "Segoe UI", "Helvetica Neue", sans-serif; }'
+    )
+    assert "Segoe UI" not in resolved
+    assert '".AppleSystemUIFont"' in resolved
+    assert font_scale._default_ui_font_family() == ".AppleSystemUIFont"

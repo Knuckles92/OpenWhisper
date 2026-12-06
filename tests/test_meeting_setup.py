@@ -149,11 +149,15 @@ def test_prepare_honors_offline_policy(monkeypatch):
 
 
 @pytest.mark.parametrize("platform,backend", [
-    ("win32", "wasapi"), ("win32", "soundcard"), ("darwin", "sck"), ("linux", "soundcard"),
+    ("win32", "wasapi"),
+    ("win32", "soundcard"),
+    ("darwin", "coreaudio_tap"),
+    ("darwin", "sck"),
+    ("linux", "soundcard"),
 ])
 @pytest.mark.parametrize("system_level,ready", [(1000, True), (100, False), (0, False)])
 def test_audio_check_routes_and_closes_both_devices(monkeypatch, platform, backend, system_level, ready):
-    from meeting.capture import devices, sck_stream, sd_stream, soundcard_stream
+    from meeting.capture import coreaudio_tap, devices, sck_stream, sd_stream, soundcard_stream
     from services.audio import audio_devices
 
     monkeypatch.setattr(meeting_setup, "sys", SimpleNamespace(platform=platform))
@@ -181,9 +185,12 @@ def test_audio_check_routes_and_closes_both_devices(monkeypatch, platform, backe
             stopped.append(self.channel)
 
     monkeypatch.setattr(sd_stream, "SdCaptureSource", Source)
+    tap = Mock(return_value=Source(CHANNEL_LOOPBACK))
+    tap.available.return_value = backend == "coreaudio_tap"
     sck = Mock(return_value=Source(CHANNEL_LOOPBACK))
     sck.available.return_value = True
     soundcard = Mock(return_value=Source(CHANNEL_LOOPBACK))
+    monkeypatch.setattr(coreaudio_tap, "CoreAudioTapLoopbackSource", tap)
     monkeypatch.setattr(sck_stream, "ScreenCaptureKitLoopbackSource", sck)
     monkeypatch.setattr(soundcard_stream, "SoundcardLoopbackSource", soundcard)
     cue, finished = threading.Event(), threading.Event()
@@ -195,9 +202,12 @@ def test_audio_check_routes_and_closes_both_devices(monkeypatch, platform, backe
     assert result.system_audio == ("Signal detected" if ready else "No signal detected")
     assert stopped == [CHANNEL_LOOPBACK, CHANNEL_MIC]
     assert cue.is_set()
+    if backend == "coreaudio_tap":
+        tap.assert_called_once_with(include_app_audio=True)
     if backend == "sck":
         sck.assert_called_once_with(include_app_audio=True)
     assert find_loopback.called is (platform == "win32")
+    assert tap.called is (backend == "coreaudio_tap")
     assert sck.called is (backend == "sck")
     assert soundcard.called is (backend == "soundcard")
 
@@ -212,7 +222,7 @@ def test_setup_plays_its_own_sound_and_verifies_loopback(
     monkeypatch, speech, hear_tone, output_works, expected,
 ):
     import sounddevice as sd
-    from meeting.capture import devices, sck_stream, sd_stream
+    from meeting.capture import coreaudio_tap, devices, sck_stream, sd_stream
     from services.audio import audio_devices
 
     monkeypatch.setattr(meeting_setup, "sys", SimpleNamespace(platform="darwin"))
@@ -234,6 +244,9 @@ def test_setup_plays_its_own_sound_and_verifies_loopback(
 
     microphone.start.side_effect = start_mic
     monkeypatch.setattr(sd_stream, "SdCaptureSource", lambda *_: microphone)
+    tap_cls = Mock(return_value=loopback)
+    tap_cls.available.return_value = True
+    monkeypatch.setattr(coreaudio_tap, "CoreAudioTapLoopbackSource", tap_cls)
     monkeypatch.setattr(sck_stream, "ScreenCaptureKitLoopbackSource", Mock(return_value=loopback))
     output = Mock()
     open_output = Mock(return_value=output)
@@ -467,6 +480,7 @@ def test_setup_fits_narrow_windows(monkeypatch, tmp_path, mode, font_percent):
 def test_macos_permission_denial_still_checks_mic(monkeypatch):
     monkeypatch.setattr(ui, "inspect_models", lambda: meeting_setup.ModelSetup("Parakeet"))
     monkeypatch.setattr(ui, "system_audio_permission_required", lambda: True)
+    monkeypatch.setattr(ui, "uses_coreaudio_tap", lambda: False)
     monkeypatch.setattr(ui, "system_audio_permission_granted", lambda: False)
     request = Mock(return_value=False)
     monkeypatch.setattr(ui, "request_system_audio_permission", request)
@@ -483,6 +497,26 @@ def test_macos_permission_denial_still_checks_mic(monkeypatch):
     assert dialog.skip_button.text() == "Start with microphone only"
     assert dialog.system_audio_policy == "disabled"
     assert not dialog.finish_button.isEnabled()
+
+
+def test_macos_coreaudio_tap_skips_screen_recording_preflight_and_offers_repair_on_silence(monkeypatch):
+    monkeypatch.setattr(ui, "inspect_models", lambda: meeting_setup.ModelSetup("Parakeet"))
+    monkeypatch.setattr(ui, "system_audio_permission_required", lambda: True)
+    monkeypatch.setattr(ui, "uses_coreaudio_tap", lambda: True)
+    request = Mock(return_value=False)
+    monkeypatch.setattr(ui, "request_system_audio_permission", request)
+    monkeypatch.setattr(ui.accessibility_grant, "_frozen_bundle_id", lambda: "tech.fiorilabs.openwhisper")
+    check = Mock(return_value=meeting_setup.AudioCheck("Signal detected", "No signal detected"))
+    monkeypatch.setattr(ui, "check_audio", check)
+    dialog = ui.MeetingSetupDialog(starting=True)
+    _wait_until_idle(dialog)
+    dialog.audio_button.click()
+    _wait_until_idle(dialog)
+    request.assert_not_called()
+    assert check.call_args.kwargs["system_audio_allowed"] is True
+    assert not dialog.audio_settings.isHidden()
+    assert not dialog.repair_audio_button.isHidden()
+    assert "System Audio Recording Only" in dialog.audio_status.text()
 
 
 @pytest.mark.parametrize("platform,complete,setup_policy,policy", [

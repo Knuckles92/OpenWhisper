@@ -235,8 +235,11 @@ class CustomTitleBar(QFrame):
         self.host_mode_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.host_mode_button.setFixedHeight(22)
         self.host_mode_button.setStyleSheet(self._HOST_TOGGLE_STYLE)
+        host_key = QKeySequence("Ctrl+Shift+H").toString(
+            QKeySequence.SequenceFormat.NativeText
+        )
         self.host_mode_button.setToolTip(
-            "Switch to Host Mode — primarily use this computer as a host (Ctrl+Shift+H)"
+            f"Switch to Host Mode — primarily use this computer as a host ({host_key})"
         )
         self.host_mode_button.setAccessibleName("Toggle Host Mode")
         try:
@@ -1766,10 +1769,13 @@ class MainWindow(QMainWindow):
             blocked = btn.blockSignals(True)
             btn.setChecked(enabled)
             btn.blockSignals(blocked)
+            host_key = QKeySequence(self.HOST_SHORTCUT).toString(
+                QKeySequence.SequenceFormat.NativeText
+            )
             btn.setToolTip(
-                "Host Mode is active — click to return to recording view (Ctrl+Shift+H)"
+                f"Host Mode is active — click to return to recording view ({host_key})"
                 if enabled
-                else "Switch to Host Mode — primarily use this computer as a host (Ctrl+Shift+H)"
+                else f"Switch to Host Mode — primarily use this computer as a host ({host_key})"
             )
         if hasattr(self, "stats_button"):
             self.stats_button.setToolTip(

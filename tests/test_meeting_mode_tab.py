@@ -438,7 +438,10 @@ class TestMeetingModeTabState(unittest.TestCase):
             "ui_qt.widgets.meeting_mode_tab.meeting_mode_supported",
             side_effect=lambda platform=None: platform == "darwin",
         ):
-            _, mac_hint = meeting_audio_support_copy("darwin")
+            with patch("meeting.platform.uses_coreaudio_tap", return_value=True):
+                _, mac_tap_hint = meeting_audio_support_copy("darwin")
+            with patch("meeting.platform.uses_coreaudio_tap", return_value=False):
+                _, mac_sck_hint = meeting_audio_support_copy("darwin")
         _, win_hint = meeting_audio_support_copy("win32")
 
         self.assertIn("when supported", subtitle)
@@ -449,11 +452,14 @@ class TestMeetingModeTabState(unittest.TestCase):
         )
         self.assertNotIn("publicly promoted", linux_hint)
         self.assertIn("WASAPI", win_hint)
-        # macOS captures system audio, but only once the user grants it, so
-        # the copy must name the permission rather than promise the channel.
-        self.assertIn("ScreenCaptureKit", mac_hint)
-        self.assertIn("Screen Recording permission", mac_hint)
-        self.assertNotIn("not a supported", mac_hint)
+        # macOS 14.2+ uses Core Audio Process Taps (System Audio Recording Only),
+        # while macOS 13-14.1 falls back to ScreenCaptureKit (Screen Recording).
+        self.assertIn("Core Audio Process Taps", mac_tap_hint)
+        self.assertIn("System Audio Recording Only", mac_tap_hint)
+        self.assertNotIn("not a supported", mac_tap_hint)
+        self.assertIn("ScreenCaptureKit", mac_sck_hint)
+        self.assertIn("Screen Recording permission", mac_sck_hint)
+        self.assertNotIn("not a supported", mac_sck_hint)
         _, expected = meeting_audio_support_copy()
         self.assertEqual(self.tab.subtitle.toolTip(), expected)
         self.assertEqual(self.tab.platform_hint.text(), expected)

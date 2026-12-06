@@ -34,6 +34,7 @@ class ScreenshotFlight(QWidget):
         if sys.platform == "darwin":
             self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
             macos.make_nonactivating(self)
+            macos.join_all_spaces(self)
         self.number = 0
         self.image = QImage()
         self.source = QRectF()

@@ -19,6 +19,7 @@ import logging
 import math
 import os
 import re
+import sys
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -371,7 +372,11 @@ _MARGINS_IN = QMarginsF(0.75, 0.7, 0.75, 0.7)
 _MAX_IMAGE_HEIGHT = 0.62
 #: The most a screenshot shrinks to keep its section on one page.
 _MIN_IMAGE_SCALE = 0.5
-_FONT_FAMILIES = ["Segoe UI", "Noto Sans", "DejaVu Sans"]
+_FONT_FAMILIES = (
+    ["Helvetica Neue", "Arial", "DejaVu Sans"]
+    if sys.platform == "darwin"
+    else ["Segoe UI", "Noto Sans", "DejaVu Sans"]
+)
 #: A hairline around each screenshot, so a light one keeps its edge on white.
 _FRAME_COLOR = "#dcd5cb"
 _FRAME_WIDTH_PT = 0.6

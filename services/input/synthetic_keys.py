@@ -120,6 +120,30 @@ def _controller():
         return _pynput_controller
 
 
+_MAC_VK_C = 0x08  # kVK_ANSI_C
+_MAC_VK_V = 0x09  # kVK_ANSI_V
+
+
+def post_mac_command_key(keycode: int) -> None:
+    """Post a clean Cmd+<keycode> shortcut on macOS via Quartz CGEvent.
+
+    Uses a private CGEventSource so held physical modifiers from the recording
+    shortcut (e.g. Ctrl/Option still releasing) never corrupt Cmd+V / Cmd+C,
+    and avoids pynput's HIToolbox keyboard-layout calls from background threads.
+    """
+    import Quartz
+
+    source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStatePrivate)
+    key_down = Quartz.CGEventCreateKeyboardEvent(source, keycode, True)
+    key_up = Quartz.CGEventCreateKeyboardEvent(source, keycode, False)
+    if key_down is None or key_up is None:
+        raise RuntimeError("Could not create synthetic macOS keyboard event")
+    Quartz.CGEventSetFlags(key_down, Quartz.kCGEventFlagMaskCommand)
+    Quartz.CGEventSetFlags(key_up, Quartz.kCGEventFlagMaskCommand)
+    Quartz.CGEventPost(Quartz.kCGHIDEventTap, key_down)
+    Quartz.CGEventPost(Quartz.kCGHIDEventTap, key_up)
+
+
 def send_copy() -> None:
     """Send the platform's copy shortcut to the focused app.
 
@@ -145,10 +169,12 @@ def send_copy() -> None:
 
         if not is_accessibility_trusted():
             raise RuntimeError("Copying the selection needs Accessibility access")
+        post_mac_command_key(_MAC_VK_C)
+        return
     from pynput.keyboard import Key
 
     controller = _controller()
-    with controller.pressed(Key.cmd if sys.platform == "darwin" else Key.ctrl):
+    with controller.pressed(Key.ctrl):
         controller.press("c")
         controller.release("c")
 
