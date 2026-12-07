@@ -14,6 +14,7 @@ on:
         type: boolean
 
 permissions:
+  actions: read
   contents: read
 
 # Serialize candidate builds and verified uploads for the same tag.
@@ -21,31 +22,191 @@ concurrency:
   group: native-installers-${{ inputs.release_tag || github.ref_name }}
   cancel-in-progress: false
 
+env:
+  UV_PYTHON_PREFERENCE: only-system
+
 jobs:
   source:
     name: Resolve candidate source once
     runs-on: ubuntu-22.04
     outputs:
       commit: ${{ steps.source.outputs.commit }}
+      ci_mode: ${{ steps.source.outputs.ci_mode }}
+      ci_run_id: ${{ steps.source.outputs.ci_run_id }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.release_tag || github.sha }}
       - id: source
-        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          CHECK_TAG: ${{ github.ref_type == 'tag' || inputs.release_tag != '' }}
+        run: |
+          commit="$(git rev-parse HEAD)"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          if [[ "$CHECK_TAG" == "true" ]]; then
+            version="$(python3 -c 'import _version; print(_version.__version__)')"
+            test "v$version" = "$RELEASE_TAG"
+          fi
+          python3 - "$commit" >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          commit = sys.argv[1]
+          repo = os.environ["REPOSITORY"]
+          ci_mode = "run"
+          ci_run_id = ""
+          try:
+              raw = subprocess.check_output(
+                  [
+                      "gh",
+                      "api",
+                      f"repos/{repo}/actions/workflows/ci.yml/runs?head_sha={commit}&per_page=20",
+                  ],
+                  text=True,
+              )
+              runs = json.loads(raw).get("workflow_runs", [])
+          except Exception as exc:
+              print(f"Could not inspect existing CI runs ({exc}); will run full qualification.", file=sys.stderr)
+              runs = []
+
+          eligible = [
+              r
+              for r in runs
+              if r.get("path") == ".github/workflows/ci.yml"
+              and r.get("head_sha") == commit
+              and (r.get("repository") or {}).get("full_name") == repo
+              and (r.get("head_repository") or {}).get("full_name") == repo
+              and r.get("event") == "push"
+          ]
+          passed = next(
+              (r for r in eligible if r.get("status") == "completed" and r.get("conclusion") == "success"),
+              None,
+          )
+          active = next(
+              (
+                  r
+                  for r in eligible
+                  if r.get("status") in {"in_progress", "queued", "waiting", "pending", "requested"}
+              ),
+              None,
+          )
+          if passed is not None:
+              ci_mode = "passed"
+              ci_run_id = str(passed["id"])
+              print(f"Reusing passed CI run {ci_run_id} for {commit}.", file=sys.stderr)
+          elif active is not None:
+              ci_mode = "in_progress"
+              ci_run_id = str(active["id"])
+              print(f"Awaiting in-progress CI run {ci_run_id} for {commit}.", file=sys.stderr)
+          else:
+              print(f"No push CI run found for {commit}; running full qualification.", file=sys.stderr)
+          print(f"ci_mode={ci_mode}")
+          print(f"ci_run_id={ci_run_id}")
+          PY
 
   qualification:
     name: Full source qualification
     needs: source
+    if: needs.source.outputs.ci_mode == 'run'
     uses: ./.github/workflows/ci.yml
     with:
       source_ref: ${{ needs.source.outputs.commit }}
 
+  qualification-reuse:
+    name: Verify existing CI qualification
+    needs: source
+    if: needs.source.outputs.ci_mode != 'run'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify or await push CI run on candidate commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT_SHA: ${{ needs.source.outputs.commit }}
+          CI_RUN_ID: ${{ needs.source.outputs.ci_run_id }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import time
+
+          repo = os.environ["REPOSITORY"]
+          commit = os.environ["COMMIT_SHA"]
+          run_id = os.environ["CI_RUN_ID"]
+          if not run_id.isdigit():
+              raise SystemExit(f"Invalid CI_RUN_ID: {run_id!r}")
+
+          def fetch_run():
+              raw = subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/actions/runs/{run_id}"],
+                  text=True,
+              )
+              return json.loads(raw)
+
+          while True:
+              run = fetch_run()
+              assert run["path"] == ".github/workflows/ci.yml", f"Unexpected workflow: {run['path']}"
+              assert run["head_sha"] == commit, f"Commit mismatch: {run['head_sha']} != {commit}"
+              assert run["repository"]["full_name"] == repo, "Unexpected repository"
+              assert (run.get("head_repository") or {}).get("full_name") == repo, "Unexpected head repository"
+              assert run["event"] == "push", f"Unexpected event: {run['event']}"
+              status = run["status"]
+              conclusion = run.get("conclusion")
+              print(f"CI run {run_id} ({run['html_url']}): status={status} conclusion={conclusion}", flush=True)
+              if status == "completed":
+                  if conclusion != "success":
+                      raise SystemExit(f"Existing CI run {run_id} concluded with {conclusion!r}")
+                  break
+              time.sleep(15)
+
+          jobs_raw = subprocess.check_output(
+              ["gh", "api", "--paginate", f"repos/{repo}/actions/runs/{run_id}/jobs"],
+              text=True,
+          )
+          decoder = json.JSONDecoder()
+          idx = 0
+          jobs = []
+          while idx < len(jobs_raw):
+              while idx < len(jobs_raw) and jobs_raw[idx].isspace():
+                  idx += 1
+              if idx >= len(jobs_raw):
+                  break
+              page, idx = decoder.raw_decode(jobs_raw, idx)
+              jobs.extend(page.get("jobs", []))
+          conclusions = {job["name"]: job.get("conclusion") for job in jobs}
+          required = (
+              "Python and Qt tests",
+              "macOS tests",
+              "Windows tests",
+              "Dashboard tests, typecheck and bundle",
+              "Meeting sidecar checks",
+              "Core lifecycle (windows-2022, release)",
+              "Core lifecycle (macos-15, release)",
+              "Core lifecycle (windows-2022, source)",
+              "Core lifecycle (macos-15, source)",
+          )
+          missing = [name for name in required if conclusions.get(name) != "success"]
+          if missing:
+              raise SystemExit(f"Required CI jobs did not succeed in run {run_id}: {missing}")
+          print(f"Verified CI run {run_id} passed all {len(required)} required checks for {commit}.")
+          PY
+
   windows:
-    name: Windows installer
-    needs: [source, qualification]
+    name: Windows installer (${{ matrix.edition }})
+    needs: [source]
     runs-on: windows-2022
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [full, client]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -53,7 +214,11 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-          cache: pip
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.8"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
       - name: Validate tag version
         if: github.ref_type == 'tag' || inputs.release_tag != ''
         shell: pwsh
@@ -67,21 +232,18 @@ jobs:
       - name: Install build dependencies
         shell: pwsh
         run: |
-          python -m venv venv
-          .\venv\Scripts\python -m pip install --upgrade pip
-          .\venv\Scripts\python -m pip install `
-            -r requirements.txt -r requirements-build.txt `
-            -c requirements-release-constraints.txt
-          .\venv\Scripts\python -m pip check
+          uv sync --frozen --no-default-groups --group build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv pip check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           choco install innosetup --version=6.4.0 --allow-downgrade --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Check ASGI test stack compatibility
+        if: matrix.edition == 'full'
         shell: pwsh
-        run: .\venv\Scripts\python scripts\check_testclient_compat.py --timeout 15
-      - name: Run Windows updater regressions
-        shell: pwsh
-        run: |
-          . .\venv\Scripts\Activate.ps1
-          python -m pytest tests/test_app_update.py tests/test_app_update_rate_limit.py tests/test_app_update_apply.py tests/test_app_update_dialog.py tests/test_app_update_handoff.py tests/test_updater_helper.py tests/test_update_startup_gate.py tests/test_update_resilience.py tests/test_client_edition.py tests/test_client_updater.py tests/test_application_controller.py tests/test_bootstrap.py -q
+        run: uv run --no-sync python scripts\check_testclient_compat.py --timeout 15
+      # The full Windows pytest suite (including updater regressions) runs in CI
+      # qualification on this commit and lockfile; bundle gates on it.
       - name: Configure Windows code signing
         # Optional, one method at a time. With either set the executables, the
         # uninstaller and the setup exe are Authenticode signed, timestamped
@@ -150,41 +312,40 @@ jobs:
       - name: Build and verify
         # Signs, timestamps and verifies when the step above configured a
         # method; otherwise builds unsigned and verifies nothing is signed.
-        # Either way it writes build/windows-signing.json (covering Full,
-        # All-in-One, and Client-Only setup exes).
+        # Either way it writes build/windows-signing.json for this edition.
         shell: pwsh
         env:
           # Read by the Trusted Signing dlib (Azure EnvironmentCredential).
           AZURE_TENANT_ID: ${{ secrets.AZURE_TRUSTED_SIGNING_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_TRUSTED_SIGNING_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_TRUSTED_SIGNING_CLIENT_SECRET }}
-        run: .\scripts\build_installer.ps1 -Clean -IncludeClient
+        run: .\scripts\build_installer.ps1 -Clean -Edition ${{ matrix.edition }}
       - name: Remove signing certificate
         if: always() && env.OPENWHISPER_SIGN_CERT_SHA1 != ''
         shell: pwsh
         run: Remove-Item -LiteralPath "Cert:\CurrentUser\My\$env:OPENWHISPER_SIGN_CERT_SHA1" -DeleteKey -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: windows-signing
+          name: windows-signing-${{ matrix.edition }}
           path: build/windows-signing.json
           if-no-files-found: error
           retention-days: 14
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: frozen-health-windows
+          name: frozen-health-windows-${{ matrix.edition }}
           path: |
             build/release-health.json
             build/release-health-client.json
           if-no-files-found: ignore
       - name: Verify frozen setup helper protocol
+        if: matrix.edition == 'full'
         shell: pwsh
         env:
           OPENWHISPER_TEST_FROZEN_HELPER: dist/OpenWhisper/OpenWhisperUpdater.exe
-        run: |
-          . .\venv\Scripts\Activate.ps1
-          python -m pytest tests/test_frozen_updater.py -q
+        run: uv run --no-sync python -m pytest tests/test_frozen_updater.py -q
       - name: Upgrade previous stable installation and uninstall
+        if: matrix.edition == 'full'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -203,12 +364,11 @@ jobs:
           if ((Get-FileHash -LiteralPath $previousSetup -Algorithm SHA256).Hash.ToLower() -ne $asset[0].digest.Substring(7)) {
             throw 'Previous setup digest mismatch.'
           }
-          . .\venv\Scripts\Activate.ps1
-          $version = python -c "import _version; print(_version.__version__)"
+          $version = uv run --no-sync python -c "import _version; print(_version.__version__)"
           .\scripts\smoke_windows_setup.ps1 -PreviousSetup $previousSetup -NewSetup "installer/Output/OpenWhisper-Setup-$version.exe" -Version $version
       - name: Preserve Windows lifecycle logs
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && matrix.edition == 'full'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-setup-logs
           path: ${{ runner.temp }}/openwhisper-setup-logs
@@ -216,20 +376,25 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: openwhisper-windows
+          name: openwhisper-windows-${{ matrix.edition }}
           path: |
             installer/Output/OpenWhisper-Setup-*.exe
             installer/Output/OpenWhisper-AllInOne-Setup-*.exe
             installer/Output/OpenWhisper-Client-Setup-*.exe
             installer/Output/OpenWhisper-*-win64.tar.xz
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
   linux:
-    name: Linux packages
-    needs: [source, qualification]
+    name: Linux packages (${{ matrix.edition }})
+    needs: [source]
     runs-on: ubuntu-22.04
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [full, client]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -237,7 +402,11 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-          cache: pip
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.8"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
       - name: Validate tag version
         if: github.ref_type == 'tag' || inputs.release_tag != ''
         env:
@@ -255,34 +424,35 @@ jobs:
             libwayland-client0 libwayland-cursor0 libwayland-egl1 \
             libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
             libxcb-xkb1 libxkbcommon-x11-0
-          python -m venv venv
-          ./venv/bin/python -m pip install --upgrade pip
-          ./venv/bin/python -m pip install \
-            -r requirements.txt -r requirements-build.txt \
-            -c requirements-release-constraints.txt
-          ./venv/bin/python -m pip check
-      # The full suite already ran on this commit, this OS and these pins in
-      # the qualification job, so the builder goes straight to packaging.
+          uv sync --frozen --no-default-groups --group build
+          uv pip check
       - name: Build and verify
-        run: |
-          ./scripts/build_installer.sh --clean
-          ./scripts/build_installer.sh --edition client
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        run: ./scripts/build_installer.sh --clean --edition ${{ matrix.edition }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: frozen-health-linux
+          name: frozen-health-linux-${{ matrix.edition }}
           path: |
             build/release-health.json
             build/release-health-client.json
           if-no-files-found: ignore
-      - name: Smoke-test package lifecycle in clean Ubuntu
+      - name: Smoke-test full Linux packages in clean Ubuntu, Debian 12, and Arch containers in parallel
+        if: matrix.edition == 'full'
         run: |
-          version="$(./venv/bin/python -c 'import _version; print(_version.__version__)')"
-          artifact="$(realpath "installer/Output/OpenWhisper-$version-linux-amd64.deb")"
-          test -f "$artifact"
+          version="$(uv run --no-sync python -c 'import _version; print(_version.__version__)')"
+          deb_artifact="$(realpath "installer/Output/OpenWhisper-$version-linux-amd64.deb")"
+          aio_artifact="$(realpath "installer/Output/OpenWhisper-AllInOne-$version-linux-amd64.deb")"
+          arch_artifact="$(realpath "installer/Output/OpenWhisper-$version-linux-x86_64.pkg.tar.zst")"
+          test -f "$deb_artifact"
+          test -f "$aio_artifact"
+          test -f "$arch_artifact"
+
+          log_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$log_dir"' EXIT
+
           docker run --rm \
             -e EXPECTED_VERSION="$version" \
-            -v "$artifact:/tmp/openwhisper.deb:ro" \
+            -v "$deb_artifact:/tmp/openwhisper.deb:ro" \
             ubuntu:22.04 bash -euo pipefail -c '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
@@ -310,15 +480,12 @@ jobs:
               test ! -e /usr/lib/openwhisper
               test ! -e /usr/bin/openwhisper
               test ! -e /usr/bin/ow
-            '
-      - name: Smoke-test all-in-one Debian package in clean Ubuntu
-        run: |
-          version="$(./venv/bin/python -c 'import _version; print(_version.__version__)')"
-          artifact="$(realpath "installer/Output/OpenWhisper-AllInOne-$version-linux-amd64.deb")"
-          test -f "$artifact"
+            ' >"$log_dir/ubuntu-full.log" 2>&1 &
+          pid_ubuntu=$!
+
           docker run --rm \
             -e EXPECTED_VERSION="$version" \
-            -v "$artifact:/tmp/openwhisper.deb:ro" \
+            -v "$aio_artifact:/tmp/openwhisper.deb:ro" \
             ubuntu:22.04 bash -euo pipefail -c '
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
@@ -329,10 +496,58 @@ jobs:
               xvfb-run -a openwhisper --self-test
               apt-get remove -y openwhisper
               test ! -e /usr/lib/openwhisper
-            '
+            ' >"$log_dir/ubuntu-aio.log" 2>&1 &
+          pid_aio=$!
+
+          docker run --rm \
+            -e EXPECTED_VERSION="$version" \
+            -v "$deb_artifact:/tmp/openwhisper.deb:ro" \
+            debian:12 bash -euo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                file xauth xvfb /tmp/openwhisper.deb
+              test "$(openwhisper --version)" = "OpenWhisper $EXPECTED_VERSION"
+              test "$(ow --version)" = "OpenWhisper $EXPECTED_VERSION"
+              xvfb-run -a openwhisper --self-test
+              apt-get remove -y openwhisper
+              test ! -e /usr/lib/openwhisper
+              test ! -e /usr/bin/openwhisper
+              test ! -e /usr/bin/ow
+            ' >"$log_dir/debian12.log" 2>&1 &
+          pid_debian=$!
+
+          docker run --rm \
+            -e EXPECTED_VERSION="$version" \
+            -v "$arch_artifact:/tmp/openwhisper.pkg.tar.zst:ro" \
+            -v "$PWD/scripts/smoke_arch_package.sh:/tmp/smoke_arch_package.sh:ro" \
+            archlinux:latest bash /tmp/smoke_arch_package.sh \
+            >"$log_dir/arch.log" 2>&1 &
+          pid_arch=$!
+
+          failed=0
+          for entry in \
+            "ubuntu-full:$pid_ubuntu" \
+            "ubuntu-aio:$pid_aio" \
+            "debian12:$pid_debian" \
+            "arch:$pid_arch"; do
+            name="${entry%%:*}"
+            pid="${entry##*:}"
+            rc=0
+            wait "$pid" || rc=$?
+            echo "::group::Smoke test: $name (exit $rc)"
+            cat "$log_dir/$name.log"
+            echo "::endgroup::"
+            if (( rc != 0 )); then
+              echo "::error::Linux smoke test '$name' failed with exit code $rc"
+              failed=1
+            fi
+          done
+          exit "$failed"
       - name: Smoke-test client Debian package in clean Ubuntu
+        if: matrix.edition == 'client'
         run: |
-          version="$(./venv/bin/python -c 'import _version; print(_version.__version__)')"
+          version="$(uv run --no-sync python -c 'import _version; print(_version.__version__)')"
           artifact="$(realpath "installer/Output/OpenWhisper-Client-$version-linux-amd64.deb")"
           test -f "$artifact"
           docker run --rm \
@@ -353,49 +568,19 @@ jobs:
               apt-get remove -y openwhisper-client
               test ! -e /usr/lib/openwhisper
             '
-      - name: Smoke-test advertised Debian 12 support
-        run: |
-          version="$(./venv/bin/python -c 'import _version; print(_version.__version__)')"
-          artifact="$(realpath "installer/Output/OpenWhisper-$version-linux-amd64.deb")"
-          test -f "$artifact"
-          docker run --rm \
-            -e EXPECTED_VERSION="$version" \
-            -v "$artifact:/tmp/openwhisper.deb:ro" \
-            debian:12 bash -euo pipefail -c '
-              export DEBIAN_FRONTEND=noninteractive
-              apt-get update
-              apt-get install -y --no-install-recommends \
-                file xauth xvfb /tmp/openwhisper.deb
-              test "$(openwhisper --version)" = "OpenWhisper $EXPECTED_VERSION"
-              test "$(ow --version)" = "OpenWhisper $EXPECTED_VERSION"
-              xvfb-run -a openwhisper --self-test
-              apt-get remove -y openwhisper
-              test ! -e /usr/lib/openwhisper
-              test ! -e /usr/bin/openwhisper
-              test ! -e /usr/bin/ow
-            '
-      - name: Smoke-test advertised Arch Linux support
-        run: |
-          version="$(./venv/bin/python -c 'import _version; print(_version.__version__)')"
-          artifact="$(realpath "installer/Output/OpenWhisper-$version-linux-x86_64.pkg.tar.zst")"
-          test -f "$artifact"
-          docker run --rm \
-            -e EXPECTED_VERSION="$version" \
-            -v "$artifact:/tmp/openwhisper.pkg.tar.zst:ro" \
-            -v "$PWD/scripts/smoke_arch_package.sh:/tmp/smoke_arch_package.sh:ro" \
-            archlinux:latest bash /tmp/smoke_arch_package.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: openwhisper-linux
+          name: openwhisper-linux-${{ matrix.edition }}
           path: |
             installer/Output/OpenWhisper-*-linux-amd64.deb
             installer/Output/OpenWhisper-*-linux-x86_64.pkg.tar.zst
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
   macos:
     name: macOS DMG (Apple Silicon)
-    needs: [source, qualification]
+    needs: [source]
     runs-on: macos-15
     timeout-minutes: 150
     env:
@@ -416,7 +601,11 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-          cache: pip
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.8"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
       - name: Require Apple Silicon host
         run: |
           test "$(uname -s)" = "Darwin"
@@ -433,14 +622,10 @@ jobs:
           test "v$version" = "$RELEASE_TAG"
       - name: Install Python build dependencies
         run: |
-          python -m venv venv
-          ./venv/bin/python -m pip install --upgrade pip
-          ./venv/bin/python -m pip install \
-            -r requirements.txt -r requirements-build.txt \
-            -c requirements-release-constraints.txt
-          ./venv/bin/python -m pip check
-      # The full macOS suite already ran on this commit in the qualification
-      # job (ci.yml "macOS tests"), so the builder goes straight to packaging.
+          uv sync --frozen --no-default-groups --group build
+          uv pip check
+      # Keeping full + client on one Apple Silicon runner preserves headroom
+      # under GitHub's 5-runner macOS concurrency cap alongside CI shards.
       - name: Validate macOS signing configuration
         run: |
           configured=0
@@ -495,7 +680,7 @@ jobs:
         run: |
           security delete-keychain "$RUNNER_TEMP/openwhisper-signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/notary-key.p8"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: frozen-health-macos
@@ -510,12 +695,24 @@ jobs:
           name: openwhisper-macos
           path: |
             installer/Output/OpenWhisper-*-macos-arm64.dmg
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
   bundle:
     name: Combined release candidate
-    needs: [source, windows, linux, macos]
+    needs: [source, qualification, qualification-reuse, windows, linux, macos]
+    if: >-
+      always() && !cancelled() &&
+      needs.source.result == 'success' &&
+      needs.windows.result == 'success' &&
+      needs.linux.result == 'success' &&
+      needs.macos.result == 'success' &&
+      (needs.qualification.result == 'success' || needs.qualification-reuse.result == 'success') &&
+      needs.qualification.result != 'failure' &&
+      needs.qualification-reuse.result != 'failure' &&
+      needs.qualification.result != 'cancelled' &&
+      needs.qualification-reuse.result != 'cancelled'
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
@@ -529,7 +726,8 @@ jobs:
           path: release
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: windows-signing
+          pattern: windows-signing-*
+          merge-multiple: false
           path: signing
       - name: Inventory, build metadata, and checksums
         env:
@@ -569,7 +767,9 @@ jobs:
           fi
           # Bound to the exact setup exes: a report from another build fails.
           export WINDOWS_SIGNING="$(python3 scripts/windows_signing.py metadata \
-            --report signing/windows-signing.json --release release)"
+            --report signing/windows-signing-full/windows-signing.json \
+            --report signing/windows-signing-client/windows-signing.json \
+            --release release)"
           if [[ "$(python3 -c 'import json, os; print(json.loads(os.environ["WINDOWS_SIGNING"])["windows_signed"])')" == "True" ]]; then
             echo "::notice title=Windows signing::The Windows executables and installer are signed."
           else
@@ -604,5 +804,6 @@ jobs:
         with:
           name: openwhisper-release-candidate
           path: release/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14

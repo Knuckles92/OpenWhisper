@@ -540,14 +540,41 @@ build_arch_package() {
         fail "Arch package metadata is missing conflict = $CONFLICT_PKG"
 }
 
+wait_parallel_pair() {
+    local label1="$1" pid1="$2" log1="$3"
+    local label2="$4" pid2="$5" log2="$6"
+    local rc1=0 rc2=0
+    wait "$pid1" || rc1=$?
+    wait "$pid2" || rc2=$?
+    if [[ -s "$log1" ]]; then
+        echo "    --- $label1 ---"
+        cat "$log1"
+    fi
+    if [[ -s "$log2" ]]; then
+        echo "    --- $label2 ---"
+        cat "$log2"
+    fi
+    rm -f -- "$log1" "$log2"
+    (( rc1 == 0 )) || fail "$label1 failed (exit $rc1)"
+    (( rc2 == 0 )) || fail "$label2 failed (exit $rc2)"
+}
+
 desktop-file-validate installer/linux/openwhisper.desktop
 
+# Moderate compression levels (-z3 for .deb xz, -10 for Arch zstd, -6 for
+# all-in-one Arch zstd) keep Debian 12 compatibility while cutting packaging
+# time by several minutes for a few percent in archive size.
 if [[ "$EDITION" == "client" ]]; then
-    step "Building the Client-Only Debian package"
-    build_deb_package "$DEB_ARTIFACT" "$REPO_ROOT/build/linux-deb-client" 9
-
-    step "Building the Client-Only Arch package"
-    build_arch_package "$ARCH_ARTIFACT" "$REPO_ROOT/build/linux-pacman-client" 19
+    step "Building the Client-Only Debian and Arch packages in parallel"
+    deb_log="$(mktemp)"
+    arch_log="$(mktemp)"
+    build_deb_package "$DEB_ARTIFACT" "$REPO_ROOT/build/linux-deb-client" 3 >"$deb_log" 2>&1 &
+    pid_deb=$!
+    build_arch_package "$ARCH_ARTIFACT" "$REPO_ROOT/build/linux-pacman-client" 10 >"$arch_log" 2>&1 &
+    pid_arch=$!
+    wait_parallel_pair \
+        "Client-Only Debian package" "$pid_deb" "$deb_log" \
+        "Client-Only Arch package" "$pid_arch" "$arch_log"
 
     deb_bytes="$(stat -c %s "$DEB_ARTIFACT")"
     arch_bytes="$(stat -c %s "$ARCH_ARTIFACT")"
@@ -565,14 +592,19 @@ if [[ "$EDITION" == "client" ]]; then
     exit 0
 fi
 
-step "Building the Debian package"
-build_deb_package "$DEB_ARTIFACT" "$REPO_ROOT/build/linux-deb" 9
-
 # There is no Ubuntu-installable equivalent of lintian for pacman packages
 # (namcap is Arch-only), so package-level validation of the .pkg.tar.zst
 # happens in the archlinux:latest workflow smoke.
-step "Building the Arch package"
-build_arch_package "$ARCH_ARTIFACT" "$REPO_ROOT/build/linux-pacman" 19
+step "Building the Debian and Arch packages in parallel"
+deb_log="$(mktemp)"
+arch_log="$(mktemp)"
+build_deb_package "$DEB_ARTIFACT" "$REPO_ROOT/build/linux-deb" 3 >"$deb_log" 2>&1 &
+pid_deb=$!
+build_arch_package "$ARCH_ARTIFACT" "$REPO_ROOT/build/linux-pacman" 10 >"$arch_log" 2>&1 &
+pid_arch=$!
+wait_parallel_pair \
+    "Debian package" "$pid_deb" "$deb_log" \
+    "Arch package" "$pid_arch" "$arch_log"
 
 step "Staging bundled speech model for all-in-one Linux packages"
 ALL_IN_ONE_MODEL="$($PYTHON -c 'from services.local_asr.catalog import ALL_IN_ONE_MODEL; print(ALL_IN_ONE_MODEL)')"
@@ -588,12 +620,17 @@ DEB_ALLINONE_ARTIFACT="$OUTPUT_DIR/OpenWhisper-AllInOne-$VERSION-linux-amd64.deb
 ARCH_ALLINONE_ARTIFACT="$OUTPUT_DIR/OpenWhisper-AllInOne-$VERSION-linux-x86_64.pkg.tar.zst"
 
 # Moderate compression levels for the all-in-one packages: quantized GGUF
-# weights are nearly incompressible, so -z6 / -6 saves minutes with ~0% penalty.
-step "Building the all-in-one Debian package"
-build_deb_package "$DEB_ALLINONE_ARTIFACT" "$REPO_ROOT/build/linux-deb-allinone" 6 "$ALL_IN_ONE_MODEL"
-
-step "Building the all-in-one Arch package"
-build_arch_package "$ARCH_ALLINONE_ARTIFACT" "$REPO_ROOT/build/linux-pacman-allinone" 6 "$ALL_IN_ONE_MODEL"
+# weights are nearly incompressible, so -z3 / -6 saves minutes with ~0% penalty.
+step "Building the all-in-one Debian and Arch packages in parallel"
+deb_aio_log="$(mktemp)"
+arch_aio_log="$(mktemp)"
+build_deb_package "$DEB_ALLINONE_ARTIFACT" "$REPO_ROOT/build/linux-deb-allinone" 3 "$ALL_IN_ONE_MODEL" >"$deb_aio_log" 2>&1 &
+pid_deb_aio=$!
+build_arch_package "$ARCH_ALLINONE_ARTIFACT" "$REPO_ROOT/build/linux-pacman-allinone" 6 "$ALL_IN_ONE_MODEL" >"$arch_aio_log" 2>&1 &
+pid_arch_aio=$!
+wait_parallel_pair \
+    "All-in-One Debian package" "$pid_deb_aio" "$deb_aio_log" \
+    "All-in-One Arch package" "$pid_arch_aio" "$arch_aio_log"
 
 deb_bytes="$(stat -c %s "$DEB_ARTIFACT")"
 arch_bytes="$(stat -c %s "$ARCH_ARTIFACT")"

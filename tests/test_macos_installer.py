@@ -262,7 +262,7 @@ def test_release_workflow_includes_macos_arm64_dmg():
     assert 'test "$(uname -m)" = "arm64"' in workflow
     assert "./scripts/build_installer_macos.sh --clean" in workflow
     assert "OpenWhisper-*-macos-arm64.dmg" in workflow
-    assert "needs: [source, windows, linux, macos]" in workflow
+    assert "needs: [source, qualification, qualification-reuse, windows, linux, macos]" in workflow
     assert "expected_artifacts=13" in workflow
     qualification = (ROOT / ".github/workflows/qualify-release.yml").read_text(encoding="utf-8")
     assert 'gh release upload "$RELEASE_TAG" release/* --clobber' in qualification

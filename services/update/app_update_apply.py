@@ -3104,18 +3104,117 @@ def native_message_box(message: str) -> None:
     ctypes.windll.user32.MessageBoxW(None, message[:_ERROR_LIMIT], APP_NAME, 0x10)
 
 
-def pack_tar_xz(source_dir: str, destination: str) -> None:
+_XZ_CHUNK_BYTES = 16 * 1024 * 1024
+_XZ_DEFAULT_PRESET = 6
+_XZ_MAX_WORKERS = 4
+
+
+class _ParallelXZWriter:
+    """Streaming writer that compresses fixed-size chunks into concatenated XZ streams.
+
+    The XZ file format supports concatenated streams natively, and Python's
+    stdlib ``lzma`` releases the GIL during compression. This keeps peak memory
+    bounded to ``workers`` chunks while saturating multiple CPU cores without
+    requiring an external ``xz`` binary.
+    """
+
+    def __init__(self, out_file, *, preset: int, workers: int, chunk_bytes: int) -> None:
+        from collections import deque
+        from concurrent.futures import ThreadPoolExecutor
+
+        self._out = out_file
+        self._preset = preset
+        self._workers = max(1, workers)
+        self._chunk_bytes = chunk_bytes
+        self._buf = bytearray()
+        self._pending = deque()
+        self._executor = (
+            ThreadPoolExecutor(max_workers=self._workers) if self._workers > 1 else None
+        )
+        self._wrote_any = False
+
+    @staticmethod
+    def _compress_chunk(chunk: bytes, preset: int) -> bytes:
+        import lzma
+
+        return lzma.compress(chunk, format=lzma.FORMAT_XZ, preset=preset)
+
+    def _submit(self, chunk: bytes) -> None:
+        self._wrote_any = True
+        if self._executor is None:
+            self._out.write(self._compress_chunk(chunk, self._preset))
+            return
+        self._pending.append(
+            self._executor.submit(self._compress_chunk, chunk, self._preset)
+        )
+        while len(self._pending) >= self._workers:
+            self._out.write(self._pending.popleft().result())
+
+    def write(self, data: bytes) -> int:
+        if not data:
+            return 0
+        self._buf.extend(data)
+        while len(self._buf) >= self._chunk_bytes:
+            chunk = bytes(self._buf[: self._chunk_bytes])
+            del self._buf[: self._chunk_bytes]
+            self._submit(chunk)
+        return len(data)
+
+    def close(self) -> None:
+        try:
+            if self._buf or not self._wrote_any:
+                chunk = bytes(self._buf)
+                self._buf.clear()
+                if not self._pending:
+                    # Single-chunk archive (e.g. small test fixtures): compress inline.
+                    self._out.write(self._compress_chunk(chunk, self._preset))
+                else:
+                    self._submit(chunk)
+            while self._pending:
+                self._out.write(self._pending.popleft().result())
+        finally:
+            if self._executor is not None:
+                self._executor.shutdown(wait=True)
+                self._executor = None
+
+
+def pack_tar_xz(
+    source_dir: str,
+    destination: str,
+    *,
+    preset: int = _XZ_DEFAULT_PRESET,
+    workers: Optional[int] = None,
+) -> None:
     """Create a tar.xz whose members are the contents of ``source_dir``."""
     files = iter_managed_files(source_dir)
     os.makedirs(os.path.dirname(os.path.abspath(destination)), exist_ok=True)
+    worker_count = (
+        max(1, min(os.cpu_count() or 1, _XZ_MAX_WORKERS))
+        if workers is None
+        else max(1, workers)
+    )
     try:
-        archive = tarfile.open(destination, "w:xz", preset=9)
-    except TypeError:
-        archive = tarfile.open(destination, "w:xz")
-    with archive:
-        for relative in files:
-            full = os.path.join(source_dir, *relative.split("/"))
-            archive.add(full, arcname=relative, recursive=False)
+        with open(destination, "wb") as out_file:
+            writer = _ParallelXZWriter(
+                out_file,
+                preset=preset,
+                workers=worker_count,
+                chunk_bytes=_XZ_CHUNK_BYTES,
+            )
+            try:
+                with tarfile.open(fileobj=writer, mode="w|") as archive:
+                    for relative in files:
+                        full = os.path.join(source_dir, *relative.split("/"))
+                        archive.add(full, arcname=relative, recursive=False)
+            finally:
+                writer.close()
+    except BaseException:
+        try:
+            if os.path.exists(destination):
+                os.unlink(destination)
+        except OSError:
+            pass
+        raise
 
 
 def write_manifest_file(

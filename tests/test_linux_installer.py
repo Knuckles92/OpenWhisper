@@ -247,7 +247,8 @@ def test_release_artifact_name_is_versioned_and_arch_specific():
     assert '--format=mtree' in script
     assert '-cf - .PKGINFO usr' in script
     assert 'zstd -T0 "-$zstd_level"' in script
-    assert 'build_arch_package "$ARCH_ARTIFACT" "$REPO_ROOT/build/linux-pacman" 19' in script
+    assert 'build_deb_package "$DEB_ARTIFACT" "$REPO_ROOT/build/linux-deb" 3' in script
+    assert 'build_arch_package "$ARCH_ARTIFACT" "$REPO_ROOT/build/linux-pacman" 10' in script
     assert 'build_arch_package "$ARCH_ALLINONE_ARTIFACT" "$REPO_ROOT/build/linux-pacman-allinone" 6 "$ALL_IN_ONE_MODEL"' in script
     assert ".PKGINFO" in script
     assert 'gzip -n -9 >"$pacman_root/.MTREE"' in script

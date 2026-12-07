@@ -150,6 +150,65 @@ class TestSafeExtract:
         manifest = load_manifest(str(dest / MANIFEST_NAME))
         verify_tree_against_manifest(str(dest), manifest)
 
+    def test_parallel_multistream_xz_round_trip(self, tmp_path, monkeypatch):
+        from services.update import app_update_apply as mod
+
+        monkeypatch.setattr(mod, "_XZ_CHUNK_BYTES", 4096)
+        src = _bundle(tmp_path / "src")
+        for idx in range(6):
+            (src / "_internal" / f"chunk_{idx}.bin").write_bytes(
+                (f"payload-{idx}-".encode() * 600)
+            )
+        write_manifest_file(str(src), "2.5.3")
+        archive = tmp_path / "OpenWhisper-2.5.3-win64.tar.xz"
+        pack_tar_xz(str(src), str(archive), workers=3)
+        # Multiple XZ stream headers (FD 37 7A 58 5A 00) confirm multi-stream output.
+        assert archive.read_bytes().count(b"\xfd7zXZ\x00") >= 2
+        dest = tmp_path / "out"
+        dest.mkdir()
+        packed_manifest = read_manifest_from_tar_xz(str(archive))
+        safe_extract_tar_xz(str(archive), str(dest), manifest=packed_manifest)
+        manifest = load_manifest(str(dest / MANIFEST_NAME))
+        verify_tree_against_manifest(str(dest), manifest)
+
+    def test_pack_update_archive_manifest_only_and_skip_write(self, tmp_path, monkeypatch):
+        from scripts import pack_update_archive
+
+        src = _bundle(tmp_path / "src", version="2.9.07")
+        archive = tmp_path / "OpenWhisper-2.9.07-win64.tar.xz"
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "pack_update_archive.py",
+                "--dist", str(src),
+                "--output", str(archive),
+                "--version", "2.9.07",
+                "--edition", "full",
+                "--manifest-only",
+            ],
+        )
+        assert pack_update_archive.main() == 0
+        assert (src / MANIFEST_NAME).is_file()
+        assert not archive.exists()
+
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "pack_update_archive.py",
+                "--dist", str(src),
+                "--output", str(archive),
+                "--version", "2.9.07",
+                "--edition", "full",
+                "--skip-manifest-write",
+            ],
+        )
+        assert pack_update_archive.main() == 0
+        assert archive.is_file()
+        packed_manifest = read_manifest_from_tar_xz(str(archive))
+        assert packed_manifest["version"] == "2.9.07"
+
     def test_rejects_symlink(self, tmp_path):
         archive = _tar_with(
             [("evil", None, tarfile.SYMTYPE, "/tmp/x")],
