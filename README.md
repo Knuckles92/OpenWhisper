@@ -63,7 +63,7 @@ Downloads include `SHA256SUMS.txt` for verification. Compare your file's hash us
 
 ### macOS permissions
 
-In **System Settings → Privacy & Security**, allow **Microphone** for recording, **Screen & System Audio Recording** for meeting audio and walkthrough screenshots, and **Accessibility** for auto-paste. You can copy transcripts without Accessibility.
+In **System Settings → Privacy & Security**, allow **Microphone** for recording, **Screen & System Audio Recording** for meeting audio and walkthrough screenshots, and **Accessibility** for auto-paste and the optional **Read text near the cursor**. On macOS 14.2 or later, meeting audio needs only **System Audio Recording Only**. You can copy transcripts without Accessibility.
 
 **Settings → Home → Set up auto-paste…** shows which app to allow and checks access automatically. If an old entry is enabled but access is still missing, choose **Repair old Accessibility entry…**, then enable the current app in macOS Settings. See [macOS auto-paste setup and recovery](docs/macos-accessibility.md).
 
@@ -141,7 +141,7 @@ For meetings, open **Meeting Mode**. Add an optional brief to guide AI notes and
 
 Before the first meeting, setup checks speech transcription and live speaker labels. For local speech, it checks the model files and offers to download missing ones. For remote speech, it contacts the paired host and checks that its active model supports meetings. If the host is unavailable, choose **Recheck speech and speakers** once it is ready.
 
-Choose **Check audio** and say a few words. OpenWhisper then plays a short tone through your default speakers or headphones to check system audio. Setup reports the microphone and system audio results separately and discards the test audio. A host recheck keeps your audio results. If you start with a warning, the start button describes the limitation. On macOS, denied system-audio permission offers a microphone-only start. Reopen these checks with **Meeting setup…**. Linux preview hosts include the same setup. Unless you save a meeting-specific model, compatible computers reuse your selected native Parakeet model.
+Choose **Check audio** and say a few words. OpenWhisper then plays a short tone through your default speakers or headphones to check system audio. Setup reports the microphone and system audio results separately and discards the test audio. A host recheck keeps your audio results. If you start with a warning, the start button describes the limitation. On macOS before 14.2, denied system-audio permission offers a microphone-only start. Reopen these checks with **Meeting setup…**. Linux preview hosts include the same setup. Unless you save a meeting-specific model, compatible computers reuse your selected native Parakeet model.
 
 Optional [insight review](docs/meeting-insight-review.md) helps clarify uncertain decisions and commitments. [Fast judgments](docs/typesafe-fast-judgments.md) add citation checks, meaning-based history search, and live meeting cues; enable them under **Meeting Mode → Fast judgments**, with a TypeSafe key, the OpenRouter key you already use, an OpenAI key for OpenAI Decisions, or your own text model. With a model on this computer they send nothing, and live cues and history search work even with AI insights off.
 
@@ -214,7 +214,7 @@ Choose **Add custom… → Local speech model (GGUF / ORT / Safetensors)…** in
 Use another computer's OpenWhisper engine for dictation, uploads, or meetings:
 
 1. On the computer with the engine, open **Settings → Dictation → Remote engine**, choose **Share this computer**, and turn on **Share this computer's engine**. Allow OpenWhisper through the firewall if Windows asks.
-2. On the other computer, open the same page, choose **Use another computer**, find the host on your network or tailnet, and click **Connect**. Compare the six-digit number on both screens, then click **Allow** on the host only if they match. If the host isn't listed, use **Enter an address** on the client and **Show a pairing code** on the host.
+2. On the other computer, open the same page, choose **Use another computer**, find the host on your network or tailnet, and click **Connect**. Compare the six-digit number on both screens, then click **Allow** on the host only if they match. If the host isn't listed, use **Enter an address** on the client and **Show a pairing code** on the host. You can also find and pair a host without leaving Quick Record: choose **Remote computer** before you've paired.
 3. Click **Use for dictation**, or choose **Remote computer** as the recording engine.
 
 **View → Host Mode** turns a computer that mostly serves others into a host dashboard: sharing status and address, the engine served, who's connected and what they asked for.
