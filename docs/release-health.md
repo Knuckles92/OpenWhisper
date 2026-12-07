@@ -8,12 +8,14 @@ Python 3.11; the release runtime uses Python 3.12. Linux and Apple Silicon
 macOS run the full suite.
 Dependency snapshots and synthetic timing reports are retained as CI artifacts.
 
-Native candidate builds resolve their source tag to one commit and run the full
-CI workflow against that commit before building any installer. All platform
-builds and the combined metadata use that same commit. The shared CI includes
-backup/restore, interrupted recording and meeting recovery, ASR, remote-host,
-and desktop lifecycle tests. Workflow reuse follows the
-[GitHub reusable workflow contract](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows).
+Native candidate builds resolve their source tag to one commit and gate
+candidate assembly on full CI qualification for that exact commit (either
+verifying/awaiting the push CI run on that commit or running the reusable CI
+workflow directly) while building installers in parallel across platforms and
+editions. All platform builds and the combined metadata use that same commit.
+The shared CI includes backup/restore, interrupted recording and meeting
+recovery, ASR, remote-host, and desktop lifecycle tests. Workflow reuse follows
+the [GitHub reusable workflow contract](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows).
 
 Run the offline lifecycle gate in a configured source environment:
 

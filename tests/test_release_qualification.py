@@ -100,6 +100,7 @@ def test_setup_only_draft_allows_removing_only_its_current_native_archive(candid
 
 
 def test_release_workflows_require_ci_and_checksums_without_manual_report():
+    import re
     import yaml
 
     root = Path(__file__).resolve().parents[1]
@@ -107,10 +108,45 @@ def test_release_workflows_require_ci_and_checksums_without_manual_report():
                                  Loader=yaml.BaseLoader)
     build = read("build-installers.yml")["jobs"]
     assert build["qualification"]["uses"] == "./.github/workflows/ci.yml"
+    assert "qualification-reuse" in build
+    reuse_run = "\n".join(s.get("run", "") for s in build["qualification-reuse"]["steps"])
+    assert '.github/workflows/ci.yml' in reuse_run
+    assert 'run["event"] == "push"' in reuse_run
+    assert 'conclusions.get(name) != "success"' in reuse_run
+
+    sha_pin = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+    for job_id, job in build.items():
+        for step in job.get("steps", []):
+            uses = step.get("uses")
+            if uses:
+                assert sha_pin.match(uses), f"{job_id} action is not pinned to a 40-char SHA: {uses}"
+
     for job in ("windows", "linux", "macos"):
-        assert "qualification" in build[job]["needs"]
+        assert "source" in build[job]["needs"]
         checkout = next(s for s in build[job]["steps"] if s.get("uses", "").startswith("actions/checkout@"))
         assert checkout["with"]["ref"] == "${{ needs.source.outputs.commit }}"
+        upload = next(
+            s for s in build[job]["steps"]
+            if s.get("uses", "").startswith("actions/upload-artifact@")
+            and s.get("with", {}).get("name", "").startswith("openwhisper-")
+        )
+        assert upload["with"]["compression-level"] == "0"
+
+    # Candidate assembly must require both all platform builds and CI qualification.
+    bundle_needs = set(build["bundle"]["needs"])
+    assert bundle_needs == {"source", "qualification", "qualification-reuse", "windows", "linux", "macos"}
+    bundle_if = build["bundle"]["if"]
+    assert "always() && !cancelled()" in bundle_if
+    for required in ("source", "windows", "linux", "macos"):
+        assert f"needs.{required}.result == 'success'" in bundle_if
+    assert "(needs.qualification.result == 'success' || needs.qualification-reuse.result == 'success')" in bundle_if
+    assert "needs.qualification.result != 'failure'" in bundle_if
+    assert "needs.qualification-reuse.result != 'failure'" in bundle_if
+    candidate_upload = next(
+        s for s in build["bundle"]["steps"]
+        if s.get("with", {}).get("name") == "openwhisper-release-candidate"
+    )
+    assert candidate_upload["with"]["compression-level"] == "0"
     assert "upload-draft" not in build
     workflow = read("qualify-release.yml")
     assert set(workflow["on"]["workflow_dispatch"]["inputs"]) == {
@@ -181,10 +217,15 @@ def test_windows_signing_is_optional_verified_and_recorded():
     assert with_secrets == {"Configure Windows code signing", "Build and verify"}
     assert "unsigned" in configure["run"] and "::notice" in configure["run"]
     assert names.index("Configure Windows code signing") < names.index("Build and verify")
-    report = next(s for s in windows["steps"] if s.get("with", {}).get("name") == "windows-signing")
+    report = next(
+        s for s in windows["steps"]
+        if s.get("with", {}).get("name") == "windows-signing-${{ matrix.edition }}"
+    )
     assert report["with"]["if-no-files-found"] == "error"
     bundle = "\n".join(step.get("run", "") for step in build["bundle"]["steps"])
     assert "scripts/windows_signing.py metadata" in bundle
+    assert "--report signing/windows-signing-full/windows-signing.json" in bundle
+    assert "--report signing/windows-signing-client/windows-signing.json" in bundle
     assert '"schema_version": 3' in bundle
     script = (root / "scripts/build_installer.ps1").read_text(encoding="utf-8")
     assert script.index("windows_signing.py', 'sign'") < script.index("pack_update_archive.py")

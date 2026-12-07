@@ -46,7 +46,20 @@ def main() -> int:
         default=None,
         help="Edition to pack (defaults to OPENWHISPER_EDITION or dist edition.json)",
     )
+    parser.add_argument(
+        "--manifest-only",
+        action="store_true",
+        help="Only write .openwhisper-update.json into --dist and exit",
+    )
+    parser.add_argument(
+        "--skip-manifest-write",
+        action="store_true",
+        help="Reuse the already-written .openwhisper-update.json in --dist",
+    )
     args = parser.parse_args()
+
+    if args.manifest_only and args.skip_manifest_write:
+        raise SystemExit("Cannot combine --manifest-only with --skip-manifest-write.")
 
     version = args.version
     if parse_strict_version(version) < parse_strict_version(
@@ -68,7 +81,19 @@ def main() -> int:
     else:
         edition = read_dist_edition(str(dist))
 
-    write_manifest_file(str(dist), version, edition=edition)
+    if not args.skip_manifest_write:
+        write_manifest_file(str(dist), version, edition=edition)
+    else:
+        manifest_path = dist / MANIFEST_NAME
+        if not manifest_path.is_file():
+            raise SystemExit(f"Missing {MANIFEST_NAME} in {dist}")
+        validate_manifest(
+            load_manifest(str(manifest_path)),
+            expected_version=version,
+            expected_edition=edition,
+        )
+    if args.manifest_only:
+        return 0
     expected = archive_asset_name(version, edition=edition)
     output = Path(args.output)
     if output.name != expected:

@@ -248,6 +248,50 @@ class TestReleaseMetadata:
         assert ws.main(["metadata", "--report", str(path), "--release", str(release)]) == 0
         assert json.loads(capsys.readouterr().out) == {"windows_signed": False}
 
+    def test_split_full_and_client_reports_merge_and_verify(self, release, tmp_path, capsys):
+        client_name = "OpenWhisper-Client-Setup-2.9.0.exe"
+        (release / client_name).write_bytes(b"client-setup")
+        full_report = self._report(release, signed=True)
+        client_entry = dict(_signed(client_name, status="Valid"))
+        client_entry["sha256"] = hashlib.sha256(b"client-setup").hexdigest()
+        client_report = {
+            "schema_version": 1,
+            "signed": True,
+            "method": "trusted-signing",
+            "signer_subject": "CN=Fiori Labs",
+            "signer_thumbprint": THUMB,
+            "files": [
+                dict(_signed("OpenWhisper.exe", status="Valid"), sha256="1" * 64),
+                dict(_signed("OpenWhisperUpdater.exe", status="Valid"), sha256="2" * 64),
+                client_entry,
+            ],
+        }
+        merged = ws.merge_reports([full_report, client_report])
+        assert ws.release_metadata(merged, release)["windows_signed"] is True
+
+        full_path = tmp_path / "full.json"
+        client_path = tmp_path / "client.json"
+        full_path.write_text(json.dumps(full_report), encoding="utf-8")
+        client_path.write_text(json.dumps(client_report), encoding="utf-8")
+        assert ws.main([
+            "metadata",
+            "--report", str(full_path),
+            "--report", str(client_path),
+            "--release", str(release),
+        ]) == 0
+        assert json.loads(capsys.readouterr().out)["windows_signed"] is True
+
+    def test_split_reports_reject_mixed_signing_or_different_signers(self, release):
+        full_signed = self._report(release, signed=True)
+        client_unsigned = self._report(release, signed=False)
+        with pytest.raises(ws.SigningError, match="disagree on signed state"):
+            ws.merge_reports([full_signed, client_unsigned])
+
+        other_signer = self._report(release, signed=True)
+        other_signer["signer_thumbprint"] = OTHER_THUMB
+        with pytest.raises(ws.SigningError, match="disagree on signer identity"):
+            ws.merge_reports([full_signed, other_signer])
+
 
 def test_unsigned_sign_command_is_a_visible_no_op(monkeypatch, capsys, tmp_path):
     for name in ("OPENWHISPER_SIGN_CERT_SHA1", "OPENWHISPER_SIGN_PFX", "OPENWHISPER_SIGN_PASS",

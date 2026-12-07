@@ -88,6 +88,53 @@ function Invoke-Native {
     }
 }
 
+function Invoke-NativeParallel {
+    <#
+    .SYNOPSIS
+        Run independent native commands concurrently and fail if any exits non-zero.
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable[]]$Tasks
+    )
+    $jobs = @()
+    try {
+        foreach ($task in $Tasks) {
+            $job = Start-Job -ScriptBlock {
+                param([string]$WorkDir, [string]$Exe, [string[]]$ArgsList)
+                Set-Location -LiteralPath $WorkDir
+                $ErrorActionPreference = 'Continue'
+                $output = & $Exe @ArgsList 2>&1 | Out-String
+                [pscustomobject]@{
+                    ExitCode = $LASTEXITCODE
+                    Output = $output
+                }
+            } -ArgumentList @($RepoRoot, $task.Exe, [string[]]$task.Arguments)
+            $jobs += [pscustomobject]@{ Task = $task; Job = $job }
+        }
+        Wait-Job -Job ($jobs | ForEach-Object { $_.Job }) | Out-Null
+        $failures = @()
+        foreach ($entry in $jobs) {
+            $result = Receive-Job -Job $entry.Job
+            $text = if ($result -and $result.Output) { $result.Output.TrimEnd() } else { '' }
+            if ($text) {
+                Write-Host "    --- $($entry.Task.Name) ---"
+                Write-Host $text
+            }
+            $code = if ($result) { $result.ExitCode } else { 1 }
+            if ($entry.Job.State -ne 'Completed' -or $code -ne 0) {
+                $failures += "$($entry.Task.ErrorMessage) (exit code $code)"
+            }
+        }
+        if ($failures.Count -gt 0) {
+            throw ($failures -join '; ')
+        }
+    } finally {
+        foreach ($entry in $jobs) {
+            Remove-Job -Job $entry.Job -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Format-Size($Bytes) {
     if ($Bytes -ge 1GB) { return "{0:N2} GB" -f ($Bytes / 1GB) }
     if ($Bytes -ge 1MB) { return "{0:N1} MB" -f ($Bytes / 1MB) }
@@ -316,8 +363,7 @@ try {
         Invoke-Native $Python @('scripts\windows_signing.py', 'sign', $ExePath, $HelperInBundle) `
             -ErrorMessage "Signing the $CurrentEdition executables failed"
 
-        # Native update archive from the identical, optionally signed dist tree.
-        Write-Step "Packing the $CurrentEdition native update archive"
+        # Native update archive destination from the identical, optionally signed dist tree.
         $ArchiveName = if ($IsClient) { "OpenWhisper-Client-$Version-win64.tar.xz" } else { "OpenWhisper-$Version-win64.tar.xz" }
         $ArchiveDir = $OutputDir
         if ($SetupOnlyWindows) {
@@ -330,15 +376,16 @@ try {
         }
         $ArchivePath = Join-Path $ArchiveDir $ArchiveName
         if (Test-Path $ArchivePath) { Remove-Item -Force $ArchivePath }
-        Invoke-Native $Python @(
-            'scripts\pack_update_archive.py',
-            '--dist', $DistDir,
-            '--output', $ArchivePath,
-            '--version', $Version,
-            '--edition', $CurrentEdition
-        ) -ErrorMessage "Native update archive failed ($CurrentEdition)"
 
         if ($SkipInstaller) {
+            Write-Step "Packing the $CurrentEdition native update archive"
+            Invoke-Native $Python @(
+                'scripts\pack_update_archive.py',
+                '--dist', $DistDir,
+                '--output', $ArchivePath,
+                '--version', $Version,
+                '--edition', $CurrentEdition
+            ) -ErrorMessage "Native update archive failed ($CurrentEdition)"
             $BuiltArtifacts[$CurrentEdition] = @{
                 DistDir = $DistDir
                 DistSize = $DistSize
@@ -347,14 +394,49 @@ try {
             continue
         }
 
+        # Write .openwhisper-update.json into dist\OpenWhisper before launching
+        # the archive packer and Inno Setup concurrently against the same tree.
+        Write-Step "Writing the $CurrentEdition update manifest"
+        Invoke-Native $Python @(
+            'scripts\pack_update_archive.py',
+            '--dist', $DistDir,
+            '--output', $ArchivePath,
+            '--version', $Version,
+            '--edition', $CurrentEdition,
+            '--manifest-only'
+        ) -ErrorMessage "Update manifest generation failed ($CurrentEdition)"
+
+        $PackArchiveArgs = @(
+            'scripts\pack_update_archive.py',
+            '--dist', $DistDir,
+            '--output', $ArchivePath,
+            '--version', $Version,
+            '--edition', $CurrentEdition,
+            '--skip-manifest-write'
+        )
+
         if ($IsClient) {
-            Write-Step "Building the Client-Only installer with Inno Setup"
-            Invoke-Native $Iscc @(
+            $ClientIsccArgs = @(
                 "/DAppVersion=$Version"
                 "/DOutputPrefix=OpenWhisper-Client"
                 $InnoSignArgs
                 (Join-Path $RepoRoot 'installer\OpenWhisper.iss')
-            ) -ErrorMessage "Inno Setup (client) failed"
+            )
+            Write-Step "Packing Client-Only update archive and Inno Setup installer in parallel"
+            Invoke-NativeParallel @(
+                @{
+                    Name = 'Client-Only update archive'
+                    Exe = $Python
+                    Arguments = $PackArchiveArgs
+                    ErrorMessage = 'Native update archive failed (client)'
+                },
+                @{
+                    Name = 'Client-Only Inno Setup installer'
+                    Exe = $Iscc
+                    Arguments = $ClientIsccArgs
+                    ErrorMessage = 'Inno Setup (client) failed'
+                }
+            )
 
             $ClientSetupPath = Join-Path $RepoRoot "installer\Output\OpenWhisper-Client-Setup-$Version.exe"
             if (-not (Test-Path $ClientSetupPath)) { throw "Client installer not found at $ClientSetupPath" }
@@ -372,17 +454,6 @@ try {
                 ArchivePath = $ArchivePath
             }
         } else {
-            # Inno Setup (Full + All-in-One)
-            Write-Step "Building the installer with Inno Setup"
-            Invoke-Native $Iscc @(
-                "/DAppVersion=$Version"
-                $InnoSignArgs
-                (Join-Path $RepoRoot 'installer\OpenWhisper.iss')
-            ) -ErrorMessage "Inno Setup failed"
-
-            $SetupPath = Join-Path $RepoRoot "installer\Output\OpenWhisper-Setup-$Version.exe"
-            if (-not (Test-Path $SetupPath)) { throw "Installer not found at $SetupPath" }
-
             # Stage the compact English speech model into a separate overlay directory so
             # dist\OpenWhisper and the slim native update archive stay unchanged while the
             # all-in-one setup exe includes everything needed to dictate offline out of the box.
@@ -393,14 +464,43 @@ try {
                 '--dest', $BundledModelStage
             ) -ErrorMessage "Failed to stage bundled speech model"
 
-            Write-Step "Building all-in-one Windows installer"
-            Invoke-Native $Iscc @(
+            $FullIsccArgs = @(
+                "/DAppVersion=$Version"
+                $InnoSignArgs
+                (Join-Path $RepoRoot 'installer\OpenWhisper.iss')
+            )
+            $AllInOneIsccArgs = @(
                 "/DAppVersion=$Version"
                 "/DOutputPrefix=OpenWhisper-AllInOne"
                 "/DBundledModelDir=$BundledModelStage"
                 $InnoSignArgs
                 (Join-Path $RepoRoot 'installer\OpenWhisper.iss')
-            ) -ErrorMessage "Inno Setup (all-in-one) failed"
+            )
+
+            Write-Step "Packing full update archive, Full installer, and All-in-One installer in parallel"
+            Invoke-NativeParallel @(
+                @{
+                    Name = 'Full update archive'
+                    Exe = $Python
+                    Arguments = $PackArchiveArgs
+                    ErrorMessage = 'Native update archive failed (full)'
+                },
+                @{
+                    Name = 'Full Inno Setup installer'
+                    Exe = $Iscc
+                    Arguments = $FullIsccArgs
+                    ErrorMessage = 'Inno Setup failed'
+                },
+                @{
+                    Name = 'All-in-One Inno Setup installer'
+                    Exe = $Iscc
+                    Arguments = $AllInOneIsccArgs
+                    ErrorMessage = 'Inno Setup (all-in-one) failed'
+                }
+            )
+
+            $SetupPath = Join-Path $RepoRoot "installer\Output\OpenWhisper-Setup-$Version.exe"
+            if (-not (Test-Path $SetupPath)) { throw "Installer not found at $SetupPath" }
 
             $AllInOneSetupPath = Join-Path $RepoRoot "installer\Output\OpenWhisper-AllInOne-Setup-$Version.exe"
             if (-not (Test-Path $AllInOneSetupPath)) { throw "All-in-one installer not found at $AllInOneSetupPath" }

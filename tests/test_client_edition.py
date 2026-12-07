@@ -290,9 +290,11 @@ class TestBuildSpecContracts:
         parsed = yaml.load(raw, Loader=yaml.BaseLoader)
         assert "jobs" in parsed
 
-        assert r".\scripts\build_installer.ps1 -Clean -IncludeClient" in raw
+        assert parsed["jobs"]["windows"]["strategy"]["matrix"]["edition"] == ["full", "client"]
+        assert parsed["jobs"]["linux"]["strategy"]["matrix"]["edition"] == ["full", "client"]
+        assert r".\scripts\build_installer.ps1 -Clean -Edition ${{ matrix.edition }}" in raw
         assert "installer/Output/OpenWhisper-Client-Setup-*.exe" in raw
-        assert "./scripts/build_installer.sh --edition client" in raw
+        assert "./scripts/build_installer.sh --clean --edition ${{ matrix.edition }}" in raw
         assert "Smoke-test client Debian package in clean Ubuntu" in raw
         assert "./scripts/build_installer_macos.sh --edition client" in raw
         assert "expected_artifacts=13" in raw

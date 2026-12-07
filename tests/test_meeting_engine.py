@@ -285,6 +285,7 @@ def fakes(monkeypatch):
 
     soundcard_stream = types.ModuleType("meeting.capture.soundcard_stream")
     sck_stream = types.ModuleType("meeting.capture.sck_stream")
+    coreaudio_tap = types.ModuleType("meeting.capture.coreaudio_tap")
 
     class _UnavailableLoopback:
         @staticmethod
@@ -293,6 +294,7 @@ def fakes(monkeypatch):
 
     soundcard_stream.SoundcardLoopbackSource = _UnavailableLoopback
     sck_stream.ScreenCaptureKitLoopbackSource = _UnavailableLoopback
+    coreaudio_tap.CoreAudioTapLoopbackSource = _UnavailableLoopback
 
     spool = types.ModuleType("meeting.capture.spool")
     spool.SpoolWriter = FakeSpool
@@ -332,6 +334,7 @@ def fakes(monkeypatch):
         "meeting.capture.sd_stream": sd_stream,
         "meeting.capture.soundcard_stream": soundcard_stream,
         "meeting.capture.sck_stream": sck_stream,
+        "meeting.capture.coreaudio_tap": coreaudio_tap,
         "meeting.capture.spool": spool,
         "meeting.asr.engine": asr_engine,
         "meeting.asr.audio": asr_audio,

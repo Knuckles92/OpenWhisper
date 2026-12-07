@@ -262,6 +262,70 @@ def verify_files(
     return build_report(mode, inspections, signtool_verified=verified)
 
 
+def merge_reports(reports: Sequence[Mapping]) -> Dict:
+    """Combine per-edition Windows signing reports into one verified report.
+
+    All reports must agree on schema version, signed state, method, and signer
+    identity so split Full/Client CI jobs cannot ship mixed signing states.
+    """
+    if not reports:
+        raise SigningError("At least one Windows signing report is required")
+    merged_files: List[Dict] = []
+    signed_flag: Optional[bool] = None
+    method: Optional[str] = None
+    signer_subject: Optional[str] = None
+    signer_thumbprint: Optional[str] = None
+    seen_setups: Dict[str, str] = {}
+    for report in reports:
+        if not isinstance(report, Mapping) or report.get("schema_version") != REPORT_SCHEMA:
+            raise SigningError("Unknown Windows signing report")
+        signed = report.get("signed")
+        if type(signed) is not bool:
+            raise SigningError("Windows signing report has no signed flag")
+        files = report.get("files")
+        if not isinstance(files, list):
+            raise SigningError("Windows signing report has no files")
+        expected_status = "Valid" if signed else "NotSigned"
+        if any(not isinstance(item, Mapping) or item.get("status") != expected_status for item in files):
+            raise SigningError("Windows signing report is inconsistent")
+        if signed_flag is None:
+            signed_flag = signed
+            method = report.get("method")
+            signer_subject = report.get("signer_subject")
+            signer_thumbprint = report.get("signer_thumbprint")
+        else:
+            if signed != signed_flag:
+                raise SigningError("Windows signing reports disagree on signed state")
+            if signed and (
+                report.get("method") != method
+                or report.get("signer_subject") != signer_subject
+                or report.get("signer_thumbprint") != signer_thumbprint
+            ):
+                raise SigningError("Windows signing reports disagree on signer identity")
+        for item in files:
+            name = item.get("name")
+            if isinstance(name, str) and (
+                _SETUP_RE.fullmatch(name)
+                or _ALLINONE_SETUP_RE.fullmatch(name)
+                or _CLIENT_SETUP_RE.fullmatch(name)
+            ):
+                digest = item.get("sha256")
+                if name in seen_setups and seen_setups[name] != digest:
+                    raise SigningError(f"Windows signing reports disagree on {name}")
+                seen_setups[name] = str(digest)
+            merged_files.append(dict(item))
+    result: Dict = {
+        "schema_version": REPORT_SCHEMA,
+        "signed": signed_flag,
+        "method": method if signed_flag else None,
+        "files": merged_files,
+    }
+    if signed_flag:
+        result["signer_subject"] = signer_subject
+        result["signer_thumbprint"] = signer_thumbprint
+    return result
+
+
 def release_metadata(report: Mapping, release_dir: Path) -> Dict:
     """Return BUILD-METADATA fields for a verified signing report.
 
@@ -323,12 +387,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     verify.add_argument("--output", type=Path, required=True)
     verify.add_argument("files", nargs="+", type=Path)
     metadata = commands.add_parser("metadata", help="print BUILD-METADATA signing fields")
-    metadata.add_argument("--report", type=Path, required=True)
+    metadata.add_argument("--report", type=Path, action="append", required=True)
     metadata.add_argument("--release", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "metadata":
-            report = json.loads(args.report.read_text(encoding="utf-8"))
+            loaded = [json.loads(path.read_text(encoding="utf-8")) for path in args.report]
+            report = loaded[0] if len(loaded) == 1 else merge_reports(loaded)
             print(json.dumps(release_metadata(report, args.release)))
             return 0
         mode = signing_mode()
