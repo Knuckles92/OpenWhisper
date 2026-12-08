@@ -22,7 +22,7 @@ from PyQt6.QtGui import QFont
 
 from config import config
 from services.speech import dictation_language
-from services.settings import SettingsKey, settings_manager
+from services.settings import SettingsKey, TranscriptStyle, settings_manager
 from services.local_asr.languages import (
     LANGUAGE_LABELS,
     model_language_choices,
@@ -57,6 +57,11 @@ _QUANT_HELP = (
 _LANGUAGE_HELP = (
     "Choose a language supported by this model, or Auto for language detection. "
     "Coverage and accuracy vary by model; this transcribes rather than translates."
+)
+_STYLE_HELP = (
+    "How the model writes what it hears. Verbatim keeps every word as spoken. "
+    "Clean leaves out filler words and repeated words. Cohere Transcribe "
+    "offers the choice; it applies to dictation, files and meetings."
 )
 _VOICE_MODEL_LINK = ("Open Settings → Voice model", "ondemand")
 _DOWNLOADS_LINK = ("Open Settings → Models & engines", "downloads")
@@ -98,7 +103,7 @@ def _add_group_header(combo, title: str) -> None:
 
 
 class LocalEngineControls(QWidget):
-    """The Model / Device / Quant / Language columns of the engine card's field row.
+    """The Model / Device / Quant / Language / Style columns of the engine card's field row.
 
     Persists changes to settings and emits ``engine_settings_changed`` so the
     controller can reload the backend. Instantiate one per tab and keep them in
@@ -113,6 +118,10 @@ class LocalEngineControls(QWidget):
     aside while "Languages I dictate in" sets the dictation language, so the
     page shows one language control. Upload File keeps it: files always use
     the engine's language.
+
+    Style shows only for a model that writes a clean transcript as well as a
+    verbatim one. It is read by each decode, so changing it saves the choice
+    and reloads nothing.
     """
 
     #: Emitted after a *user-initiated* change has been persisted to settings.
@@ -153,10 +162,10 @@ class LocalEngineControls(QWidget):
         self.language_combo = engine_combo(())
 
         on_help = self.help_requested.emit
-        model_stretch = 3 if self._unified else 2
+        self._model_stretch = 3 if self._unified else 2
         layout.addWidget(engine_field("Model", self.model_combo, _MODEL_HELP,
                                       [_VOICE_MODEL_LINK, _DOWNLOADS_LINK], on_help),
-                         stretch=model_stretch)
+                         stretch=self._model_stretch)
         layout.addWidget(engine_field("Device", self.device_combo, _DEVICE_HELP,
                                       [_VOICE_MODEL_LINK], on_help), stretch=1)
         layout.addWidget(engine_field("Quant", self.compute_combo, _QUANT_HELP,
@@ -165,12 +174,20 @@ class LocalEngineControls(QWidget):
                                            [_VOICE_MODEL_LINK], on_help)
         layout.addWidget(self.language_field, stretch=1)
         self.language_field.hide()
+        self.style_combo = engine_combo(())
+        for value, label in TranscriptStyle.CHOICES:
+            self.style_combo.addItem(label, value)
+        self.style_field = engine_field("Style", self.style_combo, _STYLE_HELP,
+                                        [_VOICE_MODEL_LINK], on_help)
+        layout.addWidget(self.style_field, stretch=1)
+        self.style_field.hide()
 
     def _connect_signals(self):
         self.model_combo.currentIndexChanged.connect(self._on_model_index_changed)
         self.device_combo.currentTextChanged.connect(self._on_changed)
         self.compute_combo.currentTextChanged.connect(self._on_changed)
         self.language_combo.currentTextChanged.connect(self._on_changed)
+        self.style_combo.currentIndexChanged.connect(self._on_style_changed)
 
     def _populate_unified_models(self, active_backend: str, active_model: str, settings: dict) -> None:
         """Fill ``model_combo`` with every local model supported here, grouped by family."""
@@ -245,6 +262,24 @@ class LocalEngineControls(QWidget):
         self.language_combo.blockSignals(False)
         self.language_combo.setEnabled(self.language_combo.count() > 1)
 
+    def _refresh_style_field(self, model_key: str | None, settings: dict) -> None:
+        """Show Style for a model that writes both styles, with the saved one."""
+        from services.local_asr.catalog import MODELS
+
+        model = MODELS.get(model_key) if model_key else None
+        shown = model is not None and model.transcript_styles
+        self.style_field.setVisible(shown)
+        # Four fields beside Model: at the window's narrowest, a Model field
+        # three times their width would leave each under its minimum.
+        self.layout().setStretch(0, min(self._model_stretch, 2) if shown else self._model_stretch)
+        blocked = self.style_combo.blockSignals(True)
+        self.style_combo.setCurrentIndex(
+            max(0, self.style_combo.findData(SettingsKey.TRANSCRIPT_STYLE.read(settings))))
+        self.style_combo.blockSignals(blocked)
+
+    def _on_style_changed(self, _index: int) -> None:
+        settings_manager.save_setting(SettingsKey.TRANSCRIPT_STYLE, self.style_combo.currentData())
+
     def set_backend(self, backend: str):
         from services.local_asr.catalog import MODELS, BACKENDS, selected_model, selected_device
         self._backend = backend
@@ -290,6 +325,7 @@ class LocalEngineControls(QWidget):
         self.compute_combo.parentWidget().setVisible(backend not in BACKENDS)
         self.sync_language_field()
         self._refresh_language_combo(backend, active_model if backend in BACKENDS else None, settings)
+        self._refresh_style_field(active_model if backend in BACKENDS else None, settings)
         self.device_combo.setEnabled(backend != "moonshine")
         if backend not in BACKENDS:
             self.set_values(
@@ -347,6 +383,7 @@ class LocalEngineControls(QWidget):
                 **settings,
                 SettingsKey.LOCAL_ASR_LANGUAGE: self.language_combo.currentData(),
             })
+            self._refresh_style_field(model_key, settings)
             lang_code = selected_language(
                 backend, self.language_combo.currentData(), model_name=model_key
             )
@@ -424,7 +461,8 @@ class LocalEngineControls(QWidget):
 
     def set_busy(self, busy: bool):
         """Disable the fields while a reload is in flight or during recording."""
-        for combo in (self.model_combo, self.device_combo, self.compute_combo, self.language_combo):
+        for combo in (self.model_combo, self.device_combo, self.compute_combo,
+                      self.language_combo, self.style_combo):
             combo.setEnabled(not busy)
         if getattr(self, "_backend", "") == "moonshine":
             self.device_combo.setEnabled(False)

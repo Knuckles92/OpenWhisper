@@ -111,6 +111,18 @@ _ENGINE_META: Dict[str, _EngineMeta] = {
         tagline="English dictation with live streaming",
         device="GPU (Vulkan) / CPU",
     ),
+    "cohere": _EngineMeta(
+        short="Cohere Transcribe",
+        rgb="255, 120, 89",
+        tagline="14 languages, word timing & clean or verbatim text",
+        device="GPU (Vulkan) / CPU",
+    ),
+    "cohere_transcribe": _EngineMeta(
+        short="Cohere Transcribe",
+        rgb="255, 120, 89",
+        tagline="14 languages, word timing & clean or verbatim text",
+        device="GPU (Vulkan) / CPU",
+    ),
     "whisper": _EngineMeta(
         short="Whisper",
         rgb="167, 139, 250",

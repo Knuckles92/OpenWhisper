@@ -140,7 +140,8 @@ class TestEngineSupport:
         assert not check.isEnabled()
         assert not check.isChecked()
         assert check.toolTip().startswith(
-            "Live preview needs Local Whisper, Parakeet, Parakeet Unified, or Nemotron Streaming."
+            "Live preview needs Local Whisper, Parakeet, Parakeet Unified, "
+            "Cohere Transcribe 2 Nano, or Nemotron Streaming."
         )
         assert "turns back on" in check.toolTip()
         manager.update_settings.assert_not_called()
@@ -167,8 +168,48 @@ class TestEngineSupport:
         assert not check.isEnabled()
         assert not check.isChecked()
         assert check.toolTip().startswith(
-            "Live preview needs Parakeet, Parakeet Unified, or Nemotron Streaming on jed."
+            "Live preview needs Parakeet, Parakeet Unified, Cohere Transcribe 2 Nano, "
+            "or Nemotron Streaming on jed."
         )
+
+    def test_cohere_previews_with_nano_and_says_why_not_with_the_2b_model(self):
+        stored = {
+            SettingsKey.STREAMING_ENABLED: True,
+            SettingsKey.LOCAL_ASR_MODELS: {"cohere_transcribe": "cohere-transcribe-2.0"},
+        }
+        with patch("ui_qt.widgets.transcription_tab_base.settings_manager", _settings(stored)):
+            tab = QuickRecordTab()
+            tab.set_backend("Cohere Transcribe")
+            check = tab.live_preview_check
+            assert not check.isEnabled()
+            assert not check.isChecked()
+            assert check.toolTip().startswith(
+                "Live preview needs a faster model than Cohere Transcribe 2, "
+                "such as Cohere Transcribe 2 Nano."
+            )
+            # Choosing the other model of the same engine is not a backend change.
+            stored[SettingsKey.LOCAL_ASR_MODELS] = {"cohere_transcribe": "cohere-transcribe-2.0-nano"}
+            tab._on_local_engine_settings_changed()
+            assert check.isEnabled()
+            assert check.isChecked()
+
+    def test_remote_host_on_the_2b_cohere_model_names_the_host(self):
+        from transcriber.remote_backend import HostModel, RemoteModels
+
+        tab = self._tab(_settings({SettingsKey.STREAMING_ENABLED: True}))
+        tab.set_backend("Remote computer")
+        big = HostModel("cohere_transcribe", "cohere-transcribe-2.0", "Cohere Transcribe 2")
+        tab.set_remote_models(RemoteModels(host="jed", models=(), current=big))
+        check = tab.live_preview_check
+        assert not check.isEnabled()
+        assert check.toolTip().startswith(
+            "Live preview needs a faster model than Cohere Transcribe 2, "
+            "such as Cohere Transcribe 2 Nano on jed."
+        )
+        nano = HostModel("cohere_transcribe", "cohere-transcribe-2.0-nano", "Cohere Transcribe 2 Nano")
+        tab.set_remote_models(RemoteModels(host="jed", models=(), current=nano))
+        assert check.isEnabled()
+        assert check.isChecked()
 
     def test_remote_host_switching_to_parakeet_turns_it_back_on(self):
         tab = self._tab(_settings({SettingsKey.STREAMING_ENABLED: True}))

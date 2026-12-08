@@ -446,12 +446,15 @@ _SPEECH_PARAMETER_COUNTS: Final[Mapping[str, str]] = MappingProxyType({
     "fourier-2b": "2.04 billion",
     "parakeet-unified-en": "618 million",
     "parakeet-110m-en": "114 million",
+    "cohere-transcribe-2.0-nano": "456 million",
+    "cohere-transcribe-2.0": "2.1 billion",
 })
 _SPEECH_RUNTIME_FORMATS: Final[Mapping[str, str]] = MappingProxyType({
     "parakeet_mlx": "MLX Safetensors",
     **{backend: "GGUF Q8" for backend in _NATIVE_BACKENDS},
     "moonshine": "ORT quantized",
     "parakeet_unified": "GGUF Q8",
+    "cohere_transcribe": "GGUF Q8",
 })
 #: What each backend needs installed before it can run.
 _SPEECH_RUNTIME_NOTES: Final[Mapping[str, str]] = MappingProxyType({
@@ -468,6 +471,11 @@ _SPEECH_RUNTIME_NOTES: Final[Mapping[str, str]] = MappingProxyType({
     },
     "parakeet_unified": (
         "Uses the transcribe.cpp runtime included with the Windows x64 and Linux x86_64 installers."
+    ),
+    "cohere_transcribe": (
+        "Uses the transcribe.cpp runtime included with the Windows x64 and Linux x86_64 "
+        "installers, release 0.6.0 or newer: a runtime downloaded earlier needs its update "
+        "from Downloads. Not available on macOS; Cohere's API runs the same models there."
     ),
     "qwen_asr": "Requires its optional PyTorch runtime from Downloads on Apple Silicon.",
 })
@@ -486,12 +494,23 @@ _SPEECH_DEVICE_NOTES: Final[Mapping[str, str]] = MappingProxyType({
         "English only. Auto runs on a dedicated GPU through Vulkan (NVIDIA, AMD or Intel), "
         "else on the CPU."
     ),
+    "cohere_transcribe": (
+        "Auto runs on a dedicated GPU through Vulkan (NVIDIA, AMD or Intel), else on the CPU. "
+        "Transcribes only: no translation, speaker labels or custom vocabulary."
+    ),
 })
 _SPEECH_UPSTREAM_URLS: Final[Mapping[str, str]] = MappingProxyType({
     "parakeet_mlx": "https://github.com/senstella/parakeet-mlx",
     **{backend: "https://github.com/NVIDIA/NeMo-Speech.cpp" for backend in _NATIVE_BACKENDS},
     "qwen_asr": "https://github.com/QwenLM/Qwen3-ASR",
     "parakeet_unified": "https://github.com/handy-computer/transcribe.cpp",
+    "cohere_transcribe": "https://github.com/handy-computer/transcribe.cpp",
+})
+#: Cohere's own model cards: the GGUF conversions carry no license file, and
+#: these state the Apache 2.0 terms.
+_COHERE_MODEL_CARDS: Final[Mapping[str, str]] = MappingProxyType({
+    "cohere-transcribe-2.0-nano": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano",
+    "cohere-transcribe-2.0": "https://huggingface.co/CohereLabs/cohere-transcribe-2.0",
 })
 
 
@@ -513,6 +532,8 @@ def _speech_model_details(key: str, model) -> ModelDetails:
         license_url = f"{source}/blob/{spec['revision']}/README.md#license"
     elif native_qwen:
         license_url = f"{source}/blob/{spec['revision']}/LICENSE"
+    elif key in _COHERE_MODEL_CARDS:
+        license_url = _COHERE_MODEL_CARDS[key]
     else:
         license_url = source + "#license"
     runtime_format = _SPEECH_RUNTIME_FORMATS.get(backend, "Safetensors")
@@ -553,6 +574,39 @@ _CATALOG["parakeet-110m-en"] = replace(
     _CATALOG["parakeet-110m-en"],
     limitations=(*_CATALOG["parakeet-110m-en"].limitations,
                  "Included in the all-in-one installer; uses windowed live preview rather than native streaming."),
+)
+_COHERE_LIMITATIONS: Final[Tuple[str, ...]] = (
+    "14 languages: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, "
+    "Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese. Auto detects which, "
+    "less reliably on clips under about four seconds.",
+    "Style chooses a verbatim transcript or a clean one, without filler words and repetitions.",
+)
+_CATALOG["cohere-transcribe-2.0-nano"] = replace(
+    _CATALOG["cohere-transcribe-2.0-nano"],
+    maintainer="handy-computer (GGUF conversion); Cohere (model)",
+    origin_name="Cohere Transcribe 2 Nano, converted for transcribe.cpp",
+    relative_performance=(
+        "Publisher reports 5.77% mean WER on the Open ASR Leaderboard's nine English sets. "
+        "Measured at about 15x real time on a 4-core CPU; yours will differ."
+    ),
+    limitations=(*_CATALOG["cohere-transcribe-2.0-nano"].limitations, *_COHERE_LIMITATIONS),
+    source_urls=(*_CATALOG["cohere-transcribe-2.0-nano"].source_urls,
+                 _COHERE_MODEL_CARDS["cohere-transcribe-2.0-nano"]),
+)
+_CATALOG["cohere-transcribe-2.0"] = replace(
+    _CATALOG["cohere-transcribe-2.0"],
+    maintainer="handy-computer (GGUF conversion); Cohere (model)",
+    origin_name="Cohere Transcribe 2, converted for transcribe.cpp",
+    relative_performance=(
+        "Publisher reports 4.97% mean WER on the Open ASR Leaderboard's nine English sets, "
+        "the most accurate open model there at release. Measured at about 4x real time on a "
+        "4-core CPU; yours will differ."
+    ),
+    memory_guidance="About 2.4 GB of RAM or GPU memory for the weights; best suited to a GPU.",
+    limitations=(*_CATALOG["cohere-transcribe-2.0"].limitations, *_COHERE_LIMITATIONS,
+                 "No live preview: a 3 s preview window took 0.8 s on a 4-core CPU, against 0.23 s for Nano."),
+    source_urls=(*_CATALOG["cohere-transcribe-2.0"].source_urls,
+                 _COHERE_MODEL_CARDS["cohere-transcribe-2.0"]),
 )
 _CATALOG["parakeet-v3-mlx"] = replace(
     _CATALOG["parakeet-v3-mlx"],

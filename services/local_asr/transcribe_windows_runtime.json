@@ -1,8 +1,8 @@
 {
-  "version": "0.4.1-py312",
+  "version": "0.6.0-py312",
   "component_api": 1,
   "platform": "win_amd64",
-  "install_bytes": 78917203,
+  "install_bytes": 79462836,
   "archives": [
     {
       "name": "python-3.12.10-embed-amd64.zip",
@@ -12,17 +12,17 @@
       "extract": "zip"
     },
     {
-      "name": "transcribe_cpp-0.4.1-py3-none-any.whl",
-      "url": "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.4.1/transcribe_cpp-0.4.1-py3-none-any.whl",
-      "sha256": "f373b6e20a4d897ed0dcaa2fe7fae183379777432b3a76641c42506c77b442ad",
-      "size_bytes": 47639,
+      "name": "transcribe_cpp-0.6.0-py3-none-any.whl",
+      "url": "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/transcribe_cpp-0.6.0-py3-none-any.whl",
+      "sha256": "ff3d52a1ae704163a5340ff19c92842b8a9906ca44e1d87e4c5c2178b596d85f",
+      "size_bytes": 53215,
       "extract": "zip"
     },
     {
-      "name": "transcribe-native-0.4.1-windows-x86_64-cpu-vulkan.tar.gz",
-      "url": "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.4.1/transcribe-native-0.4.1-windows-x86_64-cpu-vulkan.tar.gz",
-      "sha256": "272eb97795048ccb557c85bb9dd44c9e530e1c928443114c39816a8a5f76269d",
-      "size_bytes": 18052295,
+      "name": "transcribe-native-0.6.0-windows-x86_64-cpu-vulkan.tar.gz",
+      "url": "https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/transcribe-native-0.6.0-windows-x86_64-cpu-vulkan.tar.gz",
+      "sha256": "d30604227513b5b6545544940806379b5d4e2349efd47265d4db6611cdab453f",
+      "size_bytes": 18044508,
       "extract": "transcribe-tar",
       "root": "transcribe-native-windows-x86_64-cpu-vulkan"
     }

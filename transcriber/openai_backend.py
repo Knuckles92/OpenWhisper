@@ -1,4 +1,4 @@
-"""API transcription backend: OpenAI or another OpenAI-compatible server."""
+"""API transcription backend: OpenAI, another OpenAI-compatible server, AssemblyAI or Cohere."""
 import logging
 import threading
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
@@ -6,7 +6,7 @@ from typing import Optional, List, Tuple
 from .base import TranscriptionBackend
 from config import config
 from services.speech import openai_retirement, speech_endpoints
-from services.settings import SettingsKey, serving_api_model, settings_manager
+from services.settings import SettingsKey, TranscriptStyle, serving_api_model, settings_manager
 from services.speech.speech_endpoints import SpeechEndpoint
 
 logger = logging.getLogger(__name__)
@@ -22,6 +22,31 @@ CHUNK_UPLOAD_CONCURRENCY = 3
 _HINT_REJECTIONS = frozenset({400, 422})
 
 
+def request_fields(endpoint: SpeechEndpoint, recognition) -> dict:
+    """The fields ``endpoint`` needs on every request, hints or no hints.
+
+    Only Cohere has any. It refuses a request without ``language``, where
+    "auto" has Transcribe 2 detect it, as does a language outside the
+    model's 14. ``transcript_mode`` carries the saved Style when that is
+    not the model's own verbatim. A request never goes out without these,
+    so they are not hints, which a rejected request is retried without.
+    """
+    if not endpoint.is_cohere:
+        return {}
+    from services.local_asr.languages import cohere_language_code
+
+    fields = {
+        "language": cohere_language_code(recognition.language if recognition else "") or "auto",
+    }
+    if endpoint.transcript_styles:
+        style = SettingsKey.TRANSCRIPT_STYLE.read(
+            settings_manager.load_settings((SettingsKey.TRANSCRIPT_STYLE,))
+        )
+        if style != TranscriptStyle.VERBATIM:
+            fields["transcript_mode"] = style
+    return fields
+
+
 def transcription_hints(endpoint: SpeechEndpoint, api_model: str, recognition) -> dict:
     """The hint fields ``api_model`` on ``endpoint`` takes for a RecognitionContext.
 
@@ -29,7 +54,8 @@ def transcription_hints(endpoint: SpeechEndpoint, api_model: str, recognition) -
     Dictation API takes ``keyterms_prompt`` and ``language_codes``; every other
     model, OpenAI's older ones and other servers' Whisper models alike, takes
     a ``prompt``, read as preceding text, and one ``language``. A server that
-    assumes a language without the field is asked to detect it.
+    assumes a language without the field is asked to detect it. Cohere takes
+    no vocabulary, and its language is a required field (``request_fields``).
     """
     from services.speech.recognition_context import (
         assemblyai_keyterms,
@@ -38,6 +64,8 @@ def transcription_hints(endpoint: SpeechEndpoint, api_model: str, recognition) -
         vocabulary_prompt,
     )
 
+    if endpoint.is_cohere:
+        return {}
     phrases = recognition.phrases if recognition else ()
     language = language_code(recognition.language) if recognition else ""
     hints = {}
@@ -209,11 +237,12 @@ class OpenAIBackend(TranscriptionBackend):
         Hints must never cost a dictation, and neither OpenAI nor the
         compatible servers document limits for them.
         """
+        fields = request_fields(endpoint, recognition)
         hints = transcription_hints(endpoint, api_model, recognition)
         if not hints:
-            return self._request_transcript(audio_path, endpoint, api_model)
+            return self._request_transcript(audio_path, endpoint, api_model, **fields)
         try:
-            return self._request_transcript(audio_path, endpoint, api_model, **hints)
+            return self._request_transcript(audio_path, endpoint, api_model, **fields, **hints)
         except Exception as exc:
             status = getattr(exc, "status_code", None)
             if status not in _HINT_REJECTIONS or openai_retirement.is_model_gone_error(exc):
@@ -226,7 +255,7 @@ class OpenAIBackend(TranscriptionBackend):
                 len(hints.get("prompt", "")),
                 "set" if any(k in hints for k in ("language", "languages", "language_codes")) else "unset",
             )
-            return self._request_transcript(audio_path, endpoint, api_model)
+            return self._request_transcript(audio_path, endpoint, api_model, **fields)
 
     def _request_transcript(
         self, audio_path: str, endpoint: SpeechEndpoint, api_model: str, **hints,
@@ -252,6 +281,10 @@ class OpenAIBackend(TranscriptionBackend):
     def transcribe(self, audio_path: str, recognition=None) -> str:
         """Transcribe a file, uploading one over the size limit in chunks.
 
+        A file type the server doesn't take (an M4A for Cohere) goes the
+        same way: decoded here and uploaded as WAV, in as many chunks as
+        that needs.
+
         ``recognition``'s language and vocabulary go with every request, in
         the fields the model takes (``transcription_hints``).
         """
@@ -271,7 +304,7 @@ class OpenAIBackend(TranscriptionBackend):
             logger.info(f"Using {endpoint.name} model: {api_model}")
             # Without a context the helpers are called exactly as before.
             extra = {"recognition": recognition} if recognition else {}
-            if self.large_file_size_mb(audio_path) is not None:
+            if self.large_file_size_mb(audio_path) is not None or not endpoint.takes_file(audio_path):
                 transcript = self._transcribe_split(audio_path, endpoint, api_model, **extra)
             else:
                 logger.info(f"Sending audio file to {endpoint.name}...")

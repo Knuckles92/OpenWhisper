@@ -119,6 +119,7 @@ class TestServerSettings:
         assert speech_endpoints.credential_owners() == [
             ("OPENAI_API_KEY", "OpenAI"), ("GROQ_API_KEY", "Groq"),
             ("ASSEMBLYAI_API_KEY", "AssemblyAI"),
+            ("COHERE_API_KEY", "Cohere"),
             ("LOCALAI_API_KEY", "LocalAI"),
         ]
 

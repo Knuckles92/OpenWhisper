@@ -18,6 +18,7 @@ import traceback
 _OPENAI_HINTS = ("prompt", "language", "languages", "keywords")
 _ASSEMBLYAI_HINTS = ("keyterms_prompt", "language_codes")
 _ASSEMBLYAI_DEFAULT_BASE_URL = "https://dictation.assemblyai.com/v1"
+_COHERE_DEFAULT_BASE_URL = "https://api.cohere.com/v2"
 _AUDIO_CONTENT_TYPES = {
     ".wav": "audio/wav",
     ".pcm": "audio/pcm",
@@ -40,6 +41,15 @@ class _AssemblyAIStatusError(RuntimeError):
         super().__init__(message)
         self.status_code = status_code
         self.code = code
+
+
+class _CohereStatusError(RuntimeError):
+    """HTTP error from Cohere carrying status_code for the caller's handling."""
+
+    def __init__(self, message: str, *, status_code: int):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = None
 
 
 def _audio_content_type(audio_path: str) -> str:
@@ -164,6 +174,62 @@ def assemblyai_transcribe(request: dict) -> dict:
     return {"text": chosen}
 
 
+def _cohere_error_detail(response) -> str:
+    """Cohere's error body is ``{"message": ..., "id": ...}``."""
+    try:
+        payload = response.json()
+    except Exception:
+        payload = None
+    message = payload.get("message") if isinstance(payload, dict) else None
+    if isinstance(message, str) and message.strip():
+        return message.strip()
+    return f"HTTP {response.status_code}"
+
+
+def cohere_transcribe(request: dict) -> dict:
+    """Upload one file to Cohere's Audio Transcriptions API (POST /v2/audio/transcriptions).
+
+    ``language`` is required there: "auto" has Transcribe 2 detect it.
+    ``transcript_mode`` is sent only when the request names one, so the
+    model's own default (verbatim) applies otherwise.
+    """
+    import httpx
+
+    base_url = (request.get("base_url") or _COHERE_DEFAULT_BASE_URL).rstrip("/")
+    audio_path = request["audio_path"]
+    filename = os.path.basename(audio_path) or "audio.wav"
+    fields = {"model": request["model"], "language": request.get("language") or "auto"}
+    if request.get("transcript_mode"):
+        fields["transcript_mode"] = request["transcript_mode"]
+    timeout = httpx.Timeout(request["read_timeout"], connect=10.)
+
+    with httpx.Client(timeout=timeout) as client:
+        with open(audio_path, "rb") as audio:
+            response = client.post(
+                f"{base_url}/audio/transcriptions",
+                headers={"Authorization": f"Bearer {request['api_key']}"},
+                data=fields,
+                files={"file": (filename, audio, _audio_content_type(audio_path))},
+            )
+
+    if response.status_code in (401, 403):
+        # Cohere's answer to a refused key quotes the end of it.
+        raise _CohereStatusError(
+            f"Cohere rejected the API key (HTTP {response.status_code}).",
+            status_code=response.status_code,
+        )
+    if response.status_code >= 400:
+        raise _CohereStatusError(
+            f"Cohere transcription error (HTTP {response.status_code}): "
+            f"{_cohere_error_detail(response)}",
+            status_code=response.status_code,
+        )
+
+    payload = response.json()
+    text = payload.get("text") if isinstance(payload, dict) else None
+    return {"text": text if isinstance(text, str) else ""}
+
+
 def _redirect_stdout_to_stderr() -> None:
     # Libraries that write progress to stdout must not corrupt protocol data.
     # A frozen GUI executable may have no standard Python streams at all.
@@ -243,6 +309,8 @@ def _run_operation(op, request: dict, model, protocol, prepared: PreparedUpload)
         return openai_transcribe(request, prepared.take(request))
     if op == "assemblyai_transcribe":
         return assemblyai_transcribe(request)
+    if op == "cohere_transcribe":
+        return cohere_transcribe(request)
     if op == "ping":
         return {"ready": True}
     raise ValueError("Unknown isolated worker operation")

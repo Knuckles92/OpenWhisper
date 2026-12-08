@@ -21,7 +21,7 @@ from services.local_asr.catalog import (
     artifacts,
     runtime_id,
 )
-from services.local_asr.languages import LANGUAGE_LABELS
+from services.local_asr.languages import PRESET_LANGUAGES
 
 #: Starts every custom model's key; built-in keys never do. The key has no
 #: slash, so Whisper's custom sources never mistake it for a repository.
@@ -316,6 +316,14 @@ def runtime_format_options() -> list[RuntimeFormatOption]:
             toggle_default=True,
             toggle_selects_default=True,
         ))
+    if "cohere_transcribe" in available:
+        options.append(RuntimeFormatOption(
+            id="cohere_gguf",
+            label="Cohere Transcribe GGUF",
+            hint="Cohere Transcribe 2 or Nano in another quantization (.gguf)",
+            default_backend="cohere_transcribe",
+            gguf=True,
+        ))
     if "parakeet_mlx" in available:
         options.append(RuntimeFormatOption(
             id="mlx_safetensors",
@@ -388,7 +396,7 @@ def _model(entry) -> SpeechModel:
     vad_gate = entry["vad_gate"] if isinstance(entry.get("vad_gate"), bool) else base.vad_gate
     multilingual = entry["multilingual"] if isinstance(entry.get("multilingual"), bool) else None
     if multilingual is True:
-        languages, language_codes = "Multilingual (custom model)", tuple(LANGUAGE_LABELS)
+        languages, language_codes = "Multilingual (custom model)", PRESET_LANGUAGES
     elif multilingual is False:
         languages, language_codes = "English", ("en",)
     else:

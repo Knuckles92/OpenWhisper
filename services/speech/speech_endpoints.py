@@ -1,10 +1,12 @@
 """Speech-to-text servers the API backend can upload audio to.
 
 Most endpoints speak OpenAI's ``POST /audio/transcriptions``; AssemblyAI uses
-its Dictation API (``POST /v1/transcribe``). OpenAI stays the default and keeps
-its own model list, hint fields and retirement dates; the rest are presets for
-hosted or self-hosted servers (self-hosted ones editable) plus one Custom slot
-for anything else.
+its Dictation API (``POST /v1/transcribe``) and Cohere its Audio
+Transcriptions API (``POST /v2/audio/transcriptions``, the same route with
+fields of its own). OpenAI stays the default and keeps its own model list,
+hint fields and retirement dates; the rest are presets for hosted or
+self-hosted servers (self-hosted ones editable) plus one Custom slot for
+anything else.
 
 The connection half of an endpoint is a ``TextLLMProfile``: the same named
 base URL and credential variable the text side uses, so the loopback test,
@@ -18,6 +20,7 @@ Settings: ``api_transcription_endpoint`` names the selected endpoint and
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import urlsplit
@@ -43,13 +46,22 @@ logger = logging.getLogger(__name__)
 
 OPENAI_ENDPOINT_ID = "openai"
 ASSEMBLYAI_ENDPOINT_ID = "assemblyai"
+COHERE_ENDPOINT_ID = "cohere"
 CUSTOM_ENDPOINT_ID = "custom"
 
 PROTOCOL_OPENAI = "openai"
 PROTOCOL_ASSEMBLYAI_DICTATION = "assemblyai_dictation"
+PROTOCOL_COHERE = "cohere"
 
 ASSEMBLYAI_CLEANED_MODEL = "cleaned"
 ASSEMBLYAI_VERBATIM_MODEL = "verbatim"
+
+#: Cohere's API ids for Transcribe 2 (2B) and Transcribe 2 Nano (450M), as its
+#: API reference gives them (December 2026).
+COHERE_MODEL = "cohere-transcribe-2.0"
+COHERE_NANO_MODEL = "cohere-transcribe-2.0-nano"
+#: The file types Cohere's endpoint takes; anything else is sent as WAV.
+COHERE_FILE_EXTENSIONS = (".flac", ".mp3", ".mpeg", ".mpga", ".ogg", ".wav")
 
 #: Read timeout for one upload to a hosted service.
 HOSTED_TIMEOUT_S = 120.0
@@ -85,6 +97,12 @@ class SpeechEndpoint:
     auto_language: str = ""
     #: Wire protocol used to upload audio and parse responses.
     protocol: str = PROTOCOL_OPENAI
+    #: Whether the server writes a clean transcript as well as a verbatim
+    #: one; the Style field (``SettingsKey.TRANSCRIPT_STYLE``) chooses.
+    transcript_styles: bool = False
+    #: File extensions the server takes as they are; empty when it is not
+    #: known to refuse any. A file of another type is uploaded as WAV.
+    file_extensions: Tuple[str, ...] = ()
 
     @property
     def id(self) -> str:
@@ -105,6 +123,17 @@ class SpeechEndpoint:
     @property
     def is_assemblyai(self) -> bool:
         return self.protocol == PROTOCOL_ASSEMBLYAI_DICTATION
+
+    @property
+    def is_cohere(self) -> bool:
+        return self.protocol == PROTOCOL_COHERE
+
+    def takes_file(self, path: str) -> bool:
+        """Whether ``path``'s file type can be uploaded as it is."""
+        return (
+            not self.file_extensions
+            or os.path.splitext(path)[1].lower() in self.file_extensions
+        )
 
     @property
     def is_local(self) -> bool:
@@ -175,6 +204,22 @@ ENDPOINTS: Tuple[SpeechEndpoint, ...] = (
             "AssemblyAI's Dictation API: returns cleaned text (filler removed, "
             "punctuation and self-corrections fixed) or the verbatim transcript. "
             "Needs an AssemblyAI API key."
+        ),
+    ),
+    _endpoint(
+        COHERE_ENDPOINT_ID, "Cohere", "https://api.cohere.com/v2", "COHERE_API_KEY",
+        COHERE_MODEL, hosted=True, models_path=None,
+        protocol=PROTOCOL_COHERE,
+        known_models=(COHERE_MODEL, COHERE_NANO_MODEL),
+        model_labels=(
+            (COHERE_MODEL, "Transcribe 2"),
+            (COHERE_NANO_MODEL, "Transcribe 2 Nano"),
+        ),
+        transcript_styles=True,
+        file_extensions=COHERE_FILE_EXTENSIONS,
+        description=(
+            "Cohere's Transcribe 2 models: 14 languages with automatic detection, "
+            "and a verbatim or a clean transcript. Needs a Cohere API key."
         ),
     ),
     _endpoint(

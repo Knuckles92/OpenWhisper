@@ -80,7 +80,12 @@ def boost_phrases(family, phrases) -> list[str]:
 
 SAMPLE_RATE = 16000
 #: Families whose engines take a native language code and a samples array.
-NATIVE_FAMILIES = ("parakeet", "nemotron", "moonshine", "parakeet_mlx", "parakeet_unified")
+NATIVE_FAMILIES = (
+    "parakeet", "nemotron", "moonshine", "parakeet_mlx", "parakeet_unified", "cohere_transcribe",
+)
+#: Families that load through transcribe.cpp whatever the model file; Qwen
+#: does when its model is a GGUF.
+TRANSCRIBE_FAMILIES = ("parakeet_unified", "cohere_transcribe")
 
 
 class WorkerState:
@@ -108,7 +113,7 @@ def load_engine(state, request):
     elif family in ("parakeet", "nemotron"):
         from services.local_asr.nvidia import NvidiaRecognizer
         state.engine = NvidiaRecognizer(request["runtime"], request["model_path"], state.device)
-    elif family == "parakeet_unified" or native_qwen:
+    elif family in TRANSCRIBE_FAMILIES or native_qwen:
         load_transcribe(state, request)
     elif family == "moonshine":
         use_runtime_packages(request.get("runtime"))
@@ -215,6 +220,10 @@ def transcribe_native(state, op, request, samples):
         boost = {"phrases": phrases} if phrases else {}
         events = engine.stream(request["session"], samples, language, request.get("finish", False), **boost)
         return {"events": events}
+    style = request.get("transcript_style")
+    if style and getattr(engine, "transcript_styles", False):
+        # Only an engine that writes both styles is asked for one.
+        return engine.transcribe(samples, language, transcript_style=style)
     if not phrases:
         return engine.transcribe(samples, language)
     try:

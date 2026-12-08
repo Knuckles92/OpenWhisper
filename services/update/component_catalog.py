@@ -236,8 +236,8 @@ _SPEECH_RUNTIMES = (
     (
         "asr-transcribe", "transcribe.cpp runtime", "https://github.com/handy-computer/transcribe.cpp",
         "MIT; Python PSF",
-        "Runs Parakeet Unified and Qwen3-ASR on the CPU or, through Vulkan, on a dedicated "
-        "GPU from any vendor. Auto uses the GPU when one is found.",
+        "Runs Parakeet Unified, Cohere Transcribe and Qwen3-ASR on the CPU or, through "
+        "Vulkan, on a dedicated GPU from any vendor. Auto uses the GPU when one is found.",
     ),
 )
 _SPEECH_RUNTIME_REQUIRES = {

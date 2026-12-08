@@ -281,7 +281,7 @@ class AppConfig:
         'Local Whisper',
         'API',
         'Parakeet', 'Qwen3-ASR', 'Nemotron Streaming', 'Moonshine',
-        'Parakeet MLX', 'Parakeet Unified',
+        'Parakeet MLX', 'Parakeet Unified', 'Cohere Transcribe',
         # A paired computer's engine (services/remote_asr).
         'Remote computer',
     )
@@ -443,8 +443,12 @@ class AppConfig:
     # Nemotron returned a 3 s window in 52 / 60 ms median with lower drained
     # WER than tiny.en's 112 ms; Moonshine needed 547 ms per window on CPU and
     # Qwen was not measured, so they keep no dictation preview.
+    # Cohere Transcribe 2 Nano on transcribe.cpp's CPU build (4 threads of a
+    # 2.3 GHz Xeon, 2026-12-08) returned a 3 s window in 220-235 ms. Cohere
+    # Transcribe 2 took 800-850 ms there and was not measured on a GPU, so
+    # only Nano's catalog entry has ``preview``.
     STREAMING_PREVIEW_BACKENDS: Tuple[str, ...] = (
-        "parakeet", "nemotron", "parakeet_mlx", "parakeet_unified",
+        "parakeet", "nemotron", "parakeet_mlx", "parakeet_unified", "cohere_transcribe",
     )
     # Engines in STREAMING_PREVIEW_BACKENDS whose selected model advertises
     # native streaming follow the worker's ``stream_audio`` session instead of
@@ -485,8 +489,15 @@ class AppConfig:
     # would take seconds on CPU.
     # Parakeet Unified on transcribe.cpp (Vulkan, RTX 2060, 2026-10-31): the
     # first decode after a load took 95 ms against 47 ms warm.
+    # Cohere Transcribe's weights are memory-mapped, so its one-time cost is
+    # reading them once the file has left the system's cache (after a restart
+    # or a download). On the CPU build (4 threads of a 2.3 GHz Xeon,
+    # 2026-12-08) the first 10.6 s decode then took 12.8 s for Transcribe 2
+    # against 2.5 s warm, and 1.03 s against 0.70 s for Nano; the warmup
+    # takes 1.2 s and 0.34 s and leaves the first decode at 2.6 s and 0.64 s.
+    # With the file still cached there was nothing left to warm.
     SPEECH_WARMUP_BACKENDS: Tuple[str, ...] = (
-        "parakeet", "nemotron", "parakeet_mlx", "parakeet_unified",
+        "parakeet", "nemotron", "parakeet_mlx", "parakeet_unified", "cohere_transcribe",
     )
     # Optional engines that decode a long dictation's completed 30 s windows
     # while it is still being recorded (services/incremental_dictation.py),
@@ -496,8 +507,12 @@ class AppConfig:
     # stop decodes the whole file as before whenever that cannot be verified.
     # About a quarter of dictations run past 30 s, and those spent 343-619 ms
     # decoding after stop at 37-88 s (September 2026, RTX 2060).
+    # Cohere Transcribe decodes greedily and gave the same text for the same
+    # 30 s window twice. Its file decode grows fastest with length: a 35 s
+    # recording took 2.6 s on Nano and 8.7 s on Transcribe 2 (CPU build,
+    # 4 threads of a 2.3 GHz Xeon, 2026-12-08).
     INCREMENTAL_DICTATION_BACKENDS: Tuple[str, ...] = (
-        "parakeet", "nemotron", "parakeet_mlx", "parakeet_unified",
+        "parakeet", "nemotron", "parakeet_mlx", "parakeet_unified", "cohere_transcribe",
     )
     # How often a session takes newly captured audio. Resampling it costs
     # under a millisecond per second of audio; the interval only bounds how
@@ -799,6 +814,7 @@ class AppConfig:
                 'Parakeet': 'parakeet', 'Qwen3-ASR': 'qwen_asr',
                 'Nemotron Streaming': 'nemotron', 'Moonshine': 'moonshine',
                 'Parakeet MLX': 'parakeet_mlx', 'Parakeet Unified': 'parakeet_unified',
+                'Cohere Transcribe': 'cohere_transcribe',
                 'Remote computer': 'remote',
             }
 

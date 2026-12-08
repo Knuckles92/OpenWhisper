@@ -63,10 +63,13 @@ def test_unified_artifacts_pin_the_q8_gguf_and_upstream_release_archives():
     for tag, entry in platforms.items():
         native = entry["archives"][-1]
         assert native["extract"] == "transcribe-tar"
-        assert native["url"].startswith("https://github.com/handy-computer/transcribe.cpp/releases/download/v0.4.1/")
-        assert native["name"] == native["root"].replace("native-", "native-0.4.1-") + ".tar.gz"
+        assert native["url"].startswith("https://github.com/handy-computer/transcribe.cpp/releases/download/v0.6.0/")
+        assert native["name"] == native["root"].replace("native-", "native-0.6.0-") + ".tar.gz"
         binding = entry["archives"][-2]
-        assert binding["name"] == "transcribe_cpp-0.4.1-py3-none-any.whl"
+        assert binding["name"] == "transcribe_cpp-0.6.0-py3-none-any.whl"
+        # The binding and the native library share an ABI hash, so they move together.
+        assert binding["url"].rsplit("/", 2)[1] == native["url"].rsplit("/", 2)[1] == "v0.6.0"
+        assert entry["version"].startswith("0.6.0-")
         # Embedded Python reads the root; the app's interpreter a wheel tree.
         assert binding["extract"] == ("zip" if tag == "win_amd64" else "python-wheel")
 

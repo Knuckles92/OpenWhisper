@@ -438,6 +438,22 @@ class MeetingLanguage:
     ALL: Final[Tuple[str, ...]] = tuple(code for code, _label in CHOICES)
 
 
+class TranscriptStyle:
+    """Values for ``SettingsKey.TRANSCRIPT_STYLE``.
+
+    How a speech model that offers the choice writes what it hears. Cohere
+    Transcribe 2 does, on this computer and through Cohere's API.
+    """
+
+    VERBATIM: Final[str] = "verbatim"  # Every word as spoken; the model's default
+    CLEAN: Final[str] = "clean"        # Filler words and repetitions left out
+    CHOICES: Final[Tuple[Tuple[str, str], ...]] = (
+        (VERBATIM, "Verbatim"),
+        (CLEAN, "Clean"),
+    )
+    ALL: Final[Tuple[str, ...]] = tuple(value for value, _label in CHOICES)
+
+
 class MeetingServerBind:
     """Values for ``SettingsKey.MEETING_SERVER_BIND``."""
     LOCALHOST: Final[str] = "localhost"  # Dashboard reachable on this machine only
@@ -603,6 +619,11 @@ class SettingsKey:
     LOCAL_ASR_MODELS: Final = DictSetting("local_asr_models", in_table=False)
     LOCAL_ASR_DEVICES: Final = DictSetting("local_asr_devices", in_table=False)
     LOCAL_ASR_LANGUAGE: Final = StrSetting("local_asr_language", "en")
+    # Verbatim or clean text from a speech model that writes both (Cohere
+    # Transcribe 2, local or through Cohere's API).
+    TRANSCRIPT_STYLE: Final = ChoiceSetting(
+        "transcript_style", TranscriptStyle.VERBATIM, TranscriptStyle.ALL,
+    )
     MEETING_ASR_MODEL: Final = StrSetting("meeting_asr_model", config.MEETING_ASR_MODEL)
     # "local" or "remote" (the paired computer).
     MEETING_ASR_SOURCE: Final = ChoiceSetting(

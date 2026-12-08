@@ -1,4 +1,4 @@
-"""The API backend's Server and Model fields.
+"""The API backend's Server, Model and Style fields.
 
 Server lists OpenAI, the hosted and self-hosted presets and the Custom slot,
 then an "Edit server…" action for the selected self-hosted one. Picking the
@@ -8,6 +8,10 @@ restores the current selection, so backing out changes nothing.
 Model lists OpenAI's curated models, or what the selected server's catalog
 reports beside the model already chosen. A catalog is fetched off the Qt
 thread when the server is picked and kept for the session.
+
+Style shows for a server whose models write a clean transcript as well as a
+verbatim one (Cohere). It is the same saved choice the local Cohere engine
+uses, and each upload reads it.
 """
 import itertools
 import logging
@@ -18,7 +22,7 @@ from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QWidget
 
 from services.speech import speech_endpoints
-from services.settings import settings_manager
+from services.settings import SettingsKey, TranscriptStyle, settings_manager
 from services.speech.speech_endpoints import CUSTOM_ENDPOINT_ID, ENDPOINTS, SpeechEndpoint
 from ui_qt.widgets.engine_field import engine_combo, engine_field
 
@@ -55,7 +59,7 @@ def _catalog_key(endpoint: SpeechEndpoint) -> Tuple[str, Optional[str]]:
 
 
 class SpeechServerControls(QWidget):
-    """Server and Model fields that save their choice as it is made."""
+    """Server, Model and Style fields that save their choice as it is made."""
 
     #: The server or model changed.
     changed = pyqtSignal()
@@ -73,7 +77,7 @@ class SpeechServerControls(QWidget):
         self.server_field = engine_field(
             "Server", self.server_combo,
             "Choose where the API backend sends your audio: OpenAI, Groq, "
-            "AssemblyAI, or a speech server you run, such as Speaches, LocalAI, "
+            "AssemblyAI, Cohere, or a speech server you run, such as Speaches, LocalAI, "
             "vLLM or whisper.cpp. Audio sent to a server on this computer stays "
             "on it. Hosted services need an API key.",
             [("Open Settings → App → API keys", "api_keys")], self.help_requested.emit,
@@ -85,10 +89,22 @@ class SpeechServerControls(QWidget):
             "to enter another model id.",
             [("Open Settings → App → API keys", "api_keys")], self.help_requested.emit,
         )
+        self.style_combo = engine_combo(())
+        for value, label in TranscriptStyle.CHOICES:
+            self.style_combo.addItem(label, value)
+        self.style_field = engine_field(
+            "Style", self.style_combo,
+            "How the model writes what it hears. Verbatim keeps every word as "
+            "spoken. Clean leaves out filler words and repeated words.",
+            [("Open Settings → App → API keys", "api_keys")], self.help_requested.emit,
+        )
         row.addWidget(self.server_field, stretch=1)
         row.addWidget(self.model_field, stretch=1)
+        row.addWidget(self.style_field, stretch=1)
+        self.style_field.hide()
         self.server_combo.currentIndexChanged.connect(self._on_server_changed)
         self.model_combo.currentIndexChanged.connect(self._on_model_changed)
+        self.style_combo.currentIndexChanged.connect(self._on_style_changed)
         _catalog_relay().models_done.connect(self._on_models_done)
         self.refresh()
 
@@ -120,6 +136,11 @@ class SpeechServerControls(QWidget):
             f"{speech_endpoints.audio_destination_sentence(endpoint)}"
         )
         self._show_models(speech_endpoints.endpoint_model(endpoint, settings))
+        self.style_field.setVisible(endpoint.transcript_styles)
+        blocked = self.style_combo.blockSignals(True)
+        self.style_combo.setCurrentIndex(
+            max(0, self.style_combo.findData(SettingsKey.TRANSCRIPT_STYLE.read(settings))))
+        self.style_combo.blockSignals(blocked)
 
     def _show_models(self, current: str) -> None:
         endpoint = self._endpoint
@@ -216,3 +237,7 @@ class SpeechServerControls(QWidget):
             return
         speech_endpoints.save_model(self._endpoint.id, model)
         self.changed.emit()
+
+    def _on_style_changed(self, _index: int = 0) -> None:
+        # Saved only: the server and model are as they were, so nothing reloads.
+        settings_manager.save_setting(SettingsKey.TRANSCRIPT_STYLE, self.style_combo.currentData())

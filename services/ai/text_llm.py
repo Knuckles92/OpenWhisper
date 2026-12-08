@@ -733,6 +733,28 @@ def verify_api_key(
         if response.status_code in (200, 400, 415, 422):
             return True, f"{host} accepted the key."
         return False, f"{host} answered HTTP {response.status_code}."
+    if profile.kind == "cohere":
+        # Cohere lists its models on the v1 route only, and that needs the key.
+        parts = urlsplit(profile.base_url or "https://api.cohere.com/v2")
+        try:
+            response = httpx.get(
+                f"{parts.scheme}://{parts.netloc}/v1/models",
+                params={"page_size": 1},
+                headers={"Authorization": f"Bearer {api_key}"},
+                timeout=timeout,
+            )
+        except httpx.RequestError:
+            return False, f"Couldn't reach {host}."
+        except Exception as exc:
+            logger.debug("Key verification failed: %s", type(exc).__name__)
+            return False, f"Verification failed ({type(exc).__name__})."
+        if response.status_code == 401:
+            return False, f"{host} rejected the key (HTTP 401)."
+        if response.status_code == 403:
+            return False, f"{host} accepted the key but denied access (HTTP 403)."
+        if response.status_code == 200:
+            return True, f"{host} accepted the key."
+        return False, f"{host} answered HTTP {response.status_code}."
     try:
         client = create_openai_client(profile, timeout=timeout, api_key=api_key)
         try:

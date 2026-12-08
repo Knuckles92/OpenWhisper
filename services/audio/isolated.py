@@ -284,13 +284,22 @@ class IsolatedOpenAIClient:
         return worker
 
     def create(self, *, model, file, response_format, prompt=None, language=None,
-               languages=None, keywords=None, keyterms_prompt=None, language_codes=None):
+               languages=None, keywords=None, keyterms_prompt=None, language_codes=None,
+               transcript_mode=None):
         if self._protocol == "assemblyai_dictation":
             hints = {name: value for name, value in (
                 ("keyterms_prompt", keyterms_prompt),
                 ("language_codes", language_codes),
             ) if value}
             op = "assemblyai_transcribe"
+            extra = {}
+        elif self._protocol == "cohere":
+            # Cohere takes a language and a transcript mode, and no vocabulary.
+            hints = {name: value for name, value in (
+                ("language", language),
+                ("transcript_mode", transcript_mode),
+            ) if value}
+            op = "cohere_transcribe"
             extra = {}
         else:
             hints = {name: value for name, value in (

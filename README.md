@@ -115,7 +115,7 @@ For Local Whisper on Windows or Linux x86_64, install **GPU Acceleration** from 
 
 Source installs can also use `uv sync --locked --extra gpu` to install CUDA wheels on Windows or Linux x86_64. On Windows, launch with `uv run --locked --extra gpu python main.py`. On Linux, use `./scripts/openwhisper`. **Auto** selects a compatible compute type. **Models & engines** shows GPU memory estimates.
 
-On Windows x64 and Linux x86_64, Parakeet Unified and Qwen3-ASR share the bundled transcribe.cpp runtime, which uses Vulkan for GPU acceleration. Other speech runtimes are available in Models & engines. On Apple Silicon Macs, **Auto** runs Parakeet MLX on the Apple GPU through MLX, Parakeet and Nemotron through the **NVIDIA Speech GPU (Metal)** runtime, and Qwen3-ASR through PyTorch MPS. The Pi and OpenCode SDK meeting agents are also separate components, available on Windows, Linux and macOS.
+On Windows x64 and Linux x86_64, Parakeet Unified, Cohere Transcribe and Qwen3-ASR share the bundled transcribe.cpp runtime, which uses Vulkan for GPU acceleration. Other speech runtimes are available in Models & engines. On Apple Silicon Macs, **Auto** runs Parakeet MLX on the Apple GPU through MLX, Parakeet and Nemotron through the **NVIDIA Speech GPU (Metal)** runtime, and Qwen3-ASR through PyTorch MPS. The Pi and OpenCode SDK meeting agents are also separate components, available on Windows, Linux and macOS.
 
 ## Updates
 
@@ -177,14 +177,16 @@ Choose **Settings → App → Appearance → Theme → Omarchy desktop** to foll
 | Parakeet | TDT 0.6B v3; Orukeet TDT 0.6B community adaptation | Windows x64 and Linux x86_64 CPU / NVIDIA GPU; Apple Silicon CPU / Apple GPU (Metal); Intel Mac CPU | Dictation with preview, uploads, meeting chunks |
 | Parakeet MLX | TDT 0.6B v3, MLX Community weights | Apple Silicon, macOS 14+: Apple GPU through Metal or CPU | Dictation with preview, uploads, meeting chunks |
 | Parakeet Unified | Unified EN 0.6B (native dictation preview); TDT-CTC 110M (compact, included in All-in-One installers), English | Windows x64 and Linux x86_64 CPU / GPU through Vulkan (NVIDIA, AMD, Intel) | Dictation with preview, uploads, meeting chunks |
+| Cohere Transcribe | Transcribe 2 Nano (450M; dictation preview); Transcribe 2 (2B). 14 languages, verbatim or clean text | Windows x64 and Linux x86_64 CPU / GPU through Vulkan (NVIDIA, AMD, Intel) | Dictation (preview on Nano), uploads, meeting chunks |
 | Qwen3-ASR | 0.6B, 1.7B; Fourier 2B (English, noncommercial, Windows/Linux) | Windows x64 / Linux x86_64 CPU or Vulkan GPU; Apple Silicon CPU or Apple GPU (MPS) for 0.6B / 1.7B | Dictation, uploads |
 | Nemotron Streaming | 3.5 ASR Streaming 0.6B | Windows x64 and Linux x86_64 CPU / NVIDIA GPU; Apple Silicon CPU / Apple GPU (Metal); Intel Mac CPU | Dictation with preview, uploads, meetings with native preview |
 | Moonshine | Streaming Small / Medium, English | Windows x64 CPU; Apple Silicon CPU, macOS 15+ | Dictation, uploads, meetings with native preview |
-| API | OpenAI: GPT-Transcribe; GPT-4o Transcribe, GPT-4o Mini Transcribe, and Whisper until OpenAI retires them on February 26, 2027. Groq: Whisper Large v3 / Turbo. Your own server: whatever it serves | OpenAI or Groq in the cloud (API key required), or an OpenAI-compatible speech server you run: Speaches, LocalAI, vLLM, whisper.cpp, or custom | Dictation, uploads |
+| API | OpenAI: GPT-Transcribe; GPT-4o Transcribe, GPT-4o Mini Transcribe, and Whisper until OpenAI retires them on February 26, 2027. Groq: Whisper Large v3 / Turbo. AssemblyAI: Dictation API. Cohere: Transcribe 2 / Transcribe 2 Nano. Your own server: whatever it serves | OpenAI, Groq, AssemblyAI or Cohere in the cloud (API key required), or an OpenAI-compatible speech server you run: Speaches, LocalAI, vLLM, whisper.cpp, or custom | Dictation, uploads |
 | Remote computer | Whichever engine the paired computer has selected | Another computer running OpenWhisper on your network | Dictation with that engine's preview, uploads, meetings with a supported host model |
 
 - **Models & engines:** Install both the model and its required runtime in **Settings → Models & storage → Models & engines**. Each entry shows its size, publisher, license, and download checks.
-- **Languages:** Choose a supported language or **Auto** for detection. Coverage varies by engine; Moonshine and Parakeet Unified are English-only. Language selection controls transcription, not translation.
+- **Languages:** Choose a supported language or **Auto** for detection. Coverage varies by engine; Moonshine and Parakeet Unified are English-only, and Cohere Transcribe lists its 14. Language selection controls transcription, not translation.
+- **Style:** Cohere Transcribe, on this computer or through Cohere's API, writes a **Verbatim** transcript or a **Clean** one without filler words and repetitions.
 - **Apple Silicon:** Choose **Auto** to use the Apple GPU where supported. See [GPU acceleration](#gpu-acceleration) for engine-specific support.
 
 See [speech model details](docs/speech-models.md) for language coverage, platform requirements, download verification, and Orukeet and Fourier 2B's license and validation status.
@@ -203,9 +205,9 @@ Click **Add selected**, then choose a model in **Voice model** or **Voice & spea
 
 ### Custom models for other engines
 
-Choose **Add custom… → Local speech model (GGUF / ORT / Safetensors)…** in **Settings → Models & storage → Models & engines** to use your own model file with Parakeet, Nemotron Streaming, Parakeet Unified, Qwen3-ASR, Moonshine or Parakeet MLX. **Runtime format** lists the formats with a runtime on this computer. Then choose the model for that engine in **Voice model** or **Voice & speakers**.
+Choose **Add custom… → Local speech model (GGUF / ORT / Safetensors)…** in **Settings → Models & storage → Models & engines** to use your own model file with Parakeet, Nemotron Streaming, Parakeet Unified, Cohere Transcribe, Qwen3-ASR, Moonshine or Parakeet MLX. **Runtime format** lists the formats with a runtime on this computer. Then choose the model for that engine in **Voice model** or **Voice & speakers**.
 
-- **Format:** the same kind of file the engine's own models use. Parakeet, Nemotron and Parakeet Unified load a `.gguf` file, as does Qwen3-ASR on Windows and Linux. Qwen3-ASR on a Mac loads a Safetensors model folder, Moonshine a folder of `.ort` files (choose Small or Medium), and Parakeet MLX a folder with `config.json` and Safetensors weights. OpenWhisper checks the format when you add it. A model the engine can't run fails when it loads, with the engine's message.
+- **Format:** the same kind of file the engine's own models use. Parakeet, Nemotron, Parakeet Unified and Cohere Transcribe load a `.gguf` file, as does Qwen3-ASR on Windows and Linux. Qwen3-ASR on a Mac loads a Safetensors model folder, Moonshine a folder of `.ort` files (choose Small or Medium), and Parakeet MLX a folder with `config.json` and Safetensors weights. OpenWhisper checks the format when you add it. A model the engine can't run fails when it loads, with the engine's message.
 - **Storage:** the model is used from where it is, without copying, and nothing is downloaded. Removing it keeps its files. If you move the file, add it again.
 - **Paired computers:** a host never offers its custom models to paired computers, and a paired computer can't switch the host to one.
 
@@ -294,4 +296,4 @@ Windows installers are not signed yet. We are applying for free code signing pro
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, validation, pull requests, and adding a provider or engine. Release history lives in [CHANGELOG.md](CHANGELOG.md). Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). Participation follows the [code of conduct](CODE_OF_CONDUCT.md).
 
-OpenWhisper builds on OpenAI Whisper, faster-whisper, NVIDIA NeMo-Speech.cpp, Qwen3-ASR, and Moonshine, with converted Whisper weights from Systran and Mobius Labs. The app source is [MIT licensed](LICENSE); model weights and dependencies retain their own licenses. See [Third-party notices](THIRD_PARTY_NOTICES.md).
+OpenWhisper builds on OpenAI Whisper, faster-whisper, NVIDIA NeMo-Speech.cpp, transcribe.cpp, Qwen3-ASR, Cohere Transcribe, and Moonshine, with converted Whisper weights from Systran and Mobius Labs. The app source is [MIT licensed](LICENSE); model weights and dependencies retain their own licenses. See [Third-party notices](THIRD_PARTY_NOTICES.md).

@@ -202,6 +202,7 @@ def host_models() -> list:
         WHISPER_BACKEND,
         model_supported_here,
         resolve_runtime,
+        runtime_outdated,
         selected_device,
     )
     from services.settings import settings_manager
@@ -217,7 +218,9 @@ def host_models() -> list:
             component, _device = resolve_runtime(
                 model.backend, selected_device(model.backend, settings)
             )
-            runtime_ready[model.backend] = is_installed(component)
+            runtime_ready[model.backend] = (
+                is_installed(component) and not runtime_outdated(model.backend)
+            )
         if runtime_ready[model.backend] and cache.is_cached(key):
             models.append({"family": model.backend, "model": key, "label": model.label})
     try:

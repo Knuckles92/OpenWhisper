@@ -154,6 +154,16 @@ def multilingual_engine_options() -> tuple[tuple[str, str, str], ...]:
             "Qwen3-ASR",
             "30 languages & Chinese dialects \u00b7 downloads runtime & model",
         ))
+    if "cohere_transcribe" in available:
+        from services.local_asr.catalog import backend_supported_here
+
+        # Only where transcribe.cpp runs: Windows x64 and Linux x86_64.
+        if backend_supported_here("cohere_transcribe"):
+            options.append((
+                "cohere_transcribe",
+                "Cohere Transcribe 2",
+                "14 languages \u00b7 downloads model",
+            ))
     return tuple(options)
 
 

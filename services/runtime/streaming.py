@@ -26,26 +26,60 @@ from transcriber import LocalWhisperBackend
 logger = logging.getLogger(__name__)
 
 PREVIEW_UNAVAILABLE_STATUS = (
-    "Live preview needs Local Whisper, Parakeet, Parakeet Unified, or Nemotron Streaming"
+    "Live preview needs Local Whisper, Parakeet, Parakeet Unified, "
+    "Cohere Transcribe 2 Nano, or Nemotron Streaming"
 )
 REMOTE_PREVIEW_UNAVAILABLE_STATUS = (
-    "Live preview needs Parakeet, Parakeet Unified, or Nemotron Streaming on {host}"
+    "Live preview needs Parakeet, Parakeet Unified, Cohere Transcribe 2 Nano, "
+    "or Nemotron Streaming on {host}"
 )
+#: For a model too slow to preview with, in an engine whose other models do.
+SLOW_MODEL_PREVIEW_STATUS = "Live preview needs a faster model than {model}, such as {faster}"
 
 
-def preview_unavailable_reason(backend_key: str, host: str = "", host_family: Optional[str] = None) -> str:
+def _slow_model_reason(family: str, model: Optional[str], host: str = "") -> str:
+    """Why ``model`` can't preview though its engine's other models do, or "".
+
+    Cohere Transcribe 2 is the case: Nano previews, the 2B model is too slow
+    on a CPU. No model named means the engine's own choice isn't known yet.
+    """
+    from services.local_asr.catalog import BUILTIN_MODELS, MODELS, model_supports
+
+    entry = MODELS.get(model) if model else None
+    if entry is None or entry.backend != family or model_supports(model, family, "preview"):
+        return ""
+    faster = next(
+        (other.label for other in BUILTIN_MODELS.values()
+         if other.backend == family and other.preview), "",
+    )
+    if not faster:
+        return PREVIEW_UNAVAILABLE_STATUS
+    reason = SLOW_MODEL_PREVIEW_STATUS.format(model=entry.label, faster=faster)
+    return f"{reason} on {host}" if host else reason
+
+
+def preview_unavailable_reason(
+    backend_key: str, host: str = "", host_family: Optional[str] = None,
+    model: Optional[str] = None,
+) -> str:
     """Why the dictation preview can't run on an engine, or "" when it can.
 
     ``backend_key`` is a ``config.MODEL_VALUE_MAP`` value. The Remote engine
     previews with whatever the host runs, so ``host_family`` decides; until
     it connects that isn't known, and setup checks again once it is.
+    ``model`` is the engine's selected model (the host's, for Remote), for
+    an engine where only some models preview.
     """
     if backend_key == "remote":
-        if host_family is None or host_family in config.STREAMING_PREVIEW_BACKENDS:
+        if host_family is None:
             return ""
+        if host_family in config.STREAMING_PREVIEW_BACKENDS:
+            return _slow_model_reason(host_family, model, host or "the paired computer")
         return REMOTE_PREVIEW_UNAVAILABLE_STATUS.format(host=host or "the paired computer")
-    if backend_key == "local_whisper" or backend_key in config.STREAMING_PREVIEW_BACKENDS:
+    if backend_key == "local_whisper":
         return ""
+    if backend_key in config.STREAMING_PREVIEW_BACKENDS:
+        return _slow_model_reason(backend_key, model)
     return PREVIEW_UNAVAILABLE_STATUS
 
 
@@ -317,6 +351,12 @@ class StreamingRuntime(QObject):
     @staticmethod
     def _unavailable_status(backend) -> str:
         host = getattr(backend, "host_name", "") if getattr(backend, "is_remote", False) else ""
+        family = getattr(backend, "backend_id", "") or ""
+        if family in config.STREAMING_PREVIEW_BACKENDS:
+            # The engine previews, so it is this model that can't.
+            slow = _slow_model_reason(family, getattr(backend, "model_name", None), host)
+            if slow:
+                return slow
         if host:
             return REMOTE_PREVIEW_UNAVAILABLE_STATUS.format(host=host)
         return PREVIEW_UNAVAILABLE_STATUS
