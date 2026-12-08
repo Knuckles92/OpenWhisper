@@ -74,7 +74,13 @@ _SPEECH_KEY_PREFIXES = (
 )
 
 _NEMO_BACKENDS = frozenset({"parakeet", "nemotron"})
-_TRANSCRIBE_BACKENDS = frozenset({"parakeet_unified", "qwen_asr"})
+_TRANSCRIBE_BACKENDS = frozenset({"parakeet_unified", "qwen_asr", "cohere_transcribe"})
+#: What a transcribe.cpp GGUF is called when it was added under the wrong engine.
+_TRANSCRIBE_MODEL_KINDS = {
+    "qwen_asr": "a Qwen3-ASR model",
+    "parakeet_unified": "a Parakeet model",
+    "cohere_transcribe": "a Cohere Transcribe model",
+}
 
 
 @dataclass(frozen=True)
@@ -91,7 +97,7 @@ class GgufInfo:
     #: "nemo", "transcribe_cpp", or "" when unknown/ambiguous.
     runtime: str = ""
     #: Best-guess OpenWhisper backend ID ("parakeet", "nemotron",
-    #: "parakeet_unified", "qwen_asr"), or "" when unknown.
+    #: "parakeet_unified", "qwen_asr", "cohere_transcribe"), or "" when unknown.
     suggested_backend: str = ""
     streaming: bool | None = None
     multilingual: bool | None = None
@@ -119,17 +125,14 @@ class GgufInfo:
                 f"{filename} is built for transcribe.cpp, not {engine}. "
                 f"Add it under {target} instead."
             )
-        if self.runtime == "transcribe_cpp" and self.suggested_backend:
-            if self.suggested_backend == "qwen_asr" and backend == "parakeet_unified":
-                return (
-                    f"{filename} is a Qwen3-ASR model and should be added under "
-                    f"{BACKENDS['qwen_asr']} instead of {engine}."
-                )
-            if self.suggested_backend == "parakeet_unified" and backend == "qwen_asr":
-                return (
-                    f"{filename} is a Parakeet model and should be added under "
-                    f"{BACKENDS['parakeet_unified']} instead of {engine}."
-                )
+        if (self.runtime == "transcribe_cpp" and backend in _TRANSCRIBE_BACKENDS
+                and self.suggested_backend in _TRANSCRIBE_MODEL_KINDS
+                and self.suggested_backend != backend):
+            # One runtime, but each engine prepares requests for its own models.
+            return (
+                f"{filename} is {_TRANSCRIBE_MODEL_KINDS[self.suggested_backend]} and should be "
+                f"added under {BACKENDS[self.suggested_backend]} instead of {engine}."
+            )
         return ""
 
     def describe_detected(self) -> str:
@@ -289,6 +292,8 @@ def suggest_backend_from_filename(filename: str) -> str:
     lowered = filename.lower()
     if "qwen" in lowered:
         return "qwen_asr"
+    if "cohere" in lowered and "transcribe" in lowered:
+        return "cohere_transcribe"
     if "nemotron" in lowered:
         return "nemotron"
     if "unified" in lowered or "110m" in lowered or "tdt_ctc" in lowered or "tdt-ctc" in lowered:
@@ -336,6 +341,15 @@ def inspect_gguf(path: str | Path) -> GgufInfo:
             valid_magic=True, version=version, architecture=arch, name=name,
             prefixes=sorted_prefixes, kind="speech", runtime="transcribe_cpp",
             suggested_backend="qwen_asr", streaming=False, multilingual=True,
+        )
+
+    # 2b. Cohere Transcribe (transcribe.cpp). "stt." marks a transcribe.cpp
+    # speech file; Cohere's text models are "cohere2" and "command-r".
+    if arch == "cohere_v2" or (arch.startswith("cohere") and "stt." in prefixes):
+        return GgufInfo(
+            valid_magic=True, version=version, architecture=arch, name=name,
+            prefixes=sorted_prefixes, kind="speech", runtime="transcribe_cpp",
+            suggested_backend="cohere_transcribe", streaming=False, multilingual=True,
         )
 
     # 3. Nemotron Streaming (NeMo-Speech.cpp)

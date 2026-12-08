@@ -21,6 +21,7 @@ from services.local_asr.catalog import (
     MODELS,
     TRANSCRIBE_RUNTIME,
     resolve_runtime,
+    runtime_outdated,
     selected_device,
     selected_model,
 )
@@ -149,6 +150,11 @@ class LocalSpeechBackend(TranscriptionBackend):
         self.runtime_component = component
         if not is_installed(component):
             self._explain_missing_runtime(component, device)
+            return
+        if runtime_outdated(self.backend_id):
+            # An older runtime can't read this engine's models, and its own
+            # error for that names an architecture, not what to do.
+            self.last_error = f"Update the transcribe.cpp runtime in Downloads to use {self.name}."
             return
         model = MODELS[self.model_name]
         if model.custom and not cache.is_cached(self.model_name):
@@ -339,8 +345,25 @@ class LocalSpeechBackend(TranscriptionBackend):
                 self._process.request("cancel_stream", session=session, timeout=10)
 
     def _recognize(self, audio: np.ndarray, language=None, phrases=()) -> dict:
-        options = {"phrases": list(phrases)} if phrases else {}
+        options: dict = {"phrases": list(phrases)} if phrases else {}
+        style = self.transcript_style()
+        if style:
+            options["transcript_style"] = style
         return self._request_audio("transcribe", audio, language, **options)
+
+    def transcript_style(self) -> str:
+        """The saved transcript style for a model that writes more than one, else "".
+
+        A remote engine's host applies its own setting, so none is sent to it.
+        """
+        model = MODELS.get(self.model_name)
+        if self.is_remote or model is None or not model.transcript_styles:
+            return ""
+        from services.settings import SettingsKey
+
+        return SettingsKey.TRANSCRIPT_STYLE.read(
+            self._read_settings((SettingsKey.TRANSCRIPT_STYLE,))
+        )
 
     def recognize(self, audio: np.ndarray, language=None, phrases=()) -> dict:
         """One window's raw worker result, ``{text, segments}``.

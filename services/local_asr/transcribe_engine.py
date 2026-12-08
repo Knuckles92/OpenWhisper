@@ -15,6 +15,8 @@ _SAMPLE_RATE = 16000
 STREAM_GEOMETRY = dict(left_ms=5600, chunk_ms=1040, right_ms=1040)
 #: transcribe.cpp log levels worth a line in openwhisper.log: warn and error.
 _LOGGED_LEVELS = (2, 3)
+#: The transcript styles a request may name; anything else is the model's own.
+TRANSCRIPT_STYLES = ("verbatim", "clean")
 
 
 class GpuUnavailable(RuntimeError):
@@ -58,6 +60,11 @@ class TranscribeRecognizer:
     silently starting over without the speech before them.
     """
 
+    #: What the loaded model reports about itself; these stand until a load says more.
+    _languages: tuple = ()
+    _detects_language = False
+    transcript_styles = False
+
     def __init__(
         self,
         runtime: str,
@@ -98,20 +105,45 @@ class TranscribeRecognizer:
         if gpu is not None:
             self.gpu_name = gpu.description
         self.session = self.model.session()
+        capabilities = getattr(self.model, "capabilities", None)
+        #: The codes the model takes, and whether it detects one when given none.
+        self._languages = tuple(getattr(capabilities, "languages", None) or ())
+        self._detects_language = bool(getattr(capabilities, "supports_language_detect", False))
+        #: Whether a request may choose a verbatim or a clean transcript
+        #: (Cohere Transcribe 2). A runtime too old to say has none to offer.
+        self.transcript_styles = _supports(self.model, "transcript_style")
         self._stream = None
         self._stream_key = None
         #: Stream keys ended by a decode or a newer stream; they stay refused
         #: until the caller cancels them.
         self._interrupted = set()
 
-    def transcribe(self, samples, language=None):
+    def _language(self, language):
+        """``language`` as the model takes it; None has it detect the language.
+
+        transcribe.cpp refuses "auto" and any code the model doesn't list.
+        A model that detects languages gets none instead, so a language it
+        doesn't cover (a meeting set to Russian on Cohere Transcribe) is
+        still transcribed as whatever it hears.
+        """
         if self._english_only:
-            language = english(language)
+            return english(language)
+        if not language or language.casefold() == "auto":
+            return None
+        if self._detects_language and self._languages and language not in self._languages:
+            return None
+        return language
+
+    def transcribe(self, samples, language=None, *, transcript_style=None):
+        language = self._language(language)
         self._end_stream(interrupted=True)
         if not samples:
             return dict(text="", segments=[])
+        options = {}
+        if transcript_style in TRANSCRIPT_STYLES and self.transcript_styles:
+            options["transcript_style"] = transcript_style
         try:
-            result = self.session.run(samples, language=language)
+            result = self.session.run(samples, language=language, **options)
         except self._tc.InputTooShort:
             return dict(text="", segments=[])
         text = result.text.strip()
@@ -126,8 +158,7 @@ class TranscribeRecognizer:
         stream's committed words plus its tentative tail. The first push for
         a key opens its stream; ``finish`` flushes the lookahead and closes it.
         """
-        if self._english_only:
-            language = english(language)
+        language = self._language(language)
         if key in self._interrupted:
             raise RuntimeError("The live preview stopped for a transcription.")
         if self._stream_key != key:
@@ -224,6 +255,14 @@ def _word_segment(words: list[dict], next_start: float, duration: float) -> dict
         limit = min(duration, next_start) if next_start > start else duration
         end = min(limit, start + _MIN_SEGMENT_SPAN_S)
     return dict(text=" ".join(w["text"] for w in words), start=start, end=end)
+
+
+def _supports(model, feature: str) -> bool:
+    try:
+        return bool(model.supports(feature))
+    except Exception:
+        # A binding from before the feature existed has no such question.
+        return False
 
 
 def _log(level, message):

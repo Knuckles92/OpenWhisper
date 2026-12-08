@@ -599,13 +599,23 @@ class TranscriptionTabBase(QWidget):
         """Why the selected engine can't preview, or "" when it can."""
         from services.runtime.streaming import preview_unavailable_reason
 
+        from services.local_asr.catalog import BACKENDS, selected_model
+
         backend = config.MODEL_VALUE_MAP.get(self.current_model, "local_whisper")
         models = self._remote_models
         current = models.current if models is not None else None
+        if backend == "remote":
+            model = current.model if current is not None else None
+        elif backend in BACKENDS:
+            # Some engines preview with one model and not another.
+            model = selected_model(backend, settings_manager.load_all_settings())
+        else:
+            model = None
         return preview_unavailable_reason(
             backend,
             host=models.host if models is not None else "",
             host_family=current.family if current is not None else None,
+            model=model,
         )
 
     def _sync_live_preview(self) -> None:
@@ -709,6 +719,8 @@ class TranscriptionTabBase(QWidget):
     def _on_local_engine_settings_changed(self) -> None:
         backend_id = config.MODEL_VALUE_MAP.get(self.current_model, "local_whisper")
         self._update_runtime_badge(backend_id)
+        # Another model of the same engine may or may not preview.
+        self._sync_live_preview()
         self.engine_settings_changed.emit()
 
     def _on_backend_changed(self, _label: str):

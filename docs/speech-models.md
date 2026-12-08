@@ -4,7 +4,7 @@ See the [speech model comparison](../README.md#speech-models) for supported back
 
 ## Languages
 
-Optional local engines offer English, Russian, Spanish, French, Portuguese, Mandarin, and **Auto** where supported. Parakeet and Orukeet omit Mandarin; Moonshine, Parakeet Unified, and Fourier 2B are English-only. Qwen3-ASR 0.6B and 1.7B support all the listed presets. Nemotron includes Mandarin in its broader coverage tier, though accuracy may vary. **Auto** detects other languages supported by the selected model. Language selection transcribes speech; it does not translate it. Paired computers show the choices supported by the host engine.
+Optional local engines offer English, Russian, Spanish, French, Portuguese, Mandarin, and **Auto** where supported. Parakeet and Orukeet omit Mandarin; Moonshine, Parakeet Unified, and Fourier 2B are English-only. Qwen3-ASR 0.6B and 1.7B support all the listed presets. Nemotron includes Mandarin in its broader coverage tier, though accuracy may vary. Cohere Transcribe lists its own 14 languages instead (see [Cohere Transcribe](#cohere-transcribe)). **Auto** detects other languages supported by the selected model. Language selection transcribes speech; it does not translate it. Paired computers show the choices supported by the host engine.
 
 ## Downloads and platform notes
 
@@ -25,6 +25,23 @@ Two English models run on this engine:
 - **Live preview:** On **Parakeet Unified EN 0.6B**, live preview follows the model's own stream instead of re-decoding 3-second windows. Words appear about 2 seconds into speaking, short dictations included. In a 2026-10-31 test on a GTX 1050 Ti, 16% of the words in its live text were wrong, against 55% for Parakeet v3's preview. On **Parakeet TDT-CTC 110M**, live preview re-decodes short windows with the same loaded model (no extra download).
 - **Final text:** The saved recording is decoded at the end, as with Parakeet v3. On Parakeet Unified EN 0.6B, a dictation of 30 seconds or more pastes the stream's own final text instead, if the stream heard all of the recording (ready about 0.3 seconds after you stop).
 - **Validated:** Windows x64 on the CPU and on an RTX 2060 through Vulkan, and Linux x86_64 on the CPU. A Linux GPU through Vulkan has not been validated with the release libraries. Both Parakeet Unified EN 0.6B and Parakeet TDT-CTC 110M support Meeting Mode chunks and windowed live preview (meetings use windowed preview rather than native streaming because transcribe.cpp allows one active stream per loaded model).
+
+## Cohere Transcribe
+
+Cohere's Transcribe 2 models (released 2026-12-07, Apache-2.0) run on the same transcribe.cpp runtime as Parakeet Unified, on Windows x64 and Linux x86_64. They are not available as local models on macOS; [Cohere's API](#api-transcription-servers) runs the same models from any platform.
+
+- **Cohere Transcribe 2 Nano (528 MB Q8, 456M parameters)** — the engine's default: about 15x real time on a 4-core CPU, with live preview. From [handy-computer's GGUF conversion](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) of [Cohere's model](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano).
+- **Cohere Transcribe 2 (2.35 GB Q8, 2.1B parameters)** — the most accurate open model on the Open ASR Leaderboard at release (4.97% mean WER over its nine English sets, as Cohere reports; Nano 5.77%). About 4x real time on a 4-core CPU, so it is best suited to a GPU. From [handy-computer's GGUF conversion](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) of [Cohere's model](https://huggingface.co/CohereLabs/cohere-transcribe-2.0).
+
+- **Languages:** Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese, or **Auto** to detect which. Detection is less reliable on clips under about four seconds, so choose the language when you dictate in one. The model refuses any other language, so a request for one (a meeting set to Russian, for example) is detected instead.
+- **Style:** **Verbatim** (the default) keeps every word as spoken. **Clean** leaves out filler words and repetitions: "So, um, I I think we should, uh, ship it on Monday" becomes "So, I think we should ship it on Monday." The Style field beside Language applies to dictation, uploads and meetings, and to Cohere's API. Changing it reloads nothing.
+- **Meetings:** the models time every word, so meeting chunks get sentence-level segments. There is no live meeting preview.
+- **Live preview:** on Nano, live preview re-decodes short windows with the loaded model. Transcribe 2 has none: a 3-second window took 0.8 seconds on a 4-core CPU against 0.23 seconds for Nano, and it has not been measured on a GPU.
+- **Device:** **Auto** uses a dedicated GPU from any vendor through Vulkan, else the CPU.
+- **Runtime:** needs transcribe.cpp 0.6.0, which the Windows and Linux installers include. A runtime downloaded by an earlier OpenWhisper shows **Update available** in **Downloads**; until it is updated, choosing a Cohere model asks for that update and Parakeet and Qwen3-ASR keep working as before.
+- **Not supported by the models:** translation, speaker labels, custom vocabulary (dictionary words still apply after recognition), and streaming.
+- **Other quantizations:** add another `.gguf` from the same repositories (Q4_K_M to F16) with **Add custom… → Local speech model** and the **Cohere Transcribe GGUF** format.
+- **Validated:** Linux x86_64 on the CPU, with the release libraries (2026-12-08): both models through dictation-style decodes, file decodes, meeting segments, both styles, and English, German, Japanese, Chinese, Korean and Arabic samples. Windows and Vulkan GPUs have not been validated with these models.
 
 ## Qwen3-ASR
 
@@ -50,13 +67,14 @@ After installation, local transcription runs on this computer. Downloading conne
 
 ## API transcription servers
 
-The **API** engine uploads each recording to a server that speaks OpenAI's `POST /audio/transcriptions` or AssemblyAI's Dictation API (`POST /v1/transcribe`). Choose **API** as the recording engine on **Dictation → Voice model**, then pick a **Server** and **Model** there or in the main window. OpenAI stays the default, so existing settings keep sending audio where they did.
+The **API** engine uploads each recording to a server that speaks OpenAI's `POST /audio/transcriptions`, AssemblyAI's Dictation API (`POST /v1/transcribe`) or Cohere's Audio Transcriptions API (`POST /v2/audio/transcriptions`). Choose **API** as the recording engine on **Dictation → Voice model**, then pick a **Server** and **Model** there or in the main window. OpenAI stays the default, so existing settings keep sending audio where they did.
 
 | Server | Preset address | Key | Models listed |
 | --- | --- | --- | --- |
 | OpenAI | `api.openai.com` | `OPENAI_API_KEY` | OpenAI's transcription models, with their retirement dates |
 | Groq | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | `whisper-large-v3-turbo` (default) and `whisper-large-v3` |
 | AssemblyAI | `https://dictation.assemblyai.com/v1` | `ASSEMBLYAI_API_KEY` | `Cleaned (default)` (`llm_response`, falling back to `text`) and `Verbatim` (`text`) |
+| Cohere | `https://api.cohere.com/v2` | `COHERE_API_KEY` | `Transcribe 2` (`cohere-transcribe-2.0`, default) and `Transcribe 2 Nano` (`cohere-transcribe-2.0-nano`) |
 | Speaches | `http://127.0.0.1:8000/v1` | none | The speech models the server has downloaded |
 | LocalAI | `http://127.0.0.1:8080/v1` | none | Installed models with the transcript capability |
 | vLLM | `http://127.0.0.1:8000/v1` | none | The models `vllm serve` is running, for example `openai/whisper-large-v3-turbo` |
@@ -66,8 +84,9 @@ The **API** engine uploads each recording to a server that speaks OpenAI's `POST
 - **Edit server…** changes a self-hosted preset's or the Custom slot's address, API key variable and model id. An address without a path gets `/v1`; addresses with credentials or query parameters are refused. Speaches and vLLM share port 8000, and LocalAI and whisper.cpp share 8080, so change one when you run both.
 - whisper.cpp's `whisper-server` answers on `/inference` unless it is started with `--inference-path /v1/audio/transcriptions`, so start it with that flag. It assumes English when no language is sent, so OpenWhisper sends `language: auto` when you have not chosen one.
 - Dictionary words go as a `prompt` and the language as `language` to OpenAI-compatible servers, except OpenAI's `gpt-transcribe` (`keywords` and `languages`) and AssemblyAI's Dictation API (`keyterms_prompt` and `language_codes` in the JSON `config` part). A request whose hints are rejected (HTTP 400 or 422) is retried once without them.
+- Cohere takes no dictionary words. Every request names a language, which Cohere requires: one of the models' 14, or `auto` to detect it (also for a language the models don't cover). The **Style** field beside Model sends `transcript_mode=clean` when set to **Clean**. Cohere accepts FLAC, MP3, MPEG, MPGA, OGG and WAV files; any other type, such as M4A, is decoded on this computer and uploaded as WAV.
 - Recordings over 23 MB are split into pieces and uploaded separately, on every server.
-- Each upload waits up to 120 seconds for an answer from a hosted service (OpenAI, Groq, AssemblyAI, a Custom server elsewhere), and up to 600 seconds from a server you run (any self-hosted preset, or any address on this computer), which may load the model on the first request or run on a CPU. Cancel stops an upload at once.
+- Each upload waits up to 120 seconds for an answer from a hosted service (OpenAI, Groq, AssemblyAI, Cohere, a Custom server elsewhere), and up to 600 seconds from a server you run (any self-hosted preset, or any address on this computer), which may load the model on the first request or run on a CPU. Cancel stops an upload at once.
 - Audio sent to a server on `localhost` or `127.0.0.1` stays on this computer; anything else is uploaded to that host. The Server field and **Settings → App → API keys** name the destination and which key goes where.
 
 Meeting speaker identification is separate: on-device labels (WeSpeaker) are the default, and the optional cloud pass always uses OpenAI's diarization model with the OpenAI key, whichever server dictation uses.

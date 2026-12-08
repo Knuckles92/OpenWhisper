@@ -52,6 +52,7 @@ _ENGINE_COLORS: Dict[str, tuple[str, str]] = {
     "nemotron": ("Nemotron", "244, 114, 182"),
     "moonshine": ("Moonshine", "251, 146, 60"),
     "parakeet_mlx": ("Parakeet MLX", "45, 212, 191"),
+    "cohere_transcribe": ("Cohere Transcribe", "255, 120, 89"),
 }
 
 

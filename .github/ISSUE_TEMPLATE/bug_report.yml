@@ -40,11 +40,13 @@ body:
         - Not applicable / unsure
         - Local Whisper
         - Parakeet
+        - Cohere Transcribe
         - Qwen3-ASR
         - Nemotron Streaming
         - Moonshine
         - API engine: OpenAI
         - API engine: Groq
+        - API engine: Cohere
         - API engine: Speaches
         - API engine: LocalAI
         - API engine: vLLM

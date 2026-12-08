@@ -1,20 +1,32 @@
 """Common language presets and the pinned runtimes' language contracts."""
 from __future__ import annotations
 
+#: Every code a Language field may list, with its name.
 LANGUAGE_LABELS = {
     "en": "English", "ru": "Russian", "es": "Spanish", "fr": "French",
-    "pt": "Portuguese", "zh": "Mandarin", "auto": "Auto",
+    "pt": "Portuguese", "zh": "Mandarin", "de": "German", "it": "Italian",
+    "nl": "Dutch", "pl": "Polish", "ar": "Arabic", "ja": "Japanese",
+    "ko": "Korean", "vi": "Vietnamese", "el": "Greek", "auto": "Auto",
 }
+#: The short list offered for engines that cover many more languages than a
+#: field can hold (Qwen, Nemotron, a custom multilingual model).
+PRESET_LANGUAGES = ("en", "ru", "es", "fr", "pt", "zh", "auto")
+#: Cohere Transcribe 2's 14 languages, then detection.
+COHERE_LANGUAGES = (
+    "en", "es", "fr", "de", "it", "pt", "nl", "pl", "ar", "zh", "ja", "ko", "vi", "el", "auto",
+)
 
 # Parakeet v3 / Orukeet cover 25 European languages. Qwen covers 30;
 # Nemotron includes zh-CN in its broader coverage tier. Moonshine is English-only.
+# Cohere Transcribe 2 covers exactly its 14 and refuses a request for any other.
 _BACKEND_LANGUAGES = {
     "parakeet": ("en", "ru", "es", "fr", "pt", "auto"),
     "parakeet_mlx": ("auto",),
-    "qwen_asr": tuple(LANGUAGE_LABELS),
-    "nemotron": tuple(LANGUAGE_LABELS),
+    "qwen_asr": PRESET_LANGUAGES,
+    "nemotron": PRESET_LANGUAGES,
     "moonshine": ("en",),
     "parakeet_unified": ("en",),
+    "cohere_transcribe": COHERE_LANGUAGES,
 }
 
 
@@ -71,5 +83,17 @@ def qwen_language_name(language: str | None) -> str | None:
 
 
 def native_language_code(backend: str, language: str | None) -> str | None:
+    if backend == "cohere_transcribe":
+        return cohere_language_code(language)
     # The pinned Nemotron GGUF has zh-CN / zh-TW prompts, but no bare zh.
     return "zh-CN" if backend == "nemotron" and language == "zh" else language
+
+
+def cohere_language_code(language: str | None) -> str | None:
+    """Cohere Transcribe's code for ``language``; None asks it to detect.
+
+    The model refuses a language outside its 14, so one it doesn't cover (a
+    meeting set to Russian, say) is detected instead of failing the decode.
+    """
+    code = (language or "").replace("_", "-").split("-", 1)[0].lower()
+    return code if code != "auto" and code in COHERE_LANGUAGES else None

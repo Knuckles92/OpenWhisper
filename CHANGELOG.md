@@ -7,6 +7,21 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Added
+
+- **Cohere Transcribe 2 and Transcribe 2 Nano as local speech models.** Cohere's new open models (released 2026-12-07, Apache-2.0) run on the bundled transcribe.cpp runtime on Windows x64 and Linux x86_64, on the CPU or a Vulkan GPU, for dictation, uploads, meetings and Host Mode. They cover 14 languages with automatic detection, time every word for meeting segments, and return nothing for silence. Nano (528 MB) is the default and supports live preview; Transcribe 2 (2.35 GB) is the most accurate open model on the Open ASR Leaderboard at release. Other quantizations can be added as custom models.
+- **Verbatim or clean transcripts.** A new **Style** field for Cohere Transcribe chooses between every word as spoken and a transcript without filler words and repetitions. It applies to the local models and to Cohere's API, and changing it reloads nothing.
+- **Cohere as an API transcription server.** Choose **API → Cohere** to upload recordings to Cohere's Audio Transcriptions API with a `COHERE_API_KEY`, using Transcribe 2 or Transcribe 2 Nano. File types Cohere does not accept, such as M4A, are converted to WAV before upload.
+
+### Changed
+
+- **transcribe.cpp runtime updated from 0.4.1 to 0.6.0.** Needed for Cohere Transcribe; Parakeet Unified, Parakeet TDT-CTC 110M and Qwen3-ASR run on it as before. Installers include it. A runtime downloaded earlier shows **Update available** in **Downloads**, and choosing a Cohere model before updating asks for the update instead of failing to load.
+- **Live preview says when it is the model, not the engine, that can't preview.** Cohere Transcribe 2 points to Nano.
+
+### Fixed
+
+- **A multilingual custom model on Parakeet Unified no longer fails when its language is Auto or one it lacks.** transcribe.cpp refuses "auto" and any language a model doesn't list, such as Mandarin for Parakeet v3; a model that detects languages is now asked to detect instead.
+
 ## [2.9.07] - 2026-12-06
 
 ### Added

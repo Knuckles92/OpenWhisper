@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+from services.local_asr.languages import COHERE_LANGUAGES
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,9 @@ class SpeechModel:
     path: str = ""
     #: Optional language-scope override for custom models (None uses backend/languages default).
     multilingual: bool | None = None
+    #: Whether the model writes a clean transcript (fillers and repeated
+    #: words left out) as well as a verbatim one; the Style field chooses.
+    transcript_styles: bool = False
 
 
 def is_english_only_model(model: SpeechModel) -> bool:
@@ -127,6 +133,20 @@ BUILTIN_MODELS = {
             language_codes=("en",), meeting=True,
             warmup=True, incremental=True, preview=True,
         ),
+        SpeechModel(
+            "cohere-transcribe-2.0-nano", "cohere_transcribe", "Cohere Transcribe 2 Nano",
+            "Fast multilingual dictation and meetings", "Apache-2.0", "14 languages",
+            family="cohere", platforms=("win_amd64", "linux_x86_64"),
+            language_codes=COHERE_LANGUAGES, meeting=True, transcript_styles=True,
+            warmup=True, incremental=True, preview=True,
+        ),
+        SpeechModel(
+            "cohere-transcribe-2.0", "cohere_transcribe", "Cohere Transcribe 2",
+            "Accuracy-focused multilingual transcription", "Apache-2.0", "14 languages",
+            family="cohere", platforms=("win_amd64", "linux_x86_64"),
+            language_codes=COHERE_LANGUAGES, meeting=True, transcript_styles=True,
+            warmup=True, incremental=True,
+        ),
     )
 }
 
@@ -176,6 +196,7 @@ BACKENDS = {
     "moonshine": "Moonshine",
     "parakeet_mlx": "Parakeet MLX",
     "parakeet_unified": "Parakeet Unified",
+    "cohere_transcribe": "Cohere Transcribe",
 }
 #: Backend id of the built-in faster-whisper family, which is not in MODELS.
 WHISPER_BACKEND = "local_whisper"
@@ -184,6 +205,7 @@ WHISPER_FAMILY = "whisper"
 MODEL_FAMILIES: Mapping[str, str] = {
     "parakeet": "Parakeet",
     WHISPER_FAMILY: "Whisper",
+    "cohere": "Cohere Transcribe",
     "qwen": "Qwen3-ASR",
     "nemotron": "Nemotron",
     "moonshine": "Moonshine",
@@ -193,6 +215,7 @@ BACKEND_FAMILIES: Mapping[str, str] = {
     "parakeet": "parakeet",
     "parakeet_unified": "parakeet",
     "parakeet_mlx": "parakeet",
+    "cohere_transcribe": "cohere",
     "qwen_asr": "qwen",
     "nemotron": "nemotron",
     "moonshine": "moonshine",
@@ -204,8 +227,14 @@ ALL_IN_ONE_MODEL = "parakeet-110m-en"
 MLX_RUNTIME = "asr-parakeet-mlx"
 #: NeMo-Speech.cpp's Metal release: Parakeet and Nemotron on the Apple GPU.
 NVIDIA_METAL_RUNTIME = "asr-nvidia-metal"
-#: Shared CPU and Vulkan runtime for Parakeet Unified and Qwen on x64.
+#: Shared CPU and Vulkan runtime for Parakeet Unified, Cohere Transcribe and Qwen on x64.
 TRANSCRIBE_RUNTIME = "asr-transcribe"
+#: Backends that only ever run on transcribe.cpp; Qwen does on x64.
+_TRANSCRIBE_ONLY_BACKENDS = ("parakeet_unified", "cohere_transcribe")
+#: The first transcribe.cpp release that reads a backend's models. Cohere
+#: Transcribe 2 (its ``cohere_v2`` architecture) arrived in 0.6.0; a runtime
+#: installed before that still runs Parakeet and Qwen.
+_MIN_TRANSCRIBE_RELEASE = {"cohere_transcribe": (0, 6, 0)}
 RUNTIME_IDS = (
     "asr-nvidia-cpu", "asr-nvidia-cuda", "asr-nvidia-vulkan", NVIDIA_METAL_RUNTIME,
     "asr-qwen", "asr-moonshine", MLX_RUNTIME, TRANSCRIBE_RUNTIME,
@@ -265,7 +294,7 @@ def backend_supported_here(backend: str, platform_tag: str | None = None) -> boo
 def _runtime_id_for_platform(backend: str, platform_tag: str) -> str:
     if backend == "parakeet_mlx":
         return MLX_RUNTIME
-    if backend == "parakeet_unified":
+    if backend in _TRANSCRIBE_ONLY_BACKENDS:
         return TRANSCRIBE_RUNTIME
     if backend == "qwen_asr":
         return TRANSCRIBE_RUNTIME if platform_tag in ("win_amd64", "linux_x86_64") else "asr-qwen"
@@ -292,9 +321,9 @@ def supported_families(platform_tag: str | None = None) -> tuple[str, ...]:
     from config import parakeet_mlx_supported
 
     order = (
-        ("parakeet", WHISPER_FAMILY, "qwen", "nemotron", "moonshine")
+        ("parakeet", WHISPER_FAMILY, "cohere", "qwen", "nemotron", "moonshine")
         if parakeet_mlx_supported()
-        else ("parakeet", WHISPER_FAMILY, "qwen", "nemotron", "moonshine")
+        else ("parakeet", WHISPER_FAMILY, "cohere", "qwen", "nemotron", "moonshine")
     )
     return tuple(
         family for family in order
@@ -307,7 +336,7 @@ def model_runtime_label(model_name: str, backend: str = "") -> str:
     owner = backend or backend_of(model_name)
     if owner == WHISPER_BACKEND:
         return "faster-whisper"
-    if owner == "parakeet_unified":
+    if owner in _TRANSCRIBE_ONLY_BACKENDS:
         return "transcribe.cpp"
     if owner == "qwen_asr":
         return "transcribe.cpp" if uses_transcribe_cpp("qwen_asr") else "PyTorch"
@@ -401,7 +430,7 @@ def apple_silicon() -> bool:
 
 
 def uses_transcribe_cpp(backend: str) -> bool:
-    if backend == "parakeet_unified":
+    if backend in _TRANSCRIBE_ONLY_BACKENDS:
         return True
     if backend != "qwen_asr":
         return False
@@ -518,7 +547,36 @@ def gpu_runtime_offer(model_name: str, settings: dict) -> str | None:
     return component
 
 
+def _release(version: object) -> tuple[int, ...]:
+    """The leading release numbers of a runtime version: "0.6.0-linux" is (0, 6, 0)."""
+    match = re.match(r"\d+(?:\.\d+)*", str(version or ""))
+    return tuple(int(part) for part in match.group().split(".")) if match else ()
+
+
+def runtime_outdated(backend: str) -> bool:
+    """Whether the installed transcribe.cpp runtime predates ``backend``'s models.
+
+    A runtime downloaded by an earlier app version stays until it is updated
+    in Downloads. False when none is installed (that is a missing runtime),
+    and for a version that can't be read, which the load itself then judges.
+    """
+    minimum = _MIN_TRANSCRIBE_RELEASE.get(backend)
+    if minimum is None:
+        return False
+    from services.update.components import is_installed, read_manifest
+
+    if not is_installed(TRANSCRIBE_RUNTIME):
+        return False
+    installed = _release((read_manifest(TRANSCRIBE_RUNTIME) or {}).get("version"))
+    return bool(installed) and installed < minimum
+
+
 def missing_runtime(model_name: str, settings: dict) -> str | None:
+    """The runtime to install before ``model_name`` can load, or None.
+
+    Also the installed one when it is too old for the model: installing it
+    again brings the pinned release.
+    """
     from services.update.components import (
         catalog_entry_for_platform, check_compatibility, component_is_published, is_installed,
     )
@@ -527,7 +585,9 @@ def missing_runtime(model_name: str, settings: dict) -> str | None:
     if model is None:
         return None
     component, _device = resolve_runtime(model.backend, selected_device(model.backend, settings))
-    if not component_is_published(component) or is_installed(component):
+    if not component_is_published(component):
+        return None
+    if is_installed(component) and not runtime_outdated(model.backend):
         return None
     # Never offer a runtime this computer cannot load, such as Moonshine's
     # macOS 15 build on macOS 14.
