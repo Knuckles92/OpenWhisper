@@ -283,6 +283,82 @@ def test_host_stats_requests_only_fallback_when_zero_words():
     assert week.bars[-1][1] == 1
 
 
+# ---- one day's transcriptions, as the Host Mode page counts them ----
+
+
+def _served_at(hour: int, minute: int = 0, day: date = TODAY, **fields) -> float:
+    """Save a transcription at that Pacific wall time; its epoch seconds."""
+    hs = _host_stats()
+    moment = datetime(day.year, day.month, day.day, hour, minute, tzinfo=PACIFIC)
+    row = {"kind": hs.TRANSCRIBE_KIND, "device_id": "dev-mac", "device_name": "MacBook Pro",
+           "audio_seconds": 10.0, "host_seconds": 0.5, **fields}
+    hs.record(timestamp=moment.astimezone(UTC).isoformat(), **row)
+    return moment.timestamp()
+
+
+def test_a_host_day_is_the_local_days_transcriptions():
+    hs = _host_stats()
+    hs.reset()
+    _served_at(9, 5)
+    _served_at(9, 10, device_id="dev-win", device_name="Work PC",
+               audio_seconds=30.0, host_seconds=1.0)
+    newest = _served_at(9, 40)
+    _served_at(10, 20, success=False)
+    # Already the 6th in UTC, but still the evening of the 5th here.
+    _served_at(23, 30, day=TODAY - timedelta(days=1))
+    _served_at(0, 10, day=TODAY + timedelta(days=1))
+    _served_at(9, 0, kind=hs.TEXT_CLEANUP_KIND)  # Not a transcription.
+
+    day = hs.load_day(TODAY, PACIFIC)
+    assert day.day == TODAY
+    assert day.transcriptions == 3 and day.failed == 1
+    assert day.audio_seconds == pytest.approx(50.0)
+    assert day.host_seconds == pytest.approx(2.0)
+    assert day.computers == {
+        "dev-mac": hs.ComputerDay(transcriptions=2, audio_seconds=20.0, last_at=newest),
+        "dev-win": hs.ComputerDay(transcriptions=1, audio_seconds=30.0,
+                                  last_at=newest - 30 * 60),
+    }
+    # Oldest first, however the rows were saved.
+    assert day.speeds(24) == pytest.approx((20.0, 30.0, 20.0))
+    assert day.speeds(2) == pytest.approx((30.0, 20.0))
+    assert hs.load_day(TODAY + timedelta(days=2), PACIFIC).transcriptions == 0
+
+
+def test_a_host_days_bars_are_quarter_hours_up_to_now():
+    hs = _host_stats()
+    hs.reset()
+    _served_at(0, 5)
+    _served_at(9, 5)
+    _served_at(9, 10)
+    _served_at(9, 40)
+    day = hs.load_day(TODAY, PACIFIC)
+
+    def at(hour, minute):
+        return datetime(TODAY.year, TODAY.month, TODAY.day, hour, minute, tzinfo=PACIFIC).timestamp()
+
+    # Quiet stretches included, ending with the quarter hour now is in.
+    bars = day.per_quarter_hour(at(10, 1))
+    assert len(bars) == hs.DAY_BARS and bars[-5:] == (2, 0, 1, 0, 0) and sum(bars) == 3
+    # Time moves the bars along without another read.
+    assert day.per_quarter_hour(at(13, 16)) == (1,) + (0,) * (hs.DAY_BARS - 1)
+    assert sum(day.per_quarter_hour(at(13, 31))) == 0
+    # None from before the day began.
+    assert day.per_quarter_hour(at(0, 20)) == (1, 0)
+
+
+def test_a_host_day_reads_a_backfilled_records_local_wall_time():
+    hs = _host_stats()
+    hs.reset()
+    # Remote records stored before Host Stats kept their own stamps, some naive.
+    hs.record(kind=hs.TRANSCRIBE_KIND, device_id="dev-mac", timestamp="2026-10-06T00:05:00")
+    hs.record(kind=hs.TRANSCRIBE_KIND, device_id="dev-mac", timestamp="2026-10-05T23:55:00")
+    hs.record(kind=hs.TRANSCRIBE_KIND, device_id="dev-mac", timestamp="not a time")
+    day = hs.load_day(TODAY, PACIFIC)
+    assert day.transcriptions == 1
+    assert day.served[0][0] == datetime(2026, 10, 6, 0, 5, tzinfo=PACIFIC).timestamp()
+
+
 def test_v22_database_migrates_to_v23_with_host_stats_table(tmp_path):
     from services.storage.database import SCHEMA_VERSION, DatabaseManager
 

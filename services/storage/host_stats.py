@@ -4,7 +4,8 @@ Rows live in the ``host_stats`` table, written as ``SpeechHost`` serves paired
 computers and backfilled once from any remote records already stored here.
 Unlike ``HostActivity`` (which resets whenever sharing stops or the app
 restarts), these counts survive restarts and clients reclaiming or deleting
-their stored records.
+their stored records. The Stats window reads them over weeks and months
+(``load_summary``); the Host Mode page counts today's (``load_day``).
 
 Local dictation statistics stay strictly in ``services.storage.dictation_stats``;
 nothing here alters personal dictation counts, streaks, or milestones.
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Callable, Iterable, Optional
 
@@ -70,6 +71,12 @@ AI_KINDS = (TEXT_CLEANUP_KIND, FAST_JUDGE_KIND, WALKTHROUGH_KIND, MEETING_AI_KIN
 DECODE_SPEED_KINDS = (TRANSCRIBE_KIND, FILE_DECODE_KIND)
 
 TOP_CLIENTS = 6
+
+#: A ``HostDay`` counts its transcriptions per this many seconds, for the
+#: Host Mode page's bars of how busy the host has been.
+DAY_BAR_SECONDS = 900
+#: Bars it gives at most: the last four hours.
+DAY_BARS = 16
 
 _write_lock = threading.Lock()
 _listeners: list[Callable[[], None]] = []
@@ -245,6 +252,67 @@ class HostStatsSummary:
             if item.key == key:
                 return item
         return HostPeriodStats(key=key, days=dict(PERIODS)[key])
+
+
+@dataclass(frozen=True)
+class ComputerDay:
+    """One paired computer's transcriptions during a ``HostDay``."""
+
+    transcriptions: int = 0
+    audio_seconds: float = 0.0
+    #: When the newest came back, in epoch seconds.
+    last_at: float = 0.0
+
+
+@dataclass(frozen=True)
+class HostDay:
+    """One local day's transcriptions for paired computers, from the saved rows.
+
+    What the Host Mode page counts. It reads the saved rows and not
+    ``HostActivity`` so that restarting the app, for an update say, doesn't
+    start its numbers over.
+    """
+
+    day: date
+    #: When the day began, in epoch seconds.
+    began: float = 0.0
+    #: Each transcription that came back, oldest first: when (epoch seconds),
+    #: its seconds of audio, and the seconds this computer took over it.
+    served: tuple[tuple[float, float, float], ...] = ()
+    failed: int = 0
+    #: By device id.
+    computers: dict[str, ComputerDay] = field(default_factory=dict)
+
+    @property
+    def transcriptions(self) -> int:
+        return len(self.served)
+
+    @property
+    def audio_seconds(self) -> float:
+        return sum(audio for _at, audio, _host in self.served)
+
+    @property
+    def host_seconds(self) -> float:
+        return sum(host for _at, _audio, host in self.served)
+
+    def per_quarter_hour(self, now: float) -> tuple[int, ...]:
+        """Transcriptions per ``DAY_BAR_SECONDS``, oldest first, ending with the bar ``now`` is in.
+
+        At most ``DAY_BARS`` of them, and none from before the day began.
+        """
+        current = int(now // DAY_BAR_SECONDS)
+        first = max(current - DAY_BARS + 1, int(self.began // DAY_BAR_SECONDS))
+        bars = [0] * max(0, current - first + 1)
+        for at, _audio, _host in self.served:
+            index = int(at // DAY_BAR_SECONDS) - first
+            if 0 <= index < len(bars):
+                bars[index] += 1
+        return tuple(bars)
+
+    def speeds(self, count: int) -> tuple[float, ...]:
+        """Seconds of audio per second of decoding, for the newest ``count`` requests, oldest first."""
+        measured = [audio / host for _at, audio, host in self.served if audio > 0 and host > 0]
+        return tuple(measured[max(0, len(measured) - count):])
 
 
 @dataclass(frozen=True)
@@ -802,6 +870,63 @@ def load_summary(today: date | None = None, tz: tzinfo | None = None) -> HostSta
     )
 
 
+def _local_instant(timestamp: Optional[str], tz: Optional[tzinfo]) -> Optional[datetime]:
+    """A stored timestamp as an aware local time, or None if unreadable.
+
+    Read as ``local_time`` reads it (a naive value is local wall time
+    already), but kept aware, so it is a point in time as well as a day.
+    """
+    try:
+        moment = datetime.fromisoformat(str(timestamp or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=tz) if tz is not None else moment.astimezone()
+    return moment.astimezone(tz)
+
+
+def load_day(today: date | None = None, tz: tzinfo | None = None) -> HostDay:
+    """Load ``today``'s transcriptions for paired computers; blocking, so call off the UI thread."""
+    _ensure_backfilled()
+    if today is None:
+        today = datetime.now(tz).date() if tz is not None else date.today()
+    start = datetime.combine(today, datetime.min.time())
+    start = start.replace(tzinfo=tz) if tz is not None else start.astimezone()
+    # The timestamp index narrows the read to two days. Stamps are UTC, but a
+    # backfilled record's may be local wall time, and a day's margin covers
+    # either; each row's own local day then decides.
+    floor = (start - timedelta(days=1)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    with db.get_session() as session:
+        found = [tuple(row) for row in session.query(
+            HostStat.timestamp, HostStat.device_id, HostStat.audio_seconds,
+            HostStat.host_seconds, HostStat.success,
+        ).filter(HostStat.kind == TRANSCRIBE_KIND, HostStat.timestamp >= floor)]
+
+    served = []
+    failed = 0
+    computers: dict[str, ComputerDay] = {}
+    for timestamp, device_id, audio_seconds, host_seconds, success in found:
+        moment = _local_instant(timestamp, tz)
+        if moment is None or moment.date() != today:
+            continue
+        if not success:
+            failed += 1
+            continue
+        at = moment.timestamp()
+        audio = max(0.0, float(audio_seconds or 0.0))
+        served.append((at, audio, max(0.0, float(host_seconds or 0.0))))
+        if device_id:
+            computer = computers.get(device_id) or ComputerDay()
+            computers[device_id] = ComputerDay(
+                transcriptions=computer.transcriptions + 1,
+                audio_seconds=computer.audio_seconds + audio,
+                last_at=max(computer.last_at, at),
+            )
+    served.sort()
+    return HostDay(day=today, began=start.timestamp(), served=tuple(served),
+                   failed=failed, computers=computers)
+
+
 def load_live_telemetry(service) -> Optional[HostLiveTelemetry]:
     """Capture live host status, uptime, connected clients, and storage usage.
 
@@ -949,9 +1074,13 @@ __all__ = [
     "AGENT_ASK_KIND",
     "AI_KINDS",
     "ClientUsage",
+    "ComputerDay",
+    "DAY_BARS",
+    "DAY_BAR_SECONDS",
     "DECODE_SPEED_KINDS",
     "FAST_JUDGE_KIND",
     "FILE_DECODE_KIND",
+    "HostDay",
     "HostLiveTelemetry",
     "HostPeriodStats",
     "HostServiceStats",
@@ -966,6 +1095,7 @@ __all__ = [
     "WALKTHROUGH_KIND",
     "add_listener",
     "extract_transcript_words",
+    "load_day",
     "load_live_telemetry",
     "load_summary",
     "next_milestone",

@@ -9,6 +9,11 @@ its events the way Settings → Remote engine does: they arrive on server
 threads and are re-posted to the UI thread, then coalesced, so a live
 preview's stream of requests redraws the page once per burst.
 
+What it counts (transcriptions, audio, speed, and each computer's share) is
+today's, read from the saved host stats (services/storage/host_stats), so
+restarting the app doesn't start the numbers over. Who is connected and the
+Recent activity list are the running host's own and do start over.
+
 The page has three looks over the same sections, picked at its top or under
 View → Host View: a signal flow (paired computers, this computer's engine,
 what went back), a bento deck of tiles, and a constellation map. Each is an
@@ -31,7 +36,7 @@ import itertools
 import logging
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime
 from math import pi, sin
 from typing import Callable, Dict, List, Optional
 
@@ -667,21 +672,21 @@ class _ClientRow(QFrame):
     def set_state_beside(self, beside: bool) -> None:
         self._body.set_across(beside)
 
-    def show_client(self, client: dict, stats: Optional[dict], now: float) -> None:
+    def show_client(self, client: dict, day, replies: int, now: float) -> None:
+        """``day`` is its ``ComputerDay`` (None: nothing today). ``replies`` is
+        the running host's count for it, which the glyph pulses on."""
         self.name.setText(client["name"])
         self.address.setText(client["address"])
-        stats = stats or {}
-        served = int(stats.get("transcriptions") or 0)
-        self.glyph.set_link("connected", busy=client["busy"], replies=served)
+        self.glyph.set_link("connected", busy=client["busy"], replies=replies)
         parts = []
-        if served:
-            parts.append(_count(served, "transcription", "transcriptions"))
-            parts.append(f"{_span(stats.get('audio_s') or 0)} of audio")
+        if day is not None and day.transcriptions:
+            parts.append(_count(day.transcriptions, "transcription", "transcriptions"))
+            parts.append(f"{_span(day.audio_seconds)} of audio")
+            last = _ago(day.last_at, now)
+            if last:
+                parts.append(f"last {last}")
         else:
-            parts.append("Nothing transcribed yet")
-        last = _ago(float(stats.get("last_at") or 0.0), now)
-        if served and last:
-            parts.append(f"last {last}")
+            parts.append("Nothing transcribed today")
         if client["connections"] > 1:
             parts.append(f"{client['connections']} connections")
         self.stats.setText(" · ".join(parts))
@@ -759,6 +764,7 @@ class _PageRelay(QObject):
 
     service_event = pyqtSignal(int, str)
     models_loaded = pyqtSignal(int, object)
+    host_day_loaded = pyqtSignal(int, object)
     host_stats_loaded = pyqtSignal(int, object)
     host_stats_recorded = pyqtSignal()
     storage_loaded = pyqtSignal(int, object)
@@ -1050,6 +1056,7 @@ class HostDashboard(QWidget):
         relay = _page_relay()
         relay.service_event.connect(self._on_relayed_event)
         relay.models_loaded.connect(self._on_models_loaded)
+        relay.host_day_loaded.connect(self._on_host_day_loaded)
         relay.host_stats_loaded.connect(self._on_host_stats_loaded)
         relay.host_stats_recorded.connect(self._on_host_stats_recorded)
         relay.storage_loaded.connect(self._on_storage_loaded)
@@ -1087,6 +1094,9 @@ class HostDashboard(QWidget):
         self._models_token = 0
         self._host_stats_token = 0
         self._host_stats_summary = None
+        #: Today's transcriptions (``host_stats.HostDay``) as read last; None
+        #: until the first read comes back.
+        self._day = None
         self._clients: List[dict] = []
         #: (since, serial) of the activity shown; sharing again starts a new list.
         self._seen_activity: Optional[tuple] = None
@@ -1276,7 +1286,7 @@ class HostDashboard(QWidget):
         self.stat_speed = _StatTile("Speed", "warning")
         self._stat_tiles = (self.stat_connected, self.stat_transcriptions,
                             self.stat_audio, self.stat_speed)
-        #: Transcriptions per quarter hour since sharing started.
+        #: Today's transcriptions per quarter hour, over the last four hours.
         self.session_bars = MiniBars("accent")
         self.session_bars.setToolTip("Transcriptions every 15 minutes; the last bar is now.")
         self.stat_transcriptions.set_chart(self.session_bars)
@@ -2405,19 +2415,36 @@ class HostDashboard(QWidget):
 
     def _load_host_stats(self) -> None:
         self._host_stats_token = token = next(_tokens)
-        loaded = _page_relay().host_stats_loaded
+        relay = _page_relay()
+        day_loaded, loaded = relay.host_day_loaded, relay.host_stats_loaded
 
-        def work():
+        def read(name: str):
             try:
                 from services.storage import host_stats
 
-                summary = host_stats.load_summary()
+                return getattr(host_stats, name)()
             except Exception:
-                logger.debug("Could not load persisted host stats summary", exc_info=True)
-                summary = None
-            loaded.emit(token, summary)
+                logger.debug("Could not read the saved host stats (%s)", name, exc_info=True)
+                return None
+
+        def work():
+            # Today first: it is a short read, and the tiles wait on it.
+            day_loaded.emit(token, read("load_day"))
+            loaded.emit(token, read("load_summary"))
 
         self.run_in_background(work)
+
+    def _on_host_day_loaded(self, token: int, day) -> None:
+        if token != self._host_stats_token or day is None:
+            return  # A read that failed leaves what was counted before.
+        self._day = day
+        if self._service is None:
+            return
+        now = time.time()
+        running = bool((self._state or {}).get("running"))
+        self._render_stats(self._grouped, running, now)
+        self._render_clients(self._grouped, self._activity, now, running)
+        self._render_computers()
 
     def _on_host_stats_loaded(self, token: int, summary) -> None:
         if token != self._host_stats_token:
@@ -2636,15 +2663,15 @@ class HostDashboard(QWidget):
 
     def _refresh_live(self) -> None:
         clients = list(self._service.connected_clients() or [])
-        # Every event kept, not only the lines listed: the speed line is
-        # drawn through the transcriptions among them.
         activity = self._service.host_activity(MAX_EVENTS) or empty_snapshot()
         self._clients = clients
         grouped = self._grouped = group_clients(clients)
         self._activity = activity
         now = time.time()
         running = bool((self._state or {}).get("running"))
-        self._render_stats(grouped, activity, running)
+        if self._day is not None and self._day.day != date.today():
+            self._schedule("history_stats")  # Midnight passed: count the new day.
+        self._render_stats(grouped, running, now)
         self._render_clients(grouped, activity, now, running)
         self._render_activity(activity)
         self._update_device_status()
@@ -2669,7 +2696,7 @@ class HostDashboard(QWidget):
         """Every paired computer as the looks draw it (see host_views)."""
         state = self._state or {}
         now = time.time()
-        served = self._activity.get("devices") or {}
+        served = self._day.computers if self._day is not None else {}
         connected = {client["device_id"]: client for client in self._grouped}
         computers = []
         for device in state.get("devices") or []:
@@ -2683,11 +2710,12 @@ class HostDashboard(QWidget):
 
     @staticmethod
     def _computer(device_id: str, device: dict, client: Optional[dict],
-                  stats: Optional[dict], now: float) -> dict:
+                  day, now: float) -> dict:
+        """``day`` is the computer's ``ComputerDay``, or None with nothing today."""
         name = str((client or {}).get("name") or device.get("name") or "Unnamed computer")
-        count = int((stats or {}).get("transcriptions") or 0)
+        count = day.transcriptions if day is not None else 0
         asked = (f"{_count(count, 'transcription', 'transcriptions')} · "
-                 f"{_span((stats or {}).get('audio_s') or 0)} of audio") if count else ""
+                 f"{_span(day.audio_seconds)} of audio today") if count else ""
         if client is None:
             seen = _iso_ago(device.get("last_seen", ""), now)
             paired = _paired_on(device.get("paired_at", ""))
@@ -2716,7 +2744,7 @@ class HostDashboard(QWidget):
             "state": "busy" if client["busy"] else "connected",
             "line": line, "detail": detail,
             "ring": "tailscale" if on_tailnet else "lan",
-            "tip": asked or "Nothing transcribed yet",
+            "tip": asked or "Nothing transcribed today",
         }
 
     def _render_computers(self) -> None:
@@ -2787,22 +2815,20 @@ class HostDashboard(QWidget):
             bool((self._state or {}).get("running")),
         )
 
-    def _render_stats(self, grouped: List[dict], activity: dict, running: bool) -> None:
+    def _render_stats(self, grouped: List[dict], running: bool, now: float) -> None:
         count = len(grouped)
         if count:
             names = ", ".join(c["name"] for c in grouped)
             self.stat_connected.set(str(count), names)
         else:
             self.stat_connected.set("0", "none right now" if running else "sharing is off")
-        transcriptions = int(activity.get("transcriptions") or 0)
-        since = float(activity.get("since") or 0.0)
-        detail = f"since {_clock(since)}" if since and running else ("last session" if transcriptions else "")
-        errors = int(activity.get("errors") or 0)
-        if errors:
-            detail = f"{detail} · {errors} failed" if detail else f"{errors} failed"
-        self.stat_transcriptions.set(str(transcriptions), detail)
-        audio_s = float(activity.get("audio_s") or 0.0)
-        host_s = float(activity.get("host_s") or 0.0)
+        day = self._day
+        if day is None:
+            return  # Not read yet: a dash says so, where a zero would be a count.
+        transcriptions = day.transcriptions
+        self.stat_transcriptions.set(
+            str(transcriptions), f"today · {day.failed} failed" if day.failed else "today")
+        audio_s, host_s = day.audio_seconds, day.host_seconds
         if transcriptions:
             self.stat_audio.set(_span(audio_s), f"about {_span(audio_s / transcriptions)} each")
             average = host_s / transcriptions
@@ -2813,18 +2839,14 @@ class HostDashboard(QWidget):
             )
         else:
             self.stat_audio.set("0 s", "")
-            self.stat_speed.set("—", "no requests yet")
+            self.stat_speed.set("—", "no requests today")
             self.stat_speed.value.setToolTip("")
-        self.session_bars.set_values(activity.get("buckets") or [] if transcriptions else [])
-        speeds = [event["audio_s"] / event["host_s"]
-                  for event in activity.get("events") or []
-                  if event.get("kind") == "transcribed"
-                  and (event.get("host_s") or 0) > 0 and (event.get("audio_s") or 0) > 0]
-        # Newest first as listed; drawn oldest first.
-        self.speed_line.set_values(speeds[:SPEED_POINTS][::-1])
+        self.session_bars.set_values(day.per_quarter_hour(now) if transcriptions else ())
+        self.speed_line.set_values(day.speeds(SPEED_POINTS))
 
     def _render_clients(self, grouped: List[dict], activity: dict, now: float, running: bool) -> None:
         devices = activity.get("devices") or {}
+        computers = self._day.computers if self._day is not None else {}
         seen = set()
         for index, client in enumerate(grouped):
             key = client["device_id"]
@@ -2834,7 +2856,8 @@ class HostDashboard(QWidget):
                 row = self._client_rows[key] = _ClientRow()
             if self._clients_layout.indexOf(row) != index:
                 self._clients_layout.insertWidget(index, row)
-            row.show_client(client, devices.get(key), now)
+            replies = int((devices.get(key) or {}).get("transcriptions") or 0)
+            row.show_client(client, computers.get(key), replies, now)
         for key in list(self._client_rows):
             if key not in seen:
                 row = self._client_rows.pop(key)

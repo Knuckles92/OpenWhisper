@@ -41,7 +41,7 @@ HOST_VIEWS: Tuple[Tuple[str, str, str], ...] = (
      "Audio comes in from paired computers on the left, this computer's "
      "engine decodes it in the middle, and text goes back on the right."),
     ("deck", "Bento deck",
-     "Everything in tiles: sharing, who is connected, this session, the "
+     "Everything in tiles: sharing, who is connected, today's numbers, the "
      "engine, recent activity and pairing."),
     ("map", "Constellation",
      "This computer at the centre and paired computers around it, by how "

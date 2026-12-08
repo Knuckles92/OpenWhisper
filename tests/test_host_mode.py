@@ -1,12 +1,15 @@
 """Host Mode: what the host counts, the dashboard that shows it, and the view.
 
 The host tests run a real TLS host on 127.0.0.1 with a fake engine behind
-it; the dashboard reads a fake ``RemoteEngineService``.
+it; the dashboard reads a fake ``RemoteEngineService`` for what is live and
+the test's own saved host stats for what it counts.
 """
 from __future__ import annotations
 
+import dataclasses
 import os
 import time
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -19,13 +22,7 @@ from PyQt6.QtWidgets import QApplication
 
 from config import config
 from services.remote_asr import protocol, tailscale
-from services.remote_asr.activity import (
-    BUCKET_SECONDS,
-    MAX_BUCKETS,
-    MAX_REASON_CHARS,
-    HostActivity,
-    empty_snapshot,
-)
+from services.remote_asr.activity import MAX_REASON_CHARS, HostActivity, empty_snapshot
 from services.remote_asr.engines import HostEngine
 from services.settings import SettingsKey, settings_manager
 
@@ -106,28 +103,6 @@ def test_sharing_again_starts_a_new_session_but_keeps_the_serial_rising():
     assert snapshot["events"] == [] and snapshot["devices"] == {}
     activity.paired("d2", "desk", "tailscale")
     assert activity.snapshot()["serial"] > serial
-
-
-def test_transcriptions_are_counted_per_quarter_hour_up_to_now():
-    clock = Clock()
-    activity = HostActivity(clock=clock)
-    assert activity.snapshot()["buckets"] == [0]
-    activity.transcribed("d1", "laptop", 4.0, 0.2)
-    activity.transcribed("d1", "laptop", 4.0, 0.2)
-    clock.now += 2 * BUCKET_SECONDS
-    activity.transcribed("d1", "laptop", 4.0, 0.2)
-    activity.failed("d1", "laptop", "nope")  # Not a transcription.
-    clock.now += BUCKET_SECONDS
-    # Oldest first, quiet stretches included, ending with the bucket now is in.
-    assert activity.snapshot()["buckets"] == [2, 0, 1, 0]
-
-    clock.now += (MAX_BUCKETS + 3) * BUCKET_SECONDS
-    activity.transcribed("d1", "laptop", 4.0, 0.2)
-    buckets = activity.snapshot()["buckets"]
-    assert len(buckets) == MAX_BUCKETS and buckets[-1] == 1 and sum(buckets) == 1
-    activity.reset()
-    assert activity.snapshot()["buckets"] == [0]
-    assert empty_snapshot()["buckets"] == []
 
 
 def test_a_failure_keeps_a_short_one_line_reason():
@@ -333,6 +308,16 @@ def _event(serial, kind, name="laptop", **fields):
     return {"serial": serial, "at": time.time() - 60, "kind": kind, "name": name, **fields}
 
 
+def _served(device_id="d1", name="laptop", audio_s=10.0, host_s=0.5, ago=0.0, success=True):
+    """Save a transcription this host did for a paired computer, ``ago`` seconds back."""
+    from services.storage import host_stats
+
+    host_stats.record(
+        kind=host_stats.TRANSCRIBE_KIND, device_id=device_id, device_name=name,
+        audio_seconds=audio_s, host_seconds=host_s, success=success,
+        timestamp=datetime.fromtimestamp(time.time() - ago, timezone.utc).isoformat())
+
+
 @pytest.fixture
 def service():
     return FakeHostService()
@@ -489,19 +474,17 @@ def test_connected_computers_are_grouped_and_show_who_is_being_served(dashboard,
         {"device_id": "d1", "name": "laptop", "address": "100.64.0.9", "busy": False, "since": now - 60},
         {"device_id": "d2", "name": "desk", "address": "192.168.1.7", "busy": False, "since": now - 300},
     ]
-    service.activity = dict(empty_snapshot(now - 900), transcriptions=3, audio_s=60.0, host_s=3.0,
-                            devices={"d1": {"name": "laptop", "transcriptions": 3, "audio_s": 60.0,
-                                            "host_s": 3.0, "previews": 0, "errors": 0,
-                                            "last_at": now - 30}})
+    for _ in range(3):
+        _served(audio_s=20.0, host_s=1.0)
     dashboard.refresh()
 
     rows = dict(dashboard._client_rows)
     assert set(rows) == {"d1", "d2"}
     assert rows["d1"].state.text() == "Transcribing…"
-    assert "3 transcriptions" in rows["d1"].stats.text()
-    assert "2 connections" in rows["d1"].stats.text()
+    assert rows["d1"].stats.text() == (
+        "3 transcriptions · 1 min of audio · last just now · 2 connections")
     assert rows["d2"].state.text() == "connected for 5 min"
-    assert rows["d2"].stats.text() == "Nothing transcribed yet"
+    assert rows["d2"].stats.text() == "Nothing transcribed today"
     assert dashboard.clients_card.badge.text() == "2"
     assert dashboard.stat_connected.value.text() == "2"
     assert dashboard.beacon.busy
@@ -518,7 +501,71 @@ def test_connected_computers_are_grouped_and_show_who_is_being_served(dashboard,
     assert not dashboard.beacon.busy
 
 
-def test_stats_and_recent_activity_follow_what_the_host_counted(service):
+def test_the_tiles_count_todays_saved_transcriptions(service):
+    for _ in range(3):
+        _served(audio_s=30.0, host_s=1.5)
+    _served(success=False)
+    _served(ago=2 * 86400)  # The day before yesterday's is not today's.
+    dashboard = _page(service)
+
+    assert dashboard.stat_transcriptions.value.text() == "3"
+    assert dashboard.stat_transcriptions.detail.text() == "today · 1 failed"
+    assert dashboard.stat_audio.value.text() == "1 min"
+    assert dashboard.stat_audio.detail.text() == "about 30 s each"
+    assert dashboard.stat_speed.value.text() == "20×"
+    assert dashboard.stat_speed.detail.text() == "1.5 s per request"
+
+
+def test_a_restart_keeps_the_count_and_a_new_transcription_adds_to_it(service):
+    # An update restarts the app. The running host's own counts start over
+    # then, and the tiles used to show those: a morning's work read as 0.
+    _served(audio_s=30.0, host_s=1.5)
+    _served("d2", "desk", audio_s=30.0, host_s=1.5)
+    assert service.host_activity()["transcriptions"] == 0
+    dashboard = _page(service)
+    assert dashboard.stat_transcriptions.value.text() == "2"
+    assert dashboard.stat_transcriptions.detail.text() == "today"
+    assert dashboard.stat_audio.value.text() == "1 min"
+
+    dashboard.show()
+    _pump()
+    _served(audio_s=60.0, host_s=3.0)  # Saved by the host as it goes back.
+    dashboard._flush()
+    assert dashboard.stat_transcriptions.value.text() == "3"
+    assert dashboard.stat_audio.value.text() == "2 min"
+
+
+def test_the_count_starts_over_at_midnight(service):
+    _served()
+    dashboard = _page(service)
+    assert dashboard.stat_transcriptions.value.text() == "1"
+    # Read yesterday, and the page has been open since.
+    yesterday = dashboard._day.day - timedelta(days=1)
+    dashboard._day = dataclasses.replace(dashboard._day, day=yesterday)
+    dashboard._on_service_event("activity")  # Or the clock's tick.
+    dashboard._flush(force=True)
+    dashboard._flush(force=True)
+    assert dashboard._day.day == date.today()
+
+
+def test_the_tiles_wait_for_the_first_read_with_a_dash_not_a_zero(service):
+    from ui_qt.widgets.host_dashboard import HostDashboard
+
+    _served()
+    reads = []
+    page = HostDashboard()
+    page.run_in_background = reads.append
+    page.bind(service)
+    page.bind_mcp(None)
+    page.refresh()
+    assert page.stat_connected.value.text() == "0"  # Known at once.
+    assert page.stat_transcriptions.value.text() == "—"
+    for read in reads:
+        read()
+    assert page.stat_transcriptions.value.text() == "1"
+
+
+def test_recent_activity_follows_what_the_running_host_logged(service):
     from ui_qt.widgets.host_dashboard import event_text
 
     events = [
@@ -530,12 +577,7 @@ def test_stats_and_recent_activity_follow_what_the_host_counted(service):
                             host_s=4.5, errors=1, serial=3, events=events)
     dashboard = _page(service)
 
-    assert dashboard.stat_transcriptions.value.text() == "3"
-    assert dashboard.stat_transcriptions.detail.text().endswith("· 1 failed")
-    assert dashboard.stat_audio.value.text() == "1 min"
-    assert dashboard.stat_speed.value.text() == "20×"
-    assert dashboard.stat_speed.detail.text() == "1.5 s per request"
-    lines = [dashboard._activity_layout.itemAt(i).widget() for i in range(dashboard._activity_layout.count())]
+    lines =[dashboard._activity_layout.itemAt(i).widget() for i in range(dashboard._activity_layout.count())]
     assert [line.text.text() for line in lines] == [event_text(e) for e in events]
     assert lines[0].text.text() == "laptop · 8.8 s of audio, back in 410 ms"
     assert lines[2].text.text() == "Paired laptop over Tailscale"
@@ -552,7 +594,11 @@ def test_stats_and_recent_activity_follow_what_the_host_counted(service):
 
 def test_nothing_yet_says_where_activity_will_appear(dashboard):
     assert dashboard.activity_empty.isVisibleTo(dashboard)
+    assert dashboard.stat_transcriptions.value.text() == "0"
+    assert dashboard.stat_transcriptions.detail.text() == "today"
     assert dashboard.stat_speed.value.text() == "—"
+    assert dashboard.stat_speed.detail.text() == "no requests today"
+    assert dashboard.session_bars.values == () and dashboard.speed_line.values == ()
     assert dashboard.clients_empty.isVisibleTo(dashboard)
 
 
@@ -857,12 +903,16 @@ def _busy_host(service):
               _event(2, "transcribed", name="desk", audio_s=30.0, host_s=1.0),
               _event(1, "connected")]
     service.activity = dict(
-        empty_snapshot(now - 2000), transcriptions=3, audio_s=60.0, host_s=3.0, serial=3,
-        events=events, buckets=[1, 0, 2],
-        devices={"d1": {"name": "laptop", "transcriptions": 2, "audio_s": 30.0, "host_s": 2.0,
-                        "previews": 0, "errors": 0, "last_at": now - 30},
+        empty_snapshot(now - 2000), transcriptions=3, audio_s=60.0, host_s=2.5, serial=3,
+        events=events,
+        devices={"d1": {"name": "laptop", "transcriptions": 2, "audio_s": 30.0, "host_s": 1.5,
+                        "previews": 0, "errors": 0, "last_at": now - 1},
                  "d2": {"name": "desk", "transcriptions": 1, "audio_s": 30.0, "host_s": 1.0,
-                        "previews": 0, "errors": 0, "last_at": now - 90}})
+                        "previews": 0, "errors": 0, "last_at": now - 2}})
+    # The same three as the host saved them, oldest first.
+    _served(audio_s=20.0, host_s=1.0, ago=3)
+    _served("d2", "desk", audio_s=30.0, host_s=1.0, ago=2)
+    _served(audio_s=10.0, host_s=0.5, ago=1)
     return service
 
 
@@ -909,10 +959,11 @@ def test_the_signal_flow_wires_each_paired_computer_to_the_engine(service, host_
     assert page.flow_stage.wire_states == ["busy", "connected", "offline"]
     assert page.flow_stage.animating and page.decode_meter.busy
     assert page.decode_meter.isVisibleTo(page)
-    # What went back, with the session's bars and the speed of each request.
+    # What went back, with the day's bars and the speed of each request.
     assert page.stat_transcriptions.isVisibleTo(page) and page.session_bars.isVisibleTo(page)
-    assert page.session_bars.values == (1, 0, 2)
-    assert page.speed_line.values == (30.0, 20.0)  # Oldest first.
+    assert page.stat_transcriptions.value.text() == "3"
+    assert page.session_bars.values[-1] == 3 and sum(page.session_bars.values) == 3  # All just now.
+    assert page.speed_line.values == (20.0, 30.0, 20.0)  # Oldest first.
 
     service.clients = [dict(client, busy=False) for client in service.clients]
     page._on_service_event("clients")
