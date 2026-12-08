@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Changed
+
+- **Three looks for the Host Mode page.** View → Host Mode now opens as a **Signal flow**: paired computers on the left (who is connected, who is being transcribed for, who is away), this computer's engine in the middle, and what went back on the right, with wires that move only while audio is being decoded. Two more looks, **Bento deck** (everything in tiles) and **Constellation** (paired computers around this one, on your network or over Tailscale), are one click away in the picker at the top of the page or under **View → Host View**, and the choice is remembered. The page also shows transcriptions per quarter hour, the speed of recent requests, and how much paired computers keep on this computer. Host Mode's window opens wider to fit (1180 × 900; an older, narrower host window is widened once), and a window narrower than that keeps the single column the page had before. ([#185](https://github.com/Knuckles92/OpenWhisper/pull/185))
+
 ## [2.9.07] - 2026-12-06
 
 ### Added
