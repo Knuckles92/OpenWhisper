@@ -4,13 +4,34 @@ An exploration of what View → Host Mode (`ui_qt/widgets/host_dashboard.py`) co
 
 ## What was built
 
-Options 01 to 03 are now the page's three looks, picked at the top of the page or under View → Host View. Signal flow (03) is the one it opens with; a window narrower than 960 px falls back to the single column the page had before. These are the app itself, at Host Mode's default 1180 × 900 window, showing the same sample host as the mockups:
+Options 01 to 03 are now the page's three looks, picked at the top of the page or under View → Host View. Signal flow (03) is the one it opens with; a window too narrow for the look picked falls back to the single column the page had before. These are the app itself, at Host Mode's default 1180 × 900 window, showing the same sample host as the mockups:
 
 | Signal flow (default) | Bento deck | Constellation |
 | --- | --- | --- |
 | ![Signal flow in the app](built/signal-flow.png) | ![Bento deck in the app](built/bento-deck.png) | ![Constellation in the app](built/constellation.png) |
 
 Where the app differs from its mockup, it is because the page keeps everything the single column had: the status card stays a bar across the top of the signal flow and the map (with the picker above it), MCP keeps its copy buttons in every look, and Constellation's rings flatten into ellipses in a wide, short window. The rest of this document is the exploration as it was written, before any of it was built.
+
+### In a tile on Omarchy
+
+Under a tiling compositor the window cannot widen itself, so a look has to fit the tile it is given. The page asks each look's own layout how wide it has to be, which follows the font and the text size, and shows the look wherever it fits. In Omarchy's font at its usual size that is from about 840 px (Signal flow), 850 px (Constellation) and 910 px (Bento deck), so all three fit a tile half of a 1920 px screen (941 px). A third of that screen (623 px) keeps the single column. These were captured on Hyprland with `scripts/qa_omarchy_ui.py`, in Tokyo Night and in Catppuccin Latte:
+
+| | Signal flow | Bento deck | Constellation |
+| --- | --- | --- | --- |
+| Half a screen | ![Signal flow in a half tile](omarchy/half-tile-signal-flow.png) | ![Bento deck in a half tile](omarchy/half-tile-bento-deck.png) | ![Constellation in a half tile](omarchy/half-tile-constellation.png) |
+| A light theme | ![Signal flow in a light theme](omarchy/half-tile-light-signal-flow.png) | ![Bento deck in a light theme](omarchy/half-tile-light-bento-deck.png) | ![Constellation in a light theme](omarchy/half-tile-light-constellation.png) |
+
+| The whole screen | A third of it |
+| --- | --- |
+| ![Constellation in a full tile](omarchy/full-tile-constellation.png) | ![The single column in a third of the screen](omarchy/third-tile.png) |
+
+To fit, a look says "Manage sharing and paired computers in Settings" as "Manage in Settings", a narrow Connected now row keeps the computer's name and lets its address go first, and the rows of the Bento deck keep their shares of the twelve columns however long their text is. What the looks paint themselves (the decode meter, the map and its name cards) takes Omarchy's 2 px corners, like the cards its stylesheet squares.
+
+The classic interface is checked the same way. There the window can widen itself when a look is picked, but one resized by hand to between 960 px and what the Bento deck needed (1005 px in Segoe UI) cut the deck off at the right; it now shows the deck from about 880 px and the single column below that. Before and after at 1000 px, then at the default 1180 px, where only the rows' shares and the link change:
+
+![The classic Bento deck at 1000 px, before and after](classic/bento-deck-1000px.png)
+
+![The classic Bento deck at 1180 px, before and after](classic/bento-deck-1180px.png)
 
 ![All ten options](overview.png)
 

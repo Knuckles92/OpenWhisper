@@ -13,9 +13,11 @@ The page has three looks over the same sections, picked at its top or under
 View → Host View: a signal flow (paired computers, this computer's engine,
 what went back), a bento deck of tiles, and a constellation map. Each is an
 arrangement: the sections are built once and placed by ``_arrange``, so a
-section reads and behaves the same in every look. In a window narrower than
-``WIDE_VIEW_WIDTH`` they stack in one column instead. What only one look
-paints is in ui_qt/widgets/host_views.py.
+section reads and behaves the same in every look. In a window too narrow for
+the look picked they stack in one column instead; how wide a look has to be
+is asked of its own layout (``_sync_mode``), since that follows the font and
+what the page shows. What only one look paints is in
+ui_qt/widgets/host_views.py.
 
 Motion answers real events only: the beacon's waves run while a paired
 computer's audio is being decoded, it ripples once when a transcription
@@ -69,12 +71,14 @@ from ui_qt.widgets.engine_field import EngineStatus, StatusDot
 from ui_qt.widgets.host_views import (
     DEFAULT_HOST_VIEW,
     HOST_VIEWS,
+    Cell,
     ComputerNode,
     ConstellationMap,
     DecodeMeter,
     FlowStage,
     MiniBars,
     Sparkline,
+    corner,
     view_name,
 )
 from ui_qt.widgets.no_wheel import NoWheelComboBox
@@ -90,15 +94,14 @@ REMOTE_ENGINE_DESTINATION = "remote_engine"
 HOST_MODE_DESTINATION = "host_mode"
 MODELS_DESTINATION = "voice_model"
 MCP_DESTINATION = "mcp"
+#: The link to where paired computers are managed, said in full.
+MANAGE_LINK = "Manage sharing and paired computers in Settings"
 
 #: Lines kept in Recent activity.
 ACTIVITY_ROWS = 12
 #: The stat tiles sit four across from this page width, else two.
 FOUR_STATS_WIDTH = 700
-#: The page is wide enough for the picked look from this width; narrower, the
-#: sections stack in one column.
-WIDE_VIEW_WIDTH = 960
-#: What a narrow page is arranged as. Not a look anyone picks.
+#: What a page too narrow for the look picked is arranged as. Not a look anyone picks.
 STACKED = "stacked"
 #: Recent activity lines shown per arrangement; the wide looks fit a window.
 _ACTIVITY_SHOWN = {STACKED: ACTIVITY_ROWS, "flow": 5, "deck": 6, "map": 5}
@@ -423,7 +426,7 @@ class HostBeacon(QWidget):
         painter.drawEllipse(QPointF(bottom.right() - 5.5, bottom.center().y()), 2.0, 2.0)
 
 
-class _StatTile(QFrame):
+class _StatTile(Cell):
     """A number with what it counts, and a line under it."""
 
     def __init__(self, caption: str, tone: str, parent=None):
@@ -494,7 +497,7 @@ class _StatTile(QFrame):
         self.note.setVisible(roomy and bool(self.note.text()))
 
 
-class _Card(QFrame):
+class _Card(Cell):
     """A titled section of the page."""
 
     def __init__(self, title: str, object_name: str, parent=None):
@@ -567,8 +570,12 @@ class _ClientRow(QFrame):
         top.setSpacing(8)
         self.name = ElidingLabel("")
         self.name.setObjectName("hostClientName")
+        # In a narrow row the name keeps room for most of itself, and the
+        # address is what gives way.
+        self.name.MINIMUM_WIDTH = 104
         self.address = ElidingLabel("")
         self.address.setObjectName("hostClientAddress")
+        self.address.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         top.addWidget(self.name)
         top.addWidget(self.address, 1)
         text.addLayout(top)
@@ -654,7 +661,7 @@ class _EventRow(QFrame):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(token_color("accent", int(46 * self._glow)))
-            painter.drawRoundedRect(QRectF(self.rect()), 8, 8)
+            painter.drawRoundedRect(QRectF(self.rect()), corner(8), corner(8))
         super().paintEvent(event)
 
 
@@ -1011,6 +1018,15 @@ class HostDashboard(QWidget):
         #: arranged now: that look, or ``STACKED`` while too narrow for it.
         self._view = self._saved_view()
         self._mode = ""
+        #: The page width a look needed when the page last proved too narrow
+        #: for it, and what the sections needed then (``_sync_mode``). A look
+        #: that fits, or was never tried, is not in it.
+        self._needed: Dict[str, int] = {}
+        self._stacked_needs: tuple = ()
+        self._fit_timer = QTimer(self)
+        self._fit_timer.setSingleShot(True)
+        self._fit_timer.setInterval(0)
+        self._fit_timer.timeout.connect(self._on_needs_changed)
         self._canvas: Optional[QWidget] = None
         self._grouped: List[dict] = []
         self._activity: dict = empty_snapshot()
@@ -1039,8 +1055,10 @@ class HostDashboard(QWidget):
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        content = QWidget()
+        content = self._content = QWidget()
         content.setObjectName("hostContent")
+        # Told when anything on the page needs more or less room.
+        content.installEventFilter(self)
         self._layout = QVBoxLayout(content)
         self._layout.setContentsMargins(20, 10, 20, 14)
         self._layout.setSpacing(10)
@@ -1113,7 +1131,7 @@ class HostDashboard(QWidget):
         return next((index for index, entry in enumerate(HOST_VIEWS) if entry[0] == view), 0)
 
     def _build_hero(self) -> None:
-        self.hero = QFrame()
+        self.hero = Cell()
         self.hero.setObjectName("hostHero")
         self.hero.setProperty("state", "off")
         row = QHBoxLayout(self.hero)
@@ -1168,7 +1186,7 @@ class HostDashboard(QWidget):
         self.stat_speed.set_chart(self.speed_line)
         self._arrange_stats(4)
 
-        self.history_strip = QFrame()
+        self.history_strip = Cell()
         self.history_strip.setObjectName("hostHistoryStrip")
         strip_row = self._history_row = QBoxLayout(
             QBoxLayout.Direction.LeftToRight, self.history_strip)
@@ -1185,7 +1203,7 @@ class HostDashboard(QWidget):
         strip_row.addWidget(self.full_stats_link, 0, Qt.AlignmentFlag.AlignVCenter)
 
         # What paired computers keep on this computer's disk (flow and deck).
-        self.storage_card = QFrame()
+        self.storage_card = Cell()
         self.storage_card.setObjectName("hostHistoryStrip")
         self.storage_card.setAccessibleName("Records kept here")
         storage = QVBoxLayout(self.storage_card)
@@ -1248,7 +1266,8 @@ class HostDashboard(QWidget):
         self.model_combo = NoWheelComboBox()
         self.model_combo.setObjectName("hostModelCombo")
         self.model_combo.setMinimumHeight(36)
-        self.model_combo.setMinimumWidth(220)
+        # A look gives the engine a column; the list it opens shows names in full.
+        self.model_combo.setMinimumWidth(160)
         self.model_combo.setToolTip("The model paired computers use, from the ones ready on this computer")
         self.model_combo.activated.connect(self._on_model_activated)
         picker.addWidget(self.model_combo, 1)
@@ -1316,7 +1335,7 @@ class HostDashboard(QWidget):
             QBoxLayout.Direction.LeftToRight, self.device_links)
         links_row.setContentsMargins(0, 0, 0, 0)
         links_row.setSpacing(16)
-        self.manage_link = _link("Manage sharing and paired computers in Settings", "hostManageLink")
+        self.manage_link = _link(MANAGE_LINK, "hostManageLink")
         self.manage_link.clicked.connect(lambda: self.settings_requested.emit(REMOTE_ENGINE_DESTINATION))
         links_row.addWidget(self.manage_link, 0, Qt.AlignmentFlag.AlignLeft)
         self.storage_link = _link("Storage & folders", "hostStorageLink")
@@ -1424,7 +1443,7 @@ class HostDashboard(QWidget):
         self.nodes_pair.hide()
         head.addWidget(self.nodes_pair)
         self.nodes_manage = _link("Manage", "hostNodesManage")
-        self.nodes_manage.setToolTip("Manage sharing and paired computers in Settings")
+        self.nodes_manage.setToolTip(MANAGE_LINK)
         self.nodes_manage.clicked.connect(
             lambda: self.settings_requested.emit(REMOTE_ENGINE_DESTINATION))
         head.addWidget(self.nodes_manage)
@@ -1479,8 +1498,67 @@ class HostDashboard(QWidget):
         self.view_changed.emit(view)
 
     def _sync_mode(self) -> None:
-        self._arrange(self._view if self.width() >= WIDE_VIEW_WIDTH else STACKED)
+        """Show the look picked where the page is wide enough for it, else one column.
+
+        How wide a look has to be is its layout's to say: that follows the
+        font, the text size and what the page shows, and the window can't be
+        widened to suit where a compositor sizes it. So the look is arranged
+        and asked. What a look too wide for the page needed is kept, so the
+        page is not rearranged at each step of a resize; what one that fits
+        needed is not, since a look needs less in a narrower page (MCP's
+        buttons go under each other there).
+        """
+        view = self._view
+        # Less the scroll bar, which a short window shows whatever the width.
+        room = self.width() - self.scroll.verticalScrollBar().sizeHint().width()
+        if self.isVisible() and self._mode != view and room >= self._needed.get(view, 0):
+            self._arrange(view)
+        if self._mode == view:
+            self._settle_layouts()
+            needed = self._content.minimumSizeHint().width()
+            if needed > room:
+                self._needed[view] = needed
+            else:
+                self._needed.pop(view, None)
+        if self._mode != STACKED and (self._mode != view or view in self._needed):
+            self._arrange(STACKED)
+            self._settle_layouts()
+            self._stacked_needs = self._section_needs()
         self._sync_view_bar()
+
+    def _settle_layouts(self) -> None:
+        """Have every layout on the page recount what it needs, now.
+
+        Left alone a layout recounts as its request is handled, one level
+        of the page per turn of the event loop, so right after a section is
+        placed or hidden the page still answers for the arrangement before.
+        """
+        widgets = [self._content, *self._content.findChildren(QWidget)]
+        # Listed parents first: a section recounts before the row it is in.
+        for widget in reversed(widgets):
+            layout = widget.layout()
+            if layout is not None:
+                layout.activate()
+
+    def _section_needs(self) -> tuple:
+        return tuple(section.minimumSizeHint().width()
+                     for section in self._sections if not section.isHidden())
+
+    def _on_needs_changed(self) -> None:
+        """Something on the page needs more or less room than it did."""
+        if self._mode == STACKED and self._view in self._needed:
+            self._settle_layouts()
+            if self._section_needs() == self._stacked_needs:
+                return
+            # What the look needed went with what its sections needed then:
+            # a computer disconnected, or a pairing code closed.
+            del self._needed[self._view]
+        self._sync_mode()
+
+    def eventFilter(self, watched, event):
+        if watched is self._content and event.type() == QEvent.Type.LayoutRequest:
+            self._fit_timer.start()
+        return super().eventFilter(watched, event)
 
     def _sync_view_bar(self) -> None:
         if self._mode == STACKED:
@@ -1662,10 +1740,12 @@ class HostDashboard(QWidget):
 
         All of it stacked and in the deck. The map draws the computers, so
         only pairing and the links are left; in the signal flow the links
-        are by the nodes too, which leaves the pairing code.
+        are by the nodes too, which leaves the pairing code. A look gives
+        the card a column, where the long link is said shortly.
         """
         mode = self._mode
         rows = mode in (STACKED, "deck")
+        column = mode != STACKED
         self.devices_card.head_row.setVisible(rows)
         self.devices_list.setVisible(rows)
         self.device_links.setVisible(mode != "flow")
@@ -1673,6 +1753,8 @@ class HostDashboard(QWidget):
             QBoxLayout.Direction.LeftToRight if rows else QBoxLayout.Direction.TopToBottom)
         self._device_links.setDirection(
             QBoxLayout.Direction.TopToBottom if mode == "map" else QBoxLayout.Direction.LeftToRight)
+        self.manage_link.setText("Manage in Settings" if column else MANAGE_LINK)
+        self.manage_link.setToolTip(MANAGE_LINK if column else "")
         self._sync_pairing_form()
 
     def _sync_pairing_form(self) -> None:
@@ -1799,6 +1881,7 @@ class HostDashboard(QWidget):
     def showEvent(self, event):
         super().showEvent(event)
         self._fit_view_picker()
+        self._needed.clear()
         self._sync_mode()
         self._pending.update(("all", "models", "history_stats", "storage"))
         self._flush()
@@ -1817,13 +1900,21 @@ class HostDashboard(QWidget):
         # The picker's width is set from its labels, which a new text size changes.
         if event.type() == QEvent.Type.FontChange and hasattr(self, "view_picker"):
             QTimer.singleShot(0, self._fit_view_picker)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange) \
+                and hasattr(self, "_fit_timer"):
+            # Every look needs another width in another text size.
+            self._needed.clear()
+            self._fit_timer.start()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._sync_mode()
+        width = event.size().width()
+        # What follows the width first: a look is asked what it needs as it
+        # will be shown.
         if self._mode == STACKED:
-            self._arrange_stats(4 if event.size().width() >= FOUR_STATS_WIDTH else 2)
-        self._arrange_mcp_actions(event.size().width())
+            self._arrange_stats(4 if width >= FOUR_STATS_WIDTH else 2)
+        self._arrange_mcp_actions(width)
+        self._sync_mode()
 
     def _arrange_mcp_actions(self, width: int) -> None:
         across, down = QBoxLayout.Direction.LeftToRight, QBoxLayout.Direction.TopToBottom

@@ -405,3 +405,106 @@ def test_settings_search_fits_small_tile(omarchy):
     assert host.rect().contains(palette.panel.geometry())
     assert palette.results.verticalScrollBar().maximum() > 0
     host.close()
+
+
+def _host_window(monkeypatch):
+    from scripts.qa_omarchy_host import show_sample_host
+    from ui_qt.main_window import MainWindow
+
+    monkeypatch.setattr(
+        "ui_qt.dialogs.meeting_intro_dialog.maybe_show_meeting_mode_intro",
+        lambda *a: None,
+    )
+    window = MainWindow()
+    window.show()
+    show_sample_host(window)
+    QApplication.processEvents()
+    return window
+
+
+def _settle():
+    for _ in range(5):
+        QApplication.processEvents()
+
+
+@pytest.mark.parametrize("view", ["flow", "deck", "map"])
+def test_host_looks_take_the_tile_the_compositor_gives(omarchy, monkeypatch, view):
+    from scripts.qa_omarchy_host import cut_off
+
+    window = _host_window(monkeypatch)
+    page = window.host_dashboard
+    try:
+        arranged = {}
+        # A whole 1920 px screen, half of it, and a third.
+        for size in (QSize(1896, 1030), QSize(941, 1030), QSize(623, 1030)):
+            window.resize(size)
+            _settle()
+            window.set_host_view(view)
+            _settle()
+            # The window cannot widen itself here, so the look gives way.
+            assert window.size() == size
+            assert page.view == view
+            arranged[size.width()] = page.arrangement
+            if page.arrangement == view:
+                assert page.scroll.widget().width() <= page.scroll.viewport().width()
+                assert cut_off(page) == []
+            else:
+                assert page.arrangement == "stacked"
+                assert "wider window" in page.view_caption.text()
+        assert arranged[1896] == view
+        # Whether half a screen is enough follows the font; a third never is.
+        assert arranged[623] == "stacked"
+    finally:
+        window._force_quit = True
+        window.close()
+
+
+@pytest.mark.usefixtures("isolated_app_theme")
+def test_host_look_returns_when_smaller_text_fits_the_tile(monkeypatch, tmp_path):
+    from tests.fakes.personalize import large_fonts
+    from ui_qt.utils.font_scale import apply_ui_font_scale
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    app = large_fonts(monkeypatch, "omarchy")
+    window = _host_window(monkeypatch)
+    page = window.host_dashboard
+    try:
+        window.resize(2600, 1030)
+        window.set_host_view("deck")
+        _settle()
+        assert page.arrangement == "deck"
+        content = page.scroll.widget()
+        # Near what it needs, where its cards are as narrow as they get.
+        window.resize(content.minimumSizeHint().width() + 60, 1030)
+        _settle()
+        assert page.arrangement == "deck"
+        # A tile the deck just misses in large text.
+        tile = QSize(content.minimumSizeHint().width() - 20, 1030)
+        window.resize(tile)
+        _settle()
+        assert page.arrangement == "stacked"
+        apply_ui_font_scale(100, app=app)
+        _settle()
+        assert page.arrangement == "deck"
+        assert window.size() == tile
+        assert page.scroll.widget().width() <= page.scroll.viewport().width()
+    finally:
+        window._force_quit = True
+        window.close()
+
+
+@pytest.mark.parametrize("mode, squared", [("omarchy", True), ("classic", False)])
+def test_host_painted_frames_take_the_desktop_corners(omarchy, monkeypatch, mode, squared):
+    from ui_qt.widgets.host_views import ConstellationMap, DecodeMeter, corner
+
+    monkeypatch.setenv("OPENWHISPER_UI", mode)
+    assert corner(16) == (2 if squared else 16)
+    for frame in (ConstellationMap(), DecodeMeter()):
+        frame.resize(440, 200 if isinstance(frame, DecodeMeter) else 360)
+        image = frame.grab().toImage()
+        # Inside the frame's fill along its top edge, clear of what it draws.
+        filled = image.pixelColor(120, 3)
+        assert (image.pixelColor(2, 2) == filled) is squared, type(frame).__name__
+        assert (image.pixelColor(437, 2) == filled) is squared, type(frame).__name__
+        frame.deleteLater()

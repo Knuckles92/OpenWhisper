@@ -1826,9 +1826,9 @@ class MainWindow(QMainWindow):
             return
         if self.isMaximized() or self.title_bar._is_maximized:
             return
-        from ui_qt.widgets.host_dashboard import WIDE_VIEW_WIDTH
+        from ui_qt.widgets.host_dashboard import STACKED
 
-        if self.host_dashboard.width() >= WIDE_VIEW_WIDTH:
+        if self.host_dashboard.arrangement != STACKED:
             return
         geo = self.geometry()
         self.setGeometry(self._clamp_geometry(

@@ -334,6 +334,21 @@ def _isolated_data_root(_session_data_root, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _one_settings_manager():
+    """Leave no module holding a settings manager a test put in the app's place.
+
+    Without this, which tests pass depends on which ran before them in the
+    same process: see ``restore_settings_manager``. A test's own patches are
+    undone before this runs, so what is left is only what an import kept.
+    """
+    from tests.fakes.settings import restore_settings_manager
+
+    loaded = frozenset(sys.modules)
+    yield
+    restore_settings_manager(loaded)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_credential_store():
     """Point every test at an in-memory credential store.
 
