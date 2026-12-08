@@ -296,3 +296,54 @@ def test_a_dialog_from_the_send_menu_belongs_to_the_window_it_was_opened_in():
     finally:
         for widget in (in_window, on_card, alone, window, card):
             widget.deleteLater()
+
+
+def _host_page(monkeypatch, mode: str, view: str, width: int):
+    from PyQt6.QtWidgets import QComboBox
+
+    from scripts.qa_omarchy_host import SampleHost, SampleMcp, cut_off
+    from ui_qt.widgets.host_dashboard import HostDashboard
+
+    monkeypatch.setenv("OPENWHISPER_UI", mode)
+    page = HostDashboard()
+    page.run_in_background = lambda work: work()
+    page.bind(SampleHost())
+    page.bind_mcp(SampleMcp())
+    page.refresh()
+    page.set_view(view)
+    page.resize(width, 900)
+    page.show()
+    for _ in range(5):
+        QApplication.processEvents()
+    controls = sorted(
+        (type(control).__name__, control.accessibleName() or getattr(control, "text", str)())
+        for control in page.findChildren(QAbstractButton) + page.findChildren(QComboBox)
+        if control.isVisibleTo(page)
+    )
+    found = page.arrangement, controls, cut_off(page)
+    page.close()
+    return found
+
+
+@pytest.mark.parametrize("view", ["flow", "deck", "map"])
+def test_each_host_look_offers_the_same_controls_in_both_interfaces(omarchy, monkeypatch, view):
+    desktop = _host_page(monkeypatch, "omarchy", view, 1500)
+    classic = _host_page(monkeypatch, "classic", view, 1500)
+    assert desktop == classic
+    arrangement, controls, out_of_reach = desktop
+    assert arrangement == view and out_of_reach == []
+    names = [name for _kind, name in controls]
+    for control in ("Stop sharing", "Copy MCP access token", "Copy agent install prompt",
+                    "Signal flow", "Bento deck", "Constellation"):
+        assert control in names
+    assert ("NoWheelComboBox", "") in controls or any(kind == "NoWheelComboBox" for kind, _ in controls)
+
+
+@pytest.mark.parametrize("view", ["flow", "deck", "map"])
+def test_a_host_look_gives_way_to_the_same_column_in_both_interfaces(omarchy, monkeypatch, view):
+    # A third of a 1920 px screen: too narrow for any look in any font.
+    desktop = _host_page(monkeypatch, "omarchy", view, 623)
+    classic = _host_page(monkeypatch, "classic", view, 623)
+    assert desktop[:2] == classic[:2]
+    assert desktop[0] == "stacked"
+    assert "Pair a computer" in [name for _kind, name in desktop[1]]

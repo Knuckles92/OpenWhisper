@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from services.system.desktop_session import use_omarchy_ui
 from ui_qt.utils.palette import token_color
 from ui_qt.utils.restyle import set_style_property
 from ui_qt.widgets.eliding_label import ElidingLabel
@@ -70,6 +71,24 @@ def _scaled_font(widget: QWidget, factor: float, bold: bool = False) -> QFont:
 
 def _elided(metrics: QFontMetricsF, text: str, width: float) -> str:
     return metrics.elidedText(text, Qt.TextElideMode.ElideRight, max(0.0, width))
+
+
+def corner(radius: float) -> float:
+    """A painted surface's corner: Omarchy's, where its stylesheet squares the rest."""
+    return 2.0 if use_omarchy_ui() else radius
+
+
+class Cell(QFrame):
+    """A framed piece of the page, as wide as the arrangement makes it.
+
+    Its text elides or wraps, so how long that text is says nothing about the
+    room it needs. Preferring only its minimum width lets a row share its room
+    by the stretches the arrangement set: a layout short of the width its
+    items prefer shrinks them evenly instead.
+    """
+
+    def sizeHint(self) -> QSize:
+        return QSize(self.minimumSizeHint().width(), super().sizeHint().height())
 
 
 def _state_color(state: str, alpha: Optional[int] = None) -> QColor:
@@ -317,7 +336,7 @@ class DecodeMeter(_Animated):
         frame = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         painter.setPen(QPen(token_color("border-subtle"), 1.0))
         painter.setBrush(token_color("surface-sunken"))
-        painter.drawRoundedRect(frame, 10, 10)
+        painter.drawRoundedRect(frame, corner(10), corner(10))
 
         busy = self.busy
         left, right = 14.0, self.width() - 14.0
@@ -401,7 +420,7 @@ class _NodeGlyph(QWidget):
         paint_computer(painter, QPointF(self.width() / 2, self.height() / 2), 17.0, self._state)
 
 
-class ComputerNode(QFrame):
+class ComputerNode(Cell):
     """One paired computer in the signal flow's left column."""
 
     def __init__(self, parent=None):
@@ -692,7 +711,7 @@ class ConstellationMap(_Animated):
         frame = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         painter.setPen(QPen(token_color("border-subtle"), 1.0))
         painter.setBrush(token_color("surface-sunken"))
-        painter.drawRoundedRect(frame, 16, 16)
+        painter.drawRoundedRect(frame, corner(16), corner(16))
         painter.setClipRect(frame.adjusted(2, 2, -2, -2))
 
         now = self._clock.elapsed()
@@ -817,7 +836,7 @@ class ConstellationMap(_Animated):
             painter.setPen(QPen(token_color("accent-cyan", 150) if state == "busy"
                                 else token_color("border"), 1.0))
             painter.setBrush(token_color("surface", 238))
-            painter.drawRoundedRect(card, 9, 9)
+            painter.drawRoundedRect(card, corner(9), corner(9))
             inside = card.adjusted(11, 6, -11, -6)
             painter.setFont(bold)
             painter.setPen(token_color("text-heading" if state != "offline" else "text-secondary"))

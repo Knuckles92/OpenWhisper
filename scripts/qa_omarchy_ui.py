@@ -143,8 +143,10 @@ def main() -> int:
             )
 
         capture("record")
-        window.set_host_mode(True, persist=False)
-        capture("host")
+        from qa_omarchy_host import capture_host_looks, show_sample_host
+
+        show_sample_host(window)
+        capture_host_looks(window, capture, report)
         window.set_host_mode(False, persist=False)
         window.set_compact_mode(True, persist=False)
         capture("compact")
@@ -164,6 +166,11 @@ def main() -> int:
             sibling.setWindowTitle("OpenWhisper UI test — tile constraint")
             sibling.show()
             capture("small-tile")
+            # Beside another window: the tile the looks have to fit without
+            # the window widening itself.
+            window.set_host_mode(True, persist=False)
+            capture_host_looks(window, capture, report, "-half-tile")
+            window.set_host_mode(False, persist=False)
             sibling.close()
             settle()
         hint = HotkeyHintFilter(window.quit_button, "Ctrl+Q")

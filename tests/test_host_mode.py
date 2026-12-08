@@ -828,7 +828,7 @@ def test_host_mcp_actions_fit_narrow_windows_and_reflow_when_widened(service, ho
             QRect(left, 0, button.width(), 1)
         )
     assert buttons[1].y() > buttons[0].y()
-    page.resize(900, 600)
+    page.resize(800, 600)
     QApplication.processEvents()
     assert page.arrangement == "stacked"
     assert page._mcp_actions.direction() == QBoxLayout.Direction.LeftToRight
@@ -1059,6 +1059,101 @@ def test_picking_a_look_is_remembered_and_said(service, host_ui):
     assert HostDashboard().view == "map"  # The next page opens as it was left.
 
 
+def _overflows(page) -> bool:
+    return page.scroll.widget().width() > page.scroll.viewport().width()
+
+
+@pytest.mark.parametrize("view", ["flow", "deck", "map"])
+def test_a_look_is_shown_only_where_the_page_has_room_for_it(service, host_ui, view):
+    page = _wide(_page(_busy_host(service), FakeMcp("running")), view, width=1400)
+    assert page.arrangement == view
+
+    def arranged_at(widths):
+        seen = []
+        for width in widths:
+            page.resize(width, 840)
+            _pump()
+            # How wide a look has to be follows the font, so no width here
+            # is the one it gives way at: only that it is never cut off.
+            assert page.arrangement in (view, "stacked")
+            assert page.arrangement == "stacked" or not _overflows(page), width
+            seen.append(page.arrangement)
+        return seen
+
+    narrowing = arranged_at(range(1400, 589, -45))
+    gave_way = narrowing.index("stacked")
+    assert gave_way > 0 and set(narrowing[gave_way:]) == {"stacked"}
+    assert "wider window" in page.view_caption.text()
+    # Widened again it comes back, where it went.
+    assert arranged_at(range(635, 1401, 45)) == narrowing[::-1][1:]
+
+
+def test_a_look_measured_in_a_wide_page_is_asked_again_in_a_narrower_one(service, host_ui):
+    page = _wide(_page(_busy_host(service), FakeMcp("running")), "map", width=2400)
+    assert page.mcp_copy_prompt.y() == page.mcp_copy_token.y()  # Side by side, so wider.
+    wide = page.scroll.widget().minimumSizeHint().width()
+    page.set_view("flow")
+    # Too narrow for the map as it was, wide enough with MCP's buttons stacked.
+    page.resize(wide + page.scroll.verticalScrollBar().sizeHint().width() - 30, 840)
+    _pump()
+    page.set_view("map")
+    _pump()
+    assert page.arrangement == "map"
+    assert page.mcp_copy_prompt.y() > page.mcp_copy_token.y()
+    assert not _overflows(page)
+
+
+def test_a_look_gives_way_while_what_it_shows_needs_more_room(service, host_ui):
+    page = _wide(_page(service, FakeMcp("running")), "deck", width=1400)
+    bar = page.scroll.verticalScrollBar().sizeHint().width()
+    # Just wide enough for the deck while nobody is connected.
+    page.resize(page.scroll.widget().minimumSizeHint().width() + bar + 4, 840)
+    _pump()
+    assert page.arrangement == "deck"
+
+    # A connected computer's row is wider than the card's empty line, and a
+    # line of activity than the card's "nothing yet".
+    idle = service.clients, service.activity
+    _busy_host(service)
+    page.refresh()
+    _pump()
+    assert page.arrangement == "stacked" and page.view == "deck"
+    assert page.clients_card.isVisibleTo(page)
+
+    service.clients, service.activity = idle
+    page.refresh()
+    _pump()
+    assert page.arrangement == "deck"
+    assert not _overflows(page)
+
+
+@pytest.mark.parametrize("view", ["deck", "map"])
+def test_a_look_says_the_long_settings_link_shortly(service, host_ui, view):
+    page = _wide(_page(service), view)
+    assert page.manage_link.isVisibleTo(page)
+    assert page.manage_link.text() == "Manage in Settings"
+    assert page.manage_link.toolTip() == "Manage sharing and paired computers in Settings"
+    opened = []
+    page.settings_requested.connect(opened.append)
+    page.manage_link.click()
+    assert opened == ["remote_engine"]
+    page.resize(700, 840)
+    _pump()
+    assert page.manage_link.text() == "Manage sharing and paired computers in Settings"
+    assert page.manage_link.toolTip() == ""
+
+
+def test_a_narrow_connected_row_keeps_the_name_and_drops_the_address(service, host_ui):
+    page = _wide(_page(_busy_host(service)), "deck", width=1400)
+    row = page._client_rows["d2"]
+    assert row.address.isVisibleTo(page) and row.address.width() > 0
+    row.setFixedWidth(row.minimumSizeHint().width())
+    _pump()
+    name = row.name.fontMetrics().horizontalAdvance(row.name.text())
+    assert row.name.width() >= name
+    assert row.address.width() < row.name.width()
+
+
 # ---- the main window's view ----
 
 @pytest.fixture
@@ -1198,11 +1293,10 @@ def test_the_view_menu_picks_the_dashboards_look(window):
     assert not window.host_view_menu.isEnabled()
 
 
-def test_picking_a_look_widens_a_window_too_narrow_for_it(window):
-    from ui_qt.widgets.host_dashboard import WIDE_VIEW_WIDTH
-
+def test_picking_a_look_widens_a_window_too_narrow_for_it(window, service):
     window.setMaximumWidth(16_777_215)
     window._available_screen_rect = lambda: QRect(0, 0, 1920, 1080)
+    window.host_dashboard.bind(_busy_host(service))
     window.set_host_mode(True)
     window.setGeometry(10, 5, 700, 720)
     window.show()
@@ -1212,13 +1306,13 @@ def test_picking_a_look_widens_a_window_too_narrow_for_it(window):
     _pump()
     assert window.width() == config.MAIN_WINDOW_HOST_DEFAULT_WIDTH
     assert window.height() == 720
-    assert window.host_dashboard.width() >= WIDE_VIEW_WIDTH
     assert window.host_dashboard.arrangement == "deck"
     # Wide enough already: the window is left as it is.
-    window.resize(1000, 720)
+    window.resize(1100, 720)
     _pump()
     window.host_dashboard.view_picker.buttons[0].click()
-    assert window.width() == 1000
+    assert window.host_dashboard.arrangement == "flow"
+    assert window.width() == 1100
 
 
 def test_a_host_window_sized_before_the_looks_is_widened_once(window):
