@@ -27,6 +27,12 @@ Under a tiling compositor the window cannot widen itself, so a look has to fit t
 
 To fit, a look says "Manage sharing and paired computers in Settings" as "Manage in Settings", a narrow Connected now row keeps the computer's name and lets its address go first, and the rows of the Bento deck keep their shares of the twelve columns however long their text is. What the looks paint themselves (the decode meter, the map and its name cards) takes Omarchy's 2 px corners, like the cards its stylesheet squares.
 
+The single column bends to the tile in turn. It used to need about 530 px in Omarchy's font, so a narrower tile cut it off at the right, with Stop sharing, the Constellation choice and the model picker out of reach. A row that doesn't fit now puts its items under each other (`HostDashboard._fit_width`): the picker over its caption, the sharing button under the status, what a connected computer is doing under its name, and the links in Paired computers one under the other. Before and after in a 420 px tile, drawn offscreen in Noto Sans over the same sample host, then the whole page at that width:
+
+![The single column in a 420 px tile, before and after](omarchy/narrow-tile.png)
+
+![The whole page in a 420 px tile, before and after](omarchy/narrow-tile-whole-page.png)
+
 The classic interface is checked the same way. There the window can widen itself when a look is picked, but one resized by hand to between 960 px and what the Bento deck needed (1005 px in Segoe UI) cut the deck off at the right; it now shows the deck from about 880 px and the single column below that. Before and after at 1000 px, then at the default 1180 px, where only the rows' shares and the link change:
 
 ![The classic Bento deck at 1000 px, before and after](classic/bento-deck-1000px.png)

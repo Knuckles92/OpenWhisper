@@ -76,6 +76,23 @@ def test_minimum_width_still_ignores_text_length(app):
     )
 
 
+def test_minimum_width_is_the_same_whether_or_not_currently_squeezed(app):
+    # A row short of room squeezes the label under its floor, where it shows
+    # less than an ellipsis. What it asks for must not follow that down, or
+    # the row would count on the squeezed width and never give the floor back.
+    text = "A secondary line that is far too long for the room it is given"
+    squeezed = _padded(text)
+    squeezed.resize(CHROME + 4, squeezed.sizeHint().height())
+    squeezed.show()
+    app.processEvents()
+    assert QLabel.text(squeezed) != text
+
+    fresh = _padded(text)
+    assert squeezed.minimumSizeHint().width() == fresh.minimumSizeHint().width()
+    assert squeezed.minimumSizeHint().width() >= ElidingLabel.MINIMUM_WIDTH + CHROME
+    squeezed.close()
+
+
 def test_new_text_grows_a_label_laid_out_while_empty(app):
     # Laid out empty, the label is narrower than an ellipsis, so the new text
     # elides to "" just as the old one did; the layout must still hear that
