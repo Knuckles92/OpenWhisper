@@ -49,7 +49,9 @@ def test_cleanup_reaps_helpers_even_after_parent_exit(tmp_path, parent_exits):
     code = (
         "import subprocess,sys,time; from pathlib import Path; "
         "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)']); "
-        "Path(sys.argv[1]).write_text(str(p.pid)); "
+        # Written under another name, then renamed: the file this test waits
+        # for never exists without the pid in it.
+        "t=Path(sys.argv[1]+'.part'); t.write_text(str(p.pid)); t.replace(sys.argv[1]); "
         + ("" if parent_exits else "time.sleep(20)")
     )
     proc = popen_agent([sys.executable, "-c", code, str(pid_file)], stdin=subprocess.DEVNULL)
