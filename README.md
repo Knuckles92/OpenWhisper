@@ -219,7 +219,7 @@ Use another computer's OpenWhisper engine for dictation, uploads, or meetings:
 2. On the other computer, open the same page, choose **Use another computer**, find the host on your network or tailnet, and click **Connect**. Compare the six-digit number on both screens, then click **Allow** on the host only if they match. If the host isn't listed, use **Enter an address** on the client and **Show a pairing code** on the host. You can also find and pair a host without leaving Quick Record: choose **Remote computer** before you've paired.
 3. Click **Use for dictation**, or choose **Remote computer** as the recording engine.
 
-**View → Host Mode** turns a computer that mostly serves others into a host dashboard: sharing status and address, the engine served, who's connected and what they asked for.
+**View → Host Mode** turns a computer that mostly serves others into a host dashboard: sharing status and address, the engine served, who's connected and what they asked for. Pick its look at the top of the page or under **View → Host View**: **Signal flow** (paired computers, the engine, what went back), **Bento deck** (everything in tiles), or **Constellation** (paired computers around this one, by how they reach it).
 
 The host's selected engine handles transcription. Traffic is encrypted and limited to paired computers; remove access under **Paired computers**.
 

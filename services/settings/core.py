@@ -527,6 +527,10 @@ class SettingsKey:
     # the recording tabs, with its own window position and size.
     HOST_MODE: Final = BoolSetting("host_mode", False)
     HOST_WINDOW_GEOMETRY: Final = RawSetting("host_window_geometry")
+    # The dashboard's look, picked on the page or under View → Host View:
+    # signal flow, bento deck or constellation map. Unsaved until Host Mode
+    # is first opened with these looks, which widens an older, narrower window.
+    HOST_VIEW: Final = ChoiceSetting("host_view", "flow", ("flow", "deck", "map"))
     AUTO_PASTE: Final = BoolSetting("auto_paste", True)
     MACOS_ACCESSIBILITY_INTRO_SEEN: Final = BoolSetting(
         "macos_accessibility_intro_seen", False,

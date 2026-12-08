@@ -9,6 +9,14 @@ its events the way Settings → Remote engine does: they arrive on server
 threads and are re-posted to the UI thread, then coalesced, so a live
 preview's stream of requests redraws the page once per burst.
 
+The page has three looks over the same sections, picked at its top or under
+View → Host View: a signal flow (paired computers, this computer's engine,
+what went back), a bento deck of tiles, and a constellation map. Each is an
+arrangement: the sections are built once and placed by ``_arrange``, so a
+section reads and behaves the same in every look. In a window narrower than
+``WIDE_VIEW_WIDTH`` they stack in one column instead. What only one look
+paints is in ui_qt/widgets/host_views.py.
+
 Motion answers real events only: the beacon's waves run while a paired
 computer's audio is being decoded, it ripples once when a transcription
 comes back, and a new line in Recent activity glows as it arrives.
@@ -25,6 +33,7 @@ from typing import Callable, Dict, List, Optional
 
 from PyQt6.QtCore import (
     QElapsedTimer,
+    QEvent,
     QObject,
     QPointF,
     QRectF,
@@ -49,16 +58,29 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.remote_asr import protocol
-from services.remote_asr.activity import empty_snapshot
+from services.remote_asr import protocol, tailscale
+from services.remote_asr.activity import MAX_EVENTS, empty_snapshot
 from services.settings import SettingsKey, settings_manager
 from ui_qt.utils.palette import token_color
 from ui_qt.utils.restyle import set_style_property
 from ui_qt.widgets.buttons import Button, PrimaryButton, literal_ampersands
 from ui_qt.widgets.eliding_label import ElidingLabel
 from ui_qt.widgets.engine_field import EngineStatus, StatusDot
+from ui_qt.widgets.host_views import (
+    DEFAULT_HOST_VIEW,
+    HOST_VIEWS,
+    ComputerNode,
+    ConstellationMap,
+    DecodeMeter,
+    FlowStage,
+    MiniBars,
+    Sparkline,
+    view_name,
+)
 from ui_qt.widgets.no_wheel import NoWheelComboBox
 from ui_qt.widgets.remote_link import RemoteLinkGlyph
+from ui_qt.widgets.segmented_bar import SegmentedBar
+from ui_qt.widgets.stats_charts import ShareBar
 from ui_qt.widgets.wrapped_label import WrappedLabel
 
 logger = logging.getLogger(__name__)
@@ -73,6 +95,17 @@ MCP_DESTINATION = "mcp"
 ACTIVITY_ROWS = 12
 #: The stat tiles sit four across from this page width, else two.
 FOUR_STATS_WIDTH = 700
+#: The page is wide enough for the picked look from this width; narrower, the
+#: sections stack in one column.
+WIDE_VIEW_WIDTH = 960
+#: What a narrow page is arranged as. Not a look anyone picks.
+STACKED = "stacked"
+#: Recent activity lines shown per arrangement; the wide looks fit a window.
+_ACTIVITY_SHOWN = {STACKED: ACTIVITY_ROWS, "flow": 5, "deck": 6, "map": 5}
+#: Paired computers the signal flow lists before it counts the rest.
+MAX_NODES = 6
+#: Transcriptions the speed line is drawn through.
+SPEED_POINTS = 24
 #: Relative times ("connected 12 min") are redrawn this often while shown.
 CLOCK_INTERVAL_MS = 30_000
 #: Events that arrive together (a live preview's windows) redraw once.
@@ -396,9 +429,14 @@ class _StatTile(QFrame):
     def __init__(self, caption: str, tone: str, parent=None):
         super().__init__(parent)
         self.setObjectName("hostStat")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 12)
+        # The words in a column; a chart, in the roomy looks, beside them.
+        self._row = QHBoxLayout(self)
+        self._row.setContentsMargins(14, 12, 14, 12)
+        self._row.setSpacing(14)
+        layout = QVBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
+        self._row.addLayout(layout, 1)
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
         head.setSpacing(7)
@@ -417,11 +455,43 @@ class _StatTile(QFrame):
         self.detail = ElidingLabel("")
         self.detail.setObjectName("hostStatDetail")
         layout.addWidget(self.detail)
+        #: A line for what is happening now, shown in the roomy looks only.
+        self.note = ElidingLabel("")
+        self.note.setObjectName("hostStatNote")
+        self.note.hide()
+        layout.addWidget(self.note)
+        layout.addStretch(1)
+        self.chart: Optional[QWidget] = None
+        self._roomy = False
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set(self, value: str, detail: str = "") -> None:
         self.value.setText(value)
         self.detail.setText(detail)
+
+    def set_chart(self, chart: QWidget) -> None:
+        self.chart = chart
+        chart.setMinimumWidth(70)
+        chart.setMaximumWidth(200)
+        chart.setVisible(self._roomy)
+        self._row.addWidget(chart, 1, Qt.AlignmentFlag.AlignBottom)
+
+    def set_note(self, text: str) -> None:
+        self.note.setText(text)
+        self.note.setVisible(self._roomy and bool(text))
+
+    def set_roomy(self, roomy: bool) -> None:
+        """A tall tile with a larger number, its chart and its note; else the short one."""
+        self._roomy = roomy
+        if bool(self.value.property("roomy")) != roomy:
+            set_style_property(self.value, "roomy", roomy)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding if roomy else QSizePolicy.Policy.Fixed,
+        )
+        if self.chart is not None:
+            self.chart.setVisible(roomy)
+        self.note.setVisible(roomy and bool(self.note.text()))
 
 
 class _Card(QFrame):
@@ -435,7 +505,10 @@ class _Card(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 14, 18, 16)
         layout.setSpacing(10)
-        head = QHBoxLayout()
+        #: The title row; a look that names the section itself hides it.
+        self.head_row = QWidget()
+        self.head_row.setObjectName("hostPlain")
+        head = QHBoxLayout(self.head_row)
         head.setContentsMargins(0, 0, 0, 0)
         head.setSpacing(8)
         self.title = QLabel(title)
@@ -447,8 +520,12 @@ class _Card(QFrame):
         head.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignVCenter)
         head.addStretch(1)
         self.head = head
-        layout.addLayout(head)
+        layout.addWidget(self.head_row)
         self.body = layout
+
+    def settle(self) -> None:
+        """Once filled: what room a look adds goes under the content, not between it."""
+        self.body.addStretch(1)
 
     def set_badge(self, text: str) -> None:
         self.badge.setText(text)
@@ -597,6 +674,7 @@ class _PageRelay(QObject):
     models_loaded = pyqtSignal(int, object)
     host_stats_loaded = pyqtSignal(int, object)
     host_stats_recorded = pyqtSignal()
+    storage_loaded = pyqtSignal(int, object)
 
 
 _relay: Optional[_PageRelay] = None
@@ -626,11 +704,16 @@ class HostDashboard(QWidget):
     settings_requested = pyqtSignal(str)
     #: Open the full Stats window on the Host tab.
     stats_requested = pyqtSignal()
+    #: A look was picked here (``choose_view``): its key from ``HOST_VIEWS``.
+    view_changed = pyqtSignal(str)
 
     _STYLE = """
         QScrollArea#hostScroll, QWidget#hostContent {
             background-color: @bg;
             border: none;
+        }
+        QWidget#hostPlain, QWidget#hostCanvas, QWidget#hostViewBar {
+            background: transparent;
         }
         QFrame#hostHero {
             background-color: @surface;
@@ -693,6 +776,56 @@ class HostDashboard(QWidget):
             font-size: 12px;
             background: transparent;
         }
+        QLabel#hostStatValue[roomy="true"] { font-size: 32px; }
+        QLabel#hostStatNote {
+            color: @accent-cyan;
+            background-color: rgba(@accent-cyan-rgb, 0.12);
+            border: 1px solid rgba(@accent-cyan-rgb, 0.45);
+            border-radius: 8px;
+            padding: 5px 10px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        QLabel#hostViewCaption {
+            color: @text-muted;
+            font-size: 12px;
+            background: transparent;
+        }
+        QLabel#hostColumnCaption {
+            color: @text-secondary;
+            font-size: 12px;
+            font-weight: 700;
+            background: transparent;
+        }
+        QFrame#hostNode {
+            background-color: @surface;
+            border: 1px solid @border;
+            border-radius: 12px;
+        }
+        QFrame#hostNode[state="busy"] {
+            border: 1px solid @accent-cyan;
+        }
+        QFrame#hostNode[state="offline"] {
+            background-color: transparent;
+            border: 1px dashed @border-strong;
+        }
+        QLabel#hostNodeName {
+            color: @text-heading;
+            font-size: 14px;
+            font-weight: 600;
+            background: transparent;
+        }
+        QLabel#hostNodeName[state="offline"] { color: @text-secondary; }
+        QLabel#hostNodeLine, QLabel#hostNodeDetail {
+            color: @text-secondary;
+            font-size: 12px;
+            background: transparent;
+        }
+        QLabel#hostNodeLine[state="busy"] {
+            color: @accent-cyan;
+            font-weight: 600;
+        }
+        QLabel#hostNodeDetail { color: @text-muted; }
         QLabel#hostStatDot { border-radius: 4px; background-color: @text-muted; }
         QLabel#hostStatDot[tone="success"] { background-color: @success; }
         QLabel#hostStatDot[tone="accent"] { background-color: @accent; }
@@ -832,6 +965,7 @@ class HostDashboard(QWidget):
         relay.models_loaded.connect(self._on_models_loaded)
         relay.host_stats_loaded.connect(self._on_host_stats_loaded)
         relay.host_stats_recorded.connect(self._on_host_stats_recorded)
+        relay.storage_loaded.connect(self._on_storage_loaded)
         # The service calls this on its server threads: bound here so it
         # never holds or reaches the page.
         self._token = token = next(_tokens)
@@ -873,6 +1007,17 @@ class HostDashboard(QWidget):
         self._client_rows: Dict[str, _ClientRow] = {}
         self._device_rows: Dict[str, tuple] = {}
         self._stat_columns = 0
+        #: The look picked (a key of ``HOST_VIEWS``), and how the page is
+        #: arranged now: that look, or ``STACKED`` while too narrow for it.
+        self._view = self._saved_view()
+        self._mode = ""
+        self._canvas: Optional[QWidget] = None
+        self._grouped: List[dict] = []
+        self._activity: dict = empty_snapshot()
+        self._nodes: Dict[str, ComputerNode] = {}
+        self._storage_token = 0
+        self._mcp_compact = False
+        self._used: tuple = ()
         #: The MCP server (``McpRuntime``); looked up when first shown.
         self._mcp = None
         self._mcp_bound = False
@@ -897,8 +1042,12 @@ class HostDashboard(QWidget):
         content = QWidget()
         content.setObjectName("hostContent")
         self._layout = QVBoxLayout(content)
-        self._layout.setContentsMargins(20, 18, 20, 20)
-        self._layout.setSpacing(14)
+        self._layout.setContentsMargins(20, 10, 20, 14)
+        self._layout.setSpacing(10)
+        #: Where sections wait while the look shown doesn't use them.
+        self._shelf = QWidget(self)
+        self._shelf.hide()
+        self._build_view_bar()
         self._build_hero()
         self._build_stats()
         self._build_engine()
@@ -906,9 +1055,62 @@ class HostDashboard(QWidget):
         self._build_devices()
         self._build_mcp()
         self._build_activity()
-        self._layout.addStretch(1)
+        self._build_flow()
+        self._build_map()
+        #: Every section an arrangement places; the rest of the page is theirs.
+        self._sections = (
+            self.hero, self.stats, self.history_strip, self.storage_card, self.engine_card,
+            self.clients_card, self.devices_card, self.mcp_card, self.activity_card,
+            self.flow_stage, self.map,
+        )
         self.scroll.setWidget(content)
         outer.addWidget(self.scroll)
+        self._arrange(STACKED)
+        self._sync_view_bar()
+
+    @staticmethod
+    def _saved_view() -> str:
+        try:
+            return SettingsKey.HOST_VIEW.read()
+        except Exception:
+            logger.debug("Could not read the saved host view", exc_info=True)
+            return DEFAULT_HOST_VIEW
+
+    def _build_view_bar(self) -> None:
+        self.view_bar = QWidget()
+        self.view_bar.setObjectName("hostViewBar")
+        row = QHBoxLayout(self.view_bar)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+        self.view_caption = ElidingLabel("")
+        self.view_caption.setObjectName("hostViewCaption")
+        row.addWidget(self.view_caption, 1)
+        self.view_picker = SegmentedBar(
+            [(name, "") for _key, name, _about in HOST_VIEWS], compact=True,
+        )
+        self.view_picker.setAccessibleName("Host view")
+        self.view_picker.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        for button, (_key, _name, about) in zip(self.view_picker.buttons, HOST_VIEWS):
+            button.setToolTip(about)
+        self.view_picker.setCurrentIndex(self._view_index(self._view))
+        self.view_picker.activated.connect(lambda index: self.choose_view(HOST_VIEWS[index][0]))
+        row.addWidget(self.view_picker, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._layout.addWidget(self.view_bar)
+        self._fit_view_picker()
+
+    def _fit_view_picker(self) -> None:
+        # The tray lays its choices out by its own width: all three in a row.
+        bar = self.view_picker
+        tray = bar.layout()
+        margins = tray.contentsMargins()
+        cell = max(button.natural_width() for button in bar.buttons)
+        count = len(bar.buttons)
+        bar.setFixedWidth(count * cell + (count - 1) * tray.horizontalSpacing()
+                          + margins.left() + margins.right())
+
+    @staticmethod
+    def _view_index(view: str) -> int:
+        return next((index for index, entry in enumerate(HOST_VIEWS) if entry[0] == view), 0)
 
     def _build_hero(self) -> None:
         self.hero = QFrame()
@@ -942,7 +1144,6 @@ class HostDashboard(QWidget):
         self.stop_button.clicked.connect(lambda: self._set_sharing(False))
         row.addWidget(self.start_button, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.stop_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        self._layout.addWidget(self.hero)
 
     def _build_stats(self) -> None:
         self.stats = QWidget()
@@ -957,12 +1158,20 @@ class HostDashboard(QWidget):
         self.stat_speed = _StatTile("Speed", "warning")
         self._stat_tiles = (self.stat_connected, self.stat_transcriptions,
                             self.stat_audio, self.stat_speed)
+        #: Transcriptions per quarter hour since sharing started.
+        self.session_bars = MiniBars("accent")
+        self.session_bars.setToolTip("Transcriptions every 15 minutes; the last bar is now.")
+        self.stat_transcriptions.set_chart(self.session_bars)
+        #: How many times faster than real time each recent request was decoded.
+        self.speed_line = Sparkline("warning")
+        self.speed_line.setToolTip("The speed of each recent request, newest on the right.")
+        self.stat_speed.set_chart(self.speed_line)
         self._arrange_stats(4)
-        self._layout.addWidget(self.stats)
 
         self.history_strip = QFrame()
         self.history_strip.setObjectName("hostHistoryStrip")
-        strip_row = QHBoxLayout(self.history_strip)
+        strip_row = self._history_row = QBoxLayout(
+            QBoxLayout.Direction.LeftToRight, self.history_strip)
         strip_row.setContentsMargins(14, 9, 14, 9)
         strip_row.setSpacing(10)
         self.history_summary_label = WrappedLabel(
@@ -974,10 +1183,34 @@ class HostDashboard(QWidget):
         self.full_stats_link.setToolTip("Open detailed Host stats with charts, clients, and history")
         self.full_stats_link.clicked.connect(self.stats_requested.emit)
         strip_row.addWidget(self.full_stats_link, 0, Qt.AlignmentFlag.AlignVCenter)
-        self._layout.addWidget(self.history_strip)
 
-    def _arrange_stats(self, columns: int) -> None:
-        if columns == self._stat_columns:
+        # What paired computers keep on this computer's disk (flow and deck).
+        self.storage_card = QFrame()
+        self.storage_card.setObjectName("hostHistoryStrip")
+        self.storage_card.setAccessibleName("Records kept here")
+        storage = QVBoxLayout(self.storage_card)
+        storage.setContentsMargins(14, 9, 14, 11)
+        storage.setSpacing(6)
+        storage_head = QHBoxLayout()
+        storage_head.setContentsMargins(0, 0, 0, 0)
+        storage_head.setSpacing(8)
+        self.storage_title = _link("Records kept here", "hostStorageTitle")
+        self.storage_title.setToolTip("Storage & folders in Settings")
+        self.storage_title.clicked.connect(
+            lambda: self.settings_requested.emit(HOST_MODE_DESTINATION))
+        storage_head.addWidget(self.storage_title)
+        self.storage_value = ElidingLabel("")
+        self.storage_value.setObjectName("hostHistoryText")
+        self.storage_value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        storage_head.addWidget(self.storage_value, 1)
+        storage.addLayout(storage_head)
+        self.storage_bar = ShareBar(0.0, "purple")
+        self.storage_bar.hide()
+        storage.addWidget(self.storage_bar)
+        self._render_storage(None)
+
+    def _arrange_stats(self, columns: int, force: bool = False) -> None:
+        if columns == self._stat_columns and not force:
             return
         self._stat_columns = columns
         for tile in self._stat_tiles:
@@ -1002,6 +1235,10 @@ class HostDashboard(QWidget):
         card.body.addWidget(self.engine_detail)
         self.engine_status = _muted(object_name="hostWarning")
         card.body.addWidget(self.engine_status)
+        #: Audio in, text out (the signal flow only).
+        self.decode_meter = DecodeMeter()
+        self.decode_meter.hide()
+        card.body.addWidget(self.decode_meter, 100)
         picker = QHBoxLayout()
         picker.setContentsMargins(0, 4, 0, 0)
         picker.setSpacing(10)
@@ -1021,7 +1258,7 @@ class HostDashboard(QWidget):
         self.models_link = _link("Download models in Settings", "hostModelsLink")
         self.models_link.clicked.connect(lambda: self.settings_requested.emit(MODELS_DESTINATION))
         card.body.addWidget(self.models_link, 0, Qt.AlignmentFlag.AlignLeft)
-        self._layout.addWidget(card)
+        card.settle()
 
     def _build_clients(self) -> None:
         card = self.clients_card = _Card("Connected now", "clients")
@@ -1031,13 +1268,13 @@ class HostDashboard(QWidget):
         card.body.addLayout(self._clients_layout)
         self.clients_empty = _muted("")
         card.body.addWidget(self.clients_empty)
-        self._layout.addWidget(card)
+        card.settle()
 
     def _build_devices(self) -> None:
         card = self.devices_card = _Card("Paired computers", "devices")
         self.pairing_box = QFrame()
         self.pairing_box.setObjectName("hostPairingBox")
-        box = QHBoxLayout(self.pairing_box)
+        box = self._pairing_row = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.pairing_box)
         box.setContentsMargins(16, 12, 12, 12)
         box.setSpacing(14)
         self.pairing_code = QLabel("")
@@ -1061,12 +1298,22 @@ class HostDashboard(QWidget):
         pair_row.addWidget(self.pair_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.pair_note = _muted()
         pair_row.addWidget(self.pair_note, 1)
+        # Takes the room only when the note is tucked away, so the button
+        # keeps its size.
+        pair_row.addStretch(0)
         card.body.addLayout(pair_row)
-        self._devices_layout = QVBoxLayout()
+        #: The paired computers, one row each; hidden where a look draws them.
+        self.devices_list = QWidget()
+        self.devices_list.setObjectName("hostPlain")
+        self._devices_layout = QVBoxLayout(self.devices_list)
         self._devices_layout.setContentsMargins(0, 0, 0, 0)
         self._devices_layout.setSpacing(6)
-        card.body.addLayout(self._devices_layout)
-        links_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        card.body.addWidget(self.devices_list)
+        #: The links to Settings; the signal flow has its own by the computers.
+        self.device_links = QWidget()
+        self.device_links.setObjectName("hostPlain")
+        links_row = self._device_links = QBoxLayout(
+            QBoxLayout.Direction.LeftToRight, self.device_links)
         links_row.setContentsMargins(0, 0, 0, 0)
         links_row.setSpacing(16)
         self.manage_link = _link("Manage sharing and paired computers in Settings", "hostManageLink")
@@ -1076,8 +1323,8 @@ class HostDashboard(QWidget):
         self.storage_link.clicked.connect(lambda: self.settings_requested.emit(HOST_MODE_DESTINATION))
         links_row.addWidget(self.storage_link, 0, Qt.AlignmentFlag.AlignLeft)
         links_row.addStretch(1)
-        card.body.addLayout(links_row)
-        self._layout.addWidget(card)
+        card.body.addWidget(self.device_links)
+        card.settle()
 
     def _build_mcp(self) -> None:
         card = self.mcp_card = _Card("MCP", "mcp")
@@ -1088,6 +1335,11 @@ class HostDashboard(QWidget):
         row.setSpacing(10)
         self.mcp_dot = StatusDot(diameter=10)
         row.addWidget(self.mcp_dot, 0, Qt.AlignmentFlag.AlignVCenter)
+        #: Names the card in the short form, which has no title row.
+        self.mcp_name = QLabel("MCP")
+        self.mcp_name.setObjectName("hostCardTitle")
+        self.mcp_name.hide()
+        row.addWidget(self.mcp_name, 0, Qt.AlignmentFlag.AlignVCenter)
         self.mcp_status = WrappedLabel("")
         self.mcp_status.setObjectName("hostMcpStatus")
         self.mcp_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -1106,22 +1358,30 @@ class HostDashboard(QWidget):
         self.mcp_link = _link("Connect an agent in Settings", "hostMcpLink")
         self.mcp_link.clicked.connect(lambda: self.settings_requested.emit(MCP_DESTINATION))
         actions.addWidget(self.mcp_link, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        # The two copies keep together: side by side under the link where
+        # the card is too narrow for all three in a row.
+        copies = self._mcp_copies = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        copies.setContentsMargins(0, 0, 0, 0)
+        copies.setSpacing(10)
+        actions.addLayout(copies)
         self.mcp_copy_token = Button("Copy access token")
         self.mcp_copy_token.setAccessibleName("Copy MCP access token")
         self.mcp_copy_token.setObjectName("hostCardButton")
         self.mcp_copy_token.set_base_minimum_size(110, 36)
         self.mcp_copy_token.setEnabled(False)
         self.mcp_copy_token.clicked.connect(self._copy_mcp_access_token)
-        actions.addWidget(self.mcp_copy_token, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        copies.addWidget(self.mcp_copy_token, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.mcp_copy_prompt = Button("Copy agent install prompt")
         self.mcp_copy_prompt.setAccessibleName("Copy agent install prompt")
         self.mcp_copy_prompt.setObjectName("hostCardButton")
         self.mcp_copy_prompt.set_base_minimum_size(110, 36)
         self.mcp_copy_prompt.setEnabled(False)
         self.mcp_copy_prompt.clicked.connect(self._copy_mcp_agent_prompt)
-        actions.addWidget(self.mcp_copy_prompt, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        copies.addWidget(self.mcp_copy_prompt, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        copies.addStretch(1)
         actions.addStretch(1)
         card.body.addLayout(actions)
+        card.settle()
         self._mcp_copy_feedback_timer = QTimer(self)
         self._mcp_copy_feedback_timer.setSingleShot(True)
         self._mcp_copy_feedback_timer.setInterval(2000)
@@ -1135,7 +1395,6 @@ class HostDashboard(QWidget):
             lambda: self.mcp_copy_token.setText("Copy access token")
         )
         card.hide()
-        self._layout.addWidget(card)
 
     def _build_activity(self) -> None:
         card = self.activity_card = _Card("Recent activity", "activity")
@@ -1147,7 +1406,288 @@ class HostDashboard(QWidget):
             "Nothing yet. Each request from a paired computer shows up here as it happens."
         )
         card.body.addWidget(self.activity_empty)
-        self._layout.addWidget(card)
+        card.settle()
+
+    def _build_flow(self) -> None:
+        """The signal flow's stage: paired computers, the engine, what went back."""
+        stage = self.flow_stage = FlowStage()
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(10)
+        self.nodes_caption = ElidingLabel("Paired computers")
+        self.nodes_caption.setObjectName("hostColumnCaption")
+        head.addWidget(self.nodes_caption, 1)
+        # The Paired computers card's actions, which this look has no room for.
+        self.nodes_pair = _link("Pair", "hostNodesPair")
+        self.nodes_pair.setAccessibleName("Pair a computer")
+        self.nodes_pair.clicked.connect(self._open_pairing)
+        self.nodes_pair.hide()
+        head.addWidget(self.nodes_pair)
+        self.nodes_manage = _link("Manage", "hostNodesManage")
+        self.nodes_manage.setToolTip("Manage sharing and paired computers in Settings")
+        self.nodes_manage.clicked.connect(
+            lambda: self.settings_requested.emit(REMOTE_ENGINE_DESTINATION))
+        head.addWidget(self.nodes_manage)
+        stage.left.addLayout(head)
+        self._nodes_layout = QVBoxLayout()
+        self._nodes_layout.setContentsMargins(0, 0, 0, 0)
+        self._nodes_layout.setSpacing(10)
+        stage.left.addLayout(self._nodes_layout)
+        self.nodes_more = _muted("")
+        self.nodes_more.hide()
+        stage.left.addWidget(self.nodes_more)
+        stage.left.addStretch(1)
+        engine_caption = QLabel("This computer")
+        engine_caption.setObjectName("hostColumnCaption")
+        stage.middle.addWidget(engine_caption)
+        outputs_caption = QLabel("Sent back")
+        outputs_caption.setObjectName("hostColumnCaption")
+        stage.right.addWidget(outputs_caption)
+
+    def _build_map(self) -> None:
+        self.map = ConstellationMap()
+        self.map.setAccessibleName("Paired computers around this one")
+
+    # ---- the looks ----
+
+    @property
+    def view(self) -> str:
+        """The look picked: a key of ``HOST_VIEWS``."""
+        return self._view
+
+    @property
+    def arrangement(self) -> str:
+        """How the page is arranged now: the look, or ``STACKED`` while too narrow."""
+        return self._mode
+
+    def set_view(self, view: str) -> None:
+        """Show a look without saving it or saying so (the choice came from elsewhere)."""
+        if all(view != key for key, _name, _about in HOST_VIEWS):
+            return
+        self._view = view
+        self._sync_mode()
+
+    def choose_view(self, view: str) -> None:
+        """A person picked a look: show it, remember it, and say so."""
+        if all(view != key for key, _name, _about in HOST_VIEWS):
+            return
+        self.set_view(view)
+        try:
+            settings_manager.save_setting(SettingsKey.HOST_VIEW, view)
+        except Exception:
+            logger.warning("Could not save the host view", exc_info=True)
+        self.view_changed.emit(view)
+
+    def _sync_mode(self) -> None:
+        self._arrange(self._view if self.width() >= WIDE_VIEW_WIDTH else STACKED)
+        self._sync_view_bar()
+
+    def _sync_view_bar(self) -> None:
+        if self._mode == STACKED:
+            text = (f"{view_name(self._view)} needs a wider window, "
+                    "so everything is in one column for now.")
+        else:
+            text = next(about for key, _name, about in HOST_VIEWS if key == self._view)
+        self.view_caption.setText(text)
+        self.view_caption.setToolTip(text)
+        self.view_picker.setCurrentIndex(self._view_index(self._view))
+
+    def _arrange(self, mode: str) -> None:
+        """Place the sections for ``mode``: a look, or ``STACKED``."""
+        if mode == self._mode:
+            return
+        self._mode = mode
+        old = self._canvas
+        # Everything shared goes back to the shelf first, so none of it is
+        # deleted with the canvas it was on.
+        columns = 2 if mode == "map" else (4 if self.width() >= FOUR_STATS_WIDTH else 2)
+        self._arrange_stats(columns, force=True)
+        for section in self._sections:
+            section.setParent(self._shelf)
+        self.flow_stage.clear_wires()
+        canvas = self._canvas = QWidget()
+        canvas.setObjectName("hostCanvas")
+        used = {
+            STACKED: self._arrange_stacked, "flow": self._arrange_flow,
+            "deck": self._arrange_deck, "map": self._arrange_map,
+        }[mode](canvas)
+        self._layout.addWidget(canvas, 1)
+        if old is not None:
+            self._layout.removeWidget(old)
+            old.hide()
+            old.deleteLater()
+        if self.isVisible():
+            canvas.show()
+        roomy = {
+            "flow": (self.stat_transcriptions, self.stat_speed, self.stat_audio),
+            "deck": (self.stat_connected, self.stat_speed, self.stat_transcriptions),
+        }.get(mode, ())
+        for tile in self._stat_tiles:
+            tile.set_roomy(tile in roomy)
+            tile.show()
+        self._used = used
+        for section in self._sections:
+            section.setVisible(self._section_shown(section))
+        wide = mode != STACKED
+        self._set_devices_form()
+        self._mcp_compact = wide
+        self.mcp_card.head_row.setVisible(not wide)
+        self.mcp_name.setVisible(wide)
+        self.mcp_intro.setVisible(not wide)
+        self._refresh_mcp()
+        self._arrange_mcp_actions(self.width())
+        self._history_row.setDirection(
+            QBoxLayout.Direction.TopToBottom if mode == "deck"
+            else QBoxLayout.Direction.LeftToRight
+        )
+        self.decode_meter.setVisible(mode == "flow")
+        self._sync_engine_hint()
+        self._show_activity_rows()
+        self._sync_wires()
+        self.scroll.verticalScrollBar().setValue(0)
+        if mode in ("flow", "deck"):
+            self._schedule("storage")
+
+    def _arrange_stacked(self, canvas: QWidget) -> tuple:
+        """One column, for a window too narrow for a look."""
+        column = QVBoxLayout(canvas)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(14)
+        used = (self.hero, self.stats, self.history_strip, self.engine_card, self.clients_card,
+                self.devices_card, self.mcp_card, self.activity_card)
+        for section in used:
+            column.addWidget(section)
+        column.addStretch(1)
+        return used
+
+    def _arrange_flow(self, canvas: QWidget) -> tuple:
+        """Signal flow: paired computers → this computer's engine → what went back."""
+        column = QVBoxLayout(canvas)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(14)
+        column.addWidget(self.hero)
+        stage = self.flow_stage
+        # Under the computers' nodes and their count; above the column's stretch.
+        stage.left.insertWidget(stage.left.count() - 1, self.devices_card)
+        stage.middle.addWidget(self.engine_card, 1)
+        for tile in (self.stat_transcriptions, self.stat_speed, self.stat_audio):
+            stage.right.addWidget(tile, 1)
+        stage.below.addWidget(self.activity_card)
+        stage.aside.insertWidget(stage.aside.count() - 1, self.mcp_card)
+        stage.foot.addWidget(self.history_strip)
+        stage.foot_aside.addWidget(self.storage_card)
+        column.addWidget(stage, 1)
+        return (self.hero, self.flow_stage, self.devices_card, self.engine_card,
+                self.activity_card, self.mcp_card, self.storage_card, self.history_strip)
+
+    def _arrange_deck(self, canvas: QWidget) -> tuple:
+        """Bento deck: three rows of tiles on a twelve-column grid."""
+        column = QVBoxLayout(canvas)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(12)
+
+        def row(*cells, stretch=0) -> None:
+            line = QHBoxLayout()
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(12)
+            for cell, span in cells:
+                if isinstance(cell, QWidget):
+                    line.addWidget(cell, span)
+                else:
+                    line.addLayout(cell, span)
+            column.addLayout(line, stretch)
+
+        session = QVBoxLayout()
+        session.setContentsMargins(0, 0, 0, 0)
+        session.setSpacing(12)
+        session.addWidget(self.stat_transcriptions, 1)
+        session.addWidget(self.stat_audio)
+        side = QVBoxLayout()
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(12)
+        for section in (self.mcp_card, self.storage_card, self.history_strip):
+            side.addWidget(section)
+        side.addStretch(1)
+        row((self.hero, 6), (self.stat_connected, 3), (self.stat_speed, 3))
+        row((self.clients_card, 5), (session, 4), (self.engine_card, 3), stretch=1)
+        row((self.activity_card, 5), (self.devices_card, 4), (side, 3), stretch=1)
+        return (self.hero, self.clients_card, self.engine_card, self.activity_card,
+                self.devices_card, self.mcp_card, self.storage_card, self.history_strip)
+
+    def _arrange_map(self, canvas: QWidget) -> tuple:
+        """Constellation: the map with pairing under it, and a panel beside it."""
+        column = QVBoxLayout(canvas)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(14)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(14)
+        column.addLayout(row, 1)
+        column.addWidget(self.history_strip)
+        left = QVBoxLayout()
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(14)
+        left.addWidget(self.hero)
+        left.addWidget(self.map, 1)
+        under = QHBoxLayout()
+        under.setContentsMargins(0, 0, 0, 0)
+        under.setSpacing(14)
+        under.addWidget(self.devices_card, 2)
+        under.addWidget(self.mcp_card, 3)
+        left.addLayout(under)
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(14)
+        right.addWidget(self.engine_card)
+        right.addWidget(self.stats)
+        right.addWidget(self.activity_card, 1)
+        row.addLayout(left, 2)
+        row.addLayout(right, 1)
+        return (self.hero, self.map, self.devices_card, self.mcp_card, self.engine_card,
+                self.stats, self.activity_card, self.history_strip)
+
+    def _section_shown(self, section: QWidget) -> bool:
+        if section not in self._used:
+            return False
+        if section is self.mcp_card:
+            return self._mcp is not None
+        if section is self.devices_card and self._mode == "flow":
+            # Only its pairing code: the computers are the nodes above it,
+            # and pairing starts from the link beside their count.
+            return bool(self._pairing_code)
+        return True
+
+    def _set_devices_form(self) -> None:
+        """How much of Paired computers the arrangement shows.
+
+        All of it stacked and in the deck. The map draws the computers, so
+        only pairing and the links are left; in the signal flow the links
+        are by the nodes too, which leaves the pairing code.
+        """
+        mode = self._mode
+        rows = mode in (STACKED, "deck")
+        self.devices_card.head_row.setVisible(rows)
+        self.devices_list.setVisible(rows)
+        self.device_links.setVisible(mode != "flow")
+        self._pairing_row.setDirection(
+            QBoxLayout.Direction.LeftToRight if rows else QBoxLayout.Direction.TopToBottom)
+        self._device_links.setDirection(
+            QBoxLayout.Direction.TopToBottom if mode == "map" else QBoxLayout.Direction.LeftToRight)
+        self._sync_pairing_form()
+
+    def _sync_pairing_form(self) -> None:
+        running = bool((self._state or {}).get("running"))
+        # A look is short of room: how pairing works is the button's tooltip.
+        # Why there is no button (sharing is off) still has to be read.
+        tucked = self._mode != STACKED and running
+        self.pair_note.setVisible(not tucked)
+        self.pair_button.setToolTip(self.pair_note.text() if tucked else "")
+        self.nodes_pair.setVisible(running and not self._pairing_code)
+        self.nodes_pair.setToolTip("Pair a computer. " + self.pair_note.text())
+        shown = self._section_shown(self.devices_card)
+        if self.devices_card.isHidden() == shown:
+            self.devices_card.setVisible(shown)
+            self._sync_wires()
 
     # ---- binding and refresh ----
 
@@ -1165,7 +1705,7 @@ class HostDashboard(QWidget):
             self.destroyed.connect(lambda _obj=None: service.remove_listener(listener))
         # Read when shown: host_state() asks Tailscale, which a window that
         # never shows this page shouldn't do at every launch.
-        self._schedule("all", "models", "history_stats")
+        self._schedule("all", "models", "history_stats", "storage")
 
     def bind_mcp(self, server) -> None:
         """Show the MCP server's card; None hides it (a build without MCP)."""
@@ -1178,7 +1718,7 @@ class HostDashboard(QWidget):
 
     def refresh(self) -> None:
         """Read everything again now, shown or not."""
-        self._pending.update(("all", "models", "history_stats"))
+        self._pending.update(("all", "models", "history_stats", "storage"))
         self._flush(force=True)
 
     def set_engine_busy(self, busy: bool) -> None:
@@ -1213,7 +1753,7 @@ class HostDashboard(QWidget):
         elif kind == "records":
             # A paired computer stored a record: only the stored counts on
             # the device rows change, not the host's state or its engine.
-            self._schedule("devices")
+            self._schedule("devices", "storage")
         else:
             self._schedule("all")
 
@@ -1246,6 +1786,8 @@ class HostDashboard(QWidget):
                 self._load_models()
             if "history_stats" in pending:
                 self._load_host_stats()
+            if "storage" in pending:
+                self._load_storage()
             if "all" in pending:
                 if not self._mcp_bound:
                     self.bind_mcp(default_mcp_server())
@@ -1256,7 +1798,9 @@ class HostDashboard(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self._pending.update(("all", "models", "history_stats"))
+        self._fit_view_picker()
+        self._sync_mode()
+        self._pending.update(("all", "models", "history_stats", "storage"))
         self._flush()
         self._clock_timer.start()
         if self._mcp is not None:
@@ -1268,27 +1812,50 @@ class HostDashboard(QWidget):
         self._countdown.stop()
         self._mcp_timer.stop()
 
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        # The picker's width is set from its labels, which a new text size changes.
+        if event.type() == QEvent.Type.FontChange and hasattr(self, "view_picker"):
+            QTimer.singleShot(0, self._fit_view_picker)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._arrange_stats(4 if event.size().width() >= FOUR_STATS_WIDTH else 2)
+        self._sync_mode()
+        if self._mode == STACKED:
+            self._arrange_stats(4 if event.size().width() >= FOUR_STATS_WIDTH else 2)
         self._arrange_mcp_actions(event.size().width())
 
     def _arrange_mcp_actions(self, width: int) -> None:
-        outer = self._layout.contentsMargins()
+        across, down = QBoxLayout.Direction.LeftToRight, QBoxLayout.Direction.TopToBottom
+        copies = self._mcp_copies.spacing() + sum(
+            max(button.minimumWidth(), button.sizeHint().width(),
+                button.fontMetrics().horizontalAdvance(label) + 40)
+            for button, label in (
+                (self.mcp_copy_token, "Copy access token"),
+                (self.mcp_copy_prompt, "Copy agent install prompt"),
+            ))
         card = self.mcp_card.body.contentsMargins()
+        outer = self._layout.contentsMargins()
+        if self._mcp_compact:
+            # The card has a share of the page, which the look decides (and
+            # which its own buttons mustn't push wider): the link on its own
+            # line, and the copies beside each other where that share fits them.
+            page = width - outer.left() - outer.right()
+            share = {
+                "flow": (page - 2 * FlowStage.GAP) * FlowStage.SHARES[2] / sum(FlowStage.SHARES),
+                "deck": (page - 24) * 3 / 12,
+                "map": ((page - 14) * 2 / 3 - 14) * 3 / 5,
+            }.get(self._mode, page)
+            room = share - card.left() - card.right() - 12
+            self._mcp_actions.setDirection(down)
+            self._mcp_copies.setDirection(across if room >= copies else down)
+            return
         available = (width - outer.left() - outer.right() - card.left() - card.right()
                      - self.scroll.verticalScrollBar().sizeHint().width())
-        needed = (self.mcp_link.sizeHint().width() + self._mcp_actions.spacing() * 2
-                  + sum(max(button.minimumWidth(), button.sizeHint().width(),
-                            button.fontMetrics().horizontalAdvance(label) + 40)
-                        for button, label in (
-                            (self.mcp_copy_token, "Copy access token"),
-                            (self.mcp_copy_prompt, "Copy agent install prompt"),
-                        )))
-        self._mcp_actions.setDirection(
-            QBoxLayout.Direction.LeftToRight if available >= needed
-            else QBoxLayout.Direction.TopToBottom
-        )
+        needed = self.mcp_link.sizeHint().width() + self._mcp_actions.spacing() + copies
+        direction = across if available >= needed else down
+        self._mcp_actions.setDirection(direction)
+        self._mcp_copies.setDirection(direction)
 
     def _show_unbound(self) -> None:
         set_style_property(self.hero, "state", "off")
@@ -1300,6 +1867,7 @@ class HostDashboard(QWidget):
         self.stop_button.hide()
         for card in (self.engine_card, self.clients_card, self.devices_card, self.activity_card):
             card.setEnabled(False)
+        self._render_computers()
 
     # ---- sharing ----
 
@@ -1311,6 +1879,7 @@ class HostDashboard(QWidget):
         self._render_hero(state)
         self._render_pairing(state)
         self._render_devices(state)
+        self._render_computers()
 
     def _where(self, state: dict) -> str:
         host = str(state.get("host_name") or "This computer")
@@ -1416,6 +1985,7 @@ class HostDashboard(QWidget):
         self.pair_button.setEnabled(running)
         # A code only works while sharing; the note says so instead.
         self.pair_button.setVisible(running and not self._pairing_code)
+        self._sync_pairing_form()
 
     def _show_pairing(self) -> None:
         left = self._pairing_deadline - time.monotonic()
@@ -1427,6 +1997,7 @@ class HostDashboard(QWidget):
             self._countdown.stop()
             if had_code:
                 self._schedule("all")  # Expired: the host closed it too.
+                self._sync_pairing_form()
             return
         code = self._pairing_code
         self.pairing_code.setText(f"{code[:3]} {code[3:]}")
@@ -1674,8 +2245,14 @@ class HostDashboard(QWidget):
             )
         else:
             self.engine_hint.setText("")
-        self.engine_hint.setVisible(bool(self.engine_hint.text()))
+        self._sync_engine_hint()
         self.models_link.setVisible(models is not None and not models)
+
+    def _sync_engine_hint(self) -> None:
+        # The signal flow and the map are short of room, and the picker's
+        # tooltip says the same. Having nothing to serve is still said in the open.
+        tucked = bool(self._models) and self._mode in ("flow", "map")
+        self.engine_hint.setVisible(bool(self.engine_hint.text()) and not tucked)
 
     def _on_model_activated(self, index: int) -> None:
         data = self.model_combo.itemData(index)
@@ -1733,11 +2310,21 @@ class HostDashboard(QWidget):
             detail = detail or str(getattr(status, "message", "") or "")
         else:
             text, dot = "Off", EngineStatus.UNKNOWN
-        self.mcp_status.setText(text)
         self.mcp_dot.set_status(dot)
         self.mcp_dot.set_busy(state in ("starting", "stopping"))
         self.mcp_detail.setText(detail)
-        self.mcp_detail.setVisible(bool(detail))
+        if self._mcp_compact:
+            # The short form: the address and what the card is for are a
+            # tooltip, and only something gone wrong is spelled out.
+            self.mcp_status.setText("Running" if state == "running" else text)
+            tip = "\n\n".join(part for part in (text, detail, intro) if part)
+            for widget in (self.mcp_status, self.mcp_name):
+                widget.setToolTip(tip)
+            self.mcp_detail.setVisible(bool(detail) and (state == "error" or bool(self._mcp_notice)))
+        else:
+            self.mcp_status.setText(text)
+            self.mcp_status.setToolTip("")
+            self.mcp_detail.setVisible(bool(detail))
         self.mcp_button.setText({"error": "Try again", "stopped": "Turn on"}.get(state, "Turn off"))
         self.mcp_button.setEnabled(state != "stopping")
 
@@ -1809,20 +2396,156 @@ class HostDashboard(QWidget):
 
     def _refresh_live(self) -> None:
         clients = list(self._service.connected_clients() or [])
-        activity = self._service.host_activity(ACTIVITY_ROWS) or empty_snapshot()
+        # Every event kept, not only the lines listed: the speed line is
+        # drawn through the transcriptions among them.
+        activity = self._service.host_activity(MAX_EVENTS) or empty_snapshot()
         self._clients = clients
-        grouped = group_clients(clients)
+        grouped = self._grouped = group_clients(clients)
+        self._activity = activity
         now = time.time()
         running = bool((self._state or {}).get("running"))
         self._render_stats(grouped, activity, running)
         self._render_clients(grouped, activity, now, running)
         self._render_activity(activity)
         self._update_device_status()
+        self._render_computers()
         self.beacon.set_busy(any(c["busy"] for c in grouped))
         transcriptions = int(activity.get("transcriptions") or 0)
         if self._seen_transcriptions is not None and transcriptions > self._seen_transcriptions:
             self.beacon.ripple()
+            self.flow_stage.pulse()
+            self.map.pulse(self._last_served())
         self._seen_transcriptions = transcriptions
+
+    def _last_served(self) -> str:
+        """The paired computer the newest transcription went back to, by id."""
+        name = next((event.get("name") for event in self._activity.get("events") or []
+                     if event.get("kind") == "transcribed"), None)
+        devices = self._activity.get("devices") or {}
+        return next((device_id for device_id, device in devices.items()
+                     if device.get("name") == name), "")
+
+    def _computers(self) -> List[dict]:
+        """Every paired computer as the looks draw it (see host_views)."""
+        state = self._state or {}
+        now = time.time()
+        served = self._activity.get("devices") or {}
+        connected = {client["device_id"]: client for client in self._grouped}
+        computers = []
+        for device in state.get("devices") or []:
+            device_id = str(device.get("id") or "")
+            computers.append(self._computer(device_id, device, connected.pop(device_id, None),
+                                            served.get(device_id), now))
+        for device_id, client in connected.items():
+            # Connected but not in the list read last; it is on its way there.
+            computers.append(self._computer(device_id, {}, client, served.get(device_id), now))
+        return computers
+
+    @staticmethod
+    def _computer(device_id: str, device: dict, client: Optional[dict],
+                  stats: Optional[dict], now: float) -> dict:
+        name = str((client or {}).get("name") or device.get("name") or "Unnamed computer")
+        count = int((stats or {}).get("transcriptions") or 0)
+        asked = (f"{_count(count, 'transcription', 'transcriptions')} · "
+                 f"{_span((stats or {}).get('audio_s') or 0)} of audio") if count else ""
+        if client is None:
+            seen = _iso_ago(device.get("last_seen", ""), now)
+            paired = _paired_on(device.get("paired_at", ""))
+            over = " over Tailscale" if device.get("via") == "tailscale" else ""
+            return {
+                "id": device_id, "name": name, "state": "offline",
+                "line": f"Not connected · seen {seen}" if seen else "Not connected",
+                "detail": f"Paired {paired}{over}" if paired else "",
+                "ring": "tailscale" if device.get("via") == "tailscale" else "lan",
+                "tip": asked,
+            }
+        address = client["address"]
+        on_tailnet = tailscale.is_tailscale_address(address)
+        if client["busy"]:
+            line = "Transcribing…"
+        else:
+            since = client["since"]
+            line = (f"Connected for {_span(now - since)}" if since and now - since >= 60
+                    else ("Just connected" if since else "Connected"))
+        detail = f"Tailscale · {address}" if on_tailnet and address else address
+        if asked and not client["busy"]:
+            detail = f"{_count(count, 'transcription', 'transcriptions')} · {detail}" if detail \
+                else _count(count, "transcription", "transcriptions")
+        return {
+            "id": device_id, "name": name,
+            "state": "busy" if client["busy"] else "connected",
+            "line": line, "detail": detail,
+            "ring": "tailscale" if on_tailnet else "lan",
+            "tip": asked or "Nothing transcribed yet",
+        }
+
+    def _render_computers(self) -> None:
+        """The signal flow's nodes and the constellation, from what was read last."""
+        state = self._state or {}
+        computers = self._computers() if self._service is not None else []
+        tailnet = state.get("tailscale")
+        self.map.set_scene(
+            str(state.get("host_name") or "This computer"),
+            str(self.hero.property("state") or "off"),
+            computers,
+            tailnet is not None and bool(getattr(tailnet, "running", False)),
+        )
+        order = {"busy": 0, "connected": 1, "offline": 2}
+        listed = sorted(computers, key=lambda c: (order[c["state"]], c["name"].lower()))
+        shown, rest = listed[:MAX_NODES], listed[MAX_NODES:]
+        seen = set()
+        for index, computer in enumerate(shown):
+            key = computer["id"]
+            seen.add(key)
+            node = self._nodes.get(key)
+            if node is None:
+                node = self._nodes[key] = ComputerNode()
+            if self._nodes_layout.indexOf(node) != index:
+                self._nodes_layout.insertWidget(index, node)
+                node.show()
+            node.show_computer(computer)
+        for key in list(self._nodes):
+            if key not in seen:
+                node = self._nodes.pop(key)
+                self._nodes_layout.removeWidget(node)
+                node.hide()
+                node.deleteLater()
+        here = sum(1 for computer in computers if computer["state"] != "offline")
+        self.nodes_caption.setText(
+            f"Paired computers · {here} of {len(computers)} connected" if computers
+            else "Paired computers"
+        )
+        if rest:
+            away = all(computer["state"] == "offline" for computer in rest)
+            self.nodes_more.setText(
+                f"and {len(rest)} more" + (", not connected" if away else "")
+                + ". Manage them in Settings."
+            )
+        elif not computers:
+            self.nodes_more.setText("No computers are paired yet.")
+        self.nodes_more.setVisible(bool(rest) or not computers)
+        busy = [computer["name"] for computer in computers if computer["state"] == "busy"]
+        running = bool(state.get("running"))
+        self.decode_meter.set_activity(
+            busy if running else (), "Waiting for audio" if running else "Sharing is off")
+        self.stat_connected.set_note(
+            f"Transcribing for {busy[0] if len(busy) == 1 else _count(len(busy), 'computer', 'computers')}"
+            if busy and running else ""
+        )
+        self._sync_wires()
+
+    def _sync_wires(self) -> None:
+        if self._mode != "flow":
+            self.flow_stage.clear_wires()
+            return
+        nodes = [self._nodes_layout.itemAt(index).widget()
+                 for index in range(self._nodes_layout.count())]
+        self.flow_stage.set_wires(
+            [(node, node.state) for node in nodes if isinstance(node, ComputerNode)],
+            self.engine_card,
+            (self.stat_transcriptions, self.stat_speed, self.stat_audio),
+            bool((self._state or {}).get("running")),
+        )
 
     def _render_stats(self, grouped: List[dict], activity: dict, running: bool) -> None:
         count = len(grouped)
@@ -1852,6 +2575,13 @@ class HostDashboard(QWidget):
             self.stat_audio.set("0 s", "")
             self.stat_speed.set("—", "no requests yet")
             self.stat_speed.value.setToolTip("")
+        self.session_bars.set_values(activity.get("buckets") or [] if transcriptions else [])
+        speeds = [event["audio_s"] / event["host_s"]
+                  for event in activity.get("events") or []
+                  if event.get("kind") == "transcribed"
+                  and (event.get("host_s") or 0) > 0 and (event.get("audio_s") or 0) > 0]
+        # Newest first as listed; drawn oldest first.
+        self.speed_line.set_values(speeds[:SPEED_POINTS][::-1])
 
     def _render_clients(self, grouped: List[dict], activity: dict, now: float, running: bool) -> None:
         devices = activity.get("devices") or {}
@@ -1895,3 +2625,65 @@ class HostDashboard(QWidget):
             fresh = not first and int(event.get("serial") or 0) > last_seen
             self._activity_layout.addWidget(_EventRow(event, fresh))
         self.activity_empty.setVisible(not events)
+        self._show_activity_rows()
+
+    def _show_activity_rows(self) -> None:
+        """As many of the lines kept as the arrangement has room for."""
+        shown = _ACTIVITY_SHOWN.get(self._mode, ACTIVITY_ROWS)
+        for index in range(self._activity_layout.count()):
+            row = self._activity_layout.itemAt(index).widget()
+            if row is not None:
+                row.setVisible(index < shown)
+
+    # ---- what paired computers keep here ----
+
+    def _load_storage(self) -> None:
+        service = self._service
+        if service is None or self._mode not in ("flow", "deck"):
+            return  # Only those two show it; measuring walks the folders.
+        self._storage_token = token = next(_tokens)
+        loaded = _page_relay().storage_loaded
+
+        def work():
+            try:
+                from services.storage import host_stats
+
+                telemetry = host_stats.load_live_telemetry(service)
+            except Exception:
+                logger.debug("Could not measure what paired computers keep here", exc_info=True)
+                telemetry = None
+            loaded.emit(token, telemetry)
+
+        self.run_in_background(work)
+
+    def _on_storage_loaded(self, token: int, telemetry) -> None:
+        if token == self._storage_token:
+            self._render_storage(telemetry)
+
+    def _render_storage(self, telemetry) -> None:
+        if telemetry is None:
+            self.storage_value.setText("—")
+            self.storage_bar.hide()
+            self.storage_card.setToolTip("")
+            return
+        from services.cleanup.format_utils import format_size_bytes
+
+        used = int(telemetry.client_records_bytes or 0)
+        quota = int(telemetry.host_quota_bytes or 0)
+        free = int(telemetry.usable_free_bytes or 0)
+        if quota > 0:
+            text = f"{format_size_bytes(used)} of {format_size_bytes(quota)}"
+        elif free > 0:
+            text = f"{format_size_bytes(used)} · {format_size_bytes(free)} free"
+        else:
+            text = format_size_bytes(used)
+        self.storage_value.setText(text)
+        self.storage_bar.tone = "warning" if telemetry.low_space_warning else "purple"
+        ratio = telemetry.host_quota_ratio
+        self.storage_bar.set_fraction(ratio if ratio is not None else (used / quota if quota else 0.0))
+        self.storage_bar.setVisible(quota > 0)
+        records = int(telemetry.total_client_records or 0)
+        self.storage_card.setToolTip(
+            f"{_count(records, 'record', 'records')} from paired computers"
+            + (". This computer is low on disk space." if telemetry.low_space_warning else "")
+        )

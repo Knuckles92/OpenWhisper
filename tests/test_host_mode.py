@@ -19,7 +19,13 @@ from PyQt6.QtWidgets import QApplication
 
 from config import config
 from services.remote_asr import protocol, tailscale
-from services.remote_asr.activity import MAX_REASON_CHARS, HostActivity, empty_snapshot
+from services.remote_asr.activity import (
+    BUCKET_SECONDS,
+    MAX_BUCKETS,
+    MAX_REASON_CHARS,
+    HostActivity,
+    empty_snapshot,
+)
 from services.remote_asr.engines import HostEngine
 from services.settings import SettingsKey, settings_manager
 
@@ -100,6 +106,28 @@ def test_sharing_again_starts_a_new_session_but_keeps_the_serial_rising():
     assert snapshot["events"] == [] and snapshot["devices"] == {}
     activity.paired("d2", "desk", "tailscale")
     assert activity.snapshot()["serial"] > serial
+
+
+def test_transcriptions_are_counted_per_quarter_hour_up_to_now():
+    clock = Clock()
+    activity = HostActivity(clock=clock)
+    assert activity.snapshot()["buckets"] == [0]
+    activity.transcribed("d1", "laptop", 4.0, 0.2)
+    activity.transcribed("d1", "laptop", 4.0, 0.2)
+    clock.now += 2 * BUCKET_SECONDS
+    activity.transcribed("d1", "laptop", 4.0, 0.2)
+    activity.failed("d1", "laptop", "nope")  # Not a transcription.
+    clock.now += BUCKET_SECONDS
+    # Oldest first, quiet stretches included, ending with the bucket now is in.
+    assert activity.snapshot()["buckets"] == [2, 0, 1, 0]
+
+    clock.now += (MAX_BUCKETS + 3) * BUCKET_SECONDS
+    activity.transcribed("d1", "laptop", 4.0, 0.2)
+    buckets = activity.snapshot()["buckets"]
+    assert len(buckets) == MAX_BUCKETS and buckets[-1] == 1 and sum(buckets) == 1
+    activity.reset()
+    assert activity.snapshot()["buckets"] == [0]
+    assert empty_snapshot()["buckets"] == []
 
 
 def test_a_failure_keeps_a_short_one_line_reason():
@@ -800,10 +828,235 @@ def test_host_mcp_actions_fit_narrow_windows_and_reflow_when_widened(service, ho
             QRect(left, 0, button.width(), 1)
         )
     assert buttons[1].y() > buttons[0].y()
-    page.resize(1200, 600)
+    page.resize(900, 600)
     QApplication.processEvents()
+    assert page.arrangement == "stacked"
     assert page._mcp_actions.direction() == QBoxLayout.Direction.LeftToRight
     assert buttons[1].x() > buttons[0].x()
+    # Wider still it is the signal flow, where the card has a column's width.
+    page.resize(1200, 600)
+    QApplication.processEvents()
+    assert page.arrangement == "flow"
+    assert buttons[1].y() > buttons[0].y()
+    assert all(button.isVisibleTo(page) for button in buttons)
+
+
+# ---- the dashboard's three looks ----
+
+def _busy_host(service):
+    """Two of three paired computers connected, one of them being transcribed for."""
+    now = time.time()
+    service.state["devices"].append(
+        {"id": "d3", "name": "attic", "paired_at": "2026-09-20T10:00:00+00:00", "via": "code",
+         "last_seen": ""})
+    service.clients = [
+        {"device_id": "d1", "name": "laptop", "address": "100.64.0.9", "busy": True, "since": now - 600},
+        {"device_id": "d2", "name": "desk", "address": "192.168.1.7", "busy": False, "since": now - 300},
+    ]
+    events = [_event(3, "transcribed", audio_s=10.0, host_s=0.5),
+              _event(2, "transcribed", name="desk", audio_s=30.0, host_s=1.0),
+              _event(1, "connected")]
+    service.activity = dict(
+        empty_snapshot(now - 2000), transcriptions=3, audio_s=60.0, host_s=3.0, serial=3,
+        events=events, buckets=[1, 0, 2],
+        devices={"d1": {"name": "laptop", "transcriptions": 2, "audio_s": 30.0, "host_s": 2.0,
+                        "previews": 0, "errors": 0, "last_at": now - 30},
+                 "d2": {"name": "desk", "transcriptions": 1, "audio_s": 30.0, "host_s": 1.0,
+                        "previews": 0, "errors": 0, "last_at": now - 90}})
+    return service
+
+
+def _wide(page, view=None, width=1200, height=840):
+    if view is not None:
+        page.set_view(view)
+    page.resize(width, height)
+    page.show()
+    _pump()
+    return page
+
+
+def test_a_wide_page_opens_as_the_signal_flow_and_a_narrow_one_stacks(service, host_ui):
+    page = _page(service)
+    assert page.view == "flow"
+    assert page.arrangement == "stacked"  # Not sized yet.
+    assert "wider window" in page.view_caption.text()
+    _wide(page)
+    assert page.arrangement == "flow"
+    assert page.view_picker.currentIndex() == 0
+    assert page.flow_stage.isVisibleTo(page) and not page.clients_card.isVisibleTo(page)
+    assert "wider window" not in page.view_caption.text()
+
+    page.resize(700, 840)
+    _pump()
+    assert page.arrangement == "stacked" and page.view == "flow"
+    assert page.clients_card.isVisibleTo(page) and not page.flow_stage.isVisibleTo(page)
+    assert page.stats.isVisibleTo(page)
+    assert all(tile.isVisibleTo(page) for tile in page._stat_tiles)
+
+
+def test_the_signal_flow_wires_each_paired_computer_to_the_engine(service, host_ui):
+    page = _wide(_page(_busy_host(service)), "flow")
+    nodes = [page._nodes_layout.itemAt(i).widget() for i in range(page._nodes_layout.count())]
+    # Whoever is being served first, then the connected, then those away.
+    assert [(node.name.text(), node.state) for node in nodes] == [
+        ("laptop", "busy"), ("desk", "connected"), ("attic", "offline")]
+    assert nodes[0].line.text() == "Transcribing…"
+    assert nodes[0].detail.text() == "Tailscale · 100.64.0.9"
+    assert nodes[1].line.text() == "Connected for 5 min"
+    assert nodes[1].detail.text() == "1 transcription · 192.168.1.7"
+    assert nodes[2].line.text() == "Not connected"
+    assert page.nodes_caption.text() == "Paired computers · 2 of 3 connected"
+    assert page.flow_stage.wire_states == ["busy", "connected", "offline"]
+    assert page.flow_stage.animating and page.decode_meter.busy
+    assert page.decode_meter.isVisibleTo(page)
+    # What went back, with the session's bars and the speed of each request.
+    assert page.stat_transcriptions.isVisibleTo(page) and page.session_bars.isVisibleTo(page)
+    assert page.session_bars.values == (1, 0, 2)
+    assert page.speed_line.values == (30.0, 20.0)  # Oldest first.
+
+    service.clients = [dict(client, busy=False) for client in service.clients]
+    page._on_service_event("clients")
+    page._flush(force=True)
+    assert page.flow_stage.wire_states == ["connected", "connected", "offline"]
+    assert not page.flow_stage.animating and not page.decode_meter.busy
+
+    service.activity = dict(service.activity, transcriptions=4, serial=4)
+    page._on_service_event("activity")
+    page._flush(force=True)
+    assert page.flow_stage.animating  # One pulse out along the wires.
+
+
+def test_the_signal_flow_pairs_from_beside_the_computers(service, host_ui):
+    page = _wide(_page(service), "flow")
+    # The Paired computers card is the nodes here; only its code is ever shown.
+    assert not page.devices_card.isVisibleTo(page)
+    assert page.nodes_pair.isVisibleTo(page)
+    opened = []
+    page.settings_requested.connect(opened.append)
+    page.nodes_manage.click()
+    page.storage_title.click()
+    assert opened == ["remote_engine", "host_mode"]
+
+    page.nodes_pair.click()
+    assert "open_pairing" in service.calls
+    assert page.pairing_box.isVisibleTo(page) and page.pairing_code.text() == "123 456"
+    assert not page.nodes_pair.isVisibleTo(page)
+    page.cancel_pairing_button.click()
+    assert not page.devices_card.isVisibleTo(page)
+    assert page.nodes_pair.isVisibleTo(page)
+
+    service.state.update(enabled=False, running=False)
+    page.refresh()
+    assert not page.nodes_pair.isVisibleTo(page)  # A code only works while sharing.
+    assert page.start_button.isVisibleTo(page)
+
+
+def test_the_bento_deck_keeps_every_section_in_tiles(service, host_ui):
+    page = _wide(_page(_busy_host(service), FakeMcp("running")), "deck")
+    assert page.arrangement == "deck" and page.view_picker.currentIndex() == 1
+    for section in (page.hero, page.clients_card, page.engine_card, page.activity_card,
+                    page.devices_card, page.mcp_card, page.storage_card, page.history_strip,
+                    *page._stat_tiles):
+        assert section.isVisibleTo(page), section.accessibleName() or section.objectName()
+    assert not page.flow_stage.isVisibleTo(page) and not page.map.isVisibleTo(page)
+    assert page.stat_connected.note.text() == "Transcribing for laptop"
+    assert page.stat_connected.note.isVisibleTo(page)
+    assert page.speed_line.isVisibleTo(page) and page.session_bars.isVisibleTo(page)
+    assert set(page._device_rows) == {"d1", "d2", "d3"}
+    assert page._device_rows["d1"][0].isVisibleTo(page)
+    # Short of room, how pairing works is the button's tooltip.
+    assert page.pair_button.isVisibleTo(page) and not page.pair_note.isVisibleTo(page)
+    assert "me@example.com" in page.pair_button.toolTip()
+    # MCP in its short form: the address is a tooltip, the controls all there.
+    assert page.mcp_status.text() == "Running"
+    assert "http://127.0.0.1:8767/mcp" in page.mcp_status.toolTip()
+    assert page.mcp_copy_token.isVisibleTo(page) and page.mcp_copy_prompt.isVisibleTo(page)
+    # The top row's tiles keep to their shares of the twelve columns.
+    assert abs(page.hero.width() - 2 * page.stat_speed.width()) < 30
+
+
+def test_the_constellation_puts_each_computer_on_the_ring_it_reaches_by(service, host_ui):
+    page = _wide(_page(_busy_host(service)), "map")
+    assert page.arrangement == "map" and page.map.isVisibleTo(page)
+    assert not page.clients_card.isVisibleTo(page)
+    computers = {c["name"]: c for c in page.map.computers}
+    assert {name: (c["state"], c["ring"]) for name, c in computers.items()} == {
+        "laptop": ("busy", "tailscale"), "desk": ("connected", "lan"), "attic": ("offline", "lan")}
+    assert page.map.animating  # Audio is on its way in from the laptop.
+    page.map.grab()
+    centre = page.map.rect().center()
+
+    def distance(device_id):
+        point = page.map.positions[device_id]
+        return ((point.x() - centre.x()) ** 2 + (point.y() - centre.y()) ** 2) ** 0.5
+
+    assert set(page.map.positions) == {"d1", "d2", "d3"}
+    assert distance("d1") > distance("d2") and distance("d1") > distance("d3")
+    assert page.map.rect().contains(page.map.positions["d1"].toPoint())
+    # Pairing is under the map, without the rows the map already draws.
+    assert page.pair_button.isVisibleTo(page) and not page.devices_list.isVisibleTo(page)
+    assert all(tile.isVisibleTo(page) for tile in page._stat_tiles)
+
+    service.state.update(enabled=False, running=False)
+    service.clients = []
+    page.refresh()
+    assert not page.map.animating
+    assert {c["state"] for c in page.map.computers} == {"offline"}
+
+
+@pytest.mark.parametrize("view", ["flow", "deck", "map"])
+def test_every_look_keeps_sharing_the_engine_and_mcp_in_reach(service, host_ui, view):
+    page = _wide(_page(service, FakeMcp("running")), view)
+    assert page.arrangement == view
+    assert page.stop_button.isVisibleTo(page) and page.hero_title.text() == "Sharing Fake Parakeet"
+    assert page.model_combo.isVisibleTo(page) and page.model_combo.isEnabled()
+    assert page.activity_card.isVisibleTo(page) and page.activity_empty.isVisibleTo(page)
+    assert page.full_stats_link.isVisibleTo(page)
+    for control in (page.mcp_button, page.mcp_copy_token, page.mcp_copy_prompt, page.mcp_link):
+        assert control.isVisibleTo(page)
+        assert page.rect().contains(control.mapTo(page, control.rect().center()))
+    page.mcp_copy_token.click()
+    assert QApplication.clipboard().text() == "test-mcp-access-token"
+    # Nothing is wider than the page.
+    assert page.scroll.widget().width() <= page.scroll.viewport().width()
+    page.stop_button.click()
+    assert ("set_host_enabled", False) in service.calls
+    assert page.start_button.isVisibleTo(page)
+
+
+def test_a_long_activity_list_is_cut_to_what_a_look_has_room_for(service, host_ui):
+    service.activity = dict(empty_snapshot(time.time() - 900), serial=12,
+                            events=[_event(12 - index, "connected") for index in range(12)])
+    page = _page(service)
+    rows = [page._activity_layout.itemAt(i).widget() for i in range(page._activity_layout.count())]
+    assert len(rows) == 12 and all(row.isVisibleTo(page) for row in rows)
+    _wide(page, "flow")
+    assert [row.isVisibleTo(page) for row in rows] == [True] * 5 + [False] * 7
+    page.set_view("deck")
+    assert sum(row.isVisibleTo(page) for row in rows) == 6
+    page.resize(700, 840)
+    _pump()
+    assert all(row.isVisibleTo(page) for row in rows)
+
+
+def test_picking_a_look_is_remembered_and_said(service, host_ui):
+    page = _wide(_page(service))
+    picked = []
+    page.view_changed.connect(picked.append)
+    page.view_picker.buttons[2].click()
+    assert page.view == "map" and page.arrangement == "map"
+    assert picked == ["map"]
+    assert settings_manager.get(SettingsKey.HOST_VIEW) == "map"
+    # Shown from elsewhere, it is neither saved again nor announced.
+    page.set_view("deck")
+    assert page.arrangement == "deck" and page.view_picker.currentIndex() == 1
+    assert picked == ["map"] and settings_manager.get(SettingsKey.HOST_VIEW) == "map"
+    page.set_view("nonsense")
+    assert page.view == "deck"
+
+    from ui_qt.widgets.host_dashboard import HostDashboard
+
+    assert HostDashboard().view == "map"  # The next page opens as it was left.
 
 
 # ---- the main window's view ----
@@ -918,6 +1171,68 @@ def test_the_view_menu_toggles_host_mode(window):
     assert window.host_mode
     action.trigger()
     assert not window.host_mode
+
+
+def test_the_view_menu_picks_the_dashboards_look(window):
+    view_menu = next(
+        action.menu() for action in window.title_bar.menu_bar.actions() if action.text() == "View"
+    )
+    assert "Host View" in [action.text() for action in view_menu.actions()]
+    actions = window.host_view_actions
+    assert [action.text() for action in actions.values()] == [
+        "Signal flow", "Bento deck", "Constellation"]
+    assert actions["flow"].isChecked()
+    assert not window.host_view_menu.isEnabled()  # Nothing to pick behind the tabs.
+
+    window.set_host_mode(True)
+    assert window.host_view_menu.isEnabled()
+    assert settings_manager.get(SettingsKey.HOST_VIEW) == "flow"
+    actions["map"].trigger()
+    assert window.host_dashboard.view == "map"
+    assert actions["map"].isChecked() and not actions["flow"].isChecked()
+    assert settings_manager.get(SettingsKey.HOST_VIEW) == "map"
+    # The page's own picker keeps the menu in step.
+    window.host_dashboard.view_picker.buttons[1].click()
+    assert actions["deck"].isChecked() and not actions["map"].isChecked()
+    window.set_host_mode(False)
+    assert not window.host_view_menu.isEnabled()
+
+
+def test_picking_a_look_widens_a_window_too_narrow_for_it(window):
+    from ui_qt.widgets.host_dashboard import WIDE_VIEW_WIDTH
+
+    window.setMaximumWidth(16_777_215)
+    window._available_screen_rect = lambda: QRect(0, 0, 1920, 1080)
+    window.set_host_mode(True)
+    window.setGeometry(10, 5, 700, 720)
+    window.show()
+    _pump()
+    assert window.host_dashboard.arrangement == "stacked"
+    window.host_dashboard.view_picker.buttons[1].click()
+    _pump()
+    assert window.width() == config.MAIN_WINDOW_HOST_DEFAULT_WIDTH
+    assert window.height() == 720
+    assert window.host_dashboard.width() >= WIDE_VIEW_WIDTH
+    assert window.host_dashboard.arrangement == "deck"
+    # Wide enough already: the window is left as it is.
+    window.resize(1000, 720)
+    _pump()
+    window.host_dashboard.view_picker.buttons[0].click()
+    assert window.width() == 1000
+
+
+def test_a_host_window_sized_before_the_looks_is_widened_once(window):
+    window._available_screen_rect = lambda: QRect(0, 0, 1920, 1080)
+    settings_manager.save_setting(
+        SettingsKey.HOST_WINDOW_GEOMETRY, {"x": 10, "y": 5, "width": 780, "height": 780})
+    window.set_host_mode(True)
+    assert window.width() == config.MAIN_WINDOW_HOST_DEFAULT_WIDTH
+    assert window.height() == config.MAIN_WINDOW_HOST_DEFAULT_HEIGHT
+    # From here on the window is as the person leaves it, however narrow.
+    window.setGeometry(10, 5, 700, 700)
+    window.set_host_mode(False)
+    window.set_host_mode(True)
+    assert window.geometry() == QRect(10, 5, 700, 700)
 
 
 def test_the_dashboards_model_choice_reaches_the_window_signal(window):

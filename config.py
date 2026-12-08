@@ -324,10 +324,11 @@ class AppConfig:
     MAIN_WINDOW_MAX_WIDTH: int = 1280
     MAIN_WINDOW_COMPACT_WIDTH: int = 420
     MAIN_WINDOW_COMPACT_HEIGHT: int = 250
-    # Host Mode's first size; the dashboard's stat tiles sit four across at
-    # this width. Clamped to the screen, and remembered once resized.
-    MAIN_WINDOW_HOST_DEFAULT_WIDTH: int = 780
-    MAIN_WINDOW_HOST_DEFAULT_HEIGHT: int = 780
+    # Host Mode's first size: room for the dashboard's wide looks (signal
+    # flow, bento deck, constellation), which give way to one column in a
+    # narrower window. Clamped to the screen, and remembered once resized.
+    MAIN_WINDOW_HOST_DEFAULT_WIDTH: int = 1180
+    MAIN_WINDOW_HOST_DEFAULT_HEIGHT: int = 900
 
     # Waveform overlay settings
     WAVEFORM_OVERLAY_WIDTH: int = 300
