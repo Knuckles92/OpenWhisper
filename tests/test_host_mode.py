@@ -1088,6 +1088,37 @@ def test_a_look_is_shown_only_where_the_page_has_room_for_it(service, host_ui, v
     assert arranged_at(range(635, 1401, 45)) == narrowing[::-1][1:]
 
 
+@pytest.mark.usefixtures("isolated_app_theme")
+@pytest.mark.parametrize("view", ["flow", "deck", "map"])
+def test_a_look_returns_to_a_page_opened_narrow_where_it_left_a_wide_one(service, host_ui, view):
+    from ui_qt.utils.font_scale import apply_ui_font_scale
+    from ui_qt.utils.theme_manager import ThemeManager
+
+    # Themed as the app is: how far a squeezed name throws the measure off
+    # follows the font, and the unthemed one can hide it.
+    apply_ui_font_scale(100, app=QApplication.instance(), theme_manager=ThemeManager())
+
+    def shows(page, width):
+        page.resize(width, 840)
+        _pump()
+        return page.arrangement == view
+
+    # The widest page the look gives way in, to 2 px.
+    wide = _wide(_page(_busy_host(service), FakeMcp("running")), view, width=1400)
+    near = next(width for width in range(1400, 500, -40) if not shows(wide, width))
+    assert shows(wide, near + 40)
+    gave = next(width for width in range(near + 40, near - 1, -2) if not shows(wide, width))
+
+    # A page opened in a narrow tile first asks the look in no room at all,
+    # where its names are squeezed to nothing. That is not what it needs.
+    page = _page(_busy_host(FakeHostService()), FakeMcp("running"))
+    page.set_view(view)
+    _narrow(page, 420)
+    assert not shows(page, gave)
+    assert shows(page, gave + 2)
+    assert not _overflows(page)
+
+
 def test_a_look_measured_in_a_wide_page_is_asked_again_in_a_narrower_one(service, host_ui):
     page = _wide(_page(_busy_host(service), FakeMcp("running")), "map", width=2400)
     assert page.mcp_copy_prompt.y() == page.mcp_copy_token.y()  # Side by side, so wider.

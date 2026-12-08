@@ -74,9 +74,11 @@ class ElidingLabel(QLabel):
         )
 
     def minimumSizeHint(self) -> QSize:
-        hint = super().minimumSizeHint()
+        # From the whole text, as sizeHint is. What the label shows is elided
+        # to the width it has, so one squeezed under its floor would ask for
+        # less than the floor and never be given it back.
         floor = self.MINIMUM_WIDTH + self._chrome_width()
-        return QSize(min(hint.width(), floor), hint.height())
+        return QSize(min(self.sizeHint().width(), floor), super().minimumSizeHint().height())
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
