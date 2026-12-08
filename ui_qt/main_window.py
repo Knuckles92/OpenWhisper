@@ -804,6 +804,7 @@ class MainWindow(QMainWindow):
             widget.model_requested.connect(self.host_model_selected)
             widget.settings_requested.connect(self.settings_destination_requested)
             widget.stats_requested.connect(self.host_stats_requested)
+            widget.view_changed.connect(self._on_host_view_chosen)
             self._main_area_layout.addWidget(widget)
             if self._host_service is not None:
                 widget.bind(self._host_service)
@@ -1092,6 +1093,7 @@ class MainWindow(QMainWindow):
         )
         if hasattr(self.title_bar, "host_mode_button"):
             self.title_bar.host_mode_button.clicked.connect(self._on_title_host_mode_clicked)
+        self._build_host_view_menu(view_menu)
         view_menu.addSeparator()
         self.scratchpad_action = view_menu.addAction(
             "Scratchpad", self.scratchpad_requested.emit
@@ -1784,6 +1786,56 @@ class MainWindow(QMainWindow):
                 else "Your words, pace, streak and favorite apps"
             )
 
+    def _build_host_view_menu(self, view_menu) -> None:
+        """View → Host View: the dashboard's looks, as its own picker lists them."""
+        from PyQt6.QtGui import QActionGroup
+
+        from ui_qt.widgets.host_views import HOST_VIEWS
+
+        self.host_view_menu = view_menu.addMenu("Host View")
+        group = QActionGroup(self.host_view_menu)
+        group.setExclusive(True)
+        try:
+            current = SettingsKey.HOST_VIEW.read(settings_manager.load_all_settings())
+        except Exception:
+            current = SettingsKey.HOST_VIEW.default
+        self.host_view_actions = {}
+        for key, name, about in HOST_VIEWS:
+            action = self.host_view_menu.addAction(name)
+            action.setCheckable(True)
+            action.setChecked(key == current)
+            action.setStatusTip(about)
+            action.triggered.connect(lambda _checked=False, key=key: self.set_host_view(key))
+            group.addAction(action)
+            self.host_view_actions[key] = action
+        # The looks are the dashboard's; there is nothing to pick behind the tabs.
+        self.host_view_menu.setEnabled(False)
+
+    def set_host_view(self, view: str) -> None:
+        """Show the host dashboard in one of its looks and remember the choice."""
+        self.host_dashboard.choose_view(view)
+
+    def _on_host_view_chosen(self, view: str) -> None:
+        for key, action in self.host_view_actions.items():
+            action.setChecked(key == view)
+        self._fit_host_view()
+
+    def _fit_host_view(self) -> None:
+        """Widen a Host Mode window too narrow for the look just picked."""
+        if not self._host_mode or self._compositor_managed:
+            return
+        if self.isMaximized() or self.title_bar._is_maximized:
+            return
+        from ui_qt.widgets.host_dashboard import WIDE_VIEW_WIDTH
+
+        if self.host_dashboard.width() >= WIDE_VIEW_WIDTH:
+            return
+        geo = self.geometry()
+        self.setGeometry(self._clamp_geometry(
+            geo.x(), geo.y(),
+            max(geo.width(), config.MAIN_WINDOW_HOST_DEFAULT_WIDTH), geo.height(),
+        ))
+
     def toggle_host_mode(self, _checked: Optional[bool] = None) -> None:
         self.set_host_mode(not self._host_mode)
 
@@ -1827,6 +1879,7 @@ class MainWindow(QMainWindow):
             self.host_dashboard.show()
             self.title_bar.title_label.setText("OpenWhisper Host")
             self._restore_host_geometry()
+            self._remember_host_view()
         else:
             self._save_host_geometry()
             self._host_mode = False
@@ -1845,6 +1898,7 @@ class MainWindow(QMainWindow):
         # History and compact mode belong to the recording view.
         self.sidebar_action.setEnabled(not enabled)
         self.compact_action.setEnabled(not enabled)
+        self.host_view_menu.setEnabled(enabled)
         self._sync_host_mode_chrome(enabled)
 
         if persist:
@@ -1875,6 +1929,18 @@ class MainWindow(QMainWindow):
         except Exception as e:
             logger.warning(f"Failed to save host window geometry: {e}", exc_info=True)
 
+    def _remember_host_view(self) -> None:
+        """Save the dashboard's look the first time it is shown with one.
+
+        Until it is saved, ``_restore_host_geometry`` widens a host window
+        sized for the dashboard before it had these looks.
+        """
+        try:
+            if SettingsKey.HOST_VIEW.stored(settings_manager.load_all_settings()) is None:
+                settings_manager.save_setting(SettingsKey.HOST_VIEW, self.host_dashboard.view)
+        except Exception as e:
+            logger.warning(f"Failed to save the host view: {e}", exc_info=True)
+
     def _restore_host_geometry(self) -> None:
         if self._compositor_managed:
             return
@@ -1882,12 +1948,19 @@ class MainWindow(QMainWindow):
 
         target = None
         try:
-            saved = SettingsKey.HOST_WINDOW_GEOMETRY.read(settings_manager.load_all_settings())
+            settings = settings_manager.load_all_settings()
+            saved = SettingsKey.HOST_WINDOW_GEOMETRY.read(settings)
             if isinstance(saved, dict) and {"x", "y", "width", "height"}.issubset(saved):
                 target = QRect(
                     int(saved["x"]), int(saved["y"]),
                     int(saved["width"]), int(saved["height"]),
                 )
+                if SettingsKey.HOST_VIEW.stored(settings) is None:
+                    # Left from before the dashboard had its wide looks: this
+                    # once, make room for the one it opens with. A window
+                    # narrowed after that stays as it is left.
+                    target.setWidth(max(target.width(), config.MAIN_WINDOW_HOST_DEFAULT_WIDTH))
+                    target.setHeight(max(target.height(), config.MAIN_WINDOW_HOST_DEFAULT_HEIGHT))
         except (TypeError, ValueError) as e:
             logger.warning(f"Invalid host window geometry: {e}")
         if target is None or not any(

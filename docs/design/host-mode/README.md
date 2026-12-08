@@ -1,6 +1,16 @@
 # Host Mode page: ten looks
 
-An exploration of what View → Host Mode (`ui_qt/widgets/host_dashboard.py`) could look like. Nothing in the app has changed. These are HTML mockups drawn with the app's own dark-theme colours, all showing the same sample host so they can be compared like for like.
+An exploration of what View → Host Mode (`ui_qt/widgets/host_dashboard.py`) could look like. These are HTML mockups drawn with the app's own dark-theme colours, all showing the same sample host so they can be compared like for like.
+
+## What was built
+
+Options 01 to 03 are now the page's three looks, picked at the top of the page or under View → Host View. Signal flow (03) is the one it opens with; a window narrower than 960 px falls back to the single column the page had before. These are the app itself, at Host Mode's default 1180 × 900 window, showing the same sample host as the mockups:
+
+| Signal flow (default) | Bento deck | Constellation |
+| --- | --- | --- |
+| ![Signal flow in the app](built/signal-flow.png) | ![Bento deck in the app](built/bento-deck.png) | ![Constellation in the app](built/constellation.png) |
+
+Where the app differs from its mockup, it is because the page keeps everything the single column had: the status card stays a bar across the top of the signal flow and the map (with the picker above it), MCP keeps its copy buttons in every look, and Constellation's rings flatten into ellipses in a wide, short window. The rest of this document is the exploration as it was written, before any of it was built.
 
 ![All ten options](overview.png)
 

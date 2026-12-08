@@ -16,6 +16,11 @@ from typing import Callable, Deque, Dict, Optional
 MAX_EVENTS = 60
 #: A failure's reason is cut to this many characters in the event list.
 MAX_REASON_CHARS = 160
+#: Transcriptions are also counted per this many seconds, for the
+#: dashboard's bars of how busy the session has been.
+BUCKET_SECONDS = 900
+#: Buckets a snapshot carries: the last four hours.
+MAX_BUCKETS = 16
 
 
 @dataclass
@@ -34,7 +39,7 @@ class DeviceActivity:
 def empty_snapshot(since: float = 0.0) -> dict:
     return {"since": since, "transcriptions": 0, "audio_s": 0.0, "host_s": 0.0,
             "previews": 0, "errors": 0, "last_at": 0.0, "serial": 0,
-            "devices": {}, "events": []}
+            "devices": {}, "events": [], "buckets": []}
 
 
 class HostActivity:
@@ -45,6 +50,10 @@ class HostActivity:
     switched) and ``name``, plus what the kind needs: ``audio_s`` and
     ``host_s`` for a transcription, ``reason`` for a failure, ``via`` for a
     pairing, ``label`` for a model switch.
+
+    A snapshot's ``buckets`` are transcriptions per ``BUCKET_SECONDS`` since
+    sharing started, oldest first and ending with the bucket now is in; at
+    most ``MAX_BUCKETS`` of them.
     """
 
     def __init__(self, clock: Callable[[], float] = time.time, max_events: int = MAX_EVENTS):
@@ -56,6 +65,8 @@ class HostActivity:
         #: Open connections per device; a computer's dictation and a meeting
         #: each hold one, so "connected" is logged for the first only.
         self._connections: Dict[str, int] = {}
+        #: Transcriptions per bucket since ``started_at``, by bucket index.
+        self._buckets: Dict[int, int] = {}
         self._serial = 0
         self.started_at = clock()
 
@@ -65,6 +76,7 @@ class HostActivity:
             self._events.clear()
             self._devices.clear()
             self._connections.clear()
+            self._buckets.clear()
             self.started_at = self._clock()
 
     # ---- recording ----
@@ -76,6 +88,9 @@ class HostActivity:
         elif name:
             device.name = name
         return device
+
+    def _bucket(self, at: float) -> int:
+        return max(0, int((at - self.started_at) // BUCKET_SECONDS))
 
     def _event(self, kind: str, name: str, **fields) -> None:
         self._serial += 1
@@ -89,6 +104,10 @@ class HostActivity:
             device.audio_s += max(0.0, audio_s)
             device.host_s += max(0.0, host_s)
             device.last_at = self._clock()
+            bucket = self._bucket(device.last_at)
+            self._buckets[bucket] = self._buckets.get(bucket, 0) + 1
+            for old in [index for index in self._buckets if index <= bucket - MAX_BUCKETS]:
+                del self._buckets[old]
             self._event("transcribed", name, audio_s=round(audio_s, 2), host_s=round(host_s, 3))
 
     def previewed(self, device_id: str, name: str) -> None:
@@ -154,6 +173,9 @@ class HostActivity:
             recent = list(self._events)
             since = self.started_at
             serial = self._serial
+            current = self._bucket(self._clock())
+            buckets = [self._buckets.get(index, 0)
+                       for index in range(max(0, current - MAX_BUCKETS + 1), current + 1)]
         recent.reverse()
         if events is not None:
             recent = recent[:max(0, events)]
@@ -161,6 +183,7 @@ class HostActivity:
         snapshot["serial"] = serial
         snapshot["devices"] = devices
         snapshot["events"] = recent
+        snapshot["buckets"] = buckets
         for device in devices.values():
             for key in ("transcriptions", "previews", "errors"):
                 snapshot[key] += device[key]
