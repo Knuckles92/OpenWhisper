@@ -27,6 +27,12 @@ Under a tiling compositor the window cannot widen itself, so a look has to fit t
 
 To fit, a look says "Manage sharing and paired computers in Settings" as "Manage in Settings", a narrow Connected now row keeps the computer's name and lets its address go first, and the rows of the Bento deck keep their shares of the twelve columns however long their text is. What the looks paint themselves (the decode meter, the map and its name cards) takes Omarchy's 2 px corners, like the cards its stylesheet squares.
 
+The classic interface is checked the same way. There the window can widen itself when a look is picked, but one resized by hand to between 960 px and what the Bento deck needed (1005 px in Segoe UI) cut the deck off at the right; it now shows the deck from about 880 px and the single column below that. Before and after at 1000 px, then at the default 1180 px, where only the rows' shares and the link change:
+
+![The classic Bento deck at 1000 px, before and after](classic/bento-deck-1000px.png)
+
+![The classic Bento deck at 1180 px, before and after](classic/bento-deck-1180px.png)
+
 ![All ten options](overview.png)
 
 ## Why look at this
