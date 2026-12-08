@@ -459,6 +459,33 @@ def test_host_looks_take_the_tile_the_compositor_gives(omarchy, monkeypatch, vie
         window.close()
 
 
+def test_host_single_column_fits_a_narrow_tile(omarchy, monkeypatch):
+    from scripts.qa_omarchy_host import cut_off
+
+    window = _host_window(monkeypatch)
+    page = window.host_dashboard
+    try:
+        # A third of a 1920 px screen, a tile narrower still, and the
+        # narrowest the page has to fit.
+        for size in (QSize(623, 1030), QSize(520, 1030), QSize(420, 1030)):
+            window.resize(size)
+            _settle()
+            # The window cannot widen itself here, so the page fits the tile.
+            assert window.size() == size
+            assert page.arrangement == "stacked"
+            assert page.scroll.widget().width() <= page.scroll.viewport().width(), size
+            assert cut_off(page) == [], size
+        # Pairing shows a code where the button was.
+        page.pair_button.click()
+        _settle()
+        assert page.pairing_box.isVisibleTo(page)
+        assert page.scroll.widget().width() <= page.scroll.viewport().width()
+        assert cut_off(page) == []
+    finally:
+        window._force_quit = True
+        window.close()
+
+
 @pytest.mark.usefixtures("isolated_app_theme")
 def test_host_look_returns_when_smaller_text_fits_the_tile(monkeypatch, tmp_path):
     from tests.fakes.personalize import large_fonts

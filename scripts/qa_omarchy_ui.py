@@ -143,10 +143,11 @@ def main() -> int:
             )
 
         capture("record")
-        from qa_omarchy_host import capture_host_looks, show_sample_host
+        from qa_omarchy_host import capture_host_looks, capture_narrow_host, show_sample_host
 
         show_sample_host(window)
         capture_host_looks(window, capture, report)
+        capture_narrow_host(window, capture, report, settle)
         window.set_host_mode(False, persist=False)
         window.set_compact_mode(True, persist=False)
         capture("compact")

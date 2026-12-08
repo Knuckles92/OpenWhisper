@@ -16,8 +16,10 @@ arrangement: the sections are built once and placed by ``_arrange``, so a
 section reads and behaves the same in every look. In a window too narrow for
 the look picked they stack in one column instead; how wide a look has to be
 is asked of its own layout (``_sync_mode``), since that follows the font and
-what the page shows. What only one look paints is in
-ui_qt/widgets/host_views.py.
+what the page shows. The column bends to the page in turn: a row of it that
+the page is too narrow for puts its items under each other (``_fit_width``),
+down to the narrowest tile a compositor hands out. What only one look paints
+is in ui_qt/widgets/host_views.py.
 
 Motion answers real events only: the beacon's waves run while a paired
 computer's audio is being decoded, it ripples once when a transcription
@@ -46,6 +48,7 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import (
+    QWIDGETSIZE_MAX,
     QApplication,
     QBoxLayout,
     QFrame,
@@ -99,10 +102,16 @@ MANAGE_LINK = "Manage sharing and paired computers in Settings"
 
 #: Lines kept in Recent activity.
 ACTIVITY_ROWS = 12
-#: The stat tiles sit four across from this page width, else two.
+#: The stat tiles sit four across from this page width, else two; fewer in
+#: text too large for that many.
 FOUR_STATS_WIDTH = 700
 #: What a page too narrow for the look picked is arranged as. Not a look anyone picks.
 STACKED = "stacked"
+#: Text keeps this much of a row it shares in the single column, or the row's
+#: items go under each other: narrower, it wraps to a word a line or is all ellipsis.
+READABLE = 200
+#: The same for the sharing banner, whose title is set half again as large.
+READABLE_TITLE = 280
 #: Recent activity lines shown per arrangement; the wide looks fit a window.
 _ACTIVITY_SHOWN = {STACKED: ACTIVITY_ROWS, "flow": 5, "deck": 6, "map": 5}
 #: Paired computers the signal flow lists before it counts the rest.
@@ -535,6 +544,65 @@ class _Card(Cell):
         self.badge.setVisible(bool(text))
 
 
+def _edges(frame: QWidget) -> int:
+    """What a frame keeps of its width from its items: its border and its layout's margins."""
+    border, margins = frame.contentsMargins(), frame.layout().contentsMargins()
+    return border.left() + border.right() + margins.left() + margins.right()
+
+
+class _Row(QBoxLayout):
+    """Items side by side where there is room for that, else one under another.
+
+    Which of the two is the page's to say (``HostDashboard._fit_width``): it
+    knows the room a row will have before the row is given it. ``needed`` is
+    what side by side takes, whichever way the items lie now. The item that
+    takes the row's spare room is its text, counted at ``text`` at least.
+    """
+
+    def __init__(self, gap: int, parent: Optional[QWidget] = None, *,
+                 stacked_gap: Optional[int] = None,
+                 stacked: QBoxLayout.Direction = QBoxLayout.Direction.TopToBottom,
+                 text: int = READABLE):
+        super().__init__(QBoxLayout.Direction.LeftToRight, parent)
+        self.setContentsMargins(0, 0, 0, 0)
+        self.setSpacing(gap)
+        self._gap = gap
+        self._stacked_gap = gap if stacked_gap is None else stacked_gap
+        self._stacked = stacked
+        self._text = text
+
+    @property
+    def across(self) -> bool:
+        return self.direction() == QBoxLayout.Direction.LeftToRight
+
+    @property
+    def spacing_across(self) -> int:
+        """The room between two items side by side."""
+        return self._gap
+
+    def needed(self) -> int:
+        """The width the items need side by side, in the frame the row lays out."""
+        # A layout inside the row answers for its items as they were until
+        # the row is activated.
+        self.activate()
+        frame, margins = self.parent(), self.contentsMargins()
+        edges = (_edges(frame) if isinstance(frame, QWidget)
+                 else margins.left() + margins.right())
+        widths = []
+        for index in range(self.count()):
+            item = self.itemAt(index)
+            if not item.isEmpty():
+                width = item.minimumSize().width()
+                widths.append(max(width, self._text) if self.stretch(index) else width)
+        return edges + sum(widths) + self._gap * max(0, len(widths) - 1)
+
+    def set_across(self, across: bool) -> None:
+        if across == self.across:
+            return
+        self.setDirection(QBoxLayout.Direction.LeftToRight if across else self._stacked)
+        self.setSpacing(self._gap if across else self._stacked_gap)
+
+
 def _link(text: str, object_name: str) -> QPushButton:
     button = QPushButton(literal_ampersands(text))
     button.setObjectName(object_name)
@@ -562,6 +630,10 @@ class _ClientRow(QFrame):
         self.glyph = RemoteLinkGlyph(mirrored=True)
         self.glyph.setToolTip("This computer on the left, the paired computer on the right")
         layout.addWidget(self.glyph, 0, Qt.AlignmentFlag.AlignVCenter)
+        # What it is doing beside its name, or as a line of its own under
+        # what it asked for in a row too narrow for both.
+        body = self._body = _Row(12, stacked_gap=1)
+        layout.addLayout(body, 1)
         text = QVBoxLayout()
         text.setContentsMargins(0, 0, 0, 0)
         text.setSpacing(1)
@@ -582,10 +654,18 @@ class _ClientRow(QFrame):
         self.stats = ElidingLabel("")
         self.stats.setObjectName("hostClientStats")
         text.addWidget(self.stats)
-        layout.addLayout(text, 1)
+        body.addLayout(text, 1)
         self.state = QLabel("")
         self.state.setObjectName("hostClientState")
-        layout.addWidget(self.state, 0, Qt.AlignmentFlag.AlignVCenter)
+        body.addWidget(self.state, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def needed(self) -> int:
+        """The width the row needs with what the computer is doing beside its name."""
+        return (_edges(self) + self.glyph.width() + self.layout().spacing()
+                + self._body.needed())
+
+    def set_state_beside(self, beside: bool) -> None:
+        self._body.set_across(beside)
 
     def show_client(self, client: dict, stats: Optional[dict], now: float) -> None:
         self.name.setText(client["name"])
@@ -1097,9 +1177,10 @@ class HostDashboard(QWidget):
     def _build_view_bar(self) -> None:
         self.view_bar = QWidget()
         self.view_bar.setObjectName("hostViewBar")
-        row = QHBoxLayout(self.view_bar)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(12)
+        # The picker over what it says of the look, where a page is too
+        # narrow for both in a line.
+        row = self._view_row = _Row(12, self.view_bar, stacked_gap=6,
+                                    stacked=QBoxLayout.Direction.BottomToTop)
         self.view_caption = ElidingLabel("")
         self.view_caption.setObjectName("hostViewCaption")
         row.addWidget(self.view_caption, 1)
@@ -1114,17 +1195,31 @@ class HostDashboard(QWidget):
         self.view_picker.activated.connect(lambda index: self.choose_view(HOST_VIEWS[index][0]))
         row.addWidget(self.view_picker, 0, Qt.AlignmentFlag.AlignVCenter)
         self._layout.addWidget(self.view_bar)
-        self._fit_view_picker()
 
-    def _fit_view_picker(self) -> None:
-        # The tray lays its choices out by its own width: all three in a row.
+    def _arrange_view_bar(self, room: int) -> None:
+        """The picker beside its caption, or over it as wide as a page ``room`` wide."""
         bar = self.view_picker
         tray = bar.layout()
         margins = tray.contentsMargins()
         cell = max(button.natural_width() for button in bar.buttons)
         count = len(bar.buttons)
-        bar.setFixedWidth(count * cell + (count - 1) * tray.horizontalSpacing()
-                          + margins.left() + margins.right())
+        # The tray lays its choices out by its own width: all three in a row.
+        in_a_row = (count * cell + (count - 1) * tray.horizontalSpacing()
+                    + margins.left() + margins.right())
+        row = self._view_row
+        caption = max(self.view_caption.minimumSizeHint().width(), READABLE)
+        across = caption + row.spacing_across + in_a_row <= room
+        row.set_across(across)
+        if across:
+            bar.setFixedWidth(in_a_row)
+        else:
+            # The page's width, which the tray wraps its choices to.
+            bar.setMinimumWidth(0)
+            bar.setMaximumWidth(QWIDGETSIZE_MAX)
+        bar.setSizePolicy(
+            QSizePolicy.Policy.Fixed if across else QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Fixed,
+        )
 
     @staticmethod
     def _view_index(view: str) -> int:
@@ -1153,15 +1248,20 @@ class HostDashboard(QWidget):
         text.addWidget(self.hero_title)
         text.addWidget(self.hero_detail)
         text.addWidget(self.hero_identity)
-        row.addLayout(text, 1)
+        # The button beside what the page says of sharing, or under it.
+        body = self._hero_row = _Row(16, stacked_gap=12, text=READABLE_TITLE)
+        row.addLayout(body, 1)
+        body.addLayout(text, 1)
         self.start_button = PrimaryButton("Start sharing")
         self.start_button.set_base_minimum_size(140, 40)
         self.start_button.clicked.connect(lambda: self._set_sharing(True))
         self.stop_button = Button("Stop sharing")
         self.stop_button.set_base_minimum_size(130, 40)
         self.stop_button.clicked.connect(lambda: self._set_sharing(False))
-        row.addWidget(self.start_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        row.addWidget(self.stop_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        # Kept to its own size under the text, as it is beside it.
+        beside = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        body.addWidget(self.start_button, 0, beside)
+        body.addWidget(self.stop_button, 0, beside)
 
     def _build_stats(self) -> None:
         self.stats = QWidget()
@@ -1188,10 +1288,8 @@ class HostDashboard(QWidget):
 
         self.history_strip = Cell()
         self.history_strip.setObjectName("hostHistoryStrip")
-        strip_row = self._history_row = QBoxLayout(
-            QBoxLayout.Direction.LeftToRight, self.history_strip)
+        strip_row = self._history_row = _Row(10, self.history_strip)
         strip_row.setContentsMargins(14, 9, 14, 9)
-        strip_row.setSpacing(10)
         self.history_summary_label = WrappedLabel(
             "Host totals stay saved across restarts."
         )
@@ -1238,6 +1336,19 @@ class HostDashboard(QWidget):
         for column in range(4):
             self._stats_grid.setColumnStretch(column, 1 if column < columns else 0)
 
+    def _stats_across(self, most: int, room: int) -> int:
+        """How many stat tiles go side by side in ``room``: ``most``, or as many as fit."""
+        needs = []
+        for tile in self._stat_tiles:
+            tile.layout().activate()  # Or it answers for what it showed before.
+            needs.append(tile.minimumSizeHint().width())
+        gap = self._stats_grid.horizontalSpacing()
+        columns = most
+        while columns > 1 and room < gap * (columns - 1) + sum(
+                max(needs[first::columns]) for first in range(columns)):
+            columns //= 2
+        return columns
+
     def _build_engine(self) -> None:
         card = self.engine_card = _Card("Engine", "engine")
         head = QHBoxLayout()
@@ -1245,7 +1356,8 @@ class HostDashboard(QWidget):
         head.setSpacing(10)
         self.engine_dot = StatusDot(diameter=10)
         head.addWidget(self.engine_dot, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.engine_name = QLabel("")
+        # A model's name runs to a few words, more than a narrow card has a line for.
+        self.engine_name = WrappedLabel("")
         self.engine_name.setObjectName("hostEngineName")
         head.addWidget(self.engine_name, 1)
         card.body.addLayout(head)
@@ -1293,9 +1405,8 @@ class HostDashboard(QWidget):
         card = self.devices_card = _Card("Paired computers", "devices")
         self.pairing_box = QFrame()
         self.pairing_box.setObjectName("hostPairingBox")
-        box = self._pairing_row = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.pairing_box)
+        box = self._pairing_row = _Row(14, self.pairing_box)
         box.setContentsMargins(16, 12, 12, 12)
-        box.setSpacing(14)
         self.pairing_code = QLabel("")
         self.pairing_code.setObjectName("hostPairingCode")
         self.pairing_code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -1308,18 +1419,15 @@ class HostDashboard(QWidget):
         box.addWidget(self.cancel_pairing_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.pairing_box.hide()
         card.body.addWidget(self.pairing_box)
-        pair_row = QHBoxLayout()
-        pair_row.setContentsMargins(0, 0, 0, 0)
-        pair_row.setSpacing(12)
+        pair_row = self._pair_row = _Row(12, stacked_gap=8)
         self.pair_button = PrimaryButton("Pair a computer")
         self.pair_button.set_base_minimum_size(150, 38)
         self.pair_button.clicked.connect(self._open_pairing)
-        pair_row.addWidget(self.pair_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        # Kept to its own size with the note under it, or tucked away.
+        pair_row.addWidget(self.pair_button, 0,
+                           Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         self.pair_note = _muted()
         pair_row.addWidget(self.pair_note, 1)
-        # Takes the room only when the note is tucked away, so the button
-        # keeps its size.
-        pair_row.addStretch(0)
         card.body.addLayout(pair_row)
         #: The paired computers, one row each; hidden where a look draws them.
         self.devices_list = QWidget()
@@ -1331,10 +1439,7 @@ class HostDashboard(QWidget):
         #: The links to Settings; the signal flow has its own by the computers.
         self.device_links = QWidget()
         self.device_links.setObjectName("hostPlain")
-        links_row = self._device_links = QBoxLayout(
-            QBoxLayout.Direction.LeftToRight, self.device_links)
-        links_row.setContentsMargins(0, 0, 0, 0)
-        links_row.setSpacing(16)
+        links_row = self._device_links = _Row(16, self.device_links)
         self.manage_link = _link(MANAGE_LINK, "hostManageLink")
         self.manage_link.clicked.connect(lambda: self.settings_requested.emit(REMOTE_ENGINE_DESTINATION))
         links_row.addWidget(self.manage_link, 0, Qt.AlignmentFlag.AlignLeft)
@@ -1522,6 +1627,9 @@ class HostDashboard(QWidget):
                 self._needed.pop(view, None)
         if self._mode != STACKED and (self._mode != view or view in self._needed):
             self._arrange(STACKED)
+        if self._mode == STACKED:
+            # As the column is at this width: its rows bend to the page, and
+            # that is no sign that the look would fit now.
             self._settle_layouts()
             self._stacked_needs = self._section_needs()
         self._sync_view_bar()
@@ -1546,6 +1654,8 @@ class HostDashboard(QWidget):
 
     def _on_needs_changed(self) -> None:
         """Something on the page needs more or less room than it did."""
+        # A row first: what it shows now may not fit side by side.
+        self._fit_width(self.width())
         if self._mode == STACKED and self._view in self._needed:
             self._settle_layouts()
             if self._section_needs() == self._stacked_needs:
@@ -1613,14 +1723,10 @@ class HostDashboard(QWidget):
         self.mcp_name.setVisible(wide)
         self.mcp_intro.setVisible(not wide)
         self._refresh_mcp()
-        self._arrange_mcp_actions(self.width())
-        self._history_row.setDirection(
-            QBoxLayout.Direction.TopToBottom if mode == "deck"
-            else QBoxLayout.Direction.LeftToRight
-        )
         self.decode_meter.setVisible(mode == "flow")
         self._sync_engine_hint()
         self._show_activity_rows()
+        self._fit_width(self.width())
         self._sync_wires()
         self.scroll.verticalScrollBar().setValue(0)
         if mode in ("flow", "deck"):
@@ -1740,21 +1846,14 @@ class HostDashboard(QWidget):
 
         All of it stacked and in the deck. The map draws the computers, so
         only pairing and the links are left; in the signal flow the links
-        are by the nodes too, which leaves the pairing code. A look gives
-        the card a column, where the long link is said shortly.
+        are by the nodes too, which leaves the pairing code. How what is
+        shown lies in the card follows its width (``_fit_width``).
         """
         mode = self._mode
         rows = mode in (STACKED, "deck")
-        column = mode != STACKED
         self.devices_card.head_row.setVisible(rows)
         self.devices_list.setVisible(rows)
         self.device_links.setVisible(mode != "flow")
-        self._pairing_row.setDirection(
-            QBoxLayout.Direction.LeftToRight if rows else QBoxLayout.Direction.TopToBottom)
-        self._device_links.setDirection(
-            QBoxLayout.Direction.TopToBottom if mode == "map" else QBoxLayout.Direction.LeftToRight)
-        self.manage_link.setText("Manage in Settings" if column else MANAGE_LINK)
-        self.manage_link.setToolTip(MANAGE_LINK if column else "")
         self._sync_pairing_form()
 
     def _sync_pairing_form(self) -> None:
@@ -1880,7 +1979,8 @@ class HostDashboard(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
-        self._fit_view_picker()
+        # Text is measured in the font it has once shown.
+        self._fit_width(self.width())
         self._needed.clear()
         self._sync_mode()
         self._pending.update(("all", "models", "history_stats", "storage"))
@@ -1897,24 +1997,67 @@ class HostDashboard(QWidget):
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        # The picker's width is set from its labels, which a new text size changes.
-        if event.type() == QEvent.Type.FontChange and hasattr(self, "view_picker"):
-            QTimer.singleShot(0, self._fit_view_picker)
         if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange) \
                 and hasattr(self, "_fit_timer"):
-            # Every look needs another width in another text size.
+            # Every look needs another width in another text size, and so
+            # does each row and the picker, whose width is set from its labels.
             self._needed.clear()
             self._fit_timer.start()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        width = event.size().width()
         # What follows the width first: a look is asked what it needs as it
         # will be shown.
-        if self._mode == STACKED:
-            self._arrange_stats(4 if width >= FOUR_STATS_WIDTH else 2)
-        self._arrange_mcp_actions(width)
+        self._fit_width(event.size().width())
         self._sync_mode()
+
+    def _fit_width(self, width: int) -> None:
+        """Arrange what follows the page's width, for a page ``width`` wide.
+
+        The single column bends to the page: the stat tiles go as many
+        across as fit, and a row whose items don't fit side by side puts them
+        under each other, so nothing is wider than the narrowest tile. A look
+        gives each section a share of the page and is asked what that takes
+        (``_sync_mode``); there a row keeps the form the look was drawn with.
+        """
+        mode = self._mode
+        stacked = mode == STACKED
+        outer = self._layout.contentsMargins()
+        # Less the scroll bar, which a short window shows whatever the width.
+        column = (width - outer.left() - outer.right()
+                  - self.scroll.verticalScrollBar().sizeHint().width())
+        if stacked:
+            self._arrange_stats(self._stats_across(4 if width >= FOUR_STATS_WIDTH else 2, column))
+        self._arrange_mcp_actions(width)
+        self._arrange_view_bar(column)
+
+        def place(row: _Row, room: int, in_a_look: bool = True) -> None:
+            row.set_across(row.needed() <= room if stacked else in_a_look)
+
+        place(self._hero_row, column - _edges(self.hero)
+              - self.beacon.width() - self.hero.layout().spacing())
+        place(self._history_row, column, mode != "deck")
+        card = column - _edges(self.devices_card)
+        # Every connected computer's row the same way.
+        rows = list(self._client_rows.values())
+        beside = not stacked or all(row.needed() <= card for row in rows)
+        for row in rows:
+            row.set_state_beside(beside)
+        place(self._pairing_row, card, mode == "deck")
+        place(self._pair_row, card)
+        # The long link is said in full where it has a line's room, else
+        # shortly; a look gives the card a column, which never has.
+        in_full = stacked and self._link_width(self.manage_link, MANAGE_LINK) <= card
+        self.manage_link.setText(MANAGE_LINK if in_full else "Manage in Settings")
+        self.manage_link.setToolTip("" if in_full else MANAGE_LINK)
+        place(self._device_links, card, mode != "map")
+
+    @staticmethod
+    def _link_width(link: QPushButton, text: str) -> int:
+        """How wide ``link`` is when it says ``text``."""
+        hint = link.sizeHint().width()
+        metrics = link.fontMetrics()
+        return hint - metrics.horizontalAdvance(link.text()) + metrics.horizontalAdvance(text)
 
     def _arrange_mcp_actions(self, width: int) -> None:
         across, down = QBoxLayout.Direction.LeftToRight, QBoxLayout.Direction.TopToBottom
@@ -1941,7 +2084,7 @@ class HostDashboard(QWidget):
             self._mcp_actions.setDirection(down)
             self._mcp_copies.setDirection(across if room >= copies else down)
             return
-        available = (width - outer.left() - outer.right() - card.left() - card.right()
+        available = (width - outer.left() - outer.right() - _edges(self.mcp_card)
                      - self.scroll.verticalScrollBar().sizeHint().width())
         needed = self.mcp_link.sizeHint().width() + self._mcp_actions.spacing() + copies
         direction = across if available >= needed else down

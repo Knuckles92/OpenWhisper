@@ -1,4 +1,4 @@
-"""A sample host for qa_omarchy_ui.py, and the Host Mode looks captured with it.
+"""A sample host for qa_omarchy_ui.py, and the Host Mode page captured with it.
 
 The page reads this in place of ``RemoteEngineService``: four paired computers,
 three of them connected and one being transcribed for, so every look has its
@@ -7,6 +7,7 @@ moving parts on screen. Nothing listens on the network and no engine loads.
 
 from __future__ import annotations
 
+import os
 import time
 from types import SimpleNamespace
 
@@ -204,3 +205,56 @@ def capture_host_looks(window, capture, report, suffix: str = "") -> None:
         report.setdefault("host_looks", []).append({
             "look": key, "width": window.width(), "arrangement": page.arrangement,
         })
+
+
+#: The narrowest tile the page has to fit, under a quarter of a 1920 px
+#: screen: every row of the single column bends to it.
+NARROW_TILE = 420
+
+
+def _hyprland(window, operation: str, arguments: str = "") -> None:
+    """Have Hyprland do ``operation`` to the window."""
+    from services.system import hyprland
+
+    titles = (window.windowTitle(), window.windowTitle() + " — OpenWhisper")
+    address = next(client["address"] for client in hyprland.query("clients")
+                   if client["pid"] == os.getpid() and client["title"] in titles)
+    prefix = arguments + ", " if arguments else ""
+    hyprland.evaluate(
+        f'hl.dispatch(hl.dsp.window.{operation}({{{prefix}window="address:{address}"}}))')
+
+
+def capture_narrow_host(window, capture, report, settle) -> None:
+    """Capture the page's single column ``NARROW_TILE`` wide, with nothing cut off.
+
+    How wide a tile is is the compositor's to say, and no arrangement of
+    this script's windows gets one this narrow. On Hyprland the window
+    floats at a narrow tile's width for the capture and is tiled again after.
+    """
+    from PyQt6.QtWidgets import QApplication
+
+    page = window.host_dashboard
+    size = window.size()
+    native = QApplication.platformName().startswith("wayland")
+    if native:
+        _hyprland(window, "float", 'action="enable"')
+        _hyprland(window, "resize", f"x={NARROW_TILE}, y={size.height()}, relative=false")
+        _hyprland(window, "center")
+    else:
+        window.resize(NARROW_TILE, size.height())
+    settle()
+    capture("host-narrow-tile")
+    assert window.width() == NARROW_TILE, window.width()
+    assert page.arrangement == "stacked", page.arrangement
+    clipped = cut_off(page)
+    assert not clipped, (window.width(), clipped)
+    content, viewport = page.scroll.widget(), page.scroll.viewport()
+    assert content.width() <= viewport.width(), (content.width(), viewport.width())
+    report["host_narrow_tile"] = {
+        "width": window.width(), "column": content.width(), "viewport": viewport.width(),
+    }
+    if native:
+        _hyprland(window, "float", 'action="disable"')
+    else:
+        window.resize(size)
+    settle()

@@ -1154,6 +1154,127 @@ def test_a_narrow_connected_row_keeps_the_name_and_drops_the_address(service, ho
     assert row.address.width() < row.name.width()
 
 
+# ---- the single column in a narrow page ----
+
+def _controls(page) -> set:
+    from PyQt6.QtWidgets import QAbstractButton, QComboBox
+
+    return {control for control in page.findChildren(QAbstractButton) + page.findChildren(QComboBox)
+            if control.isVisibleTo(page)}
+
+
+def _assert_fits(page, when="") -> None:
+    """Nothing the page shows is wider than the page, whatever the font."""
+    from scripts.qa_omarchy_host import cut_off
+
+    assert not _overflows(page), (when, page.width(), page.scroll.widget().minimumSizeHint().width())
+    assert cut_off(page) == [], (when, page.width())
+
+
+def _narrow(page, width, height=840):
+    page.resize(width, height)
+    page.show()
+    _pump()
+    assert page.width() == width and page.arrangement == "stacked"
+    return page
+
+
+# The narrowest tile the page has to fit, one a little wider, and a third
+# of a 1920 px screen.
+@pytest.mark.parametrize("width", [420, 520, 623])
+def test_the_single_column_fits_a_narrow_page(service, host_ui, width):
+    page = _narrow(_page(_busy_host(service), FakeMcp("running")), 700)
+    _assert_fits(page)
+    shown = _controls(page)
+    assert {page.stop_button, page.pair_button, page.manage_link, page.model_combo,
+            page.mcp_copy_prompt, *page.view_picker.buttons} <= shown
+
+    _narrow(page, width)
+    _assert_fits(page)
+    assert _controls(page) == shown  # Arranged for the width, all of them still there.
+
+
+def test_a_narrow_page_still_fits_as_what_it_shows_changes(service, host_ui):
+    page = _narrow(_page(service, FakeMcp("running")), 420)
+    _assert_fits(page, "nobody connected")
+
+    _busy_host(service)
+    page.refresh()
+    _pump()
+    assert len(page._client_rows) == 2
+    _assert_fits(page, "two computers connected")
+
+    # A model's name can be longer than a line of the card.
+    name = "Fourier 2B (English, noncommercial)"
+    service.engine = dict(service.engine, label=name)
+    page.refresh()
+    _pump()
+    assert page.engine_name.text() == name
+    assert page.engine_name.height() >= page.engine_name.heightForWidth(page.engine_name.width())
+    _assert_fits(page, "a long model name")
+
+    page.pair_button.click()
+    _pump()
+    assert page.pairing_box.isVisibleTo(page) and page.pairing_code.text() == "123 456"
+    _assert_fits(page, "pairing")
+
+    service.state.update(
+        running=False, pairing=None,
+        error="Port 47821 is already in use by another program on this computer.")
+    page.refresh()
+    _pump()
+    assert page.stop_button.text() == "Turn off sharing"
+    _assert_fits(page, "sharing failed")
+
+    service.state.update(enabled=False, error="")
+    page.refresh()
+    _pump()
+    assert page.start_button.isVisibleTo(page)
+    _assert_fits(page, "sharing off")
+
+
+def test_a_row_goes_under_itself_only_in_a_page_too_narrow_for_it(service, host_ui):
+    from PyQt6.QtCore import QPoint
+
+    def left(widget):
+        return widget.mapTo(page, QPoint(0, 0)).x()
+
+    def top(widget):
+        return widget.mapTo(page, QPoint(0, 0)).y()
+
+    page = _narrow(_page(_busy_host(service), FakeMcp("running")), 420)
+    row = page._client_rows["d1"]
+    # The button under what the banner says, and what a computer is doing under its name.
+    assert left(page.stop_button) == left(page.hero_title)
+    assert top(page.stop_button) > top(page.hero_title)
+    assert top(row.state) > top(row.name) and left(row.state) == left(row.name)
+    assert row.state.text() == "Transcribing…"
+
+    _narrow(page, 700)
+    assert left(page.stop_button) >= left(page.hero_title) + page.hero_title.width()
+    assert left(row.state) > left(row.name) + row.name.width()
+    _assert_fits(page)
+
+    # And back, as often as the tile is resized.
+    _narrow(page, 420)
+    assert left(page.stop_button) == left(page.hero_title)
+    _assert_fits(page)
+
+
+@pytest.mark.usefixtures("isolated_app_theme")
+@pytest.mark.parametrize("ui_mode", ["classic", "omarchy"])
+def test_the_single_column_fits_a_narrow_page_in_large_text(service, monkeypatch, ui_mode):
+    from tests.fakes.personalize import large_fonts
+
+    large_fonts(monkeypatch, ui_mode)
+    page = _page(_busy_host(service), FakeMcp("running"))
+    for width in (420, 520, 623, 700):
+        _narrow(page, width)
+        _assert_fits(page)
+    # Tiles that don't fit side by side are under each other, none of them left out.
+    assert all(tile.isVisibleTo(page) for tile in page._stat_tiles)
+
+
 # ---- the main window's view ----
 
 @pytest.fixture
