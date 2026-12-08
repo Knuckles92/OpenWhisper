@@ -307,15 +307,18 @@ def test_cancel_returns_while_cancellation_checkpoint_is_stalled(tmp_path, monke
         journal = recorder._audio_spool
         # Stall disposal itself: even a canceled journal's marker fsync can
         # block on slow storage. Qt's cancel handler must not wait on it.
+        stall = 3.0
         close = journal.close
         def slow_close(**kwargs):
             entered.set()
-            assert release.wait(3)
+            assert release.wait(stall)
             return close(**kwargs)
         monkeypatch.setattr(journal, 'close', slow_close)
         started = time.monotonic()
         recorder.cancel_recording()
-        assert time.monotonic() - started < 0.5
+        # Back well before the stall ends. Not a fixed fraction of a second:
+        # a loaded CI runner took 0.9 s just to get here.
+        assert time.monotonic() - started < stall / 2
         assert entered.wait(1)
         assert recorder.capture_canceled
         assert not recorder.has_recording_data()
