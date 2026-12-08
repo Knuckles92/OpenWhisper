@@ -1306,6 +1306,31 @@ def test_the_single_column_fits_a_narrow_page_in_large_text(service, monkeypatch
     assert all(tile.isVisibleTo(page) for tile in page._stat_tiles)
 
 
+@pytest.mark.usefixtures("isolated_app_theme")
+@pytest.mark.parametrize("ui_mode", ["classic", "omarchy"])
+def test_the_long_link_has_the_same_form_at_a_width_however_the_page_got_there(
+        service, monkeypatch, ui_mode):
+    from tests.fakes.personalize import large_fonts
+
+    # Text large enough that the link turns short well inside the widths below.
+    large_fonts(monkeypatch, ui_mode)
+    page = _narrow(_page(_busy_host(service), FakeMcp("running")), 700)
+    full = page.manage_link.text()
+
+    def said(width):
+        page.resize(width, 840)
+        _pump()
+        assert not _overflows(page), width
+        return page.manage_link.text()
+
+    turned = next(width for width in range(700, 419, -8) if said(width) != full)
+    around = range(turned + 10, turned - 3, -1)
+    narrowing = [said(width) for width in around]
+    assert narrowing[0] == full != narrowing[-1]
+    said(420)
+    assert [said(width) for width in reversed(around)] == narrowing[::-1]
+
+
 # ---- the main window's view ----
 
 @pytest.fixture

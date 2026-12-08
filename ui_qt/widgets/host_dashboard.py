@@ -2054,10 +2054,16 @@ class HostDashboard(QWidget):
 
     @staticmethod
     def _link_width(link: QPushButton, text: str) -> int:
-        """How wide ``link`` is when it says ``text``."""
-        hint = link.sizeHint().width()
+        """How wide ``link`` is when it says ``text``, whatever it says now."""
         metrics = link.fontMetrics()
-        return hint - metrics.horizontalAdvance(link.text()) + metrics.horizontalAdvance(text)
+
+        def wide(said: str) -> int:
+            # As the button measures its own text. The sum of the letters'
+            # advances can be a pixel off that, which made the answer depend
+            # on the text the link had.
+            return metrics.size(Qt.TextFlag.TextShowMnemonic, said).width()
+
+        return link.sizeHint().width() - wide(link.text()) + wide(text)
 
     def _arrange_mcp_actions(self, width: int) -> None:
         across, down = QBoxLayout.Direction.LeftToRight, QBoxLayout.Direction.TopToBottom
