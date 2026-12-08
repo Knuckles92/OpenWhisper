@@ -31,12 +31,12 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-06",
+    updated="2026-12-08",
     text=(
-        "Discover and pair remote engines over LAN or Tailscale right inside "
-        "Quick Record. On macOS 14.2+, Meeting Mode captures system audio "
-        "via Core Audio without Screen Recording permission, alongside "
-        "cleaner auto-paste, Accessibility focus context, and native ⌘ polish."
+        "Cohere Transcribe 2 and Transcribe 2 Nano run locally or through "
+        "Cohere's API, with verbatim or clean transcripts. Host Mode opens as "
+        "a Signal flow, with Bento deck and Constellation looks a click away "
+        "that also fit a half-screen tile on Omarchy."
     ),
 )
 
