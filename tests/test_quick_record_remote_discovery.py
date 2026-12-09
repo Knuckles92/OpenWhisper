@@ -198,8 +198,10 @@ def test_single_host_lan_approval_shows_sas_and_hydrates_on_allow():
     assert "Allow" in tab.remote_discovery.pairing_detail.text()
 
     # Host clicks Allow -> discovery card hides and live remote controls appear.
+    # service.notify("pairing") hides the card before request_pairing returns
+    # and queues pair_finished -> pairing_succeeded, so wait for both signals.
     service.release_approval.set()
-    _pump_until(lambda: not tab.remote_discovery.isVisible())
+    _pump_until(lambda: not tab.remote_discovery.isVisible() and len(paired_events) == 1)
 
     assert len(paired_events) == 1
     assert tab.remote_model_field.isVisible()
