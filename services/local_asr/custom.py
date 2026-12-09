@@ -303,8 +303,8 @@ def runtime_format_options() -> list[RuntimeFormatOption]:
         has_both = "qwen_asr" in available and "parakeet_unified" in available
         options.append(RuntimeFormatOption(
             id="transcribe_gguf",
-            label="transcribe.cpp GGUF",
-            hint="Parakeet Unified, Qwen3-ASR, Fourier 2B (.gguf)",
+            label="transcribe.cpp (.gguf)",
+            hint="Parakeet, Qwen3-ASR, Fourier 2B — transcribe.cpp stt.* GGUF",
             default_backend="qwen_asr" if "qwen_asr" in available else "parakeet_unified",
             alt_backend="parakeet_unified" if has_both else "",
             gguf=True,
@@ -319,7 +319,7 @@ def runtime_format_options() -> list[RuntimeFormatOption]:
     if "cohere_transcribe" in available:
         options.append(RuntimeFormatOption(
             id="cohere_gguf",
-            label="Cohere Transcribe GGUF",
+            label="transcribe.cpp — Cohere Transcribe (.gguf)",
             hint="Cohere Transcribe 2 or Nano in another quantization (.gguf)",
             default_backend="cohere_transcribe",
             gguf=True,
@@ -327,8 +327,8 @@ def runtime_format_options() -> list[RuntimeFormatOption]:
     if "parakeet_mlx" in available:
         options.append(RuntimeFormatOption(
             id="mlx_safetensors",
-            label="Parakeet MLX (Safetensors)",
-            hint="MLX Safetensors model folder for Apple GPU",
+            label="MLX (Safetensors folder)",
+            hint="Parakeet MLX Safetensors model folder for Apple GPU",
             default_backend="parakeet_mlx",
             gguf=False,
         ))
@@ -336,8 +336,8 @@ def runtime_format_options() -> list[RuntimeFormatOption]:
         has_both = "parakeet" in available and "nemotron" in available
         options.append(RuntimeFormatOption(
             id="nemo_gguf",
-            label="NeMo-Speech GGUF",
-            hint="Parakeet v3, Orukeet, Nemotron (.gguf)",
+            label="NeMo-Speech (.gguf)",
+            hint="Parakeet v3, Orukeet, Nemotron — NeMo-Speech.cpp asr.* GGUF",
             default_backend="parakeet" if "parakeet" in available else "nemotron",
             alt_backend="nemotron" if has_both else "",
             gguf=True,
@@ -352,7 +352,7 @@ def runtime_format_options() -> list[RuntimeFormatOption]:
     if "qwen_asr" in available and not model_format("qwen_asr").gguf:
         options.append(RuntimeFormatOption(
             id="qwen_safetensors",
-            label="Qwen3-ASR (Safetensors)",
+            label="PyTorch — Qwen3-ASR (Safetensors folder)",
             hint="PyTorch Safetensors folder (Apple GPU / CPU)",
             default_backend="qwen_asr",
             gguf=False,
@@ -360,7 +360,7 @@ def runtime_format_options() -> list[RuntimeFormatOption]:
     if "moonshine" in available:
         options.append(RuntimeFormatOption(
             id="moonshine_ort",
-            label="Moonshine ORT",
+            label="Moonshine Voice (.ort folder)",
             hint="Quantized .ort model folder (Small or Medium)",
             default_backend="moonshine",
             gguf=False,

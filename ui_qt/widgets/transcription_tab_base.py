@@ -696,13 +696,15 @@ class TranscriptionTabBase(QWidget):
         if backend_id in ("api", "remote"):
             self.runtime_badge.hide()
             return
-        from services.local_asr.catalog import model_runtime_label
+        from services.local_asr.catalog import engine_label
 
         model_key = self.local_engine.model_combo.currentData() or self.local_engine.model_combo.currentText()
-        label = model_runtime_label(model_key, backend=backend_id)
+        label = engine_label(model_key, backend=backend_id)
         self.runtime_badge.setText(label)
         self.runtime_badge.setToolTip(f"Running locally via {label}")
-        self.runtime_badge.setVisible(bool(label))
+        # Unified local controls already surface Engine as a first-class field
+        # in the main row, so keep the duplicate footer pill hidden there.
+        self.runtime_badge.setVisible(bool(label) and not getattr(self.local_engine, "_unified", False))
 
     def _on_source_activated(self, index: int) -> None:
         if index == 1:

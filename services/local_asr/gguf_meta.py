@@ -73,6 +73,16 @@ _SPEECH_KEY_PREFIXES = (
     "whisper.", "qwen3_asr.", "qwen_asr.", "mel.", "clip.audio.",
 )
 
+# Keys specific to mudler/parakeet.cpp GGUFs (incompatible with transcribe.cpp
+# and NeMo-Speech.cpp, which use stt.* and asr.* metadata schemas respectively).
+_PARAKEET_CPP_KEYS = frozenset({
+    "parakeet.tokenizer.pieces",
+    "parakeet.preprocessor.sample_rate",
+    "parakeet.decoder.pred_hidden",
+    "parakeet.joint.joint_hidden",
+    "parakeet.tdt.durations",
+})
+
 _NEMO_BACKENDS = frozenset({"parakeet", "nemotron"})
 _TRANSCRIBE_BACKENDS = frozenset({"parakeet_unified", "qwen_asr", "cohere_transcribe"})
 #: What a transcribe.cpp GGUF is called when it was added under the wrong engine.
@@ -94,7 +104,7 @@ class GgufInfo:
     prefixes: tuple[str, ...] = ()
     #: "speech", "non_speech", or "unknown" (e.g. truncated/minimal header).
     kind: str = "unknown"
-    #: "nemo", "transcribe_cpp", or "" when unknown/ambiguous.
+    #: "nemo", "transcribe_cpp", "parakeet_cpp", or "" when unknown/ambiguous.
     runtime: str = ""
     #: Best-guess OpenWhisper backend ID ("parakeet", "nemotron",
     #: "parakeet_unified", "qwen_asr", "cohere_transcribe"), or "" when unknown.
@@ -109,6 +119,11 @@ class GgufInfo:
         if self.kind == "non_speech":
             arch = f" ({self.architecture})" if self.architecture else ""
             return f"{filename} is a text/LLM model{arch}, not a speech recognition model."
+        if self.runtime == "parakeet_cpp":
+            return (
+                f"{filename} is built for parakeet.cpp, which OpenWhisper does not bundle. "
+                "Use a transcribe.cpp or NeMo-Speech.cpp GGUF instead."
+            )
         if backend not in BACKENDS:
             return ""
         engine = BACKENDS[backend]
@@ -143,9 +158,11 @@ class GgufInfo:
         if self.suggested_backend in BACKENDS:
             parts.append(BACKENDS[self.suggested_backend])
         if self.runtime == "nemo":
-            parts.append("NeMo-Speech.cpp")
+            parts.append("NeMo-Speech")
         elif self.runtime == "transcribe_cpp":
             parts.append("transcribe.cpp")
+        elif self.runtime == "parakeet_cpp":
+            parts.append("parakeet.cpp (unsupported)")
         if self.architecture:
             parts.append(f"arch: {self.architecture}")
         return " · ".join(parts)
@@ -260,12 +277,21 @@ def read_gguf_metadata(path: Path) -> tuple[bool, int, dict[str, Any], set[str]]
                     "asr.languages",
                     "parakeet.arch",
                     "parakeet.streaming",
+                    "parakeet.preprocessor.sample_rate",
+                    "parakeet.decoder.pred_hidden",
+                    "parakeet.joint.joint_hidden",
+                    "parakeet.vocab_size",
                     "nemotron.att_context_style",
+                    "stt.variant",
+                    "stt.capability.streaming",
+                    "stt.parakeet.head_kind",
                     "transcribe.family",
                     "transcribe.arch",
                     "transcribe.model_type",
                     "transcribe.streaming",
                 )
+                if key in _PARAKEET_CPP_KEYS:
+                    kv["_parakeet_cpp_marker"] = True
                 ok, value = _skip_or_read_value(stream, vtype, keep=keep)
                 if not ok:
                     break
@@ -381,22 +407,37 @@ def inspect_gguf(path: str | Path) -> GgufInfo:
             suggested_backend=backend, streaming=streaming, multilingual=multilingual,
         )
 
-    # 5. transcribe.cpp Parakeet / generic transcribe.cpp GGUF
+    # 5. parakeet.cpp vs transcribe.cpp Parakeet GGUF
     parakeet_arches = (
         "parakeet", "parakeet-unified", "parakeet_unified",
         "parakeet-tdt", "parakeet_tdt", "parakeet-ctc", "parakeet_ctc",
         "parakeet-tdt-ctc", "parakeet_tdt_ctc",
     )
-    if "transcribe." in prefixes or arch in parakeet_arches or "parakeet." in prefixes:
+    if (
+        "stt." in prefixes
+        or "transcribe." in prefixes
+        or arch in parakeet_arches
+        or "parakeet." in prefixes
+    ):
+        has_transcribe_schema = "stt." in prefixes or "transcribe." in prefixes
+        if kv.get("_parakeet_cpp_marker") and not has_transcribe_schema:
+            return GgufInfo(
+                valid_magic=True, version=version, architecture=arch, name=name,
+                prefixes=sorted_prefixes, kind="speech", runtime="parakeet_cpp",
+                suggested_backend="", streaming=False, multilingual=None,
+            )
         is_transcribe = (
-            "transcribe." in prefixes
+            has_transcribe_schema
             or "parakeet.arch" in kv
             or "unified" in combined_name
             or "tdt_ctc" in combined_name
             or "tdt-ctc" in combined_name
             or "110m" in combined_name
         )
-        streaming_val = kv.get("transcribe.streaming", kv.get("parakeet.streaming"))
+        streaming_val = kv.get(
+            "stt.capability.streaming",
+            kv.get("transcribe.streaming", kv.get("parakeet.streaming")),
+        )
         if isinstance(streaming_val, bool):
             streaming: bool | None = streaming_val
         elif "unified" in combined_name or "streaming" in combined_name:

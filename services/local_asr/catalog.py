@@ -53,6 +53,22 @@ class SpeechModel:
     #: Whether the model writes a clean transcript (fillers and repeated
     #: words left out) as well as a verbatim one; the Style field chooses.
     transcript_styles: bool = False
+    #: Shared model identity when the same underlying architecture/weights run
+    #: on more than one inference engine (e.g. Parakeet TDT 0.6B v3 on MLX and
+    #: NeMo-Speech). Empty for models tied to a single engine.
+    canonical_id: str = ""
+
+
+@dataclass(frozen=True)
+class SpeechEngine:
+    """One local inference engine that executes speech models."""
+
+    id: str
+    label: str
+    summary: str
+    formats: str
+    device_hint: str
+    rgb: str
 
 
 def is_english_only_model(model: SpeechModel) -> bool:
@@ -72,6 +88,7 @@ BUILTIN_MODELS = {
             "CC-BY-4.0", "25 European languages", family="parakeet",
             language_codes=_EUROPEAN_LANGUAGES, meeting=True,
             warmup=True, incremental=True, preview=True,
+            canonical_id="parakeet-tdt-0.6b-v3",
         ),
         SpeechModel(
             "orukeet-v0.1", "parakeet", "Orukeet TDT 0.6B",
@@ -118,6 +135,7 @@ BUILTIN_MODELS = {
             "Apple Silicon dictation and files", "CC-BY-4.0", "25 European languages",
             family="parakeet", platforms=("darwin_arm64",), language_codes=("auto",),
             meeting=True, warmup=True, incremental=True, preview=True,
+            canonical_id="parakeet-tdt-0.6b-v3",
         ),
         SpeechModel(
             "parakeet-unified-en", "parakeet_unified", "Parakeet Unified EN 0.6B",
@@ -210,6 +228,63 @@ MODEL_FAMILIES: Mapping[str, str] = {
     "nemotron": "Nemotron",
     "moonshine": "Moonshine",
 }
+#: Real local inference engines — what executes model weights on this computer.
+ENGINES: Mapping[str, SpeechEngine] = {
+    e.id: e for e in (
+        SpeechEngine(
+            "transcribe_cpp",
+            "transcribe.cpp",
+            "Shared C++ GGUF engine powering Parakeet, Cohere Transcribe, and Qwen3-ASR",
+            ".gguf (transcribe.cpp)",
+            "GPU (Vulkan) / CPU",
+            "56, 189, 248",
+        ),
+        SpeechEngine(
+            "mlx",
+            "MLX",
+            "Apple Silicon native engine for Parakeet on Metal GPU",
+            "Safetensors folder",
+            "Apple GPU / CPU",
+            "45, 212, 191",
+        ),
+        SpeechEngine(
+            "nemo_speech",
+            "NeMo-Speech",
+            "NVIDIA native C++ GGUF engine for Parakeet TDT, Orukeet, and Nemotron",
+            ".gguf (NeMo-Speech.cpp)",
+            "GPU / CPU",
+            "244, 114, 182",
+        ),
+        SpeechEngine(
+            "faster_whisper",
+            "faster-whisper",
+            "Built-in CTranslate2 Whisper engine — 99 languages & translation",
+            "CTranslate2 folder",
+            "NVIDIA CUDA / CPU",
+            "167, 139, 250",
+        ),
+        SpeechEngine(
+            "pytorch",
+            "PyTorch",
+            "PyTorch Safetensors engine for Qwen3-ASR on Apple Silicon",
+            "Safetensors folder",
+            "Apple GPU / CPU",
+            "251, 191, 36",
+        ),
+        SpeechEngine(
+            "moonshine",
+            "Moonshine Voice",
+            "Ultra-light CPU streaming engine for Moonshine models",
+            ".ort model folder",
+            "CPU",
+            "251, 146, 60",
+        ),
+    )
+}
+#: Display order of engines in the Downloads "By Engine" view.
+_ENGINE_DISPLAY_ORDER: tuple[str, ...] = (
+    "transcribe_cpp", "mlx", "nemo_speech", "faster_whisper", "pytorch", "moonshine",
+)
 BACKEND_FAMILIES: Mapping[str, str] = {
     WHISPER_BACKEND: WHISPER_FAMILY,
     "parakeet": "parakeet",
@@ -331,22 +406,93 @@ def supported_families(platform_tag: str | None = None) -> tuple[str, ...]:
     )
 
 
+def engine_of(model_or_backend: str, platform_tag: str | None = None) -> str:
+    """Return the inference engine id executing ``model_or_backend`` on ``platform_tag``."""
+    if model_or_backend in ENGINES:
+        return model_or_backend
+    owner = model_or_backend if (
+        model_or_backend in BACKENDS or model_or_backend == WHISPER_BACKEND
+    ) else backend_of(model_or_backend)
+    if owner == WHISPER_BACKEND:
+        return "faster_whisper"
+    if owner in _TRANSCRIBE_ONLY_BACKENDS:
+        return "transcribe_cpp"
+    if owner == "qwen_asr":
+        if platform_tag is not None:
+            return "transcribe_cpp" if platform_tag in ("win_amd64", "linux_x86_64") else "pytorch"
+        return "transcribe_cpp" if uses_transcribe_cpp("qwen_asr") else "pytorch"
+    if owner in ("parakeet", "nemotron"):
+        return "nemo_speech"
+    if owner == "parakeet_mlx":
+        return "mlx"
+    if owner == "moonshine":
+        return "moonshine"
+    return "faster_whisper"
+
+
+def backends_for_engine(engine_id: str, platform_tag: str | None = None) -> tuple[str, ...]:
+    """Every internal backend id executed by ``engine_id`` on ``platform_tag``."""
+    if engine_id == "faster_whisper":
+        return (WHISPER_BACKEND,)
+    ordered = (
+        "parakeet_unified", "cohere_transcribe", "qwen_asr",
+        "parakeet", "nemotron", "parakeet_mlx", "moonshine",
+    )
+    return tuple(
+        backend for backend in ordered
+        if engine_of(backend, platform_tag) == engine_id
+        and backend_supported_here(backend, platform_tag)
+    )
+
+
+def supported_engines(platform_tag: str | None = None) -> tuple[str, ...]:
+    """Inference engines with at least one runnable backend on ``platform_tag``."""
+    return tuple(
+        engine_id for engine_id in _ENGINE_DISPLAY_ORDER
+        if backends_for_engine(engine_id, platform_tag)
+    )
+
+
+def engine_variants(model_key: str, platform_tag: str | None = None) -> tuple[SpeechModel, ...]:
+    """Every supported ``SpeechModel`` sharing ``model_key``'s canonical model identity.
+
+    Ordered by ``backends_in_family`` (platform-preferred engine first). Models
+    without a ``canonical_id`` return a 1-tuple containing only themselves.
+    """
+    model = MODELS.get(model_key)
+    if model is None:
+        return ()
+    if not model.canonical_id:
+        return (model,) if model_supported_here(model.key, platform_tag) else ()
+    order = backends_in_family(family_of(model.key))
+    variants = [
+        candidate for candidate in MODELS.values()
+        if candidate.canonical_id == model.canonical_id
+        and model_supported_here(candidate.key, platform_tag)
+    ]
+    variants.sort(key=lambda m: order.index(m.backend) if m.backend in order else len(order))
+    return tuple(variants) or (model,)
+
+
+def engine_label(
+    model_or_engine: str, *, backend: str = "", platform_tag: str | None = None
+) -> str:
+    """Short human-readable name of the inference engine."""
+    if model_or_engine in ENGINES and not backend:
+        return ENGINES[model_or_engine].label
+    owner = backend or (
+        model_or_engine
+        if (model_or_engine in BACKENDS or model_or_engine == WHISPER_BACKEND)
+        else backend_of(model_or_engine)
+    )
+    if owner not in BACKENDS and owner != WHISPER_BACKEND and owner not in ENGINES:
+        return owner
+    return ENGINES[engine_of(owner, platform_tag)].label
+
+
 def model_runtime_label(model_name: str, backend: str = "") -> str:
     """Short human-readable name of the runtime executing ``model_name`` here."""
-    owner = backend or backend_of(model_name)
-    if owner == WHISPER_BACKEND:
-        return "faster-whisper"
-    if owner in _TRANSCRIBE_ONLY_BACKENDS:
-        return "transcribe.cpp"
-    if owner == "qwen_asr":
-        return "transcribe.cpp" if uses_transcribe_cpp("qwen_asr") else "PyTorch"
-    if owner in ("parakeet", "nemotron"):
-        return "NeMo-Speech"
-    if owner == "parakeet_mlx":
-        return "MLX"
-    if owner == "moonshine":
-        return "Moonshine Voice"
-    return owner
+    return engine_label(model_name, backend=backend)
 
 
 def model_supports(model_name: str | None, backend_id: str, capability: str) -> bool:

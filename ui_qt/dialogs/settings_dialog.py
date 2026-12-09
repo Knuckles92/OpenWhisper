@@ -994,7 +994,7 @@ class SettingsDialog(QDialog):
             (
                 "Browse and manage speech models and runtimes on your paired host."
                 if _is_client_only_edition()
-                else "Speech models, engine runtimes, and hardware preferences."
+                else "Speech models, inference engines, and hardware preferences."
             ),
             self._build_downloads_page,
             scroll=False,
