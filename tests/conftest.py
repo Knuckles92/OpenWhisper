@@ -266,6 +266,11 @@ def _isolated_qt_widgets(
         if widget.parentWidget() not in created:
             widget.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    # QApplication.quit() inside app.exec() closes the last visible window and
+    # can queue a second QEvent.Quit after exec() returns; delivered later via
+    # processEvents() outside exec(), it latches quitNow on the worker thread
+    # so every subsequent QEventLoop/QSignalSpy.wait() exits immediately.
+    QCoreApplication.removePostedEvents(app, QEvent.Type.Quit)
 
 
 @pytest.fixture

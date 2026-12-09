@@ -99,4 +99,7 @@ def test_quit_is_not_vetoed_by_an_open_scratchpad():
         main.deleteLater()
         pad.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        # Closing the last visible window during QApplication.quit() posts an
+        # extra QEvent.Quit after app.exec() exits; clear it between iterations.
+        QCoreApplication.removePostedEvents(app, QEvent.Type.Quit)
     assert outcomes == [(0, False, False, True)] * 12
