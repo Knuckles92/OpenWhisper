@@ -7,6 +7,17 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.09] - 2026-12-09
+
+### Added
+
+- **Separate local speech engines from models with an explicit Engine selector and By Model / By Engine pivot.** Local inference engines (`transcribe.cpp`, `NeMo-Speech`, `MLX`, `faster-whisper`, `PyTorch`, `Moonshine Voice`) are now first-class concepts distinct from model families and weights. Quick Record's unified Local card shows an explicit **Engine** field beside **Model**—auto-filled and locked for single-engine models, and unlocked as an engine selector when a model supports multiple engines (such as Parakeet TDT 0.6B v3 across MLX and NeMo-Speech on Apple Silicon, which now appears once in the Model dropdown instead of twice). In **Settings → Models & engines**, a pinned **By Model | By Engine** pivot lets you browse by model family or by inference engine, with engine-scoped banners, shared Device persistence across backends powered by the same engine, clickable Engine/Family filter pills on model rows, **By engine** sorting and search, and Engine metadata in the model inspector. ([#192](https://github.com/Knuckles92/OpenWhisper/pull/192))
+- **Clear GGUF engine detection for custom Parakeet models.** Inspecting custom GGUF files now recognizes `transcribe.cpp` `stt.*` Parakeet models automatically and rejects incompatible `parakeet.cpp` GGUF files up front with an explanatory message instead of failing at load time. ([#192](https://github.com/Knuckles92/OpenWhisper/pull/192))
+
+### Changed
+
+- **Consistent Engine terminology across local speech settings.** Custom speech model format options, Voice model settings, and Downloads banners now refer to inference **Engines** (`transcribe.cpp`, `NeMo-Speech`, `MLX`, `faster-whisper`, `PyTorch`, `Moonshine Voice`) instead of mixing internal runtime labels with model names, while keeping existing settings keys, MCP tools, and remote-host contracts backwards-compatible. ([#192](https://github.com/Knuckles92/OpenWhisper/pull/192))
+
 ### Fixed
 
 - **Host Mode's single column fits a narrow tile.** In a window narrower than about 530 px, such as a tile a quarter of the screen wide on Omarchy, the Host Mode page was cut off at the right: Stop sharing, the Constellation choice, the model picker and the links in Paired computers were out of reach. A row that doesn't fit now puts its items under each other instead, down to a 420 px tile: the look picker goes over its caption, the sharing button under the status, what a connected computer is doing under its name, and the Paired computers links one under the other, with the long one said as "Manage in Settings". A long model name wraps in the Engine card instead of widening it, and the stat tiles go one to a line in text too large for two. At 700 px and wider the page is as it was. A window opened narrow and then widened also no longer gets a look back up to 20 px before it fits, with a caption squeezed to a few letters. The classic interface shares the layout; its window doesn't go below 650 px, and there this ends the MCP card reaching 2 px past the page at one width. ([#188](https://github.com/Knuckles92/OpenWhisper/pull/188))

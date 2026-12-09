@@ -31,12 +31,11 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-08",
+    updated="2026-12-09",
     text=(
-        "Cohere Transcribe 2 and Transcribe 2 Nano run locally or through "
-        "Cohere's API, with verbatim or clean transcripts. Host Mode opens as "
-        "a Signal flow, with Bento deck and Constellation looks a click away "
-        "that also fit a half-screen tile on Omarchy."
+        "Local speech engines and models are now clearly separated: pick models "
+        "with an explicit Engine selector in Quick Record, browse Models & engines "
+        "by Model or by Engine in Settings, and keep Host Mode stats across restarts."
     ),
 )
 
