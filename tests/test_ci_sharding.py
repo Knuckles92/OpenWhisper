@@ -86,6 +86,22 @@ def test_http_servers_bind_without_reverse_dns_lookup(monkeypatch):
             server.server_close()
 
 
+def test_core_lifecycle_test_list_entries_exist_and_are_unique(capsys):
+    from scripts import run_core_lifecycle_tests
+
+    entries = run_core_lifecycle_tests.CORE_LIFECYCLE_TESTS
+    assert entries
+    assert len(entries) == len(set(entries))
+    for rel in entries:
+        assert rel.startswith("tests/test_") and rel.endswith(".py")
+        assert (ROOT / rel).is_file(), f"Missing core lifecycle test file: {rel}"
+
+    rc = run_core_lifecycle_tests.main(["--dry-run"])
+    assert rc == 0
+    lines = [line.strip() for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert tuple(lines) == entries
+
+
 def test_ci_workflow_preserves_required_checks_and_shard_integrity():
     workflow = yaml.load(
         (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"),
@@ -104,8 +120,23 @@ def test_ci_workflow_preserves_required_checks_and_shard_integrity():
     ):
         assert required in job_names
 
-    core_matrix = jobs["desktop-core"]["strategy"]["matrix"]["include"]
-    core_pairs = {(entry["os"], entry["dependencies"]) for entry in core_matrix}
+    # Both platforms keep their release and source Core lifecycle checks with
+    # the exact names required by the branch ruleset and build-installers.yml.
+    win_core = jobs["desktop-core-windows"]
+    mac_core = jobs["desktop-core-macos"]
+    assert win_core["runs-on"] == "windows-2022"
+    assert win_core["name"] == "Core lifecycle (windows-2022, ${{ matrix.dependencies }})"
+    assert mac_core["runs-on"] == "macos-15"
+    assert mac_core["name"] == "Core lifecycle (macos-15, ${{ matrix.dependencies }})"
+    assert int(mac_core["strategy"]["max-parallel"]) == 1
+
+    core_pairs = {
+        ("windows-2022", entry["dependencies"])
+        for entry in win_core["strategy"]["matrix"]["include"]
+    } | {
+        ("macos-15", entry["dependencies"])
+        for entry in mac_core["strategy"]["matrix"]["include"]
+    }
     assert core_pairs == {
         ("windows-2022", "release"),
         ("macos-15", "release"),
@@ -113,11 +144,41 @@ def test_ci_workflow_preserves_required_checks_and_shard_integrity():
         ("macos-15", "source"),
     }
 
+    # Peak concurrent macos-15 demand stays capped at 2 runners per CI run
+    # (1 for macOS tests + 1 serialized desktop-core-macos runner) to avoid
+    # GitHub-hosted macOS arm64 runner starvation.
+    assert "macos-shard" not in jobs
+    assert jobs["macos"]["runs-on"] == "macos-15"
+    macos_run_text = "\n".join(step.get("run", "") for step in jobs["macos"]["steps"])
+    assert "pytest" in macos_run_text
+    assert "scripts/check_testclient_compat.py" in macos_run_text
+    assert "127.0.0.2" in macos_run_text
+
+    peak_macos_runners = 0
+    for job in jobs.values():
+        if job.get("runs-on") != "macos-15":
+            continue
+        strategy = job.get("strategy") or {}
+        if "max-parallel" in strategy:
+            peak_macos_runners += int(strategy["max-parallel"])
+        elif "matrix" in strategy:
+            matrix = strategy["matrix"]
+            if "include" in matrix:
+                peak_macos_runners += len(matrix["include"])
+            else:
+                count = 1
+                for values in matrix.values():
+                    if isinstance(values, list):
+                        count *= len(values)
+                peak_macos_runners += count
+        else:
+            peak_macos_runners += 1
+    assert peak_macos_runners <= 2
+
     # Aggregator jobs must cover all shards + lint / Windows OpenCode build.
     assert set(jobs["python"]["needs"]) == {"lint", "python-shard"}
-    assert set(jobs["macos"]["needs"]) == {"macos-shard"}
     assert set(jobs["windows"]["needs"]) == {"windows-shard", "windows-opencode"}
-    for agg in ("python", "macos", "windows"):
+    for agg in ("python", "windows"):
         assert jobs[agg]["if"] == "always() && !cancelled()"
 
     # Each sharded job's matrix must match its --total count and check out source_ref.
@@ -141,13 +202,21 @@ def test_ci_workflow_preserves_required_checks_and_shard_integrity():
             assert f"--total {len(shards)}" in run_text
             assert "scripts/run_pytest_shard.py" in run_text
 
-    # Source legs in desktop-core must pass --no-config so uv does not apply
-    # pyproject.toml's [tool.uv].constraint-dependencies (which target Python 3.12).
-    source_install = next(
-        step for step in jobs["desktop-core"]["steps"]
-        if step.get("name") == "Install documented source dependencies without release constraints"
-    )
-    assert "--no-config" in source_install["run"]
+    # Source legs in both desktop-core jobs must pass --no-config so uv does not
+    # apply pyproject.toml's [tool.uv].constraint-dependencies (which target Python 3.12)
+    # and must share the same core lifecycle test runner script.
+    for core_job_id in ("desktop-core-windows", "desktop-core-macos"):
+        core_steps = jobs[core_job_id]["steps"]
+        source_install = next(
+            step for step in core_steps
+            if step.get("name") == "Install documented source dependencies without release constraints"
+        )
+        assert "--no-config" in source_install["run"]
+        regression_step = next(
+            step for step in core_steps
+            if step.get("name") == "Run cross-platform recording, cancellation and persistence regressions"
+        )
+        assert "scripts/run_core_lifecycle_tests.py" in regression_step["run"]
 
     # OpenCode Windows artifact upload stays intact on the dedicated parallel job.
     uploads = [

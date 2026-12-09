@@ -105,17 +105,14 @@ jobs:
             exit 1
           fi
 
-  macos-shard:
-    # The full suite on Apple Silicon, sharded across runners. Mac-only
-    # failures used to surface only in the release build, costing a whole
-    # rebuild; here they show on push.
-    name: macOS tests (shard ${{ matrix.shard }}/2)
+  macos:
+    # The full suite on Apple Silicon on a single runner. Keeping the full
+    # macOS suite on one runner (and serializing desktop-core-macos below)
+    # caps peak concurrent macos-15 demand at 2 runners per CI run, avoiding
+    # GitHub hosted macOS arm64 queue starvation without losing any coverage.
+    name: macOS tests
     runs-on: macos-15
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -134,32 +131,16 @@ jobs:
       - name: Install test runtime
         run: uv sync --frozen --no-default-groups --group build
       - name: Verify environment and ASGI test stack compatibility
-        if: matrix.shard == 1
         run: |
           uv pip check
           uv run --no-sync python scripts/check_testclient_compat.py --timeout 15
-      - name: Run test suite shard
-        timeout-minutes: 15
+      - name: Run test suite
+        timeout-minutes: 20
         env:
           QT_QPA_PLATFORM: offscreen
         run: >-
-          uv run --no-sync python scripts/run_pytest_shard.py
-          --shard ${{ matrix.shard }} --total 2
-          -- -n auto -q --durations=20 -o faulthandler_timeout=120
-
-  macos:
-    name: macOS tests
-    needs: [macos-shard]
-    if: always() && !cancelled()
-    runs-on: ubuntu-22.04
-    timeout-minutes: 5
-    steps:
-      - name: Verify all macOS shards passed
-        run: |
-          if [[ "${{ needs.macos-shard.result }}" != "success" ]]; then
-            echo "macos-shard=${{ needs.macos-shard.result }}"
-            exit 1
-          fi
+          uv run --no-sync python -m pytest
+          -n auto -q --durations=20 -o faulthandler_timeout=120
 
   windows-shard:
     # The full suite on Windows, sharded across runners. Windows has its own
@@ -273,25 +254,17 @@ jobs:
             exit 1
           fi
 
-  desktop-core:
-    name: Core lifecycle (${{ matrix.os }}, ${{ matrix.dependencies }})
+  desktop-core-windows:
+    name: Core lifecycle (windows-2022, ${{ matrix.dependencies }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2022
-            dependencies: release
+          - dependencies: release
             python: "3.12"
-          - os: macos-15
-            dependencies: release
-            python: "3.12"
-          - os: windows-2022
-            dependencies: source
+          - dependencies: source
             python: "3.11"
-          - os: macos-15
-            dependencies: source
-            python: "3.12"
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-2022
     timeout-minutes: 20
     env:
       QT_QPA_PLATFORM: offscreen
@@ -309,20 +282,13 @@ jobs:
           enable-cache: true
           cache-dependency-glob: ${{ matrix.dependencies == 'release' && 'requirements*.txt' || 'requirements.txt' }}
           cache-suffix: core-${{ matrix.dependencies }}-${{ matrix.python }}
-      - name: Install native macOS audio library
-        if: runner.os == 'macOS'
-        run: brew install portaudio
       - name: Use a clean virtual environment
         # The runner image's own tools (pipx) live in this Python and can
         # require versions the release pins don't, failing pip check.
         shell: bash
         run: |
           uv venv --no-config --seed --python "${{ matrix.python }}" "$RUNNER_TEMP/venv"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            echo "$RUNNER_TEMP/venv/Scripts" >> "$GITHUB_PATH"
-          else
-            echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-          fi
+          echo "$RUNNER_TEMP/venv/Scripts" >> "$GITHUB_PATH"
       - name: Install pinned release environment
         if: matrix.dependencies == 'release'
         shell: bash
@@ -343,28 +309,8 @@ jobs:
         if: matrix.dependencies == 'source'
         timeout-minutes: 10
         run: >-
-          python -m pytest -n auto -q -o faulthandler_timeout=90
-          tests/test_recorder.py tests/test_recorder_postroll.py
-          tests/test_recording_journal.py tests/test_isolated_cancellation.py
-          tests/test_recording_isolation.py tests/test_audio_processor.py
-          tests/test_cancel_after_stop.py tests/test_batch_upload.py
-          tests/test_streaming_transcriber.py tests/test_preview_lazy_tail.py
-          tests/test_history_scalability.py tests/test_recording_retention.py
-          tests/test_database.py tests/test_release_health.py tests/test_diagnostics.py
-          tests/test_main_entrypoint.py tests/test_controller_thread_hops.py
-          tests/test_application_controller.py tests/test_incremental_dictation.py
-          tests/test_paste_latency.py
-          tests/test_backup.py tests/test_backup_startup.py tests/test_backup_manager.py
-          tests/test_backup_record_sync.py tests/test_settings_backup.py
-          tests/test_meeting_recovery.py tests/test_meeting_capture_health.py
-          tests/test_meeting_recovery_ui.py tests/test_meeting_spool.py
-          tests/test_meeting_asr.py tests/test_meeting_remote.py
-          tests/test_meeting_delivery_cursor.py tests/test_remote_host_admission.py
-          tests/test_remote_engine.py tests/test_client_history.py
-          tests/test_walkthrough_document.py tests/test_walkthrough_library.py
-          tests/test_walkthrough_library_ui.py tests/test_walkthrough_sections.py
-          tests/test_walkthrough_session.py tests/test_walkthrough_storage.py
-          tests/test_walkthrough_write_up.py tests/test_walkthrough_runtime.py
+          python scripts/run_core_lifecycle_tests.py
+          -- -n auto -q -o faulthandler_timeout=90
       - name: Gate lifecycle timing and process exit in a fresh process
         run: python scripts/check_release_health.py --output release-health.json --timeout 45
       - name: Preserve environment and timing evidence
@@ -374,7 +320,80 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: core-health-${{ matrix.os }}-${{ matrix.dependencies }}
+          name: core-health-windows-2022-${{ matrix.dependencies }}
+          path: |
+            release-health.json
+            installed-dependencies.txt
+          retention-days: 14
+
+  desktop-core-macos:
+    # Serialized with max-parallel: 1 so the ~45s release leg and ~90s source
+    # leg never compete with each other (or with macOS tests) for macos-15
+    # runners, keeping peak concurrent macOS runners at 2 per CI run.
+    name: Core lifecycle (macos-15, ${{ matrix.dependencies }})
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - dependencies: release
+            python: "3.12"
+          - dependencies: source
+            python: "3.12"
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+      HF_HUB_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.8"
+          enable-cache: true
+          cache-dependency-glob: ${{ matrix.dependencies == 'release' && 'requirements*.txt' || 'requirements.txt' }}
+          cache-suffix: core-${{ matrix.dependencies }}-${{ matrix.python }}
+      - name: Install native macOS audio library
+        run: brew install portaudio
+      - name: Use a clean virtual environment
+        # The runner image's own tools (pipx) live in this Python and can
+        # require versions the release pins don't, failing pip check.
+        shell: bash
+        run: |
+          uv venv --no-config --seed --python "${{ matrix.python }}" "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Install pinned release environment
+        if: matrix.dependencies == 'release'
+        shell: bash
+        run: uv pip install --no-config --python "$RUNNER_TEMP/venv" -r requirements.txt -r requirements-build.txt -c requirements-release-constraints.txt
+      - name: Install documented source dependencies without release constraints
+        if: matrix.dependencies == 'source'
+        shell: bash
+        run: uv pip install --no-config --python "$RUNNER_TEMP/venv" -r requirements.txt pytest pytest-xdist pypdfium2
+      - name: Verify dependency consistency
+        shell: bash
+        run: uv pip check --no-config --python "$RUNNER_TEMP/venv"
+      - name: Run cross-platform recording, cancellation and persistence regressions
+        if: matrix.dependencies == 'source'
+        timeout-minutes: 10
+        run: >-
+          python scripts/run_core_lifecycle_tests.py
+          -- -n auto -q -o faulthandler_timeout=90
+      - name: Gate lifecycle timing and process exit in a fresh process
+        run: python scripts/check_release_health.py --output release-health.json --timeout 45
+      - name: Preserve environment and timing evidence
+        if: always()
+        shell: bash
+        run: uv pip freeze --no-config --python "$RUNNER_TEMP/venv" > installed-dependencies.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: core-health-macos-15-${{ matrix.dependencies }}
           path: |
             release-health.json
             installed-dependencies.txt

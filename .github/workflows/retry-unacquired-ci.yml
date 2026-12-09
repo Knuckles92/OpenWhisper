@@ -1,0 +1,41 @@
+name: Retry unacquired CI runners
+
+on:
+  workflow_run:
+    workflows: ["Continuous integration"]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+concurrency:
+  group: retry-unacquired-ci-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  retry-unacquired:
+    name: Retry CI jobs cancelled before runner acquisition
+    # Only consider failed CI runs below the retry cap on push / pull_request.
+    # Always executes the default branch's code; never checks out PR head code.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3 &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'pull_request')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Evaluate failed jobs and rerun if all failures were unacquired runners
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: >-
+          python3 scripts/retry_unacquired_ci.py
+          --repo "$REPOSITORY"
+          --run-id "$RUN_ID"
+          --attempt "$RUN_ATTEMPT"
+          --max-attempts 3
