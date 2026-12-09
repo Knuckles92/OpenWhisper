@@ -29,6 +29,7 @@ from services.local_asr.languages import (
     selected_language,
 )
 from ui_qt.utils.icons import design_icon
+from ui_qt.utils.restyle import repolish, set_style_property
 from ui_qt.widgets.buttons import Button, neutral_button
 from ui_qt.widgets.engine_field import engine_combo, engine_field, set_device_choices
 from ui_qt.widgets.wrapped_label import WrappedLabel
@@ -42,6 +43,11 @@ _MODEL_HELP = (
     "The speech model turns audio into text. Models are grouped by family and "
     "filtered to what can run on this computer. Larger models generally improve "
     "accuracy but need more memory and processing time."
+)
+_ENGINE_HELP = (
+    "The local inference engine executing this model (such as transcribe.cpp, "
+    "NeMo-Speech, MLX, or faster-whisper). Auto-filled for single-engine models; "
+    "opens as a selector when a model supports multiple engines on this computer."
 )
 _DEVICE_HELP = (
     "Choose the hardware used for transcription. Auto picks an available GPU "
@@ -144,7 +150,7 @@ class LocalEngineControls(QWidget):
     def _setup_ui(self):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(8 if self._unified else 10)
 
         self.model_combo = engine_combo(
             () if self._unified else config.WHISPER_MODEL_CHOICES,
@@ -152,6 +158,7 @@ class LocalEngineControls(QWidget):
         )
         if not self._unified:
             show_download_sizes(self.model_combo)
+        self.engine_combo = engine_combo(())
         # CUDA is unavailable on macOS (no Metal backend in faster-whisper).
         device_choices = (
             ["auto", "cpu"] if sys.platform == "darwin" else ["auto", "cuda", "cpu"]
@@ -166,6 +173,11 @@ class LocalEngineControls(QWidget):
         layout.addWidget(engine_field("Model", self.model_combo, _MODEL_HELP,
                                       [_VOICE_MODEL_LINK, _DOWNLOADS_LINK], on_help),
                          stretch=self._model_stretch)
+        self.engine_field = engine_field("Engine", self.engine_combo, _ENGINE_HELP,
+                                         [_DOWNLOADS_LINK], on_help)
+        layout.addWidget(self.engine_field, stretch=1)
+        if not self._unified:
+            self.engine_field.hide()
         layout.addWidget(engine_field("Device", self.device_combo, _DEVICE_HELP,
                                       [_VOICE_MODEL_LINK], on_help), stretch=1)
         layout.addWidget(engine_field("Quant", self.compute_combo, _QUANT_HELP,
@@ -184,6 +196,7 @@ class LocalEngineControls(QWidget):
 
     def _connect_signals(self):
         self.model_combo.currentIndexChanged.connect(self._on_model_index_changed)
+        self.engine_combo.currentIndexChanged.connect(self._on_engine_index_changed)
         self.device_combo.currentTextChanged.connect(self._on_changed)
         self.compute_combo.currentTextChanged.connect(self._on_changed)
         self.language_combo.currentTextChanged.connect(self._on_changed)
@@ -197,6 +210,7 @@ class LocalEngineControls(QWidget):
             WHISPER_BACKEND,
             WHISPER_FAMILY,
             backends_in_family,
+            engine_variants,
             family_of,
             model_supported_here,
             supported_families,
@@ -214,6 +228,7 @@ class LocalEngineControls(QWidget):
         if active_backend == WHISPER_BACKEND and active_model and active_model not in whisper_choices:
             whisper_choices.append(active_model)
 
+        seen_canonical: set[str] = set()
         for fam in families:
             entries: list[tuple[str, str, str]] = []
             if fam == WHISPER_FAMILY:
@@ -228,6 +243,28 @@ class LocalEngineControls(QWidget):
                             backend_id == active_backend and key == active_model
                         ):
                             continue
+                        if model.canonical_id:
+                            if model.canonical_id in seen_canonical:
+                                continue
+                            seen_canonical.add(model.canonical_id)
+                            variants = list(engine_variants(key))
+                            active_obj = MODELS.get(active_model)
+                            if (
+                                active_obj is not None
+                                and active_obj.canonical_id == model.canonical_id
+                                and active_obj not in variants
+                            ):
+                                variants.append(active_obj)
+                            chosen = next(
+                                (v for v in variants if v.key == active_model and v.backend == active_backend),
+                                next((v for v in variants if v.backend == active_backend), variants[0]),
+                            )
+                            if len(variants) > 1:
+                                clean_label = chosen.label.removesuffix(" (MLX)")
+                                entries.append((clean_label, chosen.key, chosen.backend))
+                            else:
+                                entries.append((speech_model_picker_label(chosen.key), chosen.key, chosen.backend))
+                            continue
                         entries.append((speech_model_picker_label(key), key, backend_id))
             if not entries:
                 continue
@@ -241,6 +278,77 @@ class LocalEngineControls(QWidget):
         target_index = self._find_model_index(active_backend, active_model)
         if target_index >= 0:
             self.model_combo.setCurrentIndex(target_index)
+
+    def _refresh_engine_combo(self, backend: str, model_key: str | None) -> None:
+        """Show the active inference engine, unlocking a selector when >1 engine fits."""
+        if not self._unified:
+            return
+        from config import parakeet_mlx_supported
+        from services.local_asr.catalog import (
+            BACKENDS,
+            WHISPER_BACKEND,
+            engine_label,
+            engine_variants,
+        )
+
+        blocker = self.engine_combo.blockSignals(True)
+        self.engine_combo.clear()
+        if backend not in BACKENDS:
+            label = engine_label(WHISPER_BACKEND)
+            self.engine_combo.addItem(label, (WHISPER_BACKEND, model_key or ""))
+            self.engine_combo.setCurrentIndex(0)
+            multi = False
+            tip = f"Runs locally via {label}"
+        else:
+            variants = engine_variants(model_key) if model_key else ()
+            if len(variants) > 1:
+                for variant in variants:
+                    eng_name = engine_label(variant.key, backend=variant.backend)
+                    if parakeet_mlx_supported() and variant.backend == "parakeet_mlx":
+                        eng_name = f"{eng_name} (recommended)"
+                    self.engine_combo.addItem(eng_name, (variant.backend, variant.key))
+                target = next(
+                    (i for i in range(self.engine_combo.count())
+                     if self.engine_combo.itemData(i) == (backend, model_key)),
+                    0,
+                )
+                self.engine_combo.setCurrentIndex(target)
+                multi = True
+                tip = "Choose which local inference engine runs this model"
+            else:
+                label = engine_label(model_key or "", backend=backend)
+                self.engine_combo.addItem(label, (backend, model_key or ""))
+                self.engine_combo.setCurrentIndex(0)
+                multi = False
+                tip = f"Runs locally via {label}"
+        self.engine_combo.blockSignals(blocker)
+        self.engine_combo.setEnabled(multi)
+        self.engine_combo.setToolTip(tip)
+        set_style_property(self.engine_combo, "auto_locked", "false" if multi else "true")
+        repolish(self.engine_combo)
+
+    def _on_engine_index_changed(self, index: int) -> None:
+        if not self._unified or index < 0:
+            return
+        payload = self.engine_combo.itemData(index)
+        if not isinstance(payload, tuple) or len(payload) != 2:
+            return
+        chosen_backend, chosen_model = payload
+        if not chosen_backend:
+            return
+        from services.local_asr.catalog import BACKENDS
+
+        if chosen_backend in BACKENDS and chosen_model:
+            settings = settings_manager.load_all_settings()
+            models = dict(SettingsKey.LOCAL_ASR_MODELS.read(settings))
+            models[chosen_backend] = chosen_model
+            settings_manager.save_setting(SettingsKey.LOCAL_ASR_MODELS, models)
+        if chosen_backend != self._backend:
+            self.set_backend(chosen_backend)
+            self.backend_changed.emit(chosen_backend)
+        else:
+            self.set_backend(chosen_backend)
+            self.engine_settings_changed.emit()
 
     def _find_model_index(self, backend: str, model_key: str) -> int:
         for index in range(self.model_combo.count()):
@@ -269,9 +377,14 @@ class LocalEngineControls(QWidget):
         model = MODELS.get(model_key) if model_key else None
         shown = model is not None and model.transcript_styles
         self.style_field.setVisible(shown)
-        # Four fields beside Model: at the window's narrowest, a Model field
-        # three times their width would leave each under its minimum.
-        self.layout().setStretch(0, min(self._model_stretch, 2) if shown else self._model_stretch)
+        # Five fields total when Style is shown (Model, Engine, Device, Language,
+        # Style): give Model equal stretch at narrowest widths so every field
+        # stays above FIELD_MINIMUM_WIDTH.
+        if shown:
+            model_stretch = 1 if self._unified else min(self._model_stretch, 2)
+        else:
+            model_stretch = self._model_stretch
+        self.layout().setStretch(0, model_stretch)
         blocked = self.style_combo.blockSignals(True)
         self.style_combo.setCurrentIndex(
             max(0, self.style_combo.findData(SettingsKey.TRANSCRIPT_STYLE.read(settings))))
@@ -323,6 +436,7 @@ class LocalEngineControls(QWidget):
                 max(0, self.device_combo.findData(selected_device(backend, settings))))
             self.device_combo.blockSignals(False)
         self.compute_combo.parentWidget().setVisible(backend not in BACKENDS)
+        self._refresh_engine_combo(backend, active_model)
         self.sync_language_field()
         self._refresh_language_combo(backend, active_model if backend in BACKENDS else None, settings)
         self._refresh_style_field(active_model if backend in BACKENDS else None, settings)
@@ -379,6 +493,7 @@ class LocalEngineControls(QWidget):
             model_key = self.model_combo.currentData()
             models[backend] = model_key
             devices[backend] = self.device_combo.currentData()
+            self._refresh_engine_combo(backend, model_key)
             self._refresh_language_combo(backend, model_key, {
                 **settings,
                 SettingsKey.LOCAL_ASR_LANGUAGE: self.language_combo.currentData(),
@@ -461,9 +576,11 @@ class LocalEngineControls(QWidget):
 
     def set_busy(self, busy: bool):
         """Disable the fields while a reload is in flight or during recording."""
-        for combo in (self.model_combo, self.device_combo, self.compute_combo,
-                      self.language_combo, self.style_combo):
+        for combo in (self.model_combo, self.engine_combo, self.device_combo,
+                      self.compute_combo, self.language_combo, self.style_combo):
             combo.setEnabled(not busy)
+        if not busy and self.engine_combo.count() <= 1:
+            self.engine_combo.setEnabled(False)
         if getattr(self, "_backend", "") == "moonshine":
             self.device_combo.setEnabled(False)
             self.language_combo.setEnabled(False)

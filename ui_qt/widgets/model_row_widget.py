@@ -115,12 +115,37 @@ _ROW_STYLE = row_style(
 
 
 class _RuntimePill(ElidingLabel):
-    """The row's runtime pill: shown in full or not at all, and never part of
+    """The row's engine/family pill: shown in full or not at all, and never part of
     the row's minimum width, so it can't push the row past the list column or
-    squeeze the model name at the narrowest Settings width."""
+    squeeze the model name at the narrowest Settings width.
+
+    Clicking it emits ``clicked`` without letting the enclosing row open the
+    profile inspector.
+    """
+
+    clicked = pyqtSignal()
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(text, parent=parent)
+        self._clickable = False
+
+    def set_clickable(self, clickable: bool) -> None:
+        self._clickable = bool(clickable)
+        self.setCursor(
+            Qt.CursorShape.PointingHandCursor
+            if self._clickable
+            else Qt.CursorShape.ArrowCursor
+        )
 
     def minimumSizeHint(self) -> QSize:
         return QSize(0, super().minimumSizeHint().height())
+
+    def mousePressEvent(self, event) -> None:
+        if self._clickable and event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
     def paintEvent(self, event) -> None:
         if self.width() >= self.sizeHint().width():
@@ -139,6 +164,8 @@ class ModelRowWidget(DownloadRow):
     delete_clicked = pyqtSignal(str)
     set_active_clicked = pyqtSignal(str)
     selection_toggled = pyqtSignal(str, bool)
+    #: Emitted when the user clicks the row's engine/family pill (passes target key).
+    badge_clicked = pyqtSignal(str)
 
     def __init__(self, model_name: str, parent=None):
         """Represent one concrete faster-whisper catalog model.
@@ -209,6 +236,8 @@ class ModelRowWidget(DownloadRow):
             QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed
         )
         self.engine_badge.setVisible(False)
+        self._badge_target = ""
+        self.engine_badge.clicked.connect(self._on_badge_clicked)
         title_row.addWidget(self.engine_badge, 0, Qt.AlignmentFlag.AlignVCenter)
         identity.addLayout(title_row)
 
@@ -438,10 +467,26 @@ class ModelRowWidget(DownloadRow):
         self.usage_label.setText(text)
         self.usage_label.setVisible(bool(text))
 
+    def _on_badge_clicked(self) -> None:
+        if self._badge_target:
+            self.badge_clicked.emit(self._badge_target)
+
     def set_engine_badge(
-        self, label: str, rgb: str = "", visible: bool = True
+        self,
+        label: str,
+        rgb: str = "",
+        visible: bool = True,
+        *,
+        target_key: str = "",
+        tooltip: str = "",
     ) -> None:
-        """Show a compact engine pill in cross-engine views (All / Installed)."""
+        """Show a compact engine or family pill on the row."""
+        self._badge_target = target_key if visible and label else ""
+        self.engine_badge.set_clickable(bool(self._badge_target))
+        if tooltip:
+            self.engine_badge.setToolTip(tooltip)
+        elif not self._badge_target:
+            self.engine_badge.setToolTip("")
         if not visible or not label:
             if self.engine_badge.isVisible():
                 self.engine_badge.setVisible(False)
@@ -463,12 +508,22 @@ class ModelRowWidget(DownloadRow):
             self.engine_badge.setVisible(True)
 
     def matches_filter(self, text: str) -> bool:
-        from services.local_asr.catalog import BACKENDS, MODELS
+        from services.local_asr.catalog import (
+            BACKENDS,
+            MODEL_FAMILIES,
+            MODELS,
+            engine_label,
+            family_of,
+        )
         backend_label = BACKENDS.get(self.backend, "Whisper")
+        family_label = MODEL_FAMILIES.get(family_of(self.backend), "")
+        eng_label = engine_label(self.model_name, backend=self.backend)
         display_label = MODELS[self.model_name].label if self.model_name in MODELS else ""
         return (
             fuzzy_match(text, self.model_name)
             or fuzzy_match(text, self.repo_id)
             or fuzzy_match(text, backend_label)
+            or (bool(family_label) and fuzzy_match(text, family_label))
+            or (bool(eng_label) and fuzzy_match(text, eng_label))
             or (bool(display_label) and fuzzy_match(text, display_label))
         )

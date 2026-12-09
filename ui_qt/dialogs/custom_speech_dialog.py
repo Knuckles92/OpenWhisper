@@ -59,7 +59,7 @@ class CustomSpeechModelDialog(QDialog):
         self.intro_label.setWordWrap(True)
         layout.addWidget(self.intro_label)
 
-        self.format_label = QLabel("Runtime format")
+        self.format_label = QLabel("Engine & format")
         self.format_combo = NoWheelComboBox()
         for option in self._options:
             self.format_combo.addItem(option.label, option)

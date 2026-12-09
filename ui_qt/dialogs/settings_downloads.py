@@ -198,12 +198,29 @@ def _engine_order() -> Tuple[str, ...]:
     return tuple(ordered)
 
 
+_ENGINE_RAIL_PREFIX = "engine:"
+
+
+def _engine_rail_key(engine_id: str) -> str:
+    return f"{_ENGINE_RAIL_PREFIX}{engine_id}"
+
+
+def _parse_engine_rail_key(key: str) -> str:
+    if isinstance(key, str) and key.startswith(_ENGINE_RAIL_PREFIX):
+        return key[len(_ENGINE_RAIL_PREFIX):]
+    return ""
+
+
 def _rail_key_for(key: str) -> str:
-    """Map a rail key or backend ID onto the family rail key."""
+    """Map a rail key, engine ID, or backend ID onto a canonical rail key."""
     if key in ("all", "installed", "components"):
         return key
-    from services.local_asr.catalog import family_of
+    if isinstance(key, str) and key.startswith(_ENGINE_RAIL_PREFIX):
+        return key
+    from services.local_asr.catalog import ENGINES, MODEL_FAMILIES, family_of
 
+    if key in ENGINES and key not in MODEL_FAMILIES:
+        return _engine_rail_key(key)
     return family_of(key)
 
 
@@ -551,8 +568,10 @@ class DownloadsPage(QWidget):
         self._downloads_blocked = False
         self._cached_sizes: Dict[str, int] = {}
         self._inspector_open = False
+        self._rail_mode = "model"  # "model" | "engine"
         self._active_rail_key = "all"
-        #: Which backend inside a multi-runtime family (e.g. Parakeet) the banner targets.
+        self._engine_rail_items: Dict[str, _EngineRailItem] = {}
+        #: Which backend inside a multi-engine family (e.g. Parakeet) the banner targets.
         self._family_backend: Dict[str, str] = {}
         self._banner_component_id: Optional[str] = None
         self._banner_action_mode = "manage"  # "manage" | "install" | "cancel"
@@ -586,8 +605,16 @@ class DownloadsPage(QWidget):
         'host_pane',
         'engine_rail',
         'engine_rail_scroll',
+        'rail_pivot_bar',
+        'pivot_by_model_button',
+        'pivot_by_engine_button',
         '_rail_items',
+        '_engine_rail_items',
+        '_rail_mode',
         '_active_rail_key',
+        '_rail_overview_label',
+        '_rail_families_label',
+        '_rail_engines_label',
         '_rail_extras_label',
         'right_pane',
         'models_section',
@@ -1040,8 +1067,8 @@ class DownloadsPage(QWidget):
         return "all"
 
     def _build_engine_rail(self) -> QFrame:
-        """Build the left rail grouping local models by model family."""
-        from services.local_asr.catalog import MODEL_FAMILIES
+        """Build the left rail with a By Model / By Engine pivot."""
+        from services.local_asr.catalog import ENGINES, MODEL_FAMILIES, supported_engines
 
         rail = QFrame()
         rail.setObjectName("downloadsEngineRail")
@@ -1049,6 +1076,42 @@ class DownloadsPage(QWidget):
         outer = QVBoxLayout(rail)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
+
+        # Compact 2-way pivot pinned at the top of the rail.
+        pivot_wrap = QWidget(rail)
+        pivot_wrap.setObjectName("downloadsRailContent")
+        pivot_wrap_layout = QHBoxLayout(pivot_wrap)
+        pivot_wrap_layout.setContentsMargins(6, 6, 6, 2)
+        pivot_wrap_layout.setSpacing(0)
+
+        self.rail_pivot_bar = QFrame(pivot_wrap)
+        self.rail_pivot_bar.setObjectName("downloadsRailPivot")
+        pivot_layout = QHBoxLayout(self.rail_pivot_bar)
+        pivot_layout.setContentsMargins(2, 2, 2, 2)
+        pivot_layout.setSpacing(2)
+
+        self.pivot_by_model_button = QPushButton("By Model")
+        self.pivot_by_model_button.setObjectName("downloadsRailPivotButton")
+        self.pivot_by_model_button.setCheckable(True)
+        self.pivot_by_model_button.setChecked(True)
+        self.pivot_by_model_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pivot_by_model_button.setToolTip("Browse models grouped by model family")
+        self.pivot_by_model_button.clicked.connect(lambda: self.set_rail_mode("model"))
+
+        self.pivot_by_engine_button = QPushButton("By Engine")
+        self.pivot_by_engine_button.setObjectName("downloadsRailPivotButton")
+        self.pivot_by_engine_button.setCheckable(True)
+        self.pivot_by_engine_button.setChecked(False)
+        self.pivot_by_engine_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pivot_by_engine_button.setToolTip(
+            "Browse by inference engine (transcribe.cpp, NeMo-Speech, faster-whisper…)"
+        )
+        self.pivot_by_engine_button.clicked.connect(lambda: self.set_rail_mode("engine"))
+
+        pivot_layout.addWidget(self.pivot_by_model_button, stretch=1)
+        pivot_layout.addWidget(self.pivot_by_engine_button, stretch=1)
+        pivot_wrap_layout.addWidget(self.rail_pivot_bar)
+        outer.addWidget(pivot_wrap)
 
         scroll = _CompactScrollArea()
         scroll.setObjectName("downloadsEngineRailScroll")
@@ -1062,10 +1125,11 @@ class DownloadsPage(QWidget):
         content = QWidget()
         content.setObjectName("downloadsRailContent")
         rail_layout = QVBoxLayout(content)
-        rail_layout.setContentsMargins(6, 6, 6, 6)
+        rail_layout.setContentsMargins(6, 4, 6, 6)
         rail_layout.setSpacing(1)
 
         self._rail_items: Dict[str, _EngineRailItem] = {}
+        self._engine_rail_items = {}
 
         def add_section(title: str) -> QLabel:
             lbl = QLabel(title)
@@ -1084,11 +1148,11 @@ class DownloadsPage(QWidget):
             rail_layout.addWidget(item)
             return item
 
-        add_section("OVERVIEW")
+        self._rail_overview_label = add_section("OVERVIEW")
         add_item("all", "All models", tooltip="Show models from every speech family")
         add_item("installed", "Installed", tooltip="Show models already downloaded on this computer")
 
-        add_section("MODEL FAMILIES")
+        self._rail_families_label = add_section("MODEL FAMILIES")
         for family_id in _family_order():
             meta = _engine_meta(family_id)
             rail_name = MODEL_FAMILIES.get(family_id, meta.short)
@@ -1097,11 +1161,26 @@ class DownloadsPage(QWidget):
             tip = f"{rail_name} — {meta.tagline}" if meta.tagline else rail_name
             add_item(family_id, rail_name, dot_rgb=meta.rgb, tooltip=tip)
 
+        self._rail_engines_label = add_section("ENGINES")
+        for engine_id in supported_engines():
+            engine = ENGINES[engine_id]
+            rail_key = _engine_rail_key(engine_id)
+            item = _EngineRailItem(
+                rail_key,
+                engine.label,
+                dot_rgb=engine.rgb,
+                tooltip=f"{engine.label} — {engine.summary}",
+                parent=content,
+            )
+            item.clicked.connect(lambda _checked=False, k=rail_key: self.select_rail(k))
+            self._engine_rail_items[engine_id] = item
+            rail_layout.addWidget(item)
+
         self._rail_extras_label = add_section("EXTRAS")
         comp_item = add_item(
             "components",
             "Components",
-            tooltip="Speech runtimes and optional meeting add-ons",
+            tooltip="Speech engines and optional meeting add-ons",
         )
         has_components = bool(self._component_rows)
         self._rail_extras_label.setVisible(has_components)
@@ -1110,7 +1189,74 @@ class DownloadsPage(QWidget):
         rail_layout.addStretch()
         scroll.setWidget(content)
         outer.addWidget(scroll, stretch=1)
+        self._sync_rail_mode_visibility()
         return rail
+
+    def _sync_rail_mode_visibility(self) -> None:
+        """Show either Model Families (By Model) or Engines (By Engine) in the rail."""
+        by_model = self._rail_mode == "model"
+        self.pivot_by_model_button.setChecked(by_model)
+        self.pivot_by_engine_button.setChecked(not by_model)
+        self._rail_overview_label.setVisible(by_model)
+        self._rail_families_label.setVisible(by_model)
+        for key, item in self._rail_items.items():
+            if key == "components":
+                continue
+            item.setVisible(by_model)
+        self._rail_engines_label.setVisible(not by_model)
+        for item in self._engine_rail_items.values():
+            item.setVisible(not by_model)
+
+    def rail_mode(self) -> str:
+        """Current left-rail pivot mode: ``"model"`` or ``"engine"``."""
+        return self._rail_mode
+
+    def set_rail_mode(self, mode: str) -> None:
+        """Switch the left rail between ``"model"`` (By Model) and ``"engine"`` (By Engine)."""
+        if mode not in ("model", "engine"):
+            return
+        if mode == self._rail_mode:
+            self._sync_rail_mode_visibility()
+            return
+        from services.local_asr.catalog import backends_for_engine, engine_of, family_of
+
+        previous = self._active_rail_key
+        self._rail_mode = mode
+        self._sync_rail_mode_visibility()
+
+        if mode == "engine":
+            target_engine = ""
+            if previous not in ("all", "installed", "components") and not _parse_engine_rail_key(previous):
+                backend = self._banner_backend_for(previous)
+                candidate = engine_of(backend)
+                if candidate in self._engine_rail_items:
+                    target_engine = candidate
+            if not target_engine:
+                settings = self._settings_snapshot()
+                active_backend = SettingsKey.SELECTED_MODEL.read(settings)
+                candidate = engine_of(active_backend)
+                if candidate in self._engine_rail_items:
+                    target_engine = candidate
+            if not target_engine and self._engine_rail_items:
+                target_engine = next(iter(self._engine_rail_items))
+            if target_engine:
+                self.select_rail(_engine_rail_key(target_engine))
+            return
+
+        # Switching back to By Model: land on a sensible family or All models.
+        prev_engine = _parse_engine_rail_key(previous)
+        target_key = "all"
+        if prev_engine:
+            families = list(dict.fromkeys(family_of(b) for b in backends_for_engine(prev_engine)))
+            if len(families) == 1 and families[0] in self._rail_items:
+                target_key = families[0]
+            else:
+                active_family = family_of(SettingsKey.SELECTED_MODEL.read(self._settings_snapshot()))
+                if active_family in families and active_family in self._rail_items:
+                    target_key = active_family
+        elif previous in self._rail_items:
+            target_key = previous
+        self.select_rail(target_key)
 
     def _build_import_banner(self) -> QFrame:
         """Compact first-time alert when reusable speech models are found on disk."""
@@ -1256,7 +1402,7 @@ class DownloadsPage(QWidget):
         ctrl_row.setContentsMargins(0, 4, 0, 0)
         ctrl_row.setSpacing(8)
 
-        self.engine_runtime_label = QLabel("Runtime")
+        self.engine_runtime_label = QLabel("Engine")
         self.engine_runtime_label.setObjectName("downloadsControlLabel")
         self.engine_runtime_label.setVisible(False)
         ctrl_row.addWidget(self.engine_runtime_label)
@@ -1266,7 +1412,7 @@ class DownloadsPage(QWidget):
         self.engine_runtime_combo.setMinimumWidth(124)
         self.engine_runtime_combo.setFixedHeight(26)
         self.engine_runtime_combo.setToolTip(
-            "Choose which runtime inside this family to configure"
+            "Choose which inference engine inside this family to configure"
         )
         self.engine_runtime_combo.currentIndexChanged.connect(self._on_banner_runtime_backend_changed)
         self.engine_runtime_combo.setVisible(False)
@@ -1358,7 +1504,8 @@ class DownloadsPage(QWidget):
         self.sort_combo.addItem("Downloaded first", "downloaded")
         self.sort_combo.addItem("Smallest first", "size")
         self.sort_combo.addItem("Name A-Z", "name")
-        self.sort_combo.addItem("By engine", "backend")
+        self.sort_combo.addItem("By family", "backend")
+        self.sort_combo.addItem("By engine", "engine")
         self.sort_combo.setToolTip("Sort model list")
         self.sort_combo.currentIndexChanged.connect(self._apply_filter)
         toolbar.addWidget(self.sort_combo)
@@ -1438,6 +1585,7 @@ class DownloadsPage(QWidget):
             row.delete_clicked.connect(self._on_delete_clicked)
             row.details_requested.connect(self._on_row_details_requested)
             row.selection_toggled.connect(self._on_selection_toggled)
+            row.badge_clicked.connect(self.select_rail)
             self.rows[model_name] = row
             self.list_layout.addWidget(row)
 
@@ -1447,7 +1595,7 @@ class DownloadsPage(QWidget):
         self.empty_label.setVisible(False)
         self.list_layout.addWidget(self.empty_label)
 
-        self.show_all_engines_button = Button("Show all engines")
+        self.show_all_engines_button = Button("Show all models")
         self.show_all_engines_button.setObjectName("downloadsFlatButton")
         fit_compact_button(self.show_all_engines_button, 0)
         self.show_all_engines_button.clicked.connect(lambda: self.select_rail("all"))
@@ -1514,12 +1662,25 @@ class DownloadsPage(QWidget):
         """Switch the left rail selection and refresh the focused pane."""
         raw = key
         key = _rail_key_for(key)
-        if key not in self._rail_items:
-            key = "all"
-        if key == "components" and not self._component_rows:
-            key = "all"
-        if raw != key and raw not in ("all", "installed", "components") and key in self._rail_items:
-            self._family_backend[key] = raw
+        engine_id = _parse_engine_rail_key(key)
+        if engine_id:
+            if engine_id not in self._engine_rail_items:
+                key = "all"
+                engine_id = ""
+            else:
+                if self._rail_mode != "engine":
+                    self._rail_mode = "engine"
+                    self._sync_rail_mode_visibility()
+        else:
+            if key not in self._rail_items:
+                key = "all"
+            if key == "components" and not self._component_rows:
+                key = "all"
+            if key != "components" and self._rail_mode != "model":
+                self._rail_mode = "model"
+                self._sync_rail_mode_visibility()
+            if raw != key and raw not in ("all", "installed", "components") and key in self._rail_items:
+                self._family_backend[key] = raw
         self._active_rail_key = key
         self.close_inspector()
         self._apply_rail_selection(key)
@@ -1527,6 +1688,9 @@ class DownloadsPage(QWidget):
     def _apply_rail_selection(self, key: str) -> None:
         for item_key, item in self._rail_items.items():
             item.set_selected(item_key == key)
+        engine_id = _parse_engine_rail_key(key)
+        for eid, item in self._engine_rail_items.items():
+            item.set_selected(eid == engine_id)
         show_components = key == "components"
         self.models_section.setVisible(not show_components)
         self.components_section.setVisible(show_components)
@@ -1570,7 +1734,7 @@ class DownloadsPage(QWidget):
     def _refresh_rail_counts(self) -> None:
         if not self._ui_built:
             return
-        from services.local_asr.catalog import family_of
+        from services.local_asr.catalog import ENGINES, engine_of, family_of
 
         total_models = len(self.rows)
         installed_models = sum(1 for row in self.rows.values() if row.is_cached)
@@ -1591,6 +1755,42 @@ class DownloadsPage(QWidget):
             else:
                 dl = sum(1 for row in family_rows if row.is_cached)
                 item.set_count(f"{dl}/{len(family_rows)}")
+
+        for engine_id, item in self._engine_rail_items.items():
+            engine_rows = [row for row in self.rows.values() if engine_of(row.backend) == engine_id]
+            update_needed = self._engine_has_update(engine_id)
+            if self._cache_inventory_loading:
+                item.set_count("…", attention=update_needed)
+            else:
+                dl = sum(1 for row in engine_rows if row.is_cached)
+                count_text = f"{dl}/{len(engine_rows)}"
+                if update_needed:
+                    count_text += " · !"
+                item.set_count(count_text, attention=update_needed)
+            eng = ENGINES.get(engine_id)
+            if eng is not None:
+                tip = f"{eng.label} — {eng.summary}"
+                if update_needed:
+                    tip += " · Engine update available"
+                item.setToolTip(tip)
+
+    def _engine_primary_backend(self, engine_id: str) -> str:
+        from services.local_asr.catalog import backends_for_engine
+
+        backends = backends_for_engine(engine_id)
+        if not backends:
+            return engine_id
+        active = SettingsKey.SELECTED_MODEL.read(self._settings_snapshot())
+        if active in backends:
+            return active
+        return backends[0]
+
+    def _engine_has_update(self, engine_id: str) -> bool:
+        comp_id = self._runtime_for_backend(self._engine_primary_backend(engine_id))
+        if not comp_id or comp_id not in self._component_rows:
+            return False
+        info = component_coordinator.describe(comp_id)
+        return info.state == ComponentState.UPDATE_AVAILABLE
 
     def _runtime_for_backend(self, backend_id: str) -> Optional[str]:
         """Return the primary component ID associated with a speech backend."""
@@ -1615,15 +1815,17 @@ class DownloadsPage(QWidget):
             return None
         return comp_id if component_is_published(comp_id) else None
 
-    def _sync_banner_hardware_controls(self, family_id: str, backend_id: str) -> None:
-        """Populate the inline Runtime / Device / Quantization combos."""
+    def _sync_banner_hardware_controls(
+        self, family_id: str, backend_id: str, *, show_engine_switcher: bool = True
+    ) -> None:
+        """Populate the inline Engine / Device / Quantization combos."""
         from services.local_asr.catalog import (
             WHISPER_BACKEND,
-            model_runtime_label,
+            engine_label,
             selected_device,
         )
 
-        backends = self._supported_family_backends(family_id)
+        backends = self._supported_family_backends(family_id) if show_engine_switcher else []
         show_runtime_switcher = len(backends) > 1
         self.engine_runtime_label.setVisible(show_runtime_switcher)
         self.engine_runtime_combo.setVisible(show_runtime_switcher)
@@ -1631,7 +1833,7 @@ class DownloadsPage(QWidget):
             rt_blocker = self.engine_runtime_combo.blockSignals(True)
             self.engine_runtime_combo.clear()
             for bid in backends:
-                self.engine_runtime_combo.addItem(model_runtime_label("", backend=bid), bid)
+                self.engine_runtime_combo.addItem(engine_label("", backend=bid), bid)
             rt_idx = self.engine_runtime_combo.findData(backend_id)
             self.engine_runtime_combo.setCurrentIndex(max(0, rt_idx))
             self.engine_runtime_combo.blockSignals(rt_blocker)
@@ -1657,9 +1859,9 @@ class DownloadsPage(QWidget):
         self.engine_device_combo.setCurrentIndex(max(0, idx))
         self.engine_device_combo.setEnabled(len(choices) > 1)
         self.engine_device_combo.setToolTip(
-            "Moonshine runs on CPU only"
+            "Moonshine Voice runs on CPU only"
             if backend_id == "moonshine"
-            else "Hardware preference for this runtime (shared with Dictation and Meeting Mode)"
+            else "Hardware preference for this engine (shared with Dictation and Meeting Mode)"
         )
         self.engine_device_combo.blockSignals(dev_blocker)
 
@@ -1676,13 +1878,19 @@ class DownloadsPage(QWidget):
         self.banner_controls_strip.setVisible(True)
 
     def _on_engine_runtime_changed(self, _value=None) -> None:
-        """Persist inline Device / Quantization edits and refresh runtime status."""
-        from services.local_asr.catalog import BACKENDS, WHISPER_BACKEND
+        """Persist inline Device / Quantization edits and refresh engine status."""
+        from services.local_asr.catalog import BACKENDS, WHISPER_BACKEND, backends_for_engine
 
-        family_id = self._active_rail_key
-        if family_id in ("all", "installed", "components"):
+        key = self._active_rail_key
+        if key in ("all", "installed", "components"):
             return
-        backend_id = self._banner_backend_for(family_id)
+        engine_id = _parse_engine_rail_key(key)
+        if engine_id:
+            target_backends = backends_for_engine(engine_id)
+            backend_id = target_backends[0] if target_backends else ""
+        else:
+            backend_id = self._banner_backend_for(key)
+            target_backends = (backend_id,)
         if backend_id == WHISPER_BACKEND:
             device = self.engine_device_combo.currentData() or "auto"
             compute = self.engine_compute_combo.currentText() or "auto"
@@ -1692,7 +1900,7 @@ class DownloadsPage(QWidget):
                     SettingsKey.WHISPER_COMPUTE_TYPE: compute,
                 })
             except Exception as exc:
-                logger.error("Couldn't save Whisper runtime settings: %s", exc, exc_info=True)
+                logger.error("Couldn't save Whisper engine settings: %s", exc, exc_info=True)
                 self.message_label.setText(
                     format_action_error("Couldn't save device or quantization", exc)
                 )
@@ -1702,7 +1910,9 @@ class DownloadsPage(QWidget):
             try:
                 settings = self._settings_snapshot()
                 devices = dict(SettingsKey.LOCAL_ASR_DEVICES.read(settings))
-                devices[backend_id] = device
+                for bid in target_backends:
+                    if bid in BACKENDS:
+                        devices[bid] = device
                 settings_manager.save_setting(SettingsKey.LOCAL_ASR_DEVICES, devices)
             except Exception as exc:
                 logger.error("Couldn't save %s device preference: %s", backend_id, exc, exc_info=True)
@@ -1716,7 +1926,7 @@ class DownloadsPage(QWidget):
         self.runtime_settings_changed.emit()
 
     def _update_context_banner(self) -> None:
-        from services.local_asr.catalog import MODEL_FAMILIES, WHISPER_BACKEND, family_of
+        from services.local_asr.catalog import ENGINES, MODEL_FAMILIES, WHISPER_BACKEND, engine_of, family_of
 
         key = self._active_rail_key
         self._banner_component_id = None
@@ -1739,7 +1949,7 @@ class DownloadsPage(QWidget):
             else:
                 self.banner_subtitle.setText(
                     f"{downloaded} of {total} downloaded · {format_size_bytes(total_bytes)} used · "
-                    "Pick a model family on the left to focus."
+                    "Browse by model family or switch the rail to By Engine."
                 )
             return
 
@@ -1758,20 +1968,38 @@ class DownloadsPage(QWidget):
                 )
             else:
                 self.banner_subtitle.setText(
-                    "No speech models are downloaded yet. Pick a family on the left to download one."
+                    "No speech models are downloaded yet. Pick a family or engine on the left to download one."
                 )
             return
 
-        meta = _engine_meta(key)
-        backend_id = self._banner_backend_for(key)
-        display_name = MODEL_FAMILIES.get(key, meta.short)
-        self.banner_dot.setStyleSheet(
-            f"background-color: rgb({meta.rgb}); border: none; border-radius: 4px;"
-        )
-        self.banner_dot.setVisible(True)
-        self.banner_title.setText(display_name)
-        self.banner_subtitle.setText(meta.tagline)
-        self._sync_banner_hardware_controls(key, backend_id)
+        engine_id = _parse_engine_rail_key(key)
+        if engine_id and engine_id in ENGINES:
+            engine = ENGINES[engine_id]
+            backend_id = self._engine_primary_backend(engine_id)
+            engine_rows = [row for row in self.rows.values() if engine_of(row.backend) == engine_id]
+            dl = sum(1 for row in engine_rows if row.is_cached)
+            self.banner_dot.setStyleSheet(
+                f"background-color: rgb({engine.rgb}); border: none; border-radius: 4px;"
+            )
+            self.banner_dot.setVisible(True)
+            self.banner_title.setText(engine.label)
+            self.banner_device.setText(engine.formats)
+            self.banner_device.setVisible(True)
+            self.banner_subtitle.setText(
+                f"{engine.summary} · {dl} of {len(engine_rows)} models downloaded"
+            )
+            self._sync_banner_hardware_controls("", backend_id, show_engine_switcher=False)
+        else:
+            meta = _engine_meta(key)
+            backend_id = self._banner_backend_for(key)
+            display_name = MODEL_FAMILIES.get(key, meta.short)
+            self.banner_dot.setStyleSheet(
+                f"background-color: rgb({meta.rgb}); border: none; border-radius: 4px;"
+            )
+            self.banner_dot.setVisible(True)
+            self.banner_title.setText(display_name)
+            self.banner_subtitle.setText(meta.tagline)
+            self._sync_banner_hardware_controls(key, backend_id, show_engine_switcher=True)
 
         comp_id = self._runtime_for_backend(backend_id)
         if not comp_id or comp_id not in self._component_rows:
@@ -1819,9 +2047,9 @@ class DownloadsPage(QWidget):
                 f"Update available for {info.display_name}{size_hint}"
             )
             self.banner_runtime_box_note.setText(
-                "Your installed runtime keeps working until the verified update finishes."
+                "Your installed engine keeps working until the verified update finishes."
             )
-            self.banner_runtime_box_button.setText("Update runtime")
+            self.banner_runtime_box_button.setText("Update engine")
             set_style_property(self.banner_runtime_box_button, "tone", "primary")
             set_style_property(self.banner_runtime_box, "tone", "update")
             self.banner_runtime_box.setVisible(True)
@@ -1864,9 +2092,9 @@ class DownloadsPage(QWidget):
             f"{info.display_name} required{size_hint}"
         )
         self.banner_runtime_box_note.setText(
-            "Install this runtime so models in this engine can run on your selected device."
+            "Install this engine so these models can run on your selected device."
         )
-        self.banner_runtime_box_button.setText("Install runtime")
+        self.banner_runtime_box_button.setText("Install engine")
         set_style_property(self.banner_runtime_box_button, "tone", "primary")
         set_style_property(self.banner_runtime_box, "tone", "missing")
         self.banner_runtime_box.setVisible(True)
@@ -2117,11 +2345,11 @@ class DownloadsPage(QWidget):
         banner_layout = QVBoxLayout(banner)
         banner_layout.setContentsMargins(12, 10, 12, 10)
         banner_layout.setSpacing(2)
-        title = QLabel("Runtimes & add-ons")
+        title = QLabel("Engines & add-ons")
         title.setObjectName("downloadsBannerTitle")
         banner_layout.addWidget(title)
         caption = WrappedLabel(
-            "Speech runtimes and optional add-ons, downloaded on demand so the installer stays small."
+            "Local speech engines and optional add-ons, downloaded on demand so the installer stays small."
         )
         caption.setObjectName("downloadsBannerSubtitle")
         banner_layout.addWidget(caption)
@@ -2168,13 +2396,16 @@ class DownloadsPage(QWidget):
         self._position_inspector()
 
     def reveal_model(self, model_name: str) -> None:
-        """Switch to the model's family, clear blocking filters, select it, and scroll to it."""
+        """Switch to the model's family (or keep its engine view), clear blocking filters, and scroll to it."""
         self.show_local()
         row = self.rows.get(model_name)
         if row is None:
             return
+        from services.local_asr.catalog import engine_of
+
         family = _rail_key_for(row.backend)
-        if self._active_rail_key not in ("all", family):
+        row_engine_key = _engine_rail_key(engine_of(row.backend))
+        if self._active_rail_key not in ("all", family, row_engine_key):
             self.select_rail(row.backend)
         if row.isHidden():
             self.filter_edit.clear()
@@ -2195,22 +2426,21 @@ class DownloadsPage(QWidget):
             self._set_inspector_enabled(False)
             return
         self._set_inspector_enabled(True)
-        from services.local_asr.catalog import BACKENDS, MODELS, backend_of
+        from services.local_asr.catalog import ENGINES, MODELS, engine_of
         if details.model_name in MODELS:
             name = MODELS[details.model_name].label
         elif is_custom_model(details.model_name):
             name = custom_model_label(details.model_name)
         else:
             name = details.model_name
-        backend_id = backend_of(details.model_name)
-        meta = _engine_meta(backend_id)
-        engine_label = BACKENDS.get(backend_id, "Whisper")
-        self.inspector_engine.setText(engine_label)
+        engine_id = engine_of(details.model_name)
+        engine = ENGINES[engine_id]
+        self.inspector_engine.setText(engine.label)
         self.inspector_engine.setStyleSheet(
             f"QLabel#downloadsInspectorEngine {{"
-            f" background-color: rgba({meta.rgb}, 0.14);"
-            f" color: rgb({meta.rgb});"
-            f" border: 1px solid rgba({meta.rgb}, 0.30);"
+            f" background-color: rgba({engine.rgb}, 0.14);"
+            f" color: rgb({engine.rgb});"
+            f" border: 1px solid rgba({engine.rgb}, 0.30);"
             f" border-radius: 6px; padding: 2px 8px;"
             f" font-size: 10px; font-weight: 600;"
             f"}}"
@@ -2244,6 +2474,7 @@ class DownloadsPage(QWidget):
             ("Origin", details.origin_name),
             ("Repository", details.repository_id),
             ("Maintainer", details.maintainer),
+            ("Engine", engine.label),
             ("Family", details.family),
             ("Languages", details.language_support),
             ("Tasks", details.task_support),
@@ -2525,6 +2756,7 @@ class DownloadsPage(QWidget):
             row.delete_clicked.connect(self._on_delete_clicked)
             row.details_requested.connect(self._on_row_details_requested)
             row.selection_toggled.connect(self._on_selection_toggled)
+            row.badge_clicked.connect(self.select_rail)
             self.rows[name] = row
             self.list_layout.insertWidget(len(self.rows) - 1, row)
 
@@ -2625,7 +2857,7 @@ class DownloadsPage(QWidget):
 
     def _scoped_missing_names(self) -> List[str]:
         """Missing models belonging to the active rail scope."""
-        from services.local_asr.catalog import family_of
+        from services.local_asr.catalog import engine_of, family_of
 
         key = self._active_rail_key
         missing = self._missing_names()
@@ -2633,6 +2865,9 @@ class DownloadsPage(QWidget):
             return missing
         if key == "installed":
             return []
+        engine_id = _parse_engine_rail_key(key)
+        if engine_id:
+            return [name for name in missing if engine_of(self.rows[name].backend) == engine_id]
         return [name for name in missing if family_of(self.rows[name].backend) == key]
 
     def _download_slot_busy(self) -> bool:
@@ -3029,8 +3264,10 @@ class DownloadsPage(QWidget):
             if updates:
                 tip += f" · {updates} update" + ("s" if updates > 1 else "") + " available"
             comp_item.setToolTip(tip)
-        if self._ui_built and self._active_rail_key not in ("all", "installed", "components"):
-            self._update_context_banner()
+        if self._ui_built:
+            self._refresh_rail_counts()
+            if self._active_rail_key not in ("all", "installed", "components"):
+                self._update_context_banner()
 
     def set_component_progress(
         self, component_id: str, phase: str, done: int, total: int
@@ -3137,33 +3374,60 @@ class DownloadsPage(QWidget):
     # ---- filtering ----
 
     def _apply_filter(self, _value=None) -> None:
-        from services.local_asr.catalog import family_of, model_runtime_label
+        from services.local_asr.catalog import ENGINES, MODEL_FAMILIES, backends_for_engine, engine_of, family_of
 
         needle = self.filter_edit.text().strip().lower()
         key = self._active_rail_key
         if key == "components":
             return
         status = "downloaded" if key == "installed" else self.status_filter_combo.currentData()
-        show_family_badges = key in ("all", "installed")
-        multi_runtime_family = (
-            not show_family_badges and len(self._supported_family_backends(key)) > 1
+        engine_scope = _parse_engine_rail_key(key)
+        show_all_scope = key in ("all", "installed")
+        multi_engine_family = (
+            not show_all_scope and not engine_scope
+            and len(self._supported_family_backends(key)) > 1
         )
+        multi_family_engine = False
+        if engine_scope:
+            families_in_engine = {family_of(b) for b in backends_for_engine(engine_scope)}
+            multi_family_engine = len(families_in_engine) > 1
+
         any_visible = False
         rows = sorted(self.rows.values(), key=self._sort_key)
         for index, row in enumerate(rows):
             if self.list_layout.indexOf(row) != index + 1:
                 self.list_layout.insertWidget(index + 1, row)
             row_family = family_of(row.backend)
-            meta = _engine_meta(row_family)
-            if show_family_badges:
-                row.set_engine_badge(meta.short, meta.rgb, visible=True)
-            elif multi_runtime_family and row_family == key:
-                runtime_label = model_runtime_label(row.model_name, backend=row.backend)
-                row.set_engine_badge(runtime_label, meta.rgb, visible=True)
+            row_engine_id = engine_of(row.backend)
+            row_engine = ENGINES[row_engine_id]
+            family_meta = _engine_meta(row_family)
+            if engine_scope:
+                if multi_family_engine and row_engine_id == engine_scope:
+                    fam_label = MODEL_FAMILIES.get(row_family, family_meta.short)
+                    row.set_engine_badge(
+                        fam_label,
+                        family_meta.rgb,
+                        visible=True,
+                        target_key=row_family,
+                        tooltip=f"Model family: {fam_label} — click to browse family",
+                    )
+                else:
+                    row.set_engine_badge("", visible=False)
+            elif show_all_scope or (multi_engine_family and row_family == key):
+                row.set_engine_badge(
+                    row_engine.label,
+                    row_engine.rgb,
+                    visible=True,
+                    target_key=_engine_rail_key(row_engine_id),
+                    tooltip=f"Engine: {row_engine.label} — click to view engine",
+                )
             else:
-                row.set_engine_badge(meta.short, meta.rgb, visible=False)
+                row.set_engine_badge("", visible=False)
+
             visible = row.matches_filter(needle) if needle else True
-            if not show_family_badges:
+            if engine_scope:
+                visible = visible and row_engine_id == engine_scope
+            elif not show_all_scope:
                 visible = visible and row_family == key
             if status == "downloaded":
                 visible = visible and row.is_cached
@@ -3171,10 +3435,15 @@ class DownloadsPage(QWidget):
                 visible = visible and not row.is_cached
             row.setVisible(visible)
             any_visible = any_visible or visible
+
         self.empty_label.setVisible(not any_visible)
         if not any_visible:
             if key == "installed" and not needle:
                 self.empty_label.setText("No models downloaded yet")
+            elif engine_scope and needle:
+                self.empty_label.setText(
+                    f"No matches in {ENGINES[engine_scope].label}"
+                )
             elif key not in ("all", "installed") and needle:
                 self.empty_label.setText(
                     f"No matches in {_engine_meta(key).short}"
@@ -3195,6 +3464,13 @@ class DownloadsPage(QWidget):
             return (name,)
         # Recommended: prefer MLX on a supported Mac, then downloaded and size.
         recommended = (not row.is_cached, row.sort_size_bytes, name)
+        if mode == "engine":
+            from services.local_asr.catalog import engine_of, supported_engines
+
+            engines = supported_engines()
+            eid = engine_of(row.backend)
+            rank = engines.index(eid) if eid in engines else len(engines)
+            return (rank, *recommended)
         if mode == "backend":
             order = _engine_order()
             rank = order.index(row.backend) if row.backend in order else len(order)

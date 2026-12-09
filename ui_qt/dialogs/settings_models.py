@@ -499,7 +499,7 @@ class ModelAssignments(QObject):
         self.engine_inventory_label = self._caption("")
         self.engine_inventory_label.setObjectName("engineInventoryLabel")
         row.addWidget(self.engine_inventory_label, stretch=1)
-        self.speech_download_button = neutral_button(Button("Get models and runtimes"))
+        self.speech_download_button = neutral_button(Button("Get models and engines"))
         self.speech_download_button.setObjectName("engineInventoryButton")
         self.speech_download_button.clicked.connect(
             lambda: self.downloads_requested.emit(self._engine_filter())

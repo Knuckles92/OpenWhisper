@@ -863,6 +863,33 @@ QFrame#downloadsEngineRail {
     border-radius: 11px;
 }
 
+QFrame#downloadsRailPivot {
+    background-color: @slate-field;
+    border: 1px solid @slate-border;
+    border-radius: 8px;
+}
+
+QPushButton#downloadsRailPivotButton {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: @slate-text-3;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 3px 4px;
+}
+
+QPushButton#downloadsRailPivotButton:hover {
+    color: @slate-text;
+}
+
+QPushButton#downloadsRailPivotButton:checked {
+    background-color: @slate-surface;
+    border-color: @slate-border-strong;
+    color: @slate-text;
+    font-weight: 600;
+}
+
 QLabel#downloadsRailSection {
     color: @slate-text-4;
     background-color: transparent;
@@ -2687,6 +2714,22 @@ QComboBox#engineFieldPrimary:disabled {
     color: @text-muted;
     background-color: @surface-disabled;
     border-color: @border;
+}
+
+/* Single-engine auto-filled Engine field: stays legible like a field chip and
+   hides its dropdown chevron so it reads as informational rather than broken. */
+QComboBox#engineField[auto_locked="true"]:disabled {
+    color: @text-secondary;
+    background-color: @bg;
+    border-color: @border;
+    padding-right: 10px;
+}
+
+QComboBox#engineField[auto_locked="true"]::drop-down,
+QComboBox#engineField[auto_locked="true"]::down-arrow {
+    width: 0px;
+    border: none;
+    image: none;
 }
 
 QComboBox#engineField::drop-down,

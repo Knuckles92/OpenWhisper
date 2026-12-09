@@ -513,7 +513,7 @@ class TestFilter(_DialogTestCase):
         dialog.select_rail("all")
         assert all(row.isVisibleTo(dialog) for row in dialog.rows.values())
         assert dialog.rows["base"].engine_badge.isVisibleTo(dialog)
-        assert dialog.rows["base"].engine_badge.text() == "Whisper"
+        assert dialog.rows["base"].engine_badge.text() == "faster-whisper"
 
         dialog.select_rail("installed")
         assert dialog.rows["base"].isVisibleTo(dialog)
@@ -1389,7 +1389,7 @@ class TestInlineRuntimeControls(_DialogTestCase):
                 patch.object(component_coordinator, "is_installing", return_value=False):
             dialog.refresh_components()
             assert dialog.banner_runtime_box.isVisibleTo(dialog)
-            assert dialog.banner_runtime_box_button.text() == "Install runtime"
+            assert dialog.banner_runtime_box_button.text() == "Install engine"
             assert "required" in dialog.banner_runtime_box_title.text()
 
             dialog.banner_runtime_box_button.click()
@@ -1414,6 +1414,103 @@ class TestInlineRuntimeControls(_DialogTestCase):
             assert not dialog.banner_runtime_box.isVisibleTo(dialog)
             assert dialog.banner_runtime_badge.isVisibleTo(dialog)
             assert "Ready" in dialog.banner_runtime_badge.text()
+
+
+class TestEngineDualPivot(_DialogTestCase):
+    """By Model / By Engine dual-pivot navigation, cross-family engine views, and badges."""
+
+    @patch("services.update.components.current_platform_tag", return_value="win_amd64")
+    def test_pivot_switches_to_by_engine_and_lists_all_engine_models(self, _platform):
+        dialog, values = self._make_dialog()
+        dialog.show()
+        self.app.processEvents()
+
+        assert dialog.rail_mode() == "model"
+        assert dialog.pivot_by_model_button.isChecked()
+        assert not dialog.pivot_by_engine_button.isChecked()
+
+        # Pivot to By Engine and focus transcribe.cpp.
+        dialog.pivot_by_engine_button.click()
+        assert dialog.rail_mode() == "engine"
+        assert list(dialog._engine_rail_items) == [
+            "transcribe_cpp", "nemo_speech", "faster_whisper", "moonshine",
+        ]
+        dialog.select_rail("transcribe_cpp")
+        assert dialog.current_rail_key() == "engine:transcribe_cpp"
+        assert dialog.banner_title.text() == "transcribe.cpp"
+        assert ".gguf" in dialog.banner_device.text()
+        assert not dialog.engine_runtime_combo.isVisibleTo(dialog)
+
+        # Every transcribe.cpp model across Parakeet, Cohere, and Qwen appears together.
+        visible = {name for name, row in dialog.rows.items() if row.isVisibleTo(dialog)}
+        assert {
+            "parakeet-unified-en", "parakeet-110m-en",
+            "cohere-transcribe-2.0-nano", "cohere-transcribe-2.0",
+            "qwen-0.6b", "qwen-1.7b", "fourier-2b",
+        }.issubset(visible)
+        assert "parakeet-v3" not in visible
+        assert "base" not in visible
+
+        # Rows inside a multi-family engine show clickable Family badges.
+        assert dialog.rows["cohere-transcribe-2.0-nano"].engine_badge.text() == "Cohere Transcribe"
+        assert dialog.rows["parakeet-unified-en"].engine_badge.text() == "Parakeet"
+
+        # Device change in transcribe.cpp persists across all backends it powers.
+        dialog.engine_device_combo.setCurrentIndex(dialog.engine_device_combo.findData("cpu"))
+        saved_devices = values[SettingsKey.LOCAL_ASR_DEVICES]
+        for bid in ("parakeet_unified", "cohere_transcribe", "qwen_asr"):
+            assert saved_devices[bid] == "cpu"
+
+    @patch("services.update.components.current_platform_tag", return_value="win_amd64")
+    def test_clicking_row_pills_pivots_between_engine_and_family_views(self, _platform):
+        dialog, _values = self._make_dialog()
+        dialog.show()
+        self.app.processEvents()
+
+        dialog.select_rail("all")
+        assert dialog.rows["parakeet-unified-en"].engine_badge.text() == "transcribe.cpp"
+        # Clicking the engine pill jumps to By Engine -> transcribe.cpp.
+        dialog.rows["parakeet-unified-en"].engine_badge.clicked.emit()
+        assert dialog.rail_mode() == "engine"
+        assert dialog.current_rail_key() == "engine:transcribe_cpp"
+
+        # Clicking the family pill jumps back to By Model -> cohere.
+        dialog.rows["cohere-transcribe-2.0-nano"].engine_badge.clicked.emit()
+        assert dialog.rail_mode() == "model"
+        assert dialog.current_rail_key() == "cohere"
+
+    @patch("services.update.components.current_platform_tag", return_value="win_amd64")
+    def test_search_sort_and_inspector_use_real_engine_names(self, _platform):
+        dialog, _values = self._make_dialog()
+        dialog.show()
+        self.app.processEvents()
+
+        dialog.select_rail("all")
+        dialog.filter_edit.setText("transcribe.cpp")
+        assert dialog.rows["parakeet-unified-en"].isVisibleTo(dialog)
+        assert dialog.rows["cohere-transcribe-2.0-nano"].isVisibleTo(dialog)
+        assert not dialog.rows["base"].isVisibleTo(dialog)
+        dialog.filter_edit.clear()
+
+        # By engine sort groups rows contiguously by inference engine.
+        from services.local_asr.catalog import engine_of
+        _pick(dialog.sort_combo, "engine")
+        ordered = [
+            dialog.list_layout.itemAt(i).widget().model_name
+            for i in range(dialog.list_layout.count())
+            if dialog.list_layout.itemAt(i).widget() in dialog.rows.values()
+        ]
+        engines = [engine_of(dialog.rows[name].backend) for name in ordered]
+        first_seen = list(dict.fromkeys(engines))
+        assert engines == sorted(engines, key=first_seen.index)
+
+        # Slide-over inspector displays the real inference engine.
+        dialog.select_model("parakeet-unified-en")
+        assert dialog.inspector_engine.text() == "transcribe.cpp"
+        assert dialog.fact_labels["Engine"].text() == "transcribe.cpp"
+        dialog.select_model("base")
+        assert dialog.inspector_engine.text() == "faster-whisper"
+        assert dialog.fact_labels["Engine"].text() == "faster-whisper"
 
 
 @pytest.mark.parametrize("parented", [False, True])

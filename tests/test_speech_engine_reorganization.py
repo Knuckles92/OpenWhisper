@@ -73,10 +73,14 @@ class TestUnifiedMainEngineCard:
             announced = []
             tab.model_changed.connect(announced.append)
 
-            # Starts on Local source with transcribe.cpp runtime badge.
+            # Starts on Local source with explicit Engine field showing transcribe.cpp
+            # (and duplicate footer runtime_badge hidden while keeping its text synced).
             assert tab.source_bar.currentIndex() == 0
             assert tab.local_engine.model_combo.currentData() == "parakeet-unified-en"
+            assert tab.local_engine.engine_combo.currentText() == "transcribe.cpp"
+            assert not tab.local_engine.engine_combo.isEnabled()
             assert tab.runtime_badge.text() == "transcribe.cpp"
+            assert tab.runtime_badge.isHidden()
 
             # Switching to a model from another backend (Qwen3-ASR) inside the unified picker
             # emits model_changed for that backend and updates the saved model.
@@ -85,6 +89,7 @@ class TestUnifiedMainEngineCard:
             tab.local_engine.model_combo.setCurrentIndex(qwen_idx)
             assert announced[-1] == "Qwen3-ASR"
             assert tab.current_backend() == "Qwen3-ASR"
+            assert tab.local_engine.engine_combo.currentText() == "transcribe.cpp"
             assert SettingsKey.LOCAL_ASR_MODELS.read(settings_manager.load_all_settings())["qwen_asr"] == "qwen-1.7b"
 
             # Switching to a Whisper model inside the same unified picker works too.
@@ -92,6 +97,7 @@ class TestUnifiedMainEngineCard:
             assert small_idx >= 0
             tab.local_engine.model_combo.setCurrentIndex(small_idx)
             assert announced[-1] == "Local Whisper"
+            assert tab.local_engine.engine_combo.currentText() == "faster-whisper"
             assert tab.runtime_badge.text() == "faster-whisper"
             assert not tab.local_engine.compute_combo.parentWidget().isHidden()
 
@@ -107,6 +113,112 @@ class TestUnifiedMainEngineCard:
             assert not tab.local_engine.isHidden()
         finally:
             tab.close()
+
+    def test_multi_engine_model_deduplicates_and_unlocks_engine_selector_on_apple_silicon(self, qapp):
+        from ui_qt.widgets.quick_record_tab import QuickRecordTab
+
+        settings_manager.update_settings({
+            SettingsKey.SELECTED_MODEL: "parakeet_mlx",
+            SettingsKey.LOCAL_ASR_MODELS: {"parakeet_mlx": "parakeet-v3-mlx", "parakeet": "parakeet-v3"},
+        })
+        with patch("services.update.components.current_platform_tag", return_value="darwin_arm64"), \
+                patch("config.parakeet_mlx_supported", return_value=True), \
+                patch("ui_qt.widgets.speech_backend_picker.parakeet_mlx_supported", return_value=True):
+            tab = QuickRecordTab()
+            try:
+                tab.sync_engine_selection()
+                announced = []
+                tab.model_changed.connect(announced.append)
+
+                # Parakeet TDT 0.6B v3 appears once in Model, and Engine unlocks both MLX and NeMo-Speech.
+                model_labels = [
+                    tab.local_engine.model_combo.itemText(i)
+                    for i in range(tab.local_engine.model_combo.count())
+                ]
+                assert model_labels.count("Parakeet TDT 0.6B v3") == 1
+                assert tab.local_engine.engine_combo.isEnabled()
+                assert tab.local_engine.engine_combo.count() == 2
+                assert "MLX" in tab.local_engine.engine_combo.currentText()
+
+                # Switching the Engine selector switches seamlessly to NeMo-Speech (parakeet-v3).
+                tab.local_engine.engine_combo.setCurrentIndex(1)
+                assert announced[-1] == "Parakeet"
+                assert tab.local_engine.model_combo.currentData() == "parakeet-v3"
+                assert tab.local_engine.engine_combo.currentText() == "NeMo-Speech"
+            finally:
+                tab.close()
+
+
+class TestSpeechEngineRegistryAndGgufDetection:
+    def test_engine_registry_maps_platforms_and_variants(self):
+        assert catalog.supported_engines("win_amd64") == (
+            "transcribe_cpp", "nemo_speech", "faster_whisper", "moonshine",
+        )
+        assert catalog.supported_engines("linux_x86_64") == (
+            "transcribe_cpp", "nemo_speech", "faster_whisper",
+        )
+        assert catalog.supported_engines("darwin_arm64") == (
+            "mlx", "nemo_speech", "faster_whisper", "pytorch", "moonshine",
+        )
+        assert catalog.backends_for_engine("transcribe_cpp", "win_amd64") == (
+            "parakeet_unified", "cohere_transcribe", "qwen_asr",
+        )
+        assert catalog.engine_of("qwen_asr", "win_amd64") == "transcribe_cpp"
+        assert catalog.engine_of("qwen_asr", "darwin_arm64") == "pytorch"
+        assert catalog.engine_label("cohere-transcribe-2.0-nano") == "transcribe.cpp"
+        assert catalog.engine_label("base") == "faster-whisper"
+
+        with patch("config.parakeet_mlx_supported", return_value=True):
+            mac_variants = catalog.engine_variants("parakeet-v3", "darwin_arm64")
+            assert [v.key for v in mac_variants] == ["parakeet-v3-mlx", "parakeet-v3"]
+        win_variants = catalog.engine_variants("parakeet-v3", "win_amd64")
+        assert [v.key for v in win_variants] == ["parakeet-v3"]
+
+    def test_parakeet_cpp_gguf_is_rejected_while_transcribe_stt_gguf_is_accepted(self, tmp_path):
+        import struct
+        from services.local_asr import gguf_meta
+
+        def write_gguf(path: Path, kv: dict) -> Path:
+            out = bytearray(b"GGUF")
+            out += struct.pack("<IQQ", 3, 0, len(kv))
+            for k, v in kv.items():
+                kb = k.encode("utf-8")
+                out += struct.pack("<Q", len(kb)) + kb
+                if isinstance(v, bool):
+                    out += struct.pack("<I?", 7, v)
+                elif isinstance(v, int):
+                    out += struct.pack("<II", 4, v)
+                else:
+                    vb = str(v).encode("utf-8")
+                    out += struct.pack("<IQ", 8, len(vb)) + vb
+            path.write_bytes(bytes(out))
+            return path
+
+        parakeet_cpp = write_gguf(tmp_path / "fluid-speech-pro-q8_0.gguf", {
+            "general.architecture": "parakeet",
+            "general.name": "Fluid Speech Pro",
+            "parakeet.arch": "tdt",
+            "parakeet.preprocessor.sample_rate": 16000,
+            "parakeet.decoder.pred_hidden": 640,
+        })
+        p_info = gguf_meta.inspect_gguf(parakeet_cpp)
+        assert p_info.runtime == "parakeet_cpp"
+        assert "parakeet.cpp" in p_info.rejection_reason("parakeet_unified", parakeet_cpp.name)
+        assert "parakeet.cpp" in p_info.rejection_reason("parakeet", parakeet_cpp.name)
+        assert "parakeet.cpp (unsupported)" in p_info.describe_detected()
+
+        transcribe_stt = write_gguf(tmp_path / "fluid-speech-pro-Q8_0.gguf", {
+            "general.architecture": "parakeet",
+            "general.name": "Fluid Speech Pro",
+            "stt.variant": "tdt-0.6b-v3",
+            "stt.capability.streaming": False,
+            "stt.parakeet.head_kind": "tdt",
+        })
+        t_info = gguf_meta.inspect_gguf(transcribe_stt)
+        assert t_info.runtime == "transcribe_cpp"
+        assert t_info.suggested_backend == "parakeet_unified"
+        assert t_info.streaming is False
+        assert t_info.rejection_reason("parakeet_unified") == ""
 
 
 class TestRuntimeFormatCustomSpeechDialog:
