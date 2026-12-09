@@ -89,7 +89,8 @@ class TestUnifiedMainEngineCard:
             tab.local_engine.model_combo.setCurrentIndex(qwen_idx)
             assert announced[-1] == "Qwen3-ASR"
             assert tab.current_backend() == "Qwen3-ASR"
-            assert tab.local_engine.engine_combo.currentText() == "transcribe.cpp"
+            assert tab.local_engine.engine_combo.currentText() == catalog.engine_label("qwen-1.7b")
+            assert tab.runtime_badge.text() == catalog.engine_label("qwen-1.7b")
             assert SettingsKey.LOCAL_ASR_MODELS.read(settings_manager.load_all_settings())["qwen_asr"] == "qwen-1.7b"
 
             # Switching to a Whisper model inside the same unified picker works too.
