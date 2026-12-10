@@ -2462,6 +2462,38 @@ QFrame#transcriptViewerToolbar {
     border-bottom: 1px solid @border-subtle;
 }
 
+QFrame#transcriptViewerNavBar {
+    background-color: @bg;
+    border: none;
+    border-bottom: 1px solid @border-subtle;
+}
+
+QFrame#transcriptViewerFindBar {
+    background-color: @surface-sunken;
+    border: none;
+    border-bottom: 1px solid @border-subtle;
+}
+
+QFrame#transcriptViewerFooter {
+    background-color: @bg;
+    border: none;
+    border-top: 1px solid @border-subtle;
+}
+
+QToolButton#transcriptViewerRef {
+    color: @accent-soft;
+    background-color: rgba(@accent-rgb, 0.14);
+    border: 1px solid @accent-tint-border;
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+QToolButton#transcriptViewerRef:hover {
+    background-color: rgba(@accent-rgb, 0.24);
+}
+
 QLabel#transcriptViewerTitle {
     color: @text;
     background-color: transparent;
@@ -2483,7 +2515,6 @@ QTabBar#transcriptViewerTabs::tab {
     font-size: 12px;
     font-weight: 600;
     min-width: 58px;
-    max-width: 112px;
 }
 
 QTabBar#transcriptViewerTabs::tab:selected {
@@ -2518,9 +2549,57 @@ QPushButton#transcriptViewerZoomButton {
 
 QPushButton#transcriptViewerZoomButton:hover {
     background-color: @surface-hover;
+    border-color: @border-hover;
 }
 
 QPushButton#transcriptViewerZoomButton:disabled {
+    color: @text-muted;
+    background-color: @surface-disabled;
+}
+
+QPushButton#transcriptViewerZoomReset {
+    background-color: @surface;
+    color: @text-secondary;
+    border: 1px solid @border;
+    border-radius: 7px;
+    padding: 0 8px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QPushButton#transcriptViewerZoomReset:hover {
+    background-color: @surface-hover;
+    color: @text;
+    border-color: @border-hover;
+}
+
+QPushButton#transcriptViewerZoomReset:disabled {
+    color: @text-secondary;
+    background-color: @surface-disabled;
+}
+
+QPushButton#transcriptViewerToolButton {
+    background-color: @surface;
+    color: @text;
+    border: 1px solid @border;
+    border-radius: 7px;
+    padding: 0 11px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QPushButton#transcriptViewerToolButton:hover {
+    background-color: @surface-hover;
+    border-color: @border-hover;
+}
+
+QPushButton#transcriptViewerToolButton:checked {
+    background-color: rgba(@accent-rgb, 0.16);
+    color: @accent-soft;
+    border-color: @accent-tint-border;
+}
+
+QPushButton#transcriptViewerToolButton:disabled {
     color: @text-muted;
     background-color: @surface-disabled;
 }
@@ -2530,7 +2609,7 @@ QPushButton#transcriptViewerCopyButton {
     color: @accent;
     border: none;
     border-radius: 7px;
-    padding: 5px 14px;
+    padding: 0 12px;
     font-size: 12px;
     font-weight: 600;
 }
@@ -2540,6 +2619,114 @@ QPushButton#transcriptViewerCopyButton:hover {
 }
 
 QPushButton#transcriptViewerCopyButton:disabled {
+    color: @text-muted;
+    background-color: @surface-disabled;
+}
+
+QLineEdit#transcriptViewerSearchInput {
+    background-color: @slate-field;
+    color: @slate-text;
+    border: 1px solid @slate-border;
+    border-radius: 7px;
+    padding: 3px 10px;
+    font-size: 12px;
+}
+
+QLineEdit#transcriptViewerSearchInput:focus {
+    border-color: @accent;
+}
+
+QLabel#transcriptViewerFindStatus {
+    color: @text-secondary;
+    background-color: transparent;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 0 4px;
+}
+
+QLabel#transcriptViewerFindStatus[noMatches="true"] {
+    color: @danger-text;
+}
+
+QPushButton#transcriptViewerFindJumpBtn {
+    background-color: rgba(@accent-rgb, 0.12);
+    color: @accent-soft;
+    border: 1px solid @accent-tint-border;
+    border-radius: 6px;
+    padding: 0 9px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QPushButton#transcriptViewerFindJumpBtn:hover {
+    background-color: rgba(@accent-rgb, 0.22);
+}
+
+QPushButton#transcriptViewerFindNavBtn {
+    background-color: @surface;
+    color: @text;
+    border: 1px solid @border;
+    border-radius: 6px;
+    padding: 0;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QPushButton#transcriptViewerFindNavBtn:hover {
+    background-color: @surface-hover;
+    border-color: @border-hover;
+}
+
+QPushButton#transcriptViewerFindNavBtn:disabled {
+    color: @text-muted;
+    background-color: @surface-disabled;
+}
+
+QPushButton#transcriptViewerFindToggleBtn {
+    background-color: @surface;
+    color: @text-secondary;
+    border: 1px solid @border;
+    border-radius: 6px;
+    padding: 0;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+QPushButton#transcriptViewerFindToggleBtn:hover:!checked {
+    background-color: @surface-hover;
+    color: @text;
+    border-color: @border-hover;
+}
+
+QPushButton#transcriptViewerFindToggleBtn:checked {
+    background-color: @accent;
+    color: @on-accent;
+    border-color: @accent;
+}
+
+QLabel#transcriptViewerStats {
+    color: @text-secondary;
+    background-color: transparent;
+    font-size: 11px;
+}
+
+QPushButton#transcriptViewerFooterBtn {
+    background-color: @surface;
+    color: @text-body;
+    border: 1px solid @border;
+    border-radius: 6px;
+    padding: 0 10px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QPushButton#transcriptViewerFooterBtn:hover {
+    background-color: @surface-hover;
+    color: @text;
+    border-color: @border-hover;
+}
+
+QPushButton#transcriptViewerFooterBtn:disabled {
     color: @text-muted;
     background-color: @surface-disabled;
 }

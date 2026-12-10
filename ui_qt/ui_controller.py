@@ -2300,11 +2300,48 @@ class UIController(QObject):
                 lambda text: self.copy_to_clipboard(text)
                 and self.set_meeting_status("Copied to clipboard")
             )
+            dialog.edit_meeting_requested.connect(self._on_meeting_edit_requested)
+            dialog.open_web_requested.connect(self._on_past_meeting_web_requested)
+            dialog.notes_requested.connect(self._on_meeting_reader_notes_requested)
+            dialog.reload_requested.connect(self._on_meeting_reader_reload_requested)
             self._meeting_viewer_dialog = dialog
         self._meeting_viewer_dialog.set_meeting_document(doc)
         self._meeting_viewer_dialog.show()
         self._meeting_viewer_dialog.raise_()
         self._meeting_viewer_dialog.activateWindow()
+
+    def _on_meeting_reader_reload_requested(self, meeting_id: str) -> None:
+        if not (meeting_id and self.on_meeting_read_document and self._meeting_viewer_dialog is not None):
+            return
+        doc = self.on_meeting_read_document(meeting_id)
+        if doc:
+            self._meeting_viewer_dialog.set_meeting_document(doc, keep_page=True)
+
+    def _on_meeting_reader_notes_requested(self, meeting_id: str) -> None:
+        if not meeting_id:
+            return
+        from ui_qt.dialogs.record_notes_dialog import RecordNotesDialog
+
+        viewer = self._meeting_viewer_dialog
+        record_title = (
+            viewer.title_label.text()
+            if viewer is not None and hasattr(viewer, "title_label")
+            else ""
+        )
+        dialog = RecordNotesDialog(
+            "meeting",
+            meeting_id,
+            record_title=record_title,
+            parent=viewer or self.main_window,
+        )
+        try:
+            dialog.exec()
+            if dialog.changed:
+                if hasattr(self.main_window, "refresh_history"):
+                    self.main_window.refresh_history()
+                self._on_meeting_reader_reload_requested(meeting_id)
+        finally:
+            dialog.deleteLater()
 
     def _on_meeting_open_dashboard(self):
         if self.on_meeting_open_dashboard:
@@ -2356,6 +2393,13 @@ class UIController(QObject):
             dialog = MeetingEditorDialog(self.main_window, load, save)
             dialog.exec()
             dialog.deleteLater()
+        viewer = self._meeting_viewer_dialog
+        if (
+            viewer is not None
+            and viewer.isVisible()
+            and getattr(viewer, "_meeting_id", "") == meeting_id
+        ):
+            self._on_meeting_reader_reload_requested(meeting_id)
 
     def _on_past_meeting_copy_requested(self, meeting_id: str) -> None:
         if not self.on_meeting_copy_transcript:
