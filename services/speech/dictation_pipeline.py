@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import secrets
 from concurrent.futures import CancelledError, Future
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Final, Mapping, Optional
 
 from config import config
@@ -95,8 +95,14 @@ class DictationJob:
     only ever use ``timeout=0``.
     """
     mode: str = JobMode.DICTATION
-    #: Future[FocusSnapshot] from the capture service, or None when off.
+    #: Future[FocusSnapshot] from the capture service as the job starts, or
+    #: None when off: the app, and for a command or action its on-screen text.
     focus: Optional[Future] = None
+    #: A dictation the user started with "Read text near the cursor" on: the
+    #: text is read as its recording stops (see read_caret), not at the start.
+    reads_caret: bool = False
+    #: Future[FocusSnapshot] of that read: the caret the paste will land at.
+    caret: Optional[Future] = None
     recognition: Optional[RecognitionContext] = None
     #: Future[str]: the selected text a command or transform rewrites, or a
     #: non-str marker when it was deliberately left unread (an excluded app,
@@ -139,6 +145,15 @@ class DictationJob:
         ``timeout`` 0 never waits.
         """
         value = _resolved(self.focus, timeout)
+        return value if isinstance(value, FocusSnapshot) else None
+
+    def text_snapshot(self, timeout: float = 0.0) -> Optional[FocusSnapshot]:
+        """The capture holding this job's on-screen text, or None; never raises.
+
+        A dictation's is the one taken as its recording stopped, with the app
+        that had focus then; any other job's is the one from its start.
+        """
+        value = _resolved(self.caret if self.reads_caret else self.focus, timeout)
         return value if isinstance(value, FocusSnapshot) else None
 
     def selection_text(self, timeout: float = 0.0) -> str:
@@ -199,18 +214,23 @@ def begin_job(mode: str, settings: Mapping, *, selection=None, action_id: str = 
     gets the user's on-screen text back through cleanup, an event or an
     action.
 
+    A dictation reads that text as its recording stops instead (see
+    read_caret); here it only learns which app has focus.
+
     A walkthrough reads nothing: its words become a document rather than a
     paste, so no app's style or on-screen text may shape them.
     """
     settings = settings or {}
     focus = target = None
+    reads_caret = False
     if mode != JobMode.WALKTHROUGH:
-        focus, target = _focus_requests(
+        focus, target, reads_caret = _focus_requests(
             mode, settings, source=source, route=route, include_selection=include_selection,
         )
     return DictationJob(
         mode=mode,
         focus=focus,
+        reads_caret=reads_caret,
         recognition=recognition_for(None, settings),
         selection=_as_future(selection),
         target=target,
@@ -221,22 +241,23 @@ def begin_job(mode: str, settings: Mapping, *, selection=None, action_id: str = 
 
 
 def _focus_requests(mode: str, settings: Mapping, *, source: str, route: str,
-                    include_selection: bool) -> tuple[Optional[Future], Optional[Future]]:
-    """``(focus, target)`` captures for a job starting now (see begin_job); never raises."""
+                    include_selection: bool) -> tuple[Optional[Future], Optional[Future], bool]:
+    """``(focus, target, reads_caret)`` for a job starting now (see begin_job); never raises."""
     focus = target = None
+    reads_caret = False
     try:
         if resolve_app_context_enabled(settings):
             users = catalog.user_started(source)
-            include_text = users and resolve_app_context_read_text(settings)
-            wanted = {
-                JobMode.COMMAND: True,
-                JobMode.DICTATION: include_text,
-                JobMode.ACTION: include_selection,
-            }.get(mode, False)
-            focus = focus_context.get_service().request(
-                include_text=include_text,
-                include_selection=users and wanted,
-            )
+            include_text = bool(users and resolve_app_context_read_text(settings))
+            if mode == JobMode.DICTATION:
+                reads_caret = include_text
+                focus = focus_context.get_service().request(include_text=False)
+            else:
+                wanted = {JobMode.COMMAND: True, JobMode.ACTION: include_selection}.get(mode, False)
+                focus = focus_context.get_service().request(
+                    include_text=include_text,
+                    include_selection=users and wanted,
+                )
         elif mode != JobMode.DICTATION or route:
             # A rewrite pastes even with auto-paste off, and an action's
             # answer may be pasted later (a dictation may become an action
@@ -245,7 +266,26 @@ def _focus_requests(mode: str, settings: Mapping, *, source: str, route: str,
             target = focus_context.get_service().request(include_text=False)
     except Exception:
         logger.warning("Focus capture could not start", exc_info=True)
-    return focus, target
+    return focus, target, reads_caret
+
+
+def read_caret(job: Optional[DictationJob]) -> Optional[DictationJob]:
+    """``job`` as its recording stops, now reading the text around the caret; never raises.
+
+    The paste lands where the caret is once the user has finished speaking,
+    and they may have clicked elsewhere, switched apps or typed since they
+    began, so the text is read now rather than at the start. The read runs
+    while the recording is transcribed. The selection comes with it: the
+    paste replaces it.
+    """
+    if job is None or not job.reads_caret:
+        return job
+    try:
+        return replace(job, caret=focus_context.get_service().request(
+            include_text=True, include_selection=True))
+    except Exception:
+        logger.warning("Text near the cursor could not be read", exc_info=True)
+        return job
 
 
 def recognition_for(job: Optional[DictationJob], settings: Mapping) -> RecognitionContext:
@@ -349,7 +389,7 @@ def compose_cleanup_prompt(
     use_style = profile is None and resolve_app_styles_enabled(settings)
     use_caret_text = resolve_app_context_read_text(settings)
     snapshot = None
-    if job is not None and (use_style or use_caret_text):
+    if job is not None and use_style:
         # A worker thread: the capture resolved long before cleanup starts,
         # and the deadline only bounds a service that broke its promise.
         snapshot = job.snapshot(timeout=config.CONTEXT_CAPTURE_DEADLINE_S)
@@ -368,8 +408,11 @@ def compose_cleanup_prompt(
     blocks.append(_block("dictionary", lambda: dictionary.prompt_block(
         dictionary.load_dictionary(settings))))
     blocks.append(_block("snippets", lambda: snippets.prompt_guard(prepared.plan)))
-    if use_caret_text:
-        blocks.append(_block("context", lambda: focus_context.prompt_block(snapshot)))
+    if use_caret_text and job is not None:
+        # A dictation's read started with the stop, and resolves by its
+        # deadline while the recording is still being transcribed.
+        blocks.append(_block("context", lambda: focus_context.prompt_block(
+            job.text_snapshot(timeout=config.CONTEXT_CAPTURE_DEADLINE_S))))
     for block in blocks:
         if block:
             prompt = f"{prompt}\n\n{block}"
@@ -428,7 +471,7 @@ def finish_text(cleaned: str, prepared: PreparedText) -> FinishedText:
 def _caret_context(job: Optional[DictationJob]):
     if job is None or job.mode != JobMode.DICTATION:
         return None
-    snapshot = job.snapshot(timeout=0)
+    snapshot = job.text_snapshot(timeout=0)
     context = snapshot.text if snapshot is not None else None
     return context if context is not None and context.caret_known else None
 

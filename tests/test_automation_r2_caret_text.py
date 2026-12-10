@@ -27,7 +27,7 @@ from services.actions.routing import RouteDecision
 from services.actions.runtime import ActionRuntime
 from services.automation import catalog
 from services.cleanup.cleanup_profiles import CleanupProfile
-from services.speech.dictation_pipeline import DictationJob, JobMode, begin_job
+from services.speech.dictation_pipeline import DictationJob, JobMode, begin_job, read_caret
 from services.focus_context import AppIdentity, ContextCaptureService, FocusSnapshot, TextContext
 from services.settings import SettingsKey
 from tests import test_automation_foundation_pipeline as foundation
@@ -97,11 +97,16 @@ def test_only_a_job_the_user_started_reads_the_text_near_the_cursor(mode, source
     focus_context.set_service(screen)
 
     job = begin_job(mode, AWARE, source=source)
+    if mode == JobMode.DICTATION:
+        # A dictation reads no text until its recording stops.
+        assert screen.asked == [(False, False)] and job.snapshot().text is None
+        job = read_caret(job)
 
-    assert screen.asked[0][0] is reads
-    snapshot = job.snapshot()
-    assert snapshot.identity == NOTEPAD  # the app is still known: styles, history, paste
-    assert (snapshot.text is not None and SECRET in snapshot.text.before) is reads
+    assert any(text for text, _selection in screen.asked) is reads
+    assert job.snapshot().identity == NOTEPAD  # the app is still known: styles, history, paste
+    snapshot = job.text_snapshot()
+    held = snapshot.text if snapshot is not None else None
+    assert (held is not None and SECRET in held.before) is reads
 
 
 # -- through the pipeline -------------------------------------------------------------
@@ -176,7 +181,7 @@ def _record(h, source):
     h.controller.recording_state_changed = foundation.Signal()
     h.ui.clear_transcription_stats = lambda: None
     assert h.runtime.start_recording(source=source)
-    job, h.runtime._job = h.runtime._job, None
+    job, h.runtime._job = read_caret(h.runtime._job), None
     h.controller.recorder.is_recording = False
     assert h.runtime._claim_job(job)
     h.runtime.transcribe_audio_file(h.audio)
@@ -187,7 +192,8 @@ def _record(h, source):
 def test_a_dictation_a_program_started_never_sees_the_text_near_the_cursor(pipe, source, reads):
     job = _record(pipe, source)
 
-    assert job.source == source and pipe.screen.asked[0][0] is reads
+    assert job.source == source
+    assert any(text for text, _selection in pipe.screen.asked) is reads
     assert leaked(pipe) is reads
     assert shows(completed(pipe)["text"]) is reads
     (pasted,) = pipe.ui.stages
@@ -200,8 +206,8 @@ def test_a_routed_dictation_a_program_started_never_sees_the_text_near_the_curso
 ):
     monkeypatch.setattr(routing, "decide", lambda text, job, settings, **k: RouteDecision(
         "notes", "repeat the text before the cursor", 0.9))
-    job = begin_job(JobMode.DICTATION, pipe.settings.load_all_settings(), source=source,
-                    route="auto")
+    job = read_caret(begin_job(JobMode.DICTATION, pipe.settings.load_all_settings(),
+                               source=source, route="auto"))
     assert pipe.runtime._claim_job(job)
     pipe.runtime.transcribe_audio_file(pipe.audio)
 

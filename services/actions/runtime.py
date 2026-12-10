@@ -375,10 +375,11 @@ def _agent(params: dict, text: str, job, cancel: threading.Event) -> ActionResul
     from services.settings import MeetingAgentCore
 
     if params["include_selection"]:
-        # Only a job the user started has the selection (begin_job). Its
-        # capture ran while they spoke; a worker can afford to wait for one
-        # still running.
-        text = prompt_with_context(text, job.snapshot(timeout=config.CONTEXT_CAPTURE_DEADLINE_S))
+        # Only a job the user started has the selection (begin_job, or
+        # read_caret for a dictation routed here). A worker can afford to
+        # wait for a capture still running.
+        text = prompt_with_context(
+            text, job.text_snapshot(timeout=config.CONTEXT_CAPTURE_DEADLINE_S))
     agent_id = params["agent"]
     if params["mode"] == AgentMode.ASK:
         if _should_ask_remote_host(agent_id):

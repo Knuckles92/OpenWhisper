@@ -283,20 +283,48 @@ def test_begin_job_asks_for_focus_only_when_app_context_is_on():
     command = begin_job(JobMode.COMMAND, {}, selection="the selected words", source="hotkey")
     off = begin_job(JobMode.DICTATION, {SettingsKey.APP_CONTEXT_ENABLED: False})
 
-    # A dictation replaces the selection, so it reads it with the text near the cursor.
-    assert service.requests == [(True, True), (False, True)]
+    # A dictation only learns its app here; its text is read as it stops.
+    assert service.requests == [(False, False), (False, True)]
+    assert dictation.reads_caret and dictation.caret is None
+    assert dictation.text_snapshot() is None
+    assert not off.reads_caret and dictation_pipeline.read_caret(off) is off
     assert dictation.snapshot() == FocusSnapshot(OUTLOOK)
     assert command.selection_text() == "the selected words"
     assert off.focus is None and off.snapshot() is None
     assert dictation.recognition == RecognitionContext()
 
 
+def test_a_dictation_reads_the_text_near_the_cursor_as_its_recording_stops():
+    service = FakeService(FocusSnapshot(OUTLOOK))
+    focus_context.set_service(service)
+    job = begin_job(JobMode.DICTATION, {SettingsKey.APP_CONTEXT_READ_TEXT: True},
+                    source="hotkey")
+    # Nothing is read while the user speaks, so nothing is joined yet.
+    assert text_for_paste("And more.", job) == "And more."
+
+    # They clicked into another app before they finished.
+    slack = AppIdentity("slack.exe", "Slack", pid=11)
+    service.snapshot = FocusSnapshot(slack, TextContext(before="Dear Sam,", caret_known=True))
+    stopped = dictation_pipeline.read_caret(job)
+
+    assert service.requests == [(False, False), (True, True)]
+    assert stopped.id == job.id
+    assert stopped.snapshot() == FocusSnapshot(OUTLOOK)  # styles and history: where it began
+    assert stopped.text_snapshot().identity == slack
+    assert text_for_paste("And more.", stopped) == " and more."
+
+
 def test_begin_job_survives_a_broken_capture_service():
     focus_context.set_service(FakeService(fail=True))
 
     job = begin_job(JobMode.DICTATION, {})
+    reading = begin_job(JobMode.DICTATION, {SettingsKey.APP_CONTEXT_READ_TEXT: True},
+                        source="hotkey")
 
     assert job.focus is None and job.mode == JobMode.DICTATION
+    assert dictation_pipeline.read_caret(reading) is reading
+    assert reading.text_snapshot() is None
+    assert dictation_pipeline.read_caret(None) is None
 
 
 def test_recognition_carries_language_and_phrases_when_steering_is_on(monkeypatch):

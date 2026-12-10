@@ -891,6 +891,9 @@ class TranscriptionRuntime:
             OverlayState.NONE if walkthrough is not None else OverlayState.PROCESSING
         )
         self.controller.status_update.emit("Processing...")
+        # Where the paste will land: read now, while the recording is
+        # transcribed, not when the user began speaking.
+        self._job = dictation_pipeline.read_caret(self._job)
         self._stop_started_at = time.monotonic()
         try:
             duration = self.controller.recorder.get_recording_duration()

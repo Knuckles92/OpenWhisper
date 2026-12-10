@@ -647,15 +647,15 @@ def _run_later(delay: float, function, *args) -> None:
 def schedule_learning(job, pasted_text: str, before_cleanup: Optional[str] = None) -> None:
     """Look for a correction of the pasted text later; Qt thread, never blocks.
 
-    Runs only for a dictation whose start captured the text around the
-    caret, so the field can be read again. The read happens on the capture
+    Runs only for a dictation that captured the text around the caret as
+    its recording stopped, so the field can be read again. The read happens on the capture
     service's own thread. ``before_cleanup`` is the transcript before AI
     cleanup changed it, if it did: a correction that puts back one of its
     words is learned at once and protected from cleanup.
     """
     if not pasted_text or not pasted_text.strip() or job is None:
         return
-    snapshot = job.snapshot(timeout=0)
+    snapshot = job.text_snapshot(timeout=0)
     identity = snapshot.identity if snapshot is not None else None
     context = snapshot.text if snapshot is not None else None
     if identity is None or identity.is_self or context is None or not context.caret_known:

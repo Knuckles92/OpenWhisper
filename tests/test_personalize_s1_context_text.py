@@ -140,6 +140,16 @@ def test_join_leaves_text_alone_without_a_known_caret(text, context):
     ("Buy", " Next sentence.", "Milk.", " Milk."),
     ("Wait", " and see", "What...", " what..."),
     ("Is it", " or not", "Done?", " done?"),
+    # Scripts written without spaces take none at either edge.
+    ("今日は", "", "会議です。", "会議です。"),
+    ("今日は", "", "Hello there.", "Hello there."),
+    ("iPhone", "", "を買いました。", "を買いました。"),
+    ("我们", "", "明天见。", "明天见。"),
+    ("ขอบคุณ", "", "มาก", "มาก"),
+    ("", "です", "東京", "東京"),
+    ("See", "です", "Tokyo", " Tokyo"),
+    # Korean spaces its words.
+    ("오늘은", "", "회의가 있습니다.", " 회의가 있습니다."),
 ])
 def test_join_with_context(before, after, text, joined):
     assert join_with_context(text, _caret(before, after)) == joined

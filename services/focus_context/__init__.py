@@ -376,6 +376,30 @@ def _drop_final_period(text: str) -> str:
     return text
 
 
+# Scripts written without spaces between words. Hangul is absent: Korean
+# spaces its words.
+_UNSPACED_RANGES = (
+    (0x0E00, 0x0EFF),    # Thai, Lao
+    (0x1000, 0x109F),    # Myanmar
+    (0x1780, 0x17FF),    # Khmer
+    (0x3000, 0x30FF),    # CJK punctuation, Hiragana, Katakana
+    (0x31F0, 0x31FF),    # Katakana extensions
+    (0x3400, 0x4DBF),    # CJK ideographs, extension A
+    (0x4E00, 0x9FFF),    # CJK ideographs
+    (0xF900, 0xFAFF),    # CJK compatibility ideographs
+    (0xFF00, 0xFFEF),    # full-width and half-width forms
+    (0x20000, 0x3134F),  # CJK ideographs, extensions B and later
+)
+
+
+def _unspaced(char: str) -> bool:
+    """Whether ``char`` belongs to a script that puts no space between words."""
+    if not char:
+        return False
+    code = ord(char)
+    return any(first <= code <= last for first, last in _UNSPACED_RANGES)
+
+
 def _ends_a_word(before: str) -> bool:
     last = before[-1]
     if last.isalnum() or last in ".,;:!?%…" + _CLOSERS:
@@ -413,15 +437,18 @@ def _join(text: str, context: TextContext | None) -> tuple[str, _JoinEdits]:
         shorter = _drop_final_period(result)
         dropped_period, result = shorter != result, shorter
     lead = trail = ""
+    # A space separates two words only where both sides are written with
+    # spaces: Chinese, Japanese or Thai text takes none at either edge.
     if before[-1:] == " ":
         lead, result = "strip", result.lstrip(" ")
     elif before and _ends_a_word(before) and result[:1] and (
         result[0].isalnum() or result[0] in _OPENERS
-    ):
+    ) and not (_unspaced(before[-1]) or _unspaced(result[0])):
         lead, result = "space", " " + result
     if after[:1] == " ":
         trail, result = "strip", result.rstrip(" ")
-    elif after[:1].isalnum() and result and not result[-1].isspace():
+    elif (after[:1].isalnum() and result and not result[-1].isspace()
+          and not (_unspaced(after[0]) or _unspaced(result[-1]))):
         trail, result = "space", result + " "
     return result, _JoinEdits(lowered, dropped_period, lead, trail)
 
@@ -430,8 +457,9 @@ def join_with_context(text: str, context: TextContext | None) -> str:
     """``text`` adjusted to continue what is already before the caret.
 
     Deterministic and only for a known caret: a space where the text would
-    otherwise touch the word before it, a lowercase first word when the
-    sentence goes on, and no closing period when more of it follows.
+    otherwise touch the word before it (never next to a script written
+    without spaces), a lowercase first word when the sentence goes on, and
+    no closing period when more of it follows.
     """
     return _join(text, context)[0]
 

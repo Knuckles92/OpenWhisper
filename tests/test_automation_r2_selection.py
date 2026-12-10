@@ -21,7 +21,7 @@ from services import focus_context
 from services.actions import agents
 from services.actions import runtime as actions_runtime
 from services.actions.runtime import ActionResult
-from services.speech.dictation_pipeline import JobMode, begin_job
+from services.speech.dictation_pipeline import JobMode, begin_job, read_caret
 from services.focus_context import AppIdentity, ContextCaptureService, FocusSnapshot, TextContext
 from services.focus_context import _mac
 from services.focus_context._capture import CaptureService
@@ -114,9 +114,11 @@ def test_only_a_job_the_user_started_asks_for_the_selection(
     service = _Asked()
     focus_context.set_service(service)
 
-    begin_job(mode, settings, source=source, include_selection=include_selection)
+    job = begin_job(mode, settings, source=source, include_selection=include_selection)
+    read_caret(job)  # the recording's stop, where a dictation reads
 
-    assert service.asked == [asks]
+    assert job.reads_caret is (mode == JobMode.DICTATION and asks)
+    assert service.asked == ([False, True] if job.reads_caret else [asks])
 
 
 # -- end to end: the capture service, the reader and the agent's prompt -----------------

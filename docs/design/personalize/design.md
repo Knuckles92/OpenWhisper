@@ -198,10 +198,13 @@ hotkey/UI ──► TranscriptionRuntime.start_recording(profile_id, mode, selec
    audio_player.stop_playback(); recorder.start_recording()
    job = dictation_pipeline.begin_job(mode, settings, selection=selection)
         focus = focus_context.service.request(include_text=read_text, include_selection=mode==COMMAND)
+              (a DICTATION asks for the app only here: reads_caret = read_text)
         recognition = dictation_pipeline.recognition_for(job=None, settings)  (language + phrases)
    streaming preview; incremental.start(controller, recognition=job.recognition)
    overlay RECORDING (or COMMAND_LISTENING); prefetch only for DICTATION + auto-paste
-        ... stop: _claim_job(job) → executor worker:
+        ... stop: job = read_caret(job)   (text + selection where the paste will land;
+                  job.text_snapshot() serves the prompt, the join and learning)
+              _claim_job(job) → executor worker:
    raw = recognition_context.transcribe(incremental, backend, path, recognition_for(job, settings))
    mode != DICTATION → command_runtime.complete_recording(raw, job) → (text, raw_text, info)
    else              → _maybe_cleanup_transcript(raw)   (single positional arg, as today)
