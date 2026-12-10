@@ -9,15 +9,15 @@ Use a [packaged release](#install) with bundled Python and dependencies, or [run
 **Feedback:** If you’re unhappy with any part of the app, please [open a GitHub issue](https://github.com/Knuckles92/OpenWhisper/issues) and I’ll do my best to make it right ASAP.
 
 <p align="center">
-  <img width="724" alt="OpenWhisper Quick Record with Parakeet, AI cleanup and live preview on" src="docs/screenshots/01-quick-record-idle.png" />
+  <img width="724" alt="OpenWhisper Quick Record with Parakeet Unified, transcribe.cpp, AI cleanup, live preview, and Upload audio" src="docs/screenshots/01-quick-record-idle.png" />
 </p>
 
 <p align="center">
-  <img width="360" alt="Waveform overlay showing recording, transcription, and live preview" src="docs/screenshots/overlay-states.gif" />
+  <img width="360" alt="Waveform overlay showing recording, live streaming preview, transcription, AI cleanup, and copied states" src="docs/screenshots/overlay-states.gif" />
 </p>
 
 <p align="center">
-  <img width="880" alt="OpenWhisper | Remote Engine: Quick Record on a laptop using a desktop's Parakeet engine, and the desktop's sharing settings with a pairing code and the connected laptop" src="docs/screenshots/remote-engine-divider.png" />
+  <img width="880" alt="OpenWhisper | Remote Engine — One GPU host. Every computer you own.: Quick Record on a laptop using a desktop's Parakeet engine, and the desktop's Host Mode Signal flow view showing paired computers, live decoding waveform, and stats" src="docs/screenshots/remote-engine-divider.png" />
 </p>
 
 ## What it does
@@ -270,7 +270,7 @@ Choose whether to ask, allow, or block missing-model downloads in **Settings →
 </p>
 
 <p align="center">
-  <img width="480" alt="Meeting Mode after a call: finalization steps complete and the report ready" src="docs/screenshots/02-meeting-mode-ready.png" />
+  <img width="760" alt="Meeting Mode after a call: two-pane studio view with finalization steps complete and the report ready" src="docs/screenshots/02-meeting-mode-ready.png" />
 </p>
 
 <p align="center">
@@ -278,7 +278,7 @@ Choose whether to ask, allow, or block missing-model downloads in **Settings →
 </p>
 
 <p align="center">
-  <img width="880" alt="Settings → Models & storage → Models & engines: speech model catalog" src="docs/screenshots/06-downloads.png" />
+  <img width="880" alt="Settings → Models & storage → Models & engines: speech model catalog with By Model and By Engine views" src="docs/screenshots/06-downloads.png" />
 </p>
 
 </details>
