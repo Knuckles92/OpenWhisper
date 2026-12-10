@@ -247,35 +247,46 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
 
     def _refresh_profile_hint(self) -> None:
         selected = self.selected_cleanup_profile_id()
+        settings = settings_manager.load_all_settings()
+        hotkeys_enabled = SettingsKey.HOTKEYS_ENABLED.read(settings)
         profile = next((p for p in self._cleanup_profiles if p.id == selected), None)
         if profile:
-            shortcut = format_hotkey_display(profile.hotkey)
+            shortcut = format_hotkey_display(profile.hotkey) if hotkeys_enabled else ""
             self.profile_hint.setText(
                 "Always uses AI cleanup · " + (f"Record with {shortcut}" if shortcut else "Click Start Recording")
             )
             self.profile_combo.setToolTip(profile.instructions)
         else:
-            self.profile_hint.setText("Uses your usual cleanup settings and standard recording shortcut.")
+            if not hotkeys_enabled:
+                self.profile_hint.setText("Uses your usual cleanup settings. Global hotkeys are off — click Start Recording.")
+            elif hasattr(self, "_standard_record_key") and not self._standard_record_key:
+                self.profile_hint.setText("Uses your usual cleanup settings. Click Start Recording to dictate.")
+            else:
+                self.profile_hint.setText("Uses your usual cleanup settings and standard recording shortcut.")
             self.profile_combo.setToolTip("Standard dictation")
         if getattr(self, "is_recording", False):
             self.profile_hint.setText(f"Recording with {profile.name if profile else 'Standard dictation'}")
         self._refresh_command_hint()
         self.load_cleanup_setting()
         if hasattr(self, "record_button"):
-            shortcut = format_hotkey_display(profile.hotkey) if profile else getattr(self, "_standard_record_key", "")
+            if not hotkeys_enabled:
+                shortcut = ""
+            else:
+                shortcut = format_hotkey_display(profile.hotkey) if profile else getattr(self, "_standard_record_key", "")
             self.record_button.set_hotkey(shortcut)
             self.stop_button.set_hotkey(shortcut)
 
     def _refresh_command_hint(self) -> None:
         settings = settings_manager.load_all_settings()
+        hotkeys_enabled = SettingsKey.HOTKEYS_ENABLED.read(settings)
         hotkeys = SettingsKey.HOTKEYS.read(settings) or {}
-        command_key = format_hotkey_display(hotkeys.get("command_mode", ""))
+        command_key = format_hotkey_display(hotkeys.get("command_mode", "")) if hotkeys_enabled else ""
         # Until an agent's lookup lands, assume the provider still works.
         ready = text_rewrite.provider_readiness(settings) is not False
         self.command_hint.setText(
             f"Command Mode · {command_key} · Select text, then say how to change it."
         )
-        self.command_hint.setVisible(bool(command_key) and ready)
+        self.command_hint.setVisible(hotkeys_enabled and bool(command_key) and ready)
         self.command_link.setText(
             "Set a Command Mode shortcut  →" if ready else "Set up Command Mode  →"
         )
@@ -283,7 +294,7 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
             "Rewrite selected text by voice" if ready
             else "Command Mode needs an AI cleanup model, even while cleanup is off"
         )
-        self.command_link.setVisible(not (command_key and ready))
+        self.command_link.setVisible(hotkeys_enabled and not (command_key and ready))
 
     def _on_agent_looked_up(self, _agent_id: str) -> None:
         self._refresh_command_hint()

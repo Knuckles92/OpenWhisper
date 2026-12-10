@@ -559,6 +559,7 @@ class HomePage(QWidget):
         change = QPushButton("Change")
         change.setObjectName("settingsChangeShortcut")
         change.clicked.connect(self._begin_shortcut_capture)
+        self.shortcut_change = change
         row.addWidget(change)
         self.shortcut_description = self.add_row(group, "Recording shortcut", "", holder)
 
@@ -864,10 +865,25 @@ class HomePage(QWidget):
     def refresh_shortcut(self, settings=None):
         if self.shortcut is None:
             return
+        settings = settings or self.dialog._settings_snapshot()
+        hotkeys_enabled = SettingsKey.HOTKEYS_ENABLED.read(settings)
         hotkey = self.dialog.current_hotkeys.get("record_toggle", "")
         if not self.shortcut._capturing:
             self.shortcut.set_hotkey(hotkey)
-        settings = settings or self.dialog._settings_snapshot()
+        self.shortcut.setEnabled(hotkeys_enabled)
+        if getattr(self, "shortcut_change", None) is not None:
+            self.shortcut_change.setEnabled(hotkeys_enabled)
+        if not hotkeys_enabled:
+            self.shortcut_description.setText(
+                "Global hotkeys are turned off. Start recording from the main "
+                "window or tray, or turn them back on in Hotkeys."
+            )
+            return
+        if not hotkey:
+            self.shortcut_description.setText(
+                "Off — click to set a shortcut, or start recording from the main window or tray."
+            )
+            return
         if resolve_recording_trigger_mode(settings) != "push_hold":
             description = "Press to start or stop dictation."
         elif resolve_recording_hands_free_latch(settings):

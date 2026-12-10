@@ -6242,6 +6242,44 @@ QPushButton#hotkeyClearButton:disabled {
     background-color: transparent;
     border-color: @slate-border-subtle;
 }
+
+QPushButton#hotkeyResetButton:disabled {
+    color: @slate-text-disabled;
+    background-color: transparent;
+    border-color: @slate-border-subtle;
+}
+
+QLineEdit#hotkeyInput[empty="true"] {
+    color: @slate-text-4;
+    border-color: @slate-border;
+    font-weight: 500;
+}
+
+QLineEdit#hotkeyInput:disabled {
+    color: @slate-text-disabled;
+    background-color: transparent;
+    border-color: @slate-border-subtle;
+}
+
+QFrame#hotkeyInstructionCard:disabled,
+QFrame#hotkeyModeCard:disabled,
+QFrame#hotkeyShortcutCard:disabled {
+    background-color: transparent;
+    border-color: @slate-border-subtle;
+}
+
+QLabel#hotkeyShortcutName:disabled,
+QLabel#hotkeyGroupTitle:disabled,
+QLabel#hotkeyShortcutDescription:disabled,
+QLabel#hotkeyInstructionText:disabled {
+    color: @slate-text-disabled;
+}
+
+QComboBox#recordModeCombo:disabled {
+    color: @slate-text-disabled;
+    background-color: transparent;
+    border-color: @slate-border-subtle;
+}
 /* personalize:S6 end */
 
 /* personalize:S7 begin (microphones) */

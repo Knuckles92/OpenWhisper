@@ -124,8 +124,13 @@ class HotkeyCaptureInput(QLineEdit):
         self.setObjectName("hotkeyInput")
         self.setReadOnly(True)
         self.setMinimumHeight(38)
-        self.setPlaceholderText("Click to set hotkey")
+        self.setPlaceholderText("Off — click to set")
         self._capture_active = False
+        self.setProperty("empty", True)
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self._sync_empty_property()
 
     def event(self, event):
         # Swallow Esc (and other shortcuts) while capturing so QDialog does
@@ -165,6 +170,10 @@ class HotkeyCaptureInput(QLineEdit):
     def set_capturing(self, capturing: bool) -> None:
         self._capture_active = capturing
         set_style_property(self, "capturing", capturing)
+        self._sync_empty_property()
+
+    def _sync_empty_property(self) -> None:
+        set_style_property(self, "empty", not self._capture_active and not bool(self.text()))
 
 
 if USE_PYNPUT_BACKEND:

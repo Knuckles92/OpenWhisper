@@ -136,6 +136,7 @@ class _Row(ReflowCard):
         self.clear = Button("Clear")
         self.clear.setObjectName("hotkeyClearButton")
         self.clear.setAccessibleName(f"Clear {binding.name} shortcut")
+        self.clear.setToolTip(f"Turn off the {binding.name} shortcut")
         fit_compact_button(self.clear, 68)
         self.add_control(self.clear)
 
@@ -146,6 +147,7 @@ class _Row(ReflowCard):
         self.detail.setText(binding.detail)
         self.field.setAccessibleName(f"{binding.name} shortcut")
         self.clear.setAccessibleName(f"Clear {binding.name} shortcut")
+        self.clear.setToolTip(f"Turn off the {binding.name} shortcut")
         if not self.field._capturing:
             self.field.set_hotkey(binding.hotkey)
         self.clear.setEnabled(bool(binding.hotkey))

@@ -383,17 +383,7 @@ class TestSettingsGeneralLayout(unittest.TestCase):
             )
             self.assertEqual(
                 set(dialog.hotkey_clear_buttons),
-                {
-                    "command_mode",
-                    "route_record",
-                    "meeting_toggle",
-                    "scratchpad_toggle",
-                    "cycle_language",
-                    "paste_last_original",
-                    "paste_walkthrough",
-                    "walkthrough",
-                    "screenshot",
-                },
+                set(dialog.hotkey_inputs),
             )
         finally:
             dialog.close()

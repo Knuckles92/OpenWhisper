@@ -669,8 +669,11 @@ _RELEASE_ACTIONS = {"record_toggle": "record_release", "command_mode": "command_
 class HotkeyManager:
     """Manages global hotkeys and keyboard event handling via pynput."""
 
-    def __init__(self, hotkeys: Dict[str, str] = None):
-        self.hotkeys = hotkeys or config.DEFAULT_HOTKEYS.copy()
+    hotkeys_enabled: bool = True
+
+    def __init__(self, hotkeys: Dict[str, str] = None, *, enabled: bool = True):
+        self.hotkeys = config.DEFAULT_HOTKEYS.copy() if hotkeys is None else dict(hotkeys)
+        self.hotkeys_enabled = bool(enabled)
         self.program_enabled = True
         self.record_mode = RecordingTriggerMode.TOGGLE
         self._debouncer = Debouncer(config.HOTKEY_DEBOUNCE_MS)
@@ -722,6 +725,14 @@ class HotkeyManager:
 
         self._setup_keyboard_hook()
 
+    def has_active_hotkeys(self) -> bool:
+        """Whether at least one standard or dynamic shortcut is currently bound."""
+        return any(bool(hotkey) for hotkey in self._all_hotkeys().values())
+
+    def hook_wanted(self) -> bool:
+        """Whether an OS keyboard hook should be installed right now."""
+        return self.hotkeys_enabled and self.has_active_hotkeys()
+
     def _forget_held_keys(self, keep_mouse: bool = False) -> None:
         def forget(hotkey: Optional[str]) -> bool:
             return not (keep_mouse and is_mouse_key(parse_hotkey(hotkey or "")[1]))
@@ -744,6 +755,15 @@ class HotkeyManager:
         # up, so those holds carry over; one released in the gap ends with
         # the next press and release.
         self._forget_held_keys(keep_mouse=True)
+        if not self.hook_wanted():
+            self.backend_available = False
+            self.backend_name = "disabled" if not self.hotkeys_enabled else "idle"
+            self.backend_error = ""
+            logger.info(
+                "Global hotkeys %s; skipping keyboard hook",
+                "disabled" if not self.hotkeys_enabled else "have no shortcuts bound",
+            )
+            return
         if is_wayland_session():
             # DISPLAY on Wayland points to XWayland. Its blocking Xlib hook
             # cannot observe native clients; use ActiveWindowHotkeyFilter.
@@ -815,9 +835,10 @@ class HotkeyManager:
         return True
 
     def _sync_mouse_listener(self) -> None:
-        """Run pynput's mouse listener only while X11 has a side button bound."""
+        """Run pynput's mouse listener only while hotkeys are enabled and X11 has a side button bound."""
         wanted = (
-            self._listener is not None
+            self.hotkeys_enabled
+            and self._listener is not None
             and not self.capture_suspended
             and mouse_shortcuts_supported()
             and any(
@@ -881,7 +902,7 @@ class HotkeyManager:
         source: str = "global",
     ) -> bool:
         """Dispatch a normalized press and return whether a hotkey matched."""
-        if self.capture_suspended:
+        if not self.hotkeys_enabled or self.capture_suspended:
             return False
 
         def matches(hotkey: Optional[str]) -> bool:
@@ -960,7 +981,7 @@ class HotkeyManager:
         ``released`` routes Carbon's and Hyprland's key-up events, which only
         hold actions act on.
         """
-        if self.capture_suspended:
+        if not self.hotkeys_enabled or self.capture_suspended:
             return
         at = time.monotonic()
         namespace, separator, item_id = action.partition(":")
@@ -1062,7 +1083,7 @@ class HotkeyManager:
 
     def _register_carbon_hotkeys(self, *, force: bool = False) -> None:
         """Register the shortcuts with the OS: Carbon on macOS, X11 grabs on Linux."""
-        if self.capture_suspended:
+        if not self.hotkeys_enabled or self.capture_suspended:
             return
         if self._carbon_registrar is None and self._x11_grabber is None:
             return
@@ -1074,6 +1095,21 @@ class HotkeyManager:
         if self._x11_grabber is not None:
             self._x11_grabber.register_hotkeys(all_hotkeys)
         self._last_registered_hotkeys = dict(all_hotkeys)
+
+    def _sync_backend_for_hotkeys(self) -> None:
+        """Install, update, or tear down OS hooks to match ``hook_wanted()``."""
+        if not self.hook_wanted():
+            self.cleanup()
+            self.backend_available = False
+            self.backend_name = "disabled" if not self.hotkeys_enabled else "idle"
+            self.backend_error = ""
+            return
+        if not getattr(self, "backend_available", False) and not is_wayland_session():
+            if self._carbon_registrar is None and self._x11_grabber is None and self._listener is None:
+                self._setup_keyboard_hook()
+                return
+        self._register_carbon_hotkeys()
+        self._sync_mouse_listener()
 
     def set_dynamic_hotkeys(
         self, namespace: str, hotkeys: Dict[str, str], callback: Callable[[str], None]
@@ -1087,11 +1123,28 @@ class HotkeyManager:
             raise ValueError(f"Unknown shortcut family: {namespace}")
         self._dynamic_callbacks[namespace] = callback
         self._dynamic_hotkeys[namespace] = dict(hotkeys)
-        self._register_carbon_hotkeys()
-        self._sync_mouse_listener()
+        self._sync_backend_for_hotkeys()
 
     def set_profile_hotkeys(self, hotkeys: Dict[str, str], callback: Callable) -> None:
         self.set_dynamic_hotkeys("profile", hotkeys, callback)
+
+    def set_hotkeys_enabled(self, enabled: bool) -> None:
+        """Enable or disable all global shortcuts, installing or removing OS hooks."""
+        enabled = bool(enabled)
+        if enabled == self.hotkeys_enabled:
+            return
+        self.hotkeys_enabled = enabled
+        self._pressed_main_keys.clear()
+        self._pressed_modifiers.clear()
+        self._forget_held_keys()
+        if self.hook_wanted():
+            self._setup_keyboard_hook()
+        else:
+            self.cleanup()
+            self.backend_available = False
+            self.backend_name = "disabled" if not self.hotkeys_enabled else "idle"
+            self.backend_error = ""
+        logger.info("Global hotkeys %s", "enabled" if enabled else "disabled")
 
     def set_capture_suspended(self, suspended: bool) -> None:
         self.capture_suspended = suspended
@@ -1099,7 +1152,7 @@ class HotkeyManager:
         self._pressed_modifiers.clear()
         self._forget_held_keys()
         if self._carbon_registrar is not None:
-            if suspended:
+            if suspended or not self.hotkeys_enabled:
                 self._carbon_registrar.unregister_all()
                 self._last_registered_hotkeys = None
             else:
@@ -1108,7 +1161,7 @@ class HotkeyManager:
                 self._last_registered_hotkeys = dict(all_hotkeys)
         if self._x11_grabber is not None:
             # A shortcut field must receive the keys the user presses.
-            if suspended:
+            if suspended or not self.hotkeys_enabled:
                 self._x11_grabber.unregister_all()
                 self._last_registered_hotkeys = None
             else:
@@ -1188,7 +1241,7 @@ class HotkeyManager:
             self._setup_keyboard_hook()
             if self.backend_available:
                 logger.info("Keyboard hook re-registered successfully")
-            else:
+            elif self.hook_wanted():
                 logger.warning(
                     "Keyboard hook remains unavailable: %s", self.backend_error
                 )
@@ -1200,8 +1253,7 @@ class HotkeyManager:
         self.hotkeys.update(new_hotkeys)
         # Carbon hotkeys are registered with the OS, not matched live, so the
         # new combos must be re-registered. (pynput matches self.hotkeys live.)
-        self._register_carbon_hotkeys()
-        self._sync_mouse_listener()
+        self._sync_backend_for_hotkeys()
         logger.info("Hotkeys updated successfully")
 
     def cleanup(self):
