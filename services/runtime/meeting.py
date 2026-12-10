@@ -2392,10 +2392,18 @@ class MeetingRuntime(QObject):
             self.meeting_status_update.emit("No meeting selected")
             return None
         try:
+            import os
             from meeting.content import fallback_meeting_title
             from meeting.export.markdown import export_markdown
-            from meeting.export.transcript_txt import export_transcript_txt
+            from meeting.export.transcript_txt import (
+                export_transcript_txt,
+                participant_names,
+            )
             from meeting.stored import stored_state_dict
+            from meeting.time_utils import (
+                format_meeting_duration,
+                format_meeting_started_at,
+            )
 
             repo = self._repository()
             meeting = repo.get_meeting(target_id)
@@ -2468,9 +2476,42 @@ class MeetingRuntime(QObject):
                         "tooltip": "Timestamped speaker transcript",
                     },
                 ]
+            spool_raw = str(meeting.get("spool_dir") or "").strip()
+            spool_dir = (
+                os.path.abspath(spool_raw)
+                if spool_raw and os.path.isdir(os.path.abspath(spool_raw))
+                else ""
+            )
+            status = str(meeting.get("status") or "").lower()
+            is_local = not meeting.get("origin_device_id")
+            can_edit = status in {"ended", "failed", "canceled"} and is_local
+            web_available = status not in {"active", "paused", "ending"}
+            has_annotation = False
+            if is_local:
+                try:
+                    from services.storage import annotations as record_annotations
+
+                    ann = record_annotations.get_annotation("meeting", target_id)
+                    has_annotation = bool(ann.get("exists"))
+                except Exception:
+                    logger.debug(
+                        "Could not read meeting annotation for %s",
+                        target_id,
+                        exc_info=True,
+                    )
             return {
                 "meeting_id": target_id,
                 "title": fallback_meeting_title(meeting),
+                "ref": str(meeting.get("ref") or "").strip(),
+                "started_at": format_meeting_started_at(meeting.get("started_at")),
+                "duration": format_meeting_duration(meeting),
+                "participants": participant_names(state),
+                "segment_count": len(segments),
+                "spool_dir": spool_dir,
+                "can_edit": can_edit,
+                "can_annotate": is_local,
+                "has_annotation": has_annotation,
+                "web_available": web_available,
                 "pages": pages,
             }
         except Exception as exc:
