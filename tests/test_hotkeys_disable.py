@@ -8,7 +8,7 @@ import tempfile
 import time
 from contextlib import ExitStack
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -16,12 +16,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtGui import QKeyEvent
-from PyQt6.QtWidgets import QApplication
 
-from config import config
 from services.input import _hotkey_pynput
 from services.input import _keyboard_hook_win as native_win
-from services.input.hotkey_manager import format_hotkey_display
+from services.input.hotkey_manager import USE_PYNPUT_BACKEND, format_hotkey_display
 from services.runtime.hotkeys import HotkeyRuntime
 from services.settings import SettingsKey, SettingsManager
 from tests.test_keyboard_hook_win import User32
@@ -237,6 +235,7 @@ def test_windows_backend_removes_hook_when_all_shortcuts_cleared(windows_backend
 
 
 def test_pynput_backend_skips_hooks_when_disabled_or_cleared(monkeypatch):
+    monkeypatch.setattr(_hotkey_pynput.sys, "platform", "linux")
     monkeypatch.setattr(_hotkey_pynput, "is_wayland_session", lambda: False)
     started = []
 
@@ -285,6 +284,10 @@ def test_pynput_backend_skips_hooks_when_disabled_or_cleared(monkeypatch):
         manager.cleanup()
 
 
+@pytest.mark.skipif(
+    not USE_PYNPUT_BACKEND,
+    reason="ActiveWindowHotkeyFilter is only defined for the pynput backend",
+)
 def test_active_window_hotkey_filter_ignores_keys_when_disabled():
     from services.runtime.hotkeys import ActiveWindowHotkeyFilter
 

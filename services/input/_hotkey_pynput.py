@@ -1108,6 +1108,12 @@ class HotkeyManager:
             if self._carbon_registrar is None and self._x11_grabber is None and self._listener is None:
                 self._setup_keyboard_hook()
                 return
+            if self._carbon_registrar is not None:
+                self._register_carbon_hotkeys()
+                self.backend_available = True
+                self.backend_name = "carbon"
+                self.backend_error = ""
+                return
         self._register_carbon_hotkeys()
         self._sync_mouse_listener()
 
