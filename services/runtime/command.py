@@ -400,7 +400,7 @@ class CommandRuntime:
         if job is not None and resolve_app_context_read_text(settings):
             try:
                 context_block = focus_context.prompt_block(
-                    job.snapshot(timeout=config.CONTEXT_CAPTURE_DEADLINE_S)
+                    job.text_snapshot(timeout=config.CONTEXT_CAPTURE_DEADLINE_S)
                 )
             except Exception:
                 logger.warning("Caret context unavailable", exc_info=True)
