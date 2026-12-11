@@ -15,7 +15,6 @@ from pathlib import Path
 
 import pytest
 
-
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_SCRIPT = ROOT / "scripts" / "build_installer_macos.sh"
 SPEC = ROOT / "OpenWhisper.spec"
@@ -242,7 +241,10 @@ def test_macos_build_script_enforces_host_and_artifact_contract():
     outside = script
     for block in notarized:
         outside = outside.replace(block, "")
-    assert not re.search(r"(^|\n)\s*spctl\b", outside)
+    # The fresh verification runner independently checks both stapled products.
+    verify = outside.split('if [[ "${MACOS_REQUIRE_SIGNING:-}" == true ]]; then')[1].split("\nfi")[0]
+    assert verify.count("spctl --assess") == 2
+    assert not re.search(r"(^|\n)\s*spctl\b", outside.replace(verify, ""))
     assert sum("spctl --assess" in block for block in notarized) == 2
     assert "lipo -archs" in script
     assert 'version_newer "$minos" "$MIN_OS"' in script
@@ -267,13 +269,22 @@ def test_release_workflow_includes_macos_arm64_dmg():
     qualification = (ROOT / ".github/workflows/qualify-release.yml").read_text(encoding="utf-8")
     assert 'gh release upload "$RELEASE_TAG" release/* --clobber' in qualification
     assert "check_release_qualification.py" in qualification
-    macos = workflow.split("\n  macos:")[1].split("\n  bundle:")[0]
-    # Signing is opt-in: the credentials step runs only when both secrets
-    # exist, and the keychain and key are removed whatever happens.
-    assert "if: env.MACOS_CERTIFICATE_P12 != '' && env.MACOS_NOTARY_KEY_P8 != ''" in macos
-    assert "${{ secrets.MACOS_CERTIFICATE_P12 }}" in macos
+    macos = workflow.split("\n  macos-sign:")[1].split("\n  macos:")[0]
+    before, signing = macos.split("      - name: Validate and import macOS signing credentials\n")
+    signing, after = signing.split("      - name: Sign and package without executing the apps\n")
+    for name in _SIGNING_SECRETS:
+        reference = "${{ secrets." + name + " }}"
+        assert reference in signing and workflow.count(reference) == 1
+    assert "environment: macos-signing" in before
+    assert "github.ref == 'refs/heads/main' && needs.source.outputs.commit == github.sha" in before
+    assert "persist-credentials: false" in before
+    assert "--package-frozen" in after
+    assert "--verify-dmg" not in macos and "uv sync" not in macos
+    assert "needs: [source, macos-sign]" in workflow
+    assert "needs: [source, macos-freeze]" in macos
     assert 'echo "OPENWHISPER_MACOS_CODESIGN_IDENTITY=$identity"' in macos
     assert "security delete-keychain" in macos and "if: always()" in macos
+    assert 'rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/notary-key.p8"' in after
     assert "APPLE_ID" not in workflow
 
 
@@ -306,25 +317,43 @@ _SIGNING_SECRETS = (
     ("all", True, False),
     ("", False, True),
     ("", True, True),
+    ("wrong-identity", True, False),
+    ("bad-notary", True, False),
     *((name, False, False) for name in _SIGNING_SECRETS),
 ])
-def test_signing_preflight_prevents_silent_adhoc_fallback(missing, required, succeeds):
+def test_signing_preflight_prevents_silent_adhoc_fallback(tmp_path, missing, required, succeeds):
     workflow = WORKFLOW.read_text(encoding="utf-8")
-    macos = workflow.split("\n  macos:")[1].split("\n  bundle:")[0]
+    macos = workflow.split("\n  macos-sign:")[1].split("\n  macos:")[0]
     assert "MACOS_REQUIRE_SIGNING: ${{ vars.MACOS_REQUIRE_SIGNING }}" in macos
-    step = macos.split("      - name: Validate macOS signing configuration\n")[1]
+    step = macos.split("      - name: Validate and import macOS signing credentials\n")[1]
     script = textwrap.dedent(step.split("        run: |\n")[1].split("      - name:")[0])
+    # Exercise the entire step without touching a real keychain or Apple account.
+    stubs = """
+    security() {
+        if [[ "$1" == find-identity && "$MISSING" != wrong-identity ]]; then
+            echo '1) ABC "Developer ID Application: Example (TEAM)"'
+        fi
+    }
+    openssl() { echo test-password; }
+    xcrun() {
+        [[ "$1 $2 $3" == "notarytool history --key" && -s "$4" && "$MISSING" != bad-notary ]]
+    }
+    """
     env = {**os.environ, **dict.fromkeys(_SIGNING_SECRETS, "test-secret-value")}
+    env.update(RUNNER_TEMP=".", GITHUB_ENV="build-env", MISSING=missing)
+    env["MACOS_CERTIFICATE_P12"] = env["MACOS_NOTARY_KEY_P8"] = "dGVzdA=="
     for name in _SIGNING_SECRETS:
         if missing in (name, "all"):
             env[name] = ""
     env["MACOS_REQUIRE_SIGNING"] = "true" if required else "false"
     result = subprocess.run(
-        [_bash(), "-euo", "pipefail", "-c", script], env=env,
+        [_bash(), "-euo", "pipefail", "-c", stubs + script], env=env, cwd=tmp_path,
         capture_output=True, text=True, timeout=10, check=False,
     )
     assert (result.returncode == 0) is succeeds, result.stdout + result.stderr
     assert "test-secret-value" not in result.stdout + result.stderr
+    assert (tmp_path / "build-env").exists() is (succeeds and not missing)
+    assert not (tmp_path / "developer-id.p12").exists()
     if missing == "all" and not required:
         assert "::warning::Ad-hoc preview" in result.stdout
 
@@ -366,6 +395,60 @@ def test_frozen_macos_install_channel_is_notify_only():
         release,
         platform_name="darwin",
     )
+
+
+@pytest.mark.parametrize("ref,tag,allowed", [
+    ("refs/heads/main", "", True),
+    ("refs/heads/main", "v2.9.10", True),
+    ("refs/heads/main", "refs/pull/1/head", False),
+    ("refs/heads/main", "feature", False),
+    ("refs/tags/v2.9.10", "", False),
+    ("refs/heads/other", "v2.9.10", False),
+])
+def test_dispatch_ref_filter(ref, tag, allowed):
+    import yaml
+
+    workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    steps = workflow["jobs"]["source"]["steps"]
+    result = subprocess.run(
+        [_bash(), "-e", "-c", steps[0]["run"]], capture_output=True, check=False, timeout=10,
+        env={**os.environ, "GITHUB_REF": ref, "RELEASE_TAG": tag},
+    )
+    assert (result.returncode == 0) is allowed
+    assert 'if [[ "$commit" != "$GITHUB_SHA" ]]' in steps[2]["run"]
+
+
+def test_bundle_signing_is_inside_out_without_executing_binaries(tmp_path, monkeypatch):
+    from scripts.sign_macos_bundle import signing_order
+
+    app = tmp_path / "OpenWhisper.app"
+    framework = app / "Contents" / "Frameworks" / "Python.framework"
+    framework.mkdir(parents=True)
+    binary = framework / "Python"
+    binary.write_bytes(bytes.fromhex("cffaedfe"))
+    (framework / "Info.plist").write_text("metadata", encoding="utf-8")
+    calls = []
+
+    def fake_file(args, **kwargs):
+        calls.append(args)
+        return "Mach-O 64-bit arm64"
+
+    monkeypatch.setattr(subprocess, "check_output", fake_file)
+    assert list(signing_order(app)) == [binary.resolve(), framework.resolve(), app.resolve()]
+    assert calls == [["/usr/bin/file", "-b", str(binary.resolve())]]
+
+
+def test_bundle_signing_refuses_external_symlink(tmp_path):
+    from scripts.sign_macos_bundle import signing_order
+
+    app = tmp_path / "Test.app"
+    app.mkdir()
+    try:
+        (app / "external").symlink_to(tmp_path / "outside")
+    except OSError:
+        pytest.skip("This account cannot create symlinks")
+    with pytest.raises(ValueError, match="escapes"):
+        list(signing_order(app))
 
 
 def test_release_workflow_supports_documented_setup_only_recovery():

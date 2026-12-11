@@ -31,12 +31,20 @@ jobs:
     runs-on: ubuntu-22.04
     outputs:
       commit: ${{ steps.source.outputs.commit }}
+      version: ${{ steps.source.outputs.version }}
       ci_mode: ${{ steps.source.outputs.ci_mode }}
       ci_run_id: ${{ steps.source.outputs.ci_run_id }}
     steps:
+      - name: Check release source before checkout
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          [[ -z "$RELEASE_TAG" || "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ inputs.release_tag || github.sha }}
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+          persist-credentials: false
       - id: source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -45,9 +53,15 @@ jobs:
           CHECK_TAG: ${{ github.ref_type == 'tag' || inputs.release_tag != '' }}
         run: |
           commit="$(git rev-parse HEAD)"
+          if [[ "$commit" != "$GITHUB_SHA" ]]; then
+            echo "::error::Only the exact main commit selected at dispatch may be signed. Check the release tag."
+            exit 1
+          fi
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          version="$(python3 -c 'import _version; print(_version.__version__)')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           if [[ "$CHECK_TAG" == "true" ]]; then
-            version="$(python3 -c 'import _version; print(_version.__version__)')"
             test "v$version" = "$RELEASE_TAG"
           fi
           python3 - "$commit" >> "$GITHUB_OUTPUT" <<'PY'
@@ -578,22 +592,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  macos:
-    name: macOS DMG (Apple Silicon)
+  macos-freeze:
+    name: Freeze and test both macOS apps without credentials
     needs: [source]
     runs-on: macos-15
     timeout-minutes: 150
-    env:
-      # Optional. With all five set the DMG is Developer ID signed, notarized
-      # and stapled; without them it stays ad-hoc signed and unnotarized.
-      MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-      MACOS_NOTARY_KEY_P8: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
-      MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
-      MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
-      # Set this repository variable to true once Developer ID is configured
-      # to prevent later releases from falling back to a new ad-hoc identity.
-      MACOS_REQUIRE_SIGNING: ${{ vars.MACOS_REQUIRE_SIGNING }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -624,10 +627,71 @@ jobs:
         run: |
           uv sync --frozen --no-default-groups --group build
           uv pip check
-      # Keeping full + client on one Apple Silicon runner preserves headroom
-      # under GitHub's 5-runner macOS concurrency cap alongside CI shards.
-      - name: Validate macOS signing configuration
+      - name: Freeze apps and preserve framework symlinks
         run: |
+          ./scripts/build_installer_macos.sh --clean --skip-dmg
+          tar -czf "$RUNNER_TEMP/full.tgz" -C dist OpenWhisper.app
+          ./scripts/build_installer_macos.sh --edition client --skip-dmg
+          tar -czf "$RUNNER_TEMP/client.tgz" -C dist OpenWhisper.app
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: frozen-macos-apps
+          path: |
+            ${{ runner.temp }}/full.tgz
+            ${{ runner.temp }}/client.tgz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: frozen-health-macos
+          path: build/release-health*.json
+          if-no-files-found: ignore
+
+  macos-sign:
+    name: Sign macOS apps from ${{ needs.source.outputs.commit }}
+    needs: [source, macos-freeze]
+    if: github.ref == 'refs/heads/main' && needs.source.outputs.commit == github.sha
+    environment: macos-signing
+    runs-on: macos-15
+    timeout-minutes: 300
+    env:
+      OPENWHISPER_RELEASE_VERSION: ${{ needs.source.outputs.version }}
+      MACOS_REQUIRE_SIGNING: ${{ vars.MACOS_REQUIRE_SIGNING }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/build_installer_macos.sh
+            scripts/sign_macos_bundle.py
+            installer/macos/OpenWhisper.entitlements
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: frozen-macos-apps
+          path: ${{ runner.temp }}/frozen
+      - name: Unpack apps before importing credentials
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          for edition in full client; do
+            mkdir "$RUNNER_TEMP/$edition"
+            tar -xzf "$RUNNER_TEMP/frozen/$edition.tgz" -C "$RUNNER_TEMP/$edition" OpenWhisper.app
+          done
+      - name: Validate and import macOS signing credentials
+        # Keep raw credentials out of checkout, dependency installation and builds.
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_NOTARY_KEY_P8: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          umask 077
           configured=0
           for name in MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD \
             MACOS_NOTARY_KEY_P8 MACOS_NOTARY_KEY_ID MACOS_NOTARY_ISSUER; do
@@ -643,10 +707,9 @@ jobs:
               exit 1
             fi
             echo "::warning::Ad-hoc preview: users may need to grant Accessibility access again after updates. Configure Developer ID signing and set MACOS_REQUIRE_SIGNING=true for permission continuity."
+            exit 0
           fi
-      - name: Import Developer ID signing and notary credentials
-        if: env.MACOS_CERTIFICATE_P12 != '' && env.MACOS_NOTARY_KEY_P8 != ''
-        run: |
+
           keychain="$RUNNER_TEMP/openwhisper-signing.keychain-db"
           keychain_password="$(openssl rand -hex 24)"
           security create-keychain -p "$keychain_password" "$keychain"
@@ -660,34 +723,70 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           identity="$(security find-identity -v -p codesigning "$keychain" \
             | awk -F'"' '/Developer ID Application/ { print $2; exit }')"
-          test -n "$identity"
+          if [[ -z "$identity" ]]; then
+            echo "::error::No valid Developer ID Application identity found in the imported PKCS#12."
+            exit 1
+          fi
           key="$RUNNER_TEMP/notary-key.p8"
           printf '%s' "$MACOS_NOTARY_KEY_P8" | base64 --decode >"$key"
+          # Verify team API access before signing either edition.
+          xcrun notarytool history --key "$key" --key-id "$MACOS_NOTARY_KEY_ID" \
+            --issuer "$MACOS_NOTARY_ISSUER" >/dev/null
           {
             echo "OPENWHISPER_MACOS_CODESIGN_IDENTITY=$identity"
             echo "OPENWHISPER_MACOS_NOTARY_KEY=$key"
             echo "OPENWHISPER_MACOS_NOTARY_KEY_ID=$MACOS_NOTARY_KEY_ID"
             echo "OPENWHISPER_MACOS_NOTARY_ISSUER=$MACOS_NOTARY_ISSUER"
           } >>"$GITHUB_ENV"
-      - name: Build and verify DMG
-        # Developer ID signed and notarized when the step above imported
-        # credentials; ad-hoc signed and unnotarized otherwise.
+      - name: Sign and package without executing the apps
         run: |
-          ./scripts/build_installer_macos.sh --clean
-          ./scripts/build_installer_macos.sh --edition client
+          mkdir dist
+          for edition in full client; do
+            mv "$RUNNER_TEMP/$edition/OpenWhisper.app" dist/
+            ./scripts/build_installer_macos.sh --package-frozen --edition "$edition"
+            mv dist/OpenWhisper.app "$RUNNER_TEMP/$edition/"
+          done
       - name: Remove signing credentials
         if: always()
         run: |
           security delete-keychain "$RUNNER_TEMP/openwhisper-signing.keychain-db" 2>/dev/null || true
-          rm -f "$RUNNER_TEMP/notary-key.p8"
+          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/notary-key.p8"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: packaged-macos
+          path: installer/Output/OpenWhisper-*-macos-arm64.dmg
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  macos:
+    name: Verify installed macOS apps without credentials
+    needs: [source, macos-sign]
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: packaged-macos
+          path: installer/Output
+      - name: Test installations on a fresh runner
+        env:
+          OPENWHISPER_RELEASE_VERSION: ${{ needs.source.outputs.version }}
+          MACOS_REQUIRE_SIGNING: ${{ vars.MACOS_REQUIRE_SIGNING }}
+        run: |
+          sudo ifconfig lo0 alias 127.0.0.2 netmask 255.255.255.255 up
+          ./scripts/build_installer_macos.sh --verify-dmg
+          ./scripts/build_installer_macos.sh --verify-dmg --edition client
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: frozen-health-macos
+          name: installed-health-macos
           path: |
-            build/release-health.json
             build/installed-release-health.json
-            build/release-health-client.json
             build/installed-release-health-client.json
           if-no-files-found: ignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
