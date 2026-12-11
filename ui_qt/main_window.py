@@ -649,6 +649,9 @@ class MainWindow(QMainWindow):
         main_area_layout.setSpacing(0)
 
         self.tabbed_content = TabbedContentWidget()
+        if sys.platform == "darwin":
+            # Refit when the signing notice appears, rewraps or is dismissed.
+            self.tabbed_content.installEventFilter(self._page_watcher)
         self.quick_record_tab = QuickRecordTab()
 
         self.tabbed_content.add_tab(self.quick_record_tab, "Quick Record")
