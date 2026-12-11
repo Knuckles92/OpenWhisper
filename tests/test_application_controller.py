@@ -5,6 +5,7 @@ import importlib
 import logging
 import sys
 import tempfile
+import threading
 import time
 import types
 from contextlib import contextmanager
@@ -305,7 +306,7 @@ class FakeStreamingTranscriber:
     def feed_audio(self, _audio):
         pass
 
-    def start_streaming(self, sample_rate, callback):
+    def start_streaming(self, sample_rate, callback, *, wait_for_host=None):
         self.started = True
         self.sample_rate = sample_rate
         self.callback = callback
@@ -327,7 +328,7 @@ class FakeNativeStreamingTranscriber:
     def feed_audio(self, _audio):
         pass
 
-    def start_streaming(self, sample_rate, callback):
+    def start_streaming(self, sample_rate, callback, *, wait_for_host=None):
         self.started = True
         self.sample_rate = sample_rate
         self.callback = callback
@@ -1637,37 +1638,154 @@ class TestApplicationController:
             for status in controller.ui_controller.statuses
         )
 
-    @pytest.mark.parametrize("outcome", ["saved", "canceled", "start_failed", "updating"])
-    def test_remote_capture_reservation_lasts_through_history(self, outcome):
+    @pytest.fixture
+    def delayed_remote(self):
         controller = self._create_controller()
+        controller._streaming_enabled = False
         backend = controller.current_backend
         backend.is_remote = True
         backend.should_cancel = False
-        backend.reserve_recording = Mock(return_value="capture-1")
-        backend.release_recording = Mock()
-        controller._streaming_enabled = False
-        if outcome == "updating":
-            backend.reserve_recording.side_effect = RuntimeError("Host is preparing an update")
+        backend.timing_mark = lambda: None
+        backend.transcribe = Mock(return_value="saved text")
+        entered, reply, released = threading.Event(), threading.Event(), threading.Event()
+
+        def reserve():
+            entered.set()
+            assert reply.wait(5)
+            return backend.host_reply()
+
+        backend.host_reply = Mock(return_value="capture-1")
+        backend.reserve_recording = reserve
+        backend.release_recording = Mock(side_effect=lambda _id: released.set())
         start = controller.recorder.start_recording
-        controller.recorder.start_should_fail = outcome == "start_failed"
 
         def start_capture():
-            backend.reserve_recording.assert_called_once_with()
+            # Exercise an in-flight request even when the microphone fails.
+            assert entered.wait(3)
             return start()
 
-        controller.recorder.start_recording = Mock(side_effect=start_capture)
-        assert controller.start_recording() is (outcome in ("saved", "canceled"))
-        if outcome == "updating":
-            controller.recorder.start_recording.assert_not_called()
+        controller.recorder.start_recording = start_capture
+        try:
+            yield controller, reply, released
+        finally:
+            reply.set()
+
+    @pytest.mark.parametrize("refused", [False, True])
+    def test_remote_capture_starts_before_reply_and_waits_to_decode(self, delayed_remote, refused):
+        controller, reply, _ = delayed_remote
+        backend = controller.current_backend
+        if refused:
+            backend.host_reply.side_effect = RuntimeError("Host is preparing an update")
+        assert controller.start_recording()
+        assert controller.recorder.is_recording and controller.ui_controller.is_recording
+        controller.stop_recording()
+        assert not controller.ui_controller.is_recording
+        assert controller.transcription_runtime.has_active_job
+        pending = []
+        controller.persistence_executor.submit = lambda fn, *args: pending.append((fn, args))
+        finish, args = controller.executor.submissions.pop()
+        waiting = threading.Event()
+        ready = controller.transcription_runtime._remote_recording.ready
+        wait = ready.wait
+
+        def wait_for_reply():
+            waiting.set()
+            return wait(5)
+
+        with patch.object(ready, "wait", wait_for_reply):
+            worker = threading.Thread(target=finish, args=args)
+            worker.start()
+            try:
+                assert waiting.wait(3)
+                backend.transcribe.assert_not_called()
+            finally:
+                reply.set()
+                worker.join(5)
+        assert not worker.is_alive()
+        backend.release_recording.assert_not_called()
+        save, args = pending.pop()
+        save(*args)
+        assert not controller.transcription_runtime.has_active_job
+        entry = self.history_manager.entries[0]
+        if refused:
+            backend.transcribe.assert_not_called()
+            assert entry["entry_kind"] == FAILED_RECORDING_KIND
+            assert any("Host is preparing an update" in s for s in controller.ui_controller.statuses)
             backend.release_recording.assert_not_called()
-            return
-        if outcome == "saved":
+        else:
+            backend.transcribe.assert_called_once()
+            assert entry["text"] == "saved text"
+            backend.release_recording.assert_called_once_with("capture-1")
+
+    def test_remote_timeout_notifies_while_recording_locally(self, delayed_remote):
+        controller, reply, _ = delayed_remote
+        backend = controller.current_backend
+        backend.host_reply.side_effect = RuntimeError("Remote host timed out")
+        notified = threading.Event()
+        controller.notice_requested.connect(lambda *_: notified.set())
+        assert controller.start_recording()
+        reply.set()
+        assert notified.wait(3)
+        assert controller.recorder.is_recording and controller.ui_controller.is_recording
+        assert "recording locally" in controller.ui_controller.notices[-1][0]
+        controller.cancel()
+        backend.transcribe.assert_not_called()
+        backend.release_recording.assert_not_called()
+        assert not self.history_manager.entries
+
+    def test_older_remote_host_without_reservations_allows_audio(self, delayed_remote):
+        controller, reply, _ = delayed_remote
+        backend = controller.current_backend
+        backend.host_reply.return_value = ""
+        reply.set()
+        assert controller.start_recording()
+        recording = controller.transcription_runtime._remote_recording
+        assert recording.ready.wait(3) and recording.wait_for_host()
+        controller.stop_recording()
+        finish, args = controller.executor.submissions.pop()
+        finish(*args)
+        backend.transcribe.assert_called_once()
+        backend.release_recording.assert_not_called()
+
+    @pytest.mark.parametrize("outcome", ["canceled", "start_failed", "shutdown", "canceled_after_stop"])
+    def test_late_remote_reply_releases_abandoned_capture(self, delayed_remote, outcome):
+        controller, reply, released = delayed_remote
+        runtime = controller.transcription_runtime
+        backend = controller.current_backend
+        controller.recorder.start_should_fail = outcome == "start_failed"
+        assert controller.start_recording() is (outcome != "start_failed")
+        if outcome == "canceled":
+            runtime.cancel()
+        elif outcome == "shutdown":
+            runtime.begin_shutdown()
+        elif outcome == "canceled_after_stop":
             controller.stop_recording()
-            backend.release_recording.assert_not_called()
-            controller._on_transcription_complete("saved text")
-        elif outcome == "canceled":
-            controller.transcription_runtime.cancel()
+            runtime.cancel()
+            finish, args = controller.executor.submissions.pop()
+            finish(*args)
+        assert not runtime.has_active_job
+        backend.release_recording.assert_not_called()
+        reply.set()
+        assert released.wait(3)
         backend.release_recording.assert_called_once_with("capture-1")
+        backend.transcribe.assert_not_called()
+        assert not self.history_manager.entries
+
+    def test_canceled_remote_start_cannot_replace_next_reservation(self, delayed_remote):
+        controller, reply, _ = delayed_remote
+        backend = controller.current_backend
+        backend.host_reply.side_effect = ["first", "second"]
+        controller.toggle_recording()
+        controller.cancel()
+        controller.toggle_recording()
+        assert controller.recorder.is_recording
+        current = controller.transcription_runtime._remote_recording
+        reply.set()
+        assert current.ready.wait(3)
+        assert current.recording_id == "second"
+        backend.release_recording.assert_called_once_with("first")
+        controller.cancel()
+        assert [c.args[0] for c in backend.release_recording.call_args_list] == ["first", "second"]
 
     def test_host_update_reservation_protects_local_recording_and_processing(self):
         controller = self._create_controller()

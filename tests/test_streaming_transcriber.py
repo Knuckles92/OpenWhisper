@@ -134,6 +134,40 @@ def _native(backend, interval=0.75):
     return preview
 
 
+@pytest.mark.parametrize("native", [True, False])
+@pytest.mark.parametrize("accepted", [True, False])
+def test_preview_buffers_opening_audio_until_remote_reply(native, accepted):
+    waiting, reply, decoded = threading.Event(), threading.Event(), threading.Event()
+
+    def wait_for_host():
+        waiting.set()
+        return reply.wait(3) and accepted
+
+    backend = _Stream()
+    backend.model = _Decoder()
+    preview = NativeStreamingTranscriber(backend) if native else StreamingTranscriber(backend)
+    preview.start_streaming(config.SAMPLE_RATE, lambda *_: decoded.set(), wait_for_host=wait_for_host)
+    worker = preview.worker_thread
+    try:
+        assert waiting.wait(3)
+        preview.feed_audio(_tone(3))
+        assert not backend.calls and not backend.model.calls
+    finally:
+        reply.set()
+    if accepted:
+        assert decoded.wait(3)
+    else:
+        worker.join(3)
+        assert not worker.is_alive()
+    text = _drained(preview)
+    if not accepted:
+        assert not text and not backend.calls and not backend.model.calls
+    elif native:
+        assert backend.calls[0][1] == 3 * config.WHISPER_TARGET_SAMPLE_RATE
+    else:
+        assert backend.model.calls[0][0] == 3 * config.WHISPER_TARGET_SAMPLE_RATE
+
+
 def test_native_stream_pushes_each_interval_and_finishes_on_stop():
     stream = _Stream()
     preview = _native(stream)

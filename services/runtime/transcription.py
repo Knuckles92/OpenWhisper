@@ -8,7 +8,7 @@ import os
 import sys
 import threading
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 
 from config import config
 from services.audio import audio_player
@@ -154,6 +154,21 @@ EMPTY_PREVIEW_FALLBACK_MESSAGE = (
 )
 
 
+@dataclasses.dataclass
+class _RemoteRecording:
+    """One capture's host reply. Only decoder workers wait for it."""
+
+    backend: Any
+    ready: threading.Event = dataclasses.field(default_factory=threading.Event)
+    # None until accepted. Older hosts accept without issuing an ID ("").
+    recording_id: str | None = None
+    error: str = ""
+
+    def wait_for_host(self) -> bool:
+        self.ready.wait()
+        return self.recording_id is not None
+
+
 class TranscriptionRuntime:
     """Owns recording flow and transcription job orchestration."""
 
@@ -193,7 +208,8 @@ class TranscriptionRuntime:
         # Copy buttons. Set per job after the slot is claimed.
         self._deliver_to_clipboard = True
         self._retry_entry_id: Optional[str] = None
-        self._remote_recording: Optional[Tuple[Any, Any]] = None
+        self._remote_recording: _RemoteRecording | None = None
+        self._reservation_lock = threading.Lock()
         self._remote_retry_exhausted = False
         self._recording_profile = None
         self._profile_settings: Optional[Dict[str, Any]] = None
@@ -294,6 +310,7 @@ class TranscriptionRuntime:
 
     def begin_shutdown(self) -> None:
         self._cancel_requested.set()
+        self._release_remote_recording()
         if self._write_up_cancel is not None:
             self._write_up_cancel.set()
         self._discard_echo_capture()
@@ -680,19 +697,17 @@ class TranscriptionRuntime:
         except Exception:
             logger.warning("Could not stop playback before recording", exc_info=True)
         backend = self.controller.current_backend
-        if backend is not None and getattr(backend, "is_remote", False) is True:
-            reserve_recording = getattr(backend, "reserve_recording", None)
-            if callable(reserve_recording):
-                try:
-                    recording_id = reserve_recording()
-                except RuntimeError as exc:
-                    message = str(exc)
-                    self.controller.status_update.emit(message)
-                    self._notify(message)
-                    return False
-                if recording_id:
-                    self._remote_recording = (backend, recording_id)
+        recording = None
         try:
+            if (getattr(backend, "is_remote", False) is True
+                    and callable(getattr(backend, "reserve_recording", None))):
+                recording = _RemoteRecording(backend)
+                with self._job_lock:
+                    self._remote_recording = recording
+                threading.Thread(
+                    target=self._reserve_remote_recording, args=(recording,),
+                    name="remote-recording-begin", daemon=True,
+                ).start()
             started = (self.controller.recorder.start_recording(prepared_journal=prepared_journal)
                        if prepared_journal is not None else self.controller.recorder.start_recording())
         except Exception:
@@ -725,13 +740,17 @@ class TranscriptionRuntime:
         self.controller.ui_controller.main_window.clear_partial_transcription()
         # The reference begins at the live microphone, after any saved prefix.
         echo_capture_active = prepared_journal is None and self._start_echo_capture(settings)
-        self.controller.streaming_runtime.start_streaming_session(show_overlay=mode != JobMode.WALKTHROUGH)
+        # Keep buffering the opening words for preview while the host replies.
+        gate = {"wait_for_host": recording.wait_for_host} if recording else {}
+        self.controller.streaming_runtime.start_streaming_session(
+            show_overlay=mode != JobMode.WALKTHROUGH, **gate,
+        )
         if mode != JobMode.WALKTHROUGH and not echo_capture_active:
             # A walkthrough is decoded section by section once it stops,
             # never as one recording, so early windows would be wasted.
             # When echo cancellation is active, the saved WAV is cleaned
             # after stop, so early raw-mic windows would not match it.
-            self._incremental.start(self.controller, recognition=self._job.recognition)
+            self._incremental.start(self.controller, recognition=self._job.recognition, **gate)
         self.controller.recording_state_changed.emit(True)
         publish_event(
             event_catalog.RECORDING_STARTED, event_catalog.recording_started(self._job)
@@ -769,14 +788,46 @@ class TranscriptionRuntime:
             target=backend.prepare_for_transcription, name="engine-prepare", daemon=True,
         ).start()
 
-    def _release_remote_recording(self) -> None:
-        recording, self._remote_recording = self._remote_recording, None
-        if recording is not None:
-            backend, recording_id = recording
-            backend.release_recording(recording_id)
+    def _reserve_remote_recording(self, recording: _RemoteRecording) -> None:
+        # A delayed worker must never replace a newer capture's reservation.
+        # Only these workers take this lock, never a shortcut or the Qt thread.
+        with self._reservation_lock:
+            if recording.ready.is_set():
+                return  # canceled before this worker ran
+            try:
+                recording_id = recording.backend.reserve_recording()
+            except Exception as exc:
+                recording.error = str(exc) or "The remote speech host did not respond"
+                recording.ready.set()
+                with self._capture_lock:
+                    if self._remote_recording is recording and not self.has_active_job:
+                        message = f"{recording.error} — recording locally"
+                        self.controller.status_update.emit(message)
+                        self._notify(message)
+                return
+            with self._job_lock:
+                if self._remote_recording is recording:
+                    recording.recording_id = recording_id
+                    recording.ready.set()
+                    return
+            # Cancel or microphone failure won the race with the reply.
+            if recording_id:
+                recording.backend.release_recording(recording_id)
+
+    def _release_remote_recording(self, *, pending_only: bool = False) -> None:
+        with self._job_lock:
+            recording = self._remote_recording
+            if recording is None or (pending_only and recording.ready.is_set()):
+                return
+            self._remote_recording = None
+            recording.ready.set()  # wake any worker waiting on a canceled start
+        if recording.recording_id:
+            recording.backend.release_recording(recording.recording_id)
 
     def _can_start_recording(self) -> bool:
         """Whether a recording may start now; the status line says why not."""
+        if getattr(self.controller, "_shutting_down", False) is True:
+            return False
         if getattr(self.controller, "_backup_in_progress", False) is True:
             self.controller.status_update.emit("Wait for backup or restore preparation to finish")
             return False
@@ -998,10 +1049,19 @@ class TranscriptionRuntime:
                 self.controller.transcription_failed.emit(capture_error)
                 return
 
+            # A short capture can finish before its host replies. Keep the
+            # saved WAV for the usual History retry if the host refused it.
+            recording = self._remote_recording
+            if recording is not None:
+                recording.ready.wait()
             if self._cancel_requested.is_set():
                 # Cancel landed while the preview stopped or the WAV saved,
                 # when no engine was running for _cancel to interrupt.
                 self._abandon_canceled_job("before transcription")
+                return
+
+            if recording is not None and recording.error:
+                self.controller.transcription_failed.emit(recording.error)
                 return
 
             logger.info(
@@ -1184,6 +1244,9 @@ class TranscriptionRuntime:
             self._cancel_transcription(cancel_state)
             return True
         if working:
+            # The mic can already be closed while the preview and final
+            # pass are waiting for permission to send their first audio.
+            self._release_remote_recording(pending_only=True)
             self.controller.overlay_state_update.emit(cancel_state)
             self.controller.status_update.emit("Canceled")
         return working

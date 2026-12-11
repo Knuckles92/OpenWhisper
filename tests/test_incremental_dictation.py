@@ -468,6 +468,19 @@ def test_cancel_during_the_final_decode_raises_like_the_file_path(controller, re
 # --- lifecycle and eligibility ------------------------------------------------
 
 
+def test_remote_refusal_skips_early_windows(controller, recorder, backend):
+    slot = IncrementalDictation()
+    capture(recorder, speech_like(34, seed=14))
+    gate = Mock(return_value=False)
+    slot.start(controller, wait_for_host=gate)
+    session = slot._session
+    session._thread.join(5)
+    gate.assert_called_once_with()
+    assert not session._thread.is_alive()
+    assert not backend._recognize.calls
+    stop(recorder)
+
+
 def test_thread_follows_capture_and_exits_when_it_ends(controller, recorder, backend):
     slot = IncrementalDictation()
     recorder.is_recording = True
