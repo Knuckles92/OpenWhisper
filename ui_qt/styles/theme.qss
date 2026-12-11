@@ -8242,3 +8242,75 @@ QLabel#hostClientBadge[status="orphan"] {
     border: 1px solid rgba(@warning-rgb, 0.30);
 }
 
+/* The tray launcher embeds a single panel in a popup. */
+QMenu#trayLauncher {
+    background: transparent;
+    border: none;
+    padding: 0;
+}
+QFrame#trayPanel {
+    min-width: 300px;
+    background: @surface;
+    border: 1px solid @border-strong;
+    border-radius: 20px;
+}
+QFrame#trayPanel QLabel { background: transparent; }
+QLabel#trayTitle { font-size: 16px; font-weight: 600; }
+QLabel#trayStatus { font-size: 12px; font-weight: 600; color: @success-text-strong; }
+QLabel#trayStatus[tone="recording"] { color: @danger-text-soft; }
+QLabel#trayStatus[tone="meeting"] { color: @accent-soft; }
+QLabel#trayStatus[tone="paused"], QLabel#trayStatus[tone="waiting"] { color: @warning-text-soft; }
+QPushButton#trayPrimary {
+    font-size: 15px;
+    background: @accent-hover;
+    color: @on-accent;
+    border-radius: 12px;
+    min-height: 26px;
+}
+QPushButton#trayPrimary:hover { background: @accent-pressed; }
+QPushButton#trayPrimary[tone="recording"] { background: @danger-hover; }
+QPushButton#trayPrimary[tone="recording"]:hover { background: @danger-pressed; }
+QPushButton#trayPrimary:disabled { background: @surface-hover; color: @text-secondary; }
+QToolButton#trayTile {
+    background: @surface-sunken;
+    border: 1px solid @border-subtle;
+    border-radius: 12px;
+    color: @text;
+    font-size: 13px;
+    font-weight: 500;
+    min-width: 132px;
+    min-height: 62px;
+    padding: 6px;
+}
+QPushButton#trayRow {
+    font-size: 14px;
+    font-weight: 400;
+    text-align: left;
+    color: @text;
+    padding: 6px 4px;
+}
+QPushButton#trayFooter {
+    font-size: 13px;
+    color: @text-soft;
+    font-weight: 500;
+    padding: 5px 4px;
+}
+QPushButton#trayRow, QPushButton#trayFooter, QPushButton#trayPrimary { border: 1px solid transparent; }
+QToolButton#trayTile:hover, QPushButton#trayRow:hover, QPushButton#trayFooter:hover {
+    background: @surface-hover;
+}
+QToolButton#trayTile:disabled, QPushButton#trayRow:disabled { color: @text-secondary; }
+QFrame#trayDivider { background: @border; }
+QToolButton#trayTile:focus, QPushButton#trayRow:focus, QPushButton#trayFooter:focus {
+    border-color: @accent-soft;
+}
+QPushButton#trayPrimary:focus { border-color: @text-heading; }
+QMenu#trayLanguages {
+    background: @surface;
+    border: 1px solid @border-strong;
+    border-radius: 12px;
+    padding: 6px;
+}
+QMenu#trayLanguages::item { padding: 7px 24px 7px 12px; border-radius: 6px; }
+QMenu#trayLanguages::item:disabled { color: @text-secondary; }
+QMenu#trayLanguages::separator { height: 1px; background: @border; margin: 5px 10px; }
