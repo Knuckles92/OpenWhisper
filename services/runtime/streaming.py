@@ -160,7 +160,9 @@ class StreamingRuntime(QObject):
         if self._state.enabled and text:
             self.streaming_text_update.emit(text, is_final)
 
-    def start_streaming_session(self, *, show_overlay: bool = True) -> None:
+    def start_streaming_session(
+        self, *, show_overlay: bool = True, wait_for_host: Callable[[], bool] | None = None,
+    ) -> None:
         """Start real-time streaming transcription for an active recording."""
         transcriber = self._state.transcriber
         if not transcriber:
@@ -171,6 +173,7 @@ class StreamingRuntime(QObject):
         transcriber.start_streaming(
             sample_rate=config.SAMPLE_RATE,
             callback=self.on_partial_transcription,
+            wait_for_host=wait_for_host,
         )
         if getattr(transcriber, "is_streaming", True) is False:
             # The last recording's worker is still finishing a window (stop no

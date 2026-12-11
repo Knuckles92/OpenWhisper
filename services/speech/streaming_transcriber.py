@@ -231,7 +231,10 @@ class StreamingTranscriber:
             f"(chunk_duration={chunk_duration_sec}s, overlap={self.overlap_sec}s)"
         )
 
-    def start_streaming(self, sample_rate: int, callback: Callable[[str, bool], None]):
+    def start_streaming(
+        self, sample_rate: int, callback: Callable[[str, bool], None],
+        *, wait_for_host: Callable[[], bool] | None = None,
+    ):
         """Start previewing audio and report ``(text, is_final)`` to callback."""
         if (self.is_streaming or self._finalizing
                 or (self.worker_thread and self.worker_thread.is_alive())):
@@ -256,7 +259,7 @@ class StreamingTranscriber:
         self._chunk_count = 0
         self._slow_chunks = 0
 
-        self.worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
+        self.worker_thread = threading.Thread(target=self._worker_loop, args=(wait_for_host,), daemon=True)
         self.worker_thread.start()
 
         logger.info("Streaming transcription started")
@@ -364,7 +367,10 @@ class StreamingTranscriber:
             if block is not _WAKE:
                 blocks.append(block)
 
-    def _worker_loop(self):
+    def _worker_loop(self, wait_for_host=None):
+        if wait_for_host is not None and not wait_for_host():
+            self.cancel_streaming()
+            return
         accumulated_audio: List[np.ndarray] = []
         accumulated_duration = 0.0
         try:
@@ -564,7 +570,10 @@ class NativeStreamingTranscriber:
             f"(update_interval={self.update_interval_sec}s)"
         )
 
-    def start_streaming(self, sample_rate: int, callback: Callable[[str, bool], None]):
+    def start_streaming(
+        self, sample_rate: int, callback: Callable[[str, bool], None],
+        *, wait_for_host: Callable[[], bool] | None = None,
+    ):
         """Start following the engine stream and report ``(text, True)`` on each change."""
         if self.is_streaming or (self.worker_thread and self.worker_thread.is_alive()):
             logger.warning("Native streaming worker is still active")
@@ -590,7 +599,7 @@ class NativeStreamingTranscriber:
             # engine would otherwise append this recording to it.
             self._cancel_session()
 
-        self.worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
+        self.worker_thread = threading.Thread(target=self._worker_loop, args=(wait_for_host,), daemon=True)
         self.worker_thread.start()
 
         logger.info("Native streaming preview started")
@@ -652,7 +661,10 @@ class NativeStreamingTranscriber:
             return FinishedStream(self.backend, self._generation, self.preview_text,
                                   self._finished_audio_sec)
 
-    def _worker_loop(self):
+    def _worker_loop(self, wait_for_host=None):
+        if wait_for_host is not None and not wait_for_host():
+            self.cancel_streaming()
+            return
         logger.info("Native preview worker thread started")
 
         pending: List[np.ndarray] = []

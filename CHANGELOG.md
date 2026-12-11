@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Changed
+
+- **Faster Quick Record with the Remote engine** — the microphone opens while OpenWhisper contacts the paired computer. Audio stays local until the host accepts. If it declines or times out, finish recording and retry the dictation from History.
+
 ## [2.9.10] - 2026-12-11
 
 ### Added
