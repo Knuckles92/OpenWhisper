@@ -9,6 +9,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Changed
 
+- **The Models & engines sidebar is wider and resizable.** Drag the divider to adjust the width of both **By Model** and **By Engine**. Long names wrap beside their download counts when space is tight.
 - **The tray Launcher puts recording and meeting controls in one place.** Start or stop dictation, finish a walkthrough, or pause and resume a meeting from the main button. End meeting stays separate and asks for confirmation. On Linux desktops that draw their own tray menus, choose **Open Launcher** to see the new layout.
 - **Faster Quick Record with the Remote engine** — the microphone opens while OpenWhisper contacts the paired computer. Audio stays local until the host accepts. If it declines or times out, finish recording and retry the dictation from History.
 
