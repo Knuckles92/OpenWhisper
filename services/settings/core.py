@@ -542,6 +542,8 @@ class SettingsKey:
     # Whether the last launch had Accessibility access (unset before the first
     # one that recorded it), so a grant an update took away can be noticed.
     MACOS_ACCESSIBILITY_GRANTED: Final = RawSetting("macos_accessibility_granted")
+    # Independent of the rotating What's New note and actual permission grants.
+    MACOS_SIGNING_NOTICE_SEEN: Final = BoolSetting("macos_signing_notice_seen", False)
     COPY_CLIPBOARD: Final = BoolSetting("copy_clipboard", True)
     # Put back what the clipboard held before an auto-paste borrowed it; off
     # leaves the pasted text on the clipboard.
