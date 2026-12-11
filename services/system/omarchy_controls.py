@@ -203,7 +203,10 @@ class OmarchyControls(QObject):
                 "recording": recording,
                 "transcribing": bool(c.is_transcribing()),
                 "meeting": bool(c.is_meeting_active()),
-                "enabled": bool(c.hotkey_manager.program_enabled),
+                "enabled": bool(
+                    getattr(c.hotkey_manager, "hotkeys_enabled", True)
+                    and c.hotkey_manager.program_enabled
+                ),
                 "shortcuts": self._status,
                 "window_active": c.ui_controller.main_window.isActiveWindow(),
                 "hands_free": recording and getattr(overlay, "hands_free", False) is True,
@@ -249,7 +252,11 @@ class OmarchyControls(QObject):
 
     def _desired(self):
         manager = self.controller.hotkey_manager
-        if self._stop.is_set() or manager.capture_suspended:
+        if (
+            self._stop.is_set()
+            or manager.capture_suspended
+            or not getattr(manager, "hotkeys_enabled", True)
+        ):
             return {}
         return {a: k for a, k in manager._all_hotkeys().items() if k}
 

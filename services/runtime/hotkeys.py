@@ -172,7 +172,7 @@ if USE_PYNPUT_BACKEND:
                 return False
 
             hotkey_manager = self.controller.hotkey_manager
-            if hotkey_manager is None:
+            if hotkey_manager is None or not getattr(hotkey_manager, "hotkeys_enabled", True):
                 return False
 
             main_key = _qt_event_key_name(event)
@@ -285,8 +285,15 @@ class HotkeyRuntime(QObject):
         # load_hotkey_settings deliberately returns saved data unmerged, so the
         # merge happens here at the point of use.
         hotkeys = {**config.DEFAULT_HOTKEYS, **settings_manager.load_hotkey_settings()}
+        hotkeys_enabled = SettingsKey.HOTKEYS_ENABLED.read(
+            settings_manager.load_all_settings()
+        )
         controller = self.controller
-        controller.hotkey_manager = HotkeyManager(hotkeys)
+        controller.hotkey_manager = (
+            HotkeyManager(hotkeys)
+            if hotkeys_enabled
+            else HotkeyManager(hotkeys, enabled=False)
+        )
         controller.hotkey_manager.set_record_mode(resolve_recording_trigger_mode())
         controller.hotkey_manager.set_callbacks(
             on_record_toggle=controller.toggle_recording,
@@ -662,12 +669,48 @@ class HotkeyRuntime(QObject):
             app.removeEventFilter(self._active_window_hotkey_filter)
         self._active_window_hotkey_filter = None
 
+    def set_hotkeys_enabled(self, enabled: bool) -> None:
+        """Enable or disable all global shortcuts and update hooks and UI hints."""
+        enabled = bool(enabled)
+        logger.info("Global hotkeys %s", "enabled" if enabled else "disabled")
+        self._reset_hold()
+        self._refresh_pending = False
+        manager = self.controller.hotkey_manager
+        if manager is not None:
+            try:
+                manager.set_hotkeys_enabled(enabled)
+            except (OSError, RuntimeError):
+                logger.exception("Could not update global hotkey hook state")
+            hotkeys = dict(manager.hotkeys)
+        else:
+            hotkeys = {**config.DEFAULT_HOTKEYS, **settings_manager.load_hotkey_settings()}
+        self.controller.ui_controller.update_hotkey_display(hotkeys)
+        if enabled:
+            self.refresh_profile_hotkeys()
+            self.controller.ui_controller.set_status("Global hotkeys enabled")
+        else:
+            if self._omarchy_controls:
+                self._omarchy_controls.refresh()
+            self.controller.ui_controller.set_status("Global hotkeys disabled")
+
+    def _hooks_wanted(self) -> bool:
+        manager = self.controller.hotkey_manager
+        if manager is None:
+            return False
+        wanted = getattr(manager, "hook_wanted", None)
+        if wanted is not None:
+            return bool(wanted())
+        return bool(getattr(manager, "hotkeys_enabled", True))
+
     def on_watchdog_tick(self) -> None:
         now = time.monotonic()
         gap = now - self._watchdog.expected_time
         self._watchdog.expected_time = now + (
             self._watchdog.interval_ms / 1000.0
         )
+        if not self._hooks_wanted():
+            self._refresh_pending = False
+            return
 
         if gap > self._watchdog.sleep_gap_threshold_sec:
             logger.warning(
@@ -684,6 +727,9 @@ class HotkeyRuntime(QObject):
             self.on_periodic_hook_refresh()
 
     def on_periodic_hook_refresh(self) -> None:
+        if not self._hooks_wanted():
+            self._refresh_pending = False
+            return
         now = time.monotonic()
         if now - self._watchdog.last_rehook_time < 60.0:
             self._refresh_pending = False
@@ -704,7 +750,7 @@ class HotkeyRuntime(QObject):
     def rehook_keyboard(self) -> None:
         from services.system.desktop_session import is_wayland_session
 
-        if is_wayland_session():
+        if is_wayland_session() or not self._hooks_wanted():
             return
         if self.controller.hotkey_manager:
             try:

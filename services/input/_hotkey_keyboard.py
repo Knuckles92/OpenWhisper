@@ -134,8 +134,11 @@ def _physical_key(event) -> tuple:
 class HotkeyManager:
     """Manages global hotkeys and keyboard event handling."""
 
-    def __init__(self, hotkeys: Dict[str, str] = None):
-        self.hotkeys = hotkeys or config.DEFAULT_HOTKEYS.copy()
+    hotkeys_enabled: bool = True
+
+    def __init__(self, hotkeys: Dict[str, str] = None, *, enabled: bool = True):
+        self.hotkeys = config.DEFAULT_HOTKEYS.copy() if hotkeys is None else dict(hotkeys)
+        self.hotkeys_enabled = bool(enabled)
         self.program_enabled = True
         self.record_mode = RecordingTriggerMode.TOGGLE
         self._debouncer = Debouncer(config.HOTKEY_DEBOUNCE_MS)
@@ -186,12 +189,23 @@ class HotkeyManager:
             # Keep the app and watchdog available if Windows refuses the first hook.
             logger.exception("Windows keyboard shortcuts unavailable at startup")
 
+    def has_active_hotkeys(self) -> bool:
+        """Whether at least one standard or dynamic shortcut is currently bound."""
+        return any(bool(hotkey) for hotkey in self._all_hotkeys().values())
+
+    def hook_wanted(self) -> bool:
+        """Whether the OS keyboard hook should be installed right now."""
+        return self.hotkeys_enabled and self.has_active_hotkeys()
+
     def _setup_keyboard_hook(self):
         # A rehook may miss a KEY_UP while unhooked, so forget keyboard holds.
         # The mouse hook still swallows and reports the release of a button
         # it swallowed before the restart, so side-button holds carry over.
         with self._dispatch_lock:
             self._forget_held_keys(keep_mouse=True)
+        if not self.hook_wanted():
+            self._sync_mouse_hook()
+            return
         self._sync_mouse_hook()
         self._keyboard_hook.start()
 
@@ -211,7 +225,7 @@ class HotkeyManager:
         self._last_down = None
 
     def _handle_keyboard_event(self, event):
-        if self.capture_suspended:
+        if not self.hotkeys_enabled or self.capture_suspended:
             return True
         at = time.monotonic()
         key = _physical_key(event)
@@ -408,7 +422,7 @@ class HotkeyManager:
 
     def _claims_mouse_button(self, button: str, modifiers: frozenset) -> bool:
         """Whether a side-button press belongs to a shortcut; asked inside the hook."""
-        if self.capture_suspended:
+        if not self.hotkeys_enabled or self.capture_suspended:
             return False
         signature = (modifiers, button)
         if parse_hotkey(self.hotkeys.get('enable_disable') or "") == signature:
@@ -422,17 +436,21 @@ class HotkeyManager:
 
     def _on_mouse_button(self, button: str, pressed: bool, modifiers: frozenset, at: float) -> None:
         if pressed:
-            if self.capture_suspended:
+            if not self.hotkeys_enabled or self.capture_suspended:
                 return
             self._press(lambda hotkey: parse_hotkey(hotkey or "") == (modifiers, button), at)
         else:
             self._release(lambda _hold, hotkey: parse_hotkey(hotkey or "")[1] == button, at)
 
     def _sync_mouse_hook(self) -> None:
-        """Run the mouse hook only while a side button is bound and capture is live."""
-        wanted = not self.capture_suspended and any(
-            is_mouse_key(parse_hotkey(hotkey)[1])
-            for hotkey in self._all_hotkeys().values() if hotkey
+        """Run the mouse hook only while hotkeys are enabled, a side button is bound and capture is live."""
+        wanted = (
+            self.hotkeys_enabled
+            and not self.capture_suspended
+            and any(
+                is_mouse_key(parse_hotkey(hotkey)[1])
+                for hotkey in self._all_hotkeys().values() if hotkey
+            )
         )
         try:
             if wanted:
@@ -463,10 +481,34 @@ class HotkeyManager:
                 self._dynamic_debouncers[(namespace, item_id)] = Debouncer(
                     config.HOTKEY_DEBOUNCE_MS
                 )
-        self._sync_mouse_hook()
+        with self._hook_lock:
+            if not self.hook_wanted():
+                self.cleanup()
+            elif not self.hook_active():
+                try:
+                    self._setup_keyboard_hook()
+                except (OSError, RuntimeError):
+                    logger.exception("Windows keyboard shortcuts unavailable after dynamic update")
+            else:
+                self._sync_mouse_hook()
 
     def set_profile_hotkeys(self, hotkeys: Dict[str, str], callback: Callable) -> None:
         self.set_dynamic_hotkeys("profile", hotkeys, callback)
+
+    def set_hotkeys_enabled(self, enabled: bool) -> None:
+        """Enable or disable all global shortcuts, installing or removing OS hooks."""
+        enabled = bool(enabled)
+        with self._hook_lock:
+            if enabled == self.hotkeys_enabled:
+                return
+            self.hotkeys_enabled = enabled
+            with self._dispatch_lock:
+                self._forget_held_keys()
+            if self.hook_wanted():
+                self._setup_keyboard_hook()
+            else:
+                self.cleanup()
+        logger.info("Global hotkeys %s", "enabled" if enabled else "disabled")
 
     def set_capture_suspended(self, suspended: bool) -> None:
         self.capture_suspended = suspended
@@ -525,11 +567,14 @@ class HotkeyManager:
         return bool(getattr(self._keyboard_hook, "running", True))
 
     def rehook(self):
-        """Replace the native keyboard hook. Installation failures reach the watchdog."""
+        """Replace the native keyboard hook, or remove it when no shortcuts are active."""
         with self._hook_lock:
             self.cleanup()
-            self._setup_keyboard_hook()
-        logger.info("Windows keyboard hook reinstalled")
+            if self.hook_wanted():
+                self._setup_keyboard_hook()
+                logger.info("Windows keyboard hook reinstalled")
+            else:
+                logger.info("Windows keyboard hook removed (hotkeys disabled or empty)")
 
     def update_hotkeys(self, new_hotkeys: Dict[str, str]):
         """Replace the configured hotkey mappings."""

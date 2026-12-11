@@ -507,6 +507,10 @@ WALKTHROUGH_CAPTURE_DELAYS: Final[Tuple[int, ...]] = (0, 1, 2, 3, 5, 10)
 class SettingsKey:
     """Keys persisted in the settings JSON file."""
     HOTKEYS: Final = OptionalDictSetting("hotkeys")
+    # Master switch for global hotkeys. When False, no OS keyboard or mouse
+    # hook is installed and focused-window / compositor shortcuts stay off,
+    # while saved bindings in HOTKEYS are kept intact.
+    HOTKEYS_ENABLED: Final = BoolSetting("hotkeys_enabled", True)
     SELECTED_MODEL: Final = ChoiceSetting(
         "selected_model", config.DEFAULT_BACKEND, _BACKEND_CHOICES, aliases=_LEGACY_BACKENDS,
     )

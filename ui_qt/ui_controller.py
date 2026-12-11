@@ -178,6 +178,7 @@ class UIController(QObject):
         self.on_record_cancel: Optional[Callable] = None
         self.on_model_changed: Optional[Callable] = None
         self.on_hotkeys_changed: Optional[Callable] = None
+        self.on_hotkeys_enabled_changed: Optional[Callable[[bool], None]] = None
         self.on_profile_record_start: Optional[Callable] = None
         self.on_cleanup_profiles_changed: Optional[Callable] = None
         self.on_profile_hotkey_capture: Optional[Callable] = None
@@ -1675,6 +1676,7 @@ class UIController(QObject):
         dialog.on_meeting_web_ui_changed = self._on_settings_meeting_web_ui_changed
         dialog.on_cleanup_changed = self._on_settings_cleanup_changed
         dialog.on_hotkeys_changed = self._on_settings_hotkeys_changed
+        dialog.on_hotkeys_enabled_changed = self._on_settings_hotkeys_enabled_changed
         dialog.on_cleanup_profiles_changed = self._on_cleanup_profiles_changed
         dialog.on_profile_hotkey_capture = self._on_profile_hotkey_capture
         dialog.on_recording_trigger_mode_changed = (
@@ -2757,6 +2759,13 @@ class UIController(QObject):
             settings_manager.save_hotkey_settings(hotkeys)
         self.update_hotkey_display(hotkeys)
 
+    def _on_settings_hotkeys_enabled_changed(self, enabled: bool) -> None:
+        if self.on_hotkeys_enabled_changed:
+            self.on_hotkeys_enabled_changed(enabled)
+        else:
+            hotkeys = {**config.DEFAULT_HOTKEYS, **settings_manager.load_hotkey_settings()}
+            self.update_hotkey_display(hotkeys)
+
     def _on_settings_recording_trigger_mode_changed(self, mode: str) -> None:
         if self.on_recording_trigger_mode_changed:
             self.on_recording_trigger_mode_changed(mode)
@@ -2844,20 +2853,25 @@ class UIController(QObject):
         self.switch_to_tab(TabbedContentWidget.TAB_MEETING_MODE)
 
     def update_hotkey_display(self, hotkeys: dict):
-        record_key = format_hotkey_display(
-            hotkeys.get('record_toggle', config.DEFAULT_HOTKEYS['record_toggle'])
-        )
-        cancel_key = format_hotkey_display(
-            hotkeys.get('cancel', config.DEFAULT_HOTKEYS['cancel'])
-        )
-        enable_disable_key = format_hotkey_display(
-            hotkeys.get('enable_disable', config.DEFAULT_HOTKEYS['enable_disable'])
-        )
-        minimize_key = format_hotkey_display(
-            hotkeys.get('minimize_tray', config.DEFAULT_HOTKEYS['minimize_tray'])
-        )
-        walkthrough_key = format_hotkey_display(hotkeys.get('walkthrough') or "")
-        screenshot_key = format_hotkey_display(hotkeys.get('screenshot') or "")
+        enabled = SettingsKey.HOTKEYS_ENABLED.read(settings_manager.load_all_settings())
+        if not enabled:
+            record_key = cancel_key = enable_disable_key = ""
+            minimize_key = walkthrough_key = screenshot_key = ""
+        else:
+            record_key = format_hotkey_display(
+                hotkeys.get('record_toggle', config.DEFAULT_HOTKEYS['record_toggle'])
+            )
+            cancel_key = format_hotkey_display(
+                hotkeys.get('cancel', config.DEFAULT_HOTKEYS['cancel'])
+            )
+            enable_disable_key = format_hotkey_display(
+                hotkeys.get('enable_disable', config.DEFAULT_HOTKEYS['enable_disable'])
+            )
+            minimize_key = format_hotkey_display(
+                hotkeys.get('minimize_tray', config.DEFAULT_HOTKEYS['minimize_tray'])
+            )
+            walkthrough_key = format_hotkey_display(hotkeys.get('walkthrough') or "")
+            screenshot_key = format_hotkey_display(hotkeys.get('screenshot') or "")
         self.main_window.update_hotkeys(
             record_key, cancel_key, enable_disable_key, minimize_key, walkthrough_key,
             screenshot_key,

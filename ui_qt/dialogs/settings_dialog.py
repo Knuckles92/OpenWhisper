@@ -249,7 +249,8 @@ _SEARCH_ALIASES = {
         "command mode scratchpad switch language paste original hands-free double tap "
         "latch mouse side button back forward mouse 4 mouse 5 walkthrough screenshot "
         "profile shortcut transform shortcut action shortcut agent hotkey keyboard "
-        "shortcuts all shortcuts",
+        "shortcuts all shortcuts disable hotkeys turn off hotkeys keyboard hook "
+        "global hotkeys",
     ),
     DOWNLOADS: (
         "Download models, engines, and host models",
@@ -466,6 +467,7 @@ class SettingsDialog(QDialog):
     on_cleanup_profiles_changed: Optional[Callable] = None
     on_profile_hotkey_capture: Optional[Callable] = None
     on_hotkeys_changed: Optional[Callable[[Dict[str, str]], None]] = None
+    on_hotkeys_enabled_changed: Optional[Callable[[bool], None]] = None
     on_recording_trigger_mode_changed: Optional[Callable[[str], None]] = None
     on_dictation_transcribe: Optional[Callable[[str], str]] = None
     on_settings_changed: Optional[Callable[[str], None]] = None
@@ -531,6 +533,7 @@ class SettingsDialog(QDialog):
         self._tray_available = bool(QSystemTrayIcon.isSystemTrayAvailable())
         self._native_wayland = is_native_wayland_session()
         self.current_hotkeys: Dict[str, str] = {}
+        self.hotkeys_enabled: bool = True
         self.capturing: Optional[str] = None
         self.capture_thread: Optional[HotkeyCaptureThread] = None
         self.current_hotkey_input: Optional[HotkeyCaptureInput] = None
@@ -2716,8 +2719,40 @@ class SettingsDialog(QDialog):
             logger.error("API key change callback failed (%s)", type(exc).__name__)
 
     def _build_hotkeys_page(self, layout: QVBoxLayout) -> None:
+        self.hotkeys_enabled_tile = SettingTile(
+            "Enable global hotkeys",
+            "Listen for shortcuts while using other apps. Turn off to stop "
+            "OpenWhisper from installing a keyboard hook; you can still record "
+            "from the main window or tray.",
+            design_icon("keyboard-green.svg"),
+        )
+        self.hotkeys_enabled_check = self.hotkeys_enabled_tile.checkbox
+        self.hotkeys_enabled_check.setObjectName("hotkeysEnabledCheck")
+        self.hotkeys_enabled_check.setChecked(True)
+        self.hotkeys_enabled_check.toggled.connect(self._on_hotkeys_enabled_toggled)
+        layout.addWidget(self.hotkeys_enabled_tile)
+
+        self.hotkeys_disabled_banner = InfoTile(
+            "Global hotkeys are turned off",
+            "OpenWhisper is not listening for keyboard or mouse input. Your "
+            "saved shortcuts below are preserved and will resume if you turn "
+            "this back on.",
+            design_icon("info-warning.svg"),
+        )
+        self.hotkeys_disabled_banner.setProperty("kind", "notice")
+        self.hotkeys_disabled_banner.setVisible(False)
+        layout.addWidget(self.hotkeys_disabled_banner)
+
+        self.hotkeys_sections = QWidget()
+        self.hotkeys_sections.setObjectName("hotkeysSections")
+        sections_layout = QVBoxLayout(self.hotkeys_sections)
+        sections_layout.setContentsMargins(0, 0, 0, 0)
+        sections_layout.setSpacing(8)
+        layout.addWidget(self.hotkeys_sections)
+
         instruction_card = QFrame()
         instruction_card.setObjectName("hotkeyInstructionCard")
+        self._hotkey_instruction_card = instruction_card
         instruction_row = QHBoxLayout(instruction_card)
         instruction_row.setContentsMargins(14, 9, 14, 9)
         instruction_row.setSpacing(12)
@@ -2732,44 +2767,44 @@ class SettingsDialog(QDialog):
             instruction_text = (
                 "Click a shortcut, hold any modifiers, then press its key. "
                 "Control+Option combinations are less likely to conflict with "
-                "macOS shortcuts."
+                "macOS shortcuts. Use Clear to turn off any shortcut."
             )
         elif self._native_wayland:
             instruction_text = (
                 "Click a shortcut, hold Ctrl, Alt, Shift, or Super, then press its key. "
                 "On Omarchy, free keys are registered with Hyprland for desktop-wide use. "
                 "Existing desktop bindings are preserved; conflicting keys still work "
-                "while OpenWhisper is focused."
+                "while OpenWhisper is focused. Use Clear to turn off any shortcut."
             )
         elif USE_PYNPUT_BACKEND:
             instruction_text = (
                 "Click a shortcut, hold Ctrl, Alt, Shift, or Super, then press "
                 "the desired key. A side mouse button works too: click it on "
-                "the shortcut."
+                "the shortcut. Use Clear to turn off any shortcut."
             )
         else:
             instruction_text = (
                 "Click a shortcut, then press the desired key combination, or "
                 "click a side mouse button on it. Numpad keys are distinct from "
-                "the matching regular keys."
+                "the matching regular keys. Use Clear to turn off any shortcut."
             )
         instruction = WrappedLabel(instruction_text)
         self._hotkey_instruction = instruction
         self._hotkey_instruction_text = instruction_text
         instruction.setObjectName("hotkeyInstructionText")
         instruction_row.addWidget(instruction, stretch=1)
-        layout.addWidget(instruction_card)
+        sections_layout.addWidget(instruction_card)
 
-        layout.addWidget(self._hotkey_group_title("Recording"))
-        layout.addWidget(
+        sections_layout.addWidget(self._hotkey_group_title("Recording"))
+        sections_layout.addWidget(
             self._hotkey_shortcut_row(
                 "record_toggle",
                 "Record hotkey",
                 self._record_hotkey_description(RecordingTriggerMode.TOGGLE),
             )
         )
-        layout.addWidget(self._build_recording_trigger_mode_row())
-        layout.addWidget(
+        sections_layout.addWidget(self._build_recording_trigger_mode_row())
+        sections_layout.addWidget(
             self._hotkey_shortcut_row(
                 "command_mode",
                 "Command Mode",
@@ -2778,7 +2813,7 @@ class SettingsDialog(QDialog):
                 optional=True,
             )
         )
-        layout.addWidget(
+        sections_layout.addWidget(
             self._hotkey_shortcut_row(
                 "route_record",
                 "Route by voice",
@@ -2787,14 +2822,14 @@ class SettingsDialog(QDialog):
                 optional=True,
             )
         )
-        layout.addWidget(
+        sections_layout.addWidget(
             self._hotkey_shortcut_row(
                 "cancel",
                 "Cancel",
                 "Discard an active recording or interrupt transcription.",
             )
         )
-        layout.addWidget(
+        sections_layout.addWidget(
             self._hotkey_shortcut_row(
                 "meeting_toggle",
                 "Meeting Mode",
@@ -2803,8 +2838,8 @@ class SettingsDialog(QDialog):
             )
         )
 
-        layout.addWidget(self._hotkey_group_title("Dictation tools"))
-        layout.addWidget(
+        sections_layout.addWidget(self._hotkey_group_title("Dictation tools"))
+        sections_layout.addWidget(
             self._hotkey_shortcut_row(
                 "scratchpad_toggle",
                 "Scratchpad",
@@ -2812,7 +2847,7 @@ class SettingsDialog(QDialog):
                 optional=True,
             )
         )
-        layout.addWidget(
+        sections_layout.addWidget(
             self._hotkey_shortcut_row(
                 "cycle_language",
                 "Switch language",
@@ -2820,7 +2855,7 @@ class SettingsDialog(QDialog):
                 optional=True,
             )
         )
-        layout.addWidget(
+        sections_layout.addWidget(
             self._hotkey_shortcut_row(
                 "paste_last_original",
                 "Paste original of last dictation",
@@ -2829,18 +2864,18 @@ class SettingsDialog(QDialog):
             )
         )
 
-        layout.addWidget(self._hotkey_group_title("Walkthroughs"))
-        self._add_walkthrough_shortcut_rows(layout, HOTKEYS)
+        sections_layout.addWidget(self._hotkey_group_title("Walkthroughs"))
+        self._add_walkthrough_shortcut_rows(sections_layout, HOTKEYS)
 
-        layout.addWidget(self._hotkey_group_title("OpenWhisper"))
-        layout.addWidget(
+        sections_layout.addWidget(self._hotkey_group_title("OpenWhisper"))
+        sections_layout.addWidget(
             self._hotkey_shortcut_row(
                 "enable_disable",
                 "Enable or disable hotkeys",
                 "Temporarily enable or disable every OpenWhisper hotkey.",
             )
         )
-        layout.addWidget(
+        sections_layout.addWidget(
             self._hotkey_shortcut_row(
                 "minimize_tray",
                 "Minimize to tray",
@@ -2852,7 +2887,7 @@ class SettingsDialog(QDialog):
         reset_button.setToolTip("Put the shortcuts above back to the platform defaults")
         fit_compact_button(reset_button, 150)
         reset_button.clicked.connect(self._confirm_reset_hotkeys)
-        layout.addWidget(reset_button, alignment=Qt.AlignmentFlag.AlignRight)
+        sections_layout.addWidget(reset_button, alignment=Qt.AlignmentFlag.AlignRight)
 
         # The shortcuts you give your own profiles, transforms and actions,
         # changed here or on their own pages.
@@ -2860,7 +2895,7 @@ class SettingsDialog(QDialog):
         self.hotkey_bindings.capture_changed.connect(self._on_binding_capture_changed)
         self.hotkey_bindings.saved.connect(self._on_binding_shortcut_saved)
         self.hotkey_bindings.open_requested.connect(self.select_destination)
-        layout.addWidget(self.hotkey_bindings)
+        sections_layout.addWidget(self.hotkey_bindings)
 
     def _build_recording_trigger_mode_row(self) -> QWidget:
         self.record_mode_combo = ElidingComboBox()
@@ -3015,32 +3050,25 @@ class SettingsDialog(QDialog):
         field.notice.connect(
             lambda text, key=key: self._show_hotkey_note(key, text, warning=True)
         )
-        field.setProperty("optional", optional)
+        field.setProperty("optional", True)
         field.setMinimumWidth(190)
         field.setMaximumWidth(220)
         card.add_control(field)
 
-        # Every row gets a Clear, so the shortcut column lines up. A required
-        # shortcut's stays disabled: it can be changed but never left empty.
+        # Every shortcut can be turned off individually by clearing it.
         button = Button("Clear")
         button.setObjectName("hotkeyClearButton")
         button.setAccessibleName(f"Clear {title} shortcut")
+        button.setToolTip(f"Turn off the {title} shortcut")
         fit_compact_button(button, 68)
+        button.clicked.connect(lambda _checked=False, key=key: self._clear_hotkey(key))
         card.add_control(button)
-        clear_button = None
-        if optional:
-            clear_button = button
-            clear_button.clicked.connect(lambda _checked=False, key=key: self._clear_hotkey(key))
-        else:
-            button.setEnabled(False)
-            button.setToolTip(f"{title} can't be empty. Click its shortcut to change it.")
-        self._shortcut_rows.append(_ShortcutRow(key, page, field, clear_button, note))
+        self._shortcut_rows.append(_ShortcutRow(key, page, field, button, note))
         if page == HOTKEYS:
             self.hotkey_inputs[key] = field
             self.hotkey_row_descriptions[key] = detail
             self.hotkey_row_notes[key] = note
-            if clear_button is not None:
-                self.hotkey_clear_buttons[key] = clear_button
+            self.hotkey_clear_buttons[key] = button
         return card
 
     def shortcut_input(self, key: str, page: str = HOTKEYS) -> Optional[HotkeyCaptureInput]:
@@ -3553,7 +3581,7 @@ class SettingsDialog(QDialog):
         self.rail.set_value(MEETING_FAST, self.fast_judgments.rail_value())
         self.rail.set_value(MEETING_DASHBOARD, _meeting_dashboard_rail_value(settings))
         self.rail.set_value(API_KEYS, settings_api_keys.rail_value(self._settings_snapshot()))
-        self.rail.set_value(HOTKEYS, self._hotkey_rail_value())
+        self.rail.set_value(HOTKEYS, self._hotkey_rail_value(settings))
         self.rail.set_value(
             WALKTHROUGHS, "AI write-up on" if walkthrough_cfg.write_up else "As spoken"
         )
@@ -3689,7 +3717,11 @@ class SettingsDialog(QDialog):
             return True
         return profile is None or not profile.is_local
 
-    def _hotkey_rail_value(self) -> str:
+    def _hotkey_rail_value(self, settings: Optional[dict] = None) -> str:
+        if settings is None:
+            settings = self._settings_snapshot()
+        if not SettingsKey.HOTKEYS_ENABLED.read(settings):
+            return "Off"
         hotkeys = self.current_hotkeys
         if not hotkeys:
             try:
@@ -4491,6 +4523,37 @@ class SettingsDialog(QDialog):
                 "Hotkeys reset to platform defaults.",
             )
 
+    def _on_hotkeys_enabled_toggled(self, checked: bool) -> None:
+        if self._loading:
+            return
+        enabled = bool(checked)
+        if not enabled:
+            self._cancel_hotkey_capture()
+            bindings = self.__dict__.get("hotkey_bindings")
+            if bindings is not None:
+                bindings.cancel_capture()
+        if not self._persist(SettingsKey.HOTKEYS_ENABLED, enabled):
+            blocker = self.hotkeys_enabled_check.blockSignals(True)
+            self.hotkeys_enabled_check.setChecked(not enabled)
+            self.hotkeys_enabled_check.blockSignals(blocker)
+            self.hotkeys_enabled_tile._sync_checked_property(not enabled)
+            return
+        self._apply_hotkeys_enabled_ui(enabled)
+        self._refresh_rail_values()
+        self.message_label.setText(
+            "Global hotkeys enabled." if enabled else "Global hotkeys turned off."
+        )
+        if self.on_hotkeys_enabled_changed:
+            self.on_hotkeys_enabled_changed(enabled)
+
+    def _apply_hotkeys_enabled_ui(self, enabled: bool) -> None:
+        self.hotkeys_enabled = bool(enabled)
+        if HOTKEYS in self._built_pages:
+            self.hotkeys_disabled_banner.setVisible(not self.hotkeys_enabled)
+            self._hotkey_instruction_card.setVisible(self.hotkeys_enabled)
+            self.hotkeys_sections.setEnabled(self.hotkeys_enabled)
+        self._update_hotkey_displays()
+
     def _load_hotkey_settings(self) -> None:
         hotkeys = config.DEFAULT_HOTKEYS.copy()
         try:
@@ -4498,20 +4561,41 @@ class SettingsDialog(QDialog):
         except Exception as exc:
             logger.warning("Couldn't load hotkeys: %s; using the defaults", exc, exc_info=True)
         self.current_hotkeys = hotkeys
+        self.hotkeys_enabled = SettingsKey.HOTKEYS_ENABLED.read(
+            self._settings_snapshot()
+        )
+        if HOTKEYS in self._built_pages:
+            blocker = self.hotkeys_enabled_check.blockSignals(True)
+            self.hotkeys_enabled_check.setChecked(self.hotkeys_enabled)
+            self.hotkeys_enabled_check.blockSignals(blocker)
+            self.hotkeys_enabled_tile._sync_checked_property(self.hotkeys_enabled)
+            self.hotkeys_disabled_banner.setVisible(not self.hotkeys_enabled)
+            self._hotkey_instruction_card.setVisible(self.hotkeys_enabled)
+            self.hotkeys_sections.setEnabled(self.hotkeys_enabled)
         self._update_hotkey_displays()
 
     def _update_hotkey_displays(self) -> None:
         if self.home is not None:
             self.home.refresh_shortcut()
+        hotkeys_on = self.hotkeys_enabled
         for row in self._shortcut_rows:
             hotkey = self.current_hotkeys.get(row.key, "")
             if self._native_wayland:
                 row.field.set_hotkey(hotkey)
             else:
                 row.field.setText(format_hotkey_display(hotkey))
-            self._set_row_note(row, mouse_shortcut_note(hotkey))
+            if row.page != HOTKEYS:
+                row.field.setEnabled(hotkeys_on)
+            if not hotkeys_on and row.page != HOTKEYS:
+                self._set_row_note(
+                    row, "Global hotkeys are turned off on the Hotkeys page."
+                )
+            else:
+                self._set_row_note(row, mouse_shortcut_note(hotkey))
             if row.clear is not None:
-                row.clear.setEnabled(bool(hotkey))
+                row.clear.setEnabled(
+                    bool(hotkey) and (hotkeys_on or row.page == HOTKEYS)
+                )
 
     def _load_settings(self) -> None:
         settings = self._settings_snapshot()
