@@ -185,6 +185,13 @@ Request:
  "action_id": null, "text": "the words", "language": "en", "app": {"id": "…", "name": "…", "category": "…"}}
 ```
 
+For a full local faster-whisper decode, a `before_cleanup` request may also
+contain `segments`, an array of objects with `text`, `start_s` and `end_s`
+(seconds from the recording start). Use adjacent segments to detect pauses.
+The field is omitted when timings are unavailable (including reused
+incremental/streaming results), after cleanup, or after a preceding filter
+changes the text. Existing filters may ignore it.
+
 Reply `{"text": "new words"}` to replace them, `{}` (or HTTP 204, or nothing)
 to keep them, or `{"cancel": true}` to paste nothing (the words are still
 saved in History). Each filter has its own time limit (1.5 s by default, at

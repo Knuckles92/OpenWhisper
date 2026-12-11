@@ -450,7 +450,7 @@ def _context(job, settings: Mapping) -> tuple[Optional[str], Optional[dict]]:
 def _filter_request(stage: str, job, settings: Mapping, text: str) -> dict:
     """The JSON request every filter of this stage gets; ``text`` changes per step."""
     language, app = _context(job, settings)
-    return {
+    request = {
         "v": REQUEST_VERSION,
         "stage": stage,
         "job_id": getattr(job, "id", "") or "",
@@ -460,6 +460,12 @@ def _filter_request(stage: str, job, settings: Mapping, text: str) -> dict:
         "language": language,
         "app": app,
     }
+    from services.automation.models import BEFORE_CLEANUP
+    from transcriber.base import TimedTranscript
+
+    if stage == BEFORE_CLEANUP and isinstance(text, TimedTranscript):
+        request["segments"] = [segment._asdict() for segment in text.segments]
+    return request
 
 
 def _prepare_clients(steps: list[_Step]) -> None:
@@ -558,6 +564,9 @@ class StageRun:
                 _skip_out_of_time(steps[index:], stage)
                 break
             request["text"] = current
+            # Timings refer to the original words, not a previous filter's edits.
+            if current != text:
+                request.pop("segments", None)
             body = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             verdict = _step_verdict(step, body, min(step.timeout_s, remaining), cancel)
             if verdict is _CANCELED:

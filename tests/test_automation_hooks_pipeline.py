@@ -119,3 +119,27 @@ def test_a_webhook_receives_the_completed_dictation(h, receiver, monkeypatch):
     assert all(signing.verify(secret, r.headers, r.body) for r in got)
     assert got[0].json()["data"]["text"] == "ASK CLAUDE WHAT TIME IT IS"
     assert got[0].json()["data"]["job_id"] == got[1].json()["data"]["job_id"] == job.id
+
+
+def test_pause_formatting_works_without_ai_cleanup(h, receiver):
+    from transcriber.base import TimedSegment, TimedTranscript
+
+    h.settings.values[SettingsKey.TRANSCRIPT_CLEANUP_ENABLED] = False
+    h.controller.current_backend.transcribe = lambda path: TimedTranscript(
+        "First thought. Second thought.",
+        (TimedSegment("First thought.", 0.0, 1.0),
+         TimedSegment("Second thought.", 3.5, 4.5)),
+    )
+
+    def format_pauses(request):
+        segments = request.json()["segments"]
+        text = segments[0]["text"]
+        for left, right in zip(segments, segments[1:]):
+            text += ("\n\n" if right["start_s"] - left["end_s"] >= 2 else " ") + right["text"]
+        return json.dumps({"text": text}).encode()
+
+    receiver.answer("/before", Answer(reply=format_pauses))
+    add_filters(h, receiver, ("before_cleanup", "/before", {}))
+    dictate(h)
+    assert h.ui.stages == ["First thought.\n\nSecond thought."]
+    assert not h.runtime._transcript_cleanup.calls
