@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtCore import QObject, QPoint, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QSystemTrayIcon
 
@@ -84,6 +84,25 @@ class TestOtherPlatformTrayClicks:
         assert tray.show_action.isVisible()
         assert not tray.hide_action.isVisible()
         assert tray.copy_original_action.isEnabled()
+
+
+def test_launcher_tracks_window_visibility_with_generic_qt_sender():
+    tray, window = _make_tray(click_to_restore=False)
+    menu = tray.launcher
+    window.isVisible.return_value = True
+    # Reproduce the generic QObject seen during a tray refresh. Capture slot
+    # exceptions so a regression fails this test instead of aborting PyQt.
+    with (
+        patch.object(menu, "sender", return_value=QObject()),
+        patch("sys.excepthook") as errors,
+        patch.object(system_tray, "can_copy_last_original", return_value=False),
+    ):
+        for minimized in (True, False, True, False):
+            window.isMinimized.return_value = minimized
+            menu.aboutToShow.emit()
+            errors.assert_not_called()
+            assert menu.buttons[tray.show_action].isHidden() != minimized
+            assert menu.buttons[tray.hide_action].isHidden() == minimized
 
 
 def test_launcher_recording_and_walkthrough_controls():

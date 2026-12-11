@@ -133,7 +133,9 @@ class LauncherMenu(QMenu):
         button.installEventFilter(self)
         self.buttons[action] = button
 
-        action.changed.connect(self._sync_button)
+        # ActionChanged identifies the action directly. During tray refreshes
+        # sender() can instead return a generic QObject.
+        action.installEventFilter(self)
         if not action.menu():
             # Close before dialogs, window restoration or a screenshot can run.
             button.clicked.connect(self.close)
@@ -141,9 +143,7 @@ class LauncherMenu(QMenu):
         self._sync_button(action)
         return button
 
-    def _sync_button(self, action: QAction | None = None) -> None:
-        if action is None:
-            action = self.sender()
+    def _sync_button(self, action: QAction) -> None:
         button = self.buttons[action]
         tile = isinstance(button, QToolButton)
         short = tile or button.objectName() == "trayFooter"
@@ -196,6 +196,8 @@ class LauncherMenu(QMenu):
         return False
 
     def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.ActionChanged and obj in self.buttons:
+            self._sync_button(obj)
         if event.type() == QEvent.Type.KeyPress and self._navigate(event.key()):
             return True
         return super().eventFilter(obj, event)
