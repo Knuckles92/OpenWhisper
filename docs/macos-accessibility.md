@@ -63,13 +63,40 @@ distribution; compatible signing identity is what matters for permission
 continuity. Moving from ad-hoc to Developer ID can itself require a new grant.
 Do not weaken the designated requirement to a bundle identifier alone.
 
-The existing GitHub Actions path reads `MACOS_CERTIFICATE_P12`,
-`MACOS_CERTIFICATE_PASSWORD`, `MACOS_NOTARY_KEY_P8`, `MACOS_NOTARY_KEY_ID`, and
-`MACOS_NOTARY_ISSUER` secrets. Setting up those credentials is still required
-before this repository's release pipeline can produce Developer ID builds.
-Incomplete credentials fail the build instead of silently falling back to
-ad-hoc signing. The builder also verifies the Developer ID Application
-authority and TeamIdentifier.
+### Configure GitHub Actions for direct DMG distribution
+
+Use a [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates)
+for the app and disk image. Keep the private key that created the certificate
+request. Export it with the issued certificate in a password-protected PKCS#12
+file. For notarization, use a dedicated [App Store Connect team API key](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/)
+with the Developer role. Download the private key when Apple offers it and
+back it up securely outside the checkout.
+
+Create the `macos-signing` GitHub environment **before** adding credentials.
+Restrict it to the branch `main`, require a trusted reviewer and disable
+administrator bypass. A sole maintainer must allow self-review to approve
+their own dispatches. Store the five secrets only in that environment.
+
+| Environment secret | Value |
+| --- | --- |
+| `MACOS_CERTIFICATE_P12` | Single-line base64 of the complete PKCS#12 file |
+| `MACOS_CERTIFICATE_PASSWORD` | Password used for the export |
+| `MACOS_NOTARY_KEY_P8` | Single-line base64 of the complete downloaded .p8 file |
+| `MACOS_NOTARY_KEY_ID` | Team key's Key ID |
+| `MACOS_NOTARY_ISSUER` | App Store Connect Issuer ID (UUID) |
+
+Dispatch **Build native installers** from `main`. Leave the tag blank for a
+test. A release tag must point to the exact main commit at dispatch. The
+workflow freezes and tests both apps on a runner without signing credentials.
+Before approving the environment, check the job's commit and review changes to
+the workflow, signing scripts, entitlements and dependencies. Any workflow on
+an allowed ref can request this environment, so decline unexpected requests.
+
+The signing runner checks the identity and calls `notarytool history`, signs
+nested binaries and then each app, and notarizes and staples both apps and
+DMGs. It never launches the frozen apps. A fresh runner checks Gatekeeper
+and tests the installed apps. The separate release qualification workflow
+controls draft uploads.
 
 After configuring credentials, set the repository's Actions variable
 `MACOS_REQUIRE_SIGNING` to `true`. With that variable set, missing credentials
