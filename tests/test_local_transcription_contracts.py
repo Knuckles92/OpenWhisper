@@ -144,3 +144,33 @@ def test_worker_job_shows_the_split_a_backend_reports(tmp_path):
     runtime.report_backend_progress("Transcribing 3 chunks...", True)
     controller.overlay_state_update.emit.assert_called_with(OverlayState.TRANSCRIBING)
     assert _statuses(controller)[-1] == "Transcribing 3 chunks..."
+
+
+def test_local_transcribe_preserves_segment_timings(backend):
+    from transcriber.base import TimedSegment, TimedTranscript
+
+    info = SimpleNamespace(language="en", language_probability=1.0)
+    backend.model.transcribe.return_value = (iter([
+        SimpleNamespace(text="  hello\n", start=0.1, end=0.8),
+        SimpleNamespace(text=" world  ", start=3.0, end=4.2),
+    ]), info)
+    result = backend.transcribe("synthetic.wav")
+    assert isinstance(result, TimedTranscript)
+    assert result == "hello world"
+    assert result.segments == (
+        TimedSegment("hello", 0.1, 0.8),
+        TimedSegment("world", 3.0, 4.2),
+    )
+
+
+def test_local_transcribe_omits_incomplete_timings(backend):
+    from transcriber.base import TimedTranscript
+
+    info = SimpleNamespace(language="en", language_probability=1.0)
+    backend.model.transcribe.return_value = (iter([
+        SimpleNamespace(text="hello", start=0.1, end=0.8),
+        SimpleNamespace(text="world"),
+    ]), info)
+    result = backend.transcribe("synthetic.wav")
+    assert result == "hello world"
+    assert not isinstance(result, TimedTranscript)

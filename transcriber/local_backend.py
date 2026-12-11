@@ -2,7 +2,7 @@
 import logging
 import threading
 from typing import Any, Optional, Tuple
-from .base import TranscriptionBackend
+from .base import TimedSegment, TimedTranscript, TranscriptionBackend
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -503,11 +503,17 @@ class LocalWhisperBackend(TranscriptionBackend):
 
             # faster-whisper performs transcription while this generator is consumed.
             text_parts = []
+            timed_parts: list[TimedSegment] = []
             for segment in segments:
                 if self.should_cancel:
                     logger.info("Transcription canceled by user")
                     raise Exception("Transcription canceled")
                 text_parts.append(segment.text)
+                part = " ".join(segment.text.split())
+                start = getattr(segment, "start", None)
+                end = getattr(segment, "end", None)
+                if part and start is not None and end is not None:
+                    timed_parts.append(TimedSegment(part, start, end))
 
             transcript = " ".join(text_parts).strip()
 
@@ -516,6 +522,8 @@ class LocalWhisperBackend(TranscriptionBackend):
 
             logger.info(f"Transcription complete. Length: {len(transcript)} characters")
 
+            if timed_parts and " ".join(part.text for part in timed_parts) == transcript:
+                return TimedTranscript(transcript, tuple(timed_parts))
             return transcript
 
         except Exception as e:

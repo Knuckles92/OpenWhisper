@@ -1,6 +1,23 @@
 """Base transcription backend interface."""
 from abc import ABC, abstractmethod
-from typing import Callable, Optional
+from typing import Callable, Optional, NamedTuple
+
+
+class TimedSegment(NamedTuple):
+    text: str
+    start_s: float
+    end_s: float
+
+
+class TimedTranscript(str):
+    """A transcript retaining optional timings without changing the string API."""
+
+    segments: tuple[TimedSegment, ...]
+
+    def __new__(cls, text: str, segments: tuple[TimedSegment, ...]):
+        result = super().__new__(cls, text)
+        result.segments = segments
+        return result
 
 
 class TranscriptionBackend(ABC):

@@ -476,3 +476,38 @@ def test_logs_never_carry_the_text_or_the_address(receiver, failures, caplog):
     wait_for(failures, 2)
     for needle in (TEXT, "sekrit", f":{receiver.port}"):
         assert needle not in caplog.text
+
+
+def test_before_cleanup_filters_receive_timings_until_text_changes(receiver):
+    from transcriber.base import TimedSegment, TimedTranscript
+
+    text = TimedTranscript("Hello world", (
+        TimedSegment("Hello", 0.0, 0.5),
+        TimedSegment("world", 3.0, 4.0),
+    ))
+    receiver.answer("/first", Answer(body=b"{}"))
+    receiver.answer("/second", Answer(reply=reply_text(str.upper)))
+    receiver.answer("/third", Answer(body=b"{}"))
+    settings = settings_with(
+        http_filter("first", receiver.url("/first")),
+        http_filter("second", receiver.url("/second")),
+        http_filter("third", receiver.url("/third")),
+    )
+    outcome = filters.apply(BEFORE_CLEANUP, text, job(), settings)
+    assert outcome.text == "HELLO WORLD"
+    first, second, third = (r.json() for r in receiver.requests)
+    assert first["segments"] == second["segments"] == [
+        {"text": "Hello", "start_s": 0.0, "end_s": 0.5},
+        {"text": "world", "start_s": 3.0, "end_s": 4.0},
+    ]
+    assert "segments" not in third
+
+
+def test_after_cleanup_does_not_expose_original_timings(receiver):
+    from transcriber.base import TimedSegment, TimedTranscript
+
+    text = TimedTranscript("Hello", (TimedSegment("Hello", 0.0, 0.5),))
+    receiver.answer("/f", Answer(body=b"{}"))
+    filters.apply(AFTER_CLEANUP, text, job(),
+                  settings_with(http_filter("f", receiver.url("/f"), AFTER_CLEANUP)))
+    assert "segments" not in receiver.requests[0].json()
