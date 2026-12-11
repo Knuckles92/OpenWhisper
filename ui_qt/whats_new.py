@@ -31,11 +31,12 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-09",
+    updated="2026-12-11",
     text=(
-        "Local speech engines and models are now clearly separated: pick models "
-        "with an explicit Engine selector in Quick Record, browse Models & engines "
-        "by Model or by Engine in Settings, and keep Host Mode stats across restarts."
+        "Clear individual shortcuts or turn off global hotkeys altogether in "
+        "Settings, and explore an upgraded transcript and meeting viewer with "
+        "in-document search, section jumps, Markdown/HTML/PDF export, printing, "
+        "and quick meeting actions."
     ),
 )
 

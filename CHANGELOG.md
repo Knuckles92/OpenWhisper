@@ -7,6 +7,21 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.10] - 2026-12-11
+
+### Added
+
+- **Per-shortcut disable and global hotkeys master toggle.** Every shortcut in **Settings → App → Hotkeys**—including previously required bindings (`Record hotkey`, `Cancel`, `Enable or disable hotkeys`, and `Minimize to tray`)—can now be cleared individually, showing `Off — click to set` and stopping its listener immediately (removing the OS keyboard hook altogether once all shortcuts are cleared). A new persistent **Enable global hotkeys** switch at the top of the Hotkeys page preserves saved bindings while tearing down OS keyboard and mouse hooks across Windows, macOS Carbon, Linux X11, Wayland/Omarchy, and Qt, suppressing watchdog and sleep-resume hook re-registration, and updating Quick Record, Settings, and tooltip hints while keeping UI and tray recording working normally. ([#198](https://github.com/Knuckles92/OpenWhisper/pull/198))
+- **Upgraded transcript and meeting viewer with search, export, sections, and meeting actions.** Rebuilt the native transcript and meeting reader with dedicated header, navigation/tabs, find bar, and footer chrome, a wide-layout toggle, zoom reset, and reading stats. Added in-document search with highlights, match-case/whole-word toggles, next/previous navigation, selected-text search, and cross-tab match jumping; section-heading extraction and jump menu; selection-aware, Markdown-stripped plain-text, full-document, and meeting ref copying; export to Markdown, full meeting Markdown, plain text, HTML, and PDF plus light-ink printing regardless of active theme; and integrated meeting metadata with **Edit**, **Notes/tags**, **Open in Web**, **Show in Folder**, and keep-page **Reload** actions. ([#196](https://github.com/Knuckles92/OpenWhisper/pull/196))
+
+### Changed
+
+- **Read dictation caret context when recording stops.** For dictations with **Read text near the cursor** enabled, OpenWhisper now defers reading surrounding text and selection until recording stops (while audio transcribes), so cleanup context, paste joining, and dictionary learning match where the text will actually be pasted rather than where recording began. App identity is still captured at recording start for app styles and history, and Command/Action modes continue reading on-screen text at start. ([#195](https://github.com/Knuckles92/OpenWhisper/pull/195))
+
+### Fixed
+
+- **No unwanted spaces inserted around unspaced scripts.** Auto-inserted leading and trailing spaces when joining pasted text with surrounding cursor context are now skipped next to unspaced scripts (CJK, Japanese, Thai, Lao, Myanmar, Khmer), while preserving spaces for Korean and spaced scripts. ([#195](https://github.com/Knuckles92/OpenWhisper/pull/195))
+
 ## [2.9.09] - 2026-12-09
 
 ### Added
