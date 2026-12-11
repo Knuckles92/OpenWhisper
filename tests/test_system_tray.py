@@ -3,8 +3,9 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QSystemTrayIcon
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QSystemTrayIcon
 
 import ui_qt.system_tray as system_tray
 from ui_qt.system_tray import SystemTrayManager
@@ -83,3 +84,127 @@ class TestOtherPlatformTrayClicks:
         assert tray.show_action.isVisible()
         assert not tray.hide_action.isVisible()
         assert tray.copy_original_action.isEnabled()
+
+
+def test_launcher_recording_and_walkthrough_controls():
+    tray, _ = _make_tray(click_to_restore=False)
+    menu = tray.launcher
+    record, walkthrough = MagicMock(), MagicMock()
+    tray.toggle_recording.connect(record)
+    tray.walkthrough_requested.connect(walkthrough)
+    assert menu.primary.text().strip() == "Start Recording"
+    assert menu.buttons[tray.walkthrough_action].isEnabled()
+    assert not menu.buttons[tray.meeting_dashboard_action].isEnabled()
+
+    tray.set_recording(True)
+    assert menu.primary.text().strip() == "Stop Recording"
+    assert menu.primary.property("tone") == "recording"
+    assert not menu.buttons[tray.walkthrough_action].isEnabled()
+    assert not menu.buttons[tray.meeting_toggle_action].isEnabled()
+    assert menu.buttons[tray.screenshot_action].isEnabled()
+    menu.primary.click()
+    record.assert_called_once_with()
+
+    tray.set_walkthrough_active(True)
+    assert menu.primary.text().strip() == "Finish Walkthrough"
+    menu.primary.click()
+    walkthrough.assert_called_once_with()
+    record.assert_called_once_with()
+
+
+def test_launcher_meeting_controls_and_dashboard_survive_partial_updates():
+    tray, _ = _make_tray(click_to_restore=False)
+    menu = tray.launcher
+    end = menu.buttons[tray.meeting_toggle_action]
+    dashboard = menu.buttons[tray.meeting_dashboard_action]
+    tray.set_meeting_active(False, False, status="starting")
+    assert not menu.primary.isEnabled() and not end.isEnabled()
+    tray.set_meeting_active(True, False, status="active")
+    assert menu.primary.text().strip() == "Pause Meeting"
+    assert end.isEnabled() and end.text() == "End meeting"
+    assert not dashboard.isEnabled()
+    tray.set_meeting_active(True, False, status="paused")
+    tray.set_meeting_active(True, True)
+    assert menu.primary.text().strip() == "Resume Meeting"
+    assert dashboard.isEnabled()
+    assert not menu.buttons[tray.walkthrough_action].isEnabled()
+    tray.set_meeting_active(True, True, status="ending")
+    assert not menu.primary.isEnabled() and not end.isEnabled()
+    tray.set_meeting_active(False, True, status="ended", finalizing=True)
+    assert menu.primary.isEnabled() and not end.isEnabled()
+    assert dashboard.isEnabled()
+    tray.set_meeting_active(False, True, finalizing=False)
+    assert end.isEnabled() and end.text() == "Start meeting"
+
+
+def test_launcher_keyboard_and_mouse_close_before_invoking_commands():
+    tray = SystemTrayManager()
+    menu = tray.launcher
+    events = []
+    tray.toggle_recording.connect(lambda: events.append(("record", menu.isVisible())))
+    tray.screenshot_requested.connect(lambda: events.append(("snap", menu.isVisible())))
+    with patch.object(system_tray, "can_copy_last_original", return_value=False):
+        try:
+            menu.popup(QPoint(30, 30))
+            QApplication.processEvents()
+            QTest.keyClick(menu, Qt.Key.Key_Down)
+            assert menu.focusWidget() is menu.primary
+            QTest.keyClick(menu.primary, Qt.Key.Key_Return)
+            menu.popup(QPoint(30, 30))
+            QApplication.processEvents()
+            QTest.mouseClick(menu.buttons[tray.screenshot_action], Qt.MouseButton.LeftButton)
+            assert events == [("record", False), ("snap", False)]
+        finally:
+            menu.close()
+
+
+def test_dbus_shell_retains_native_commands_and_can_open_launcher():
+    with patch.object(system_tray, "_uses_dbus_menu", return_value=True), patch.object(
+        QSystemTrayIcon, "isSystemTrayAvailable", return_value=True
+    ), patch.object(QSystemTrayIcon, "show"):
+        tray = SystemTrayManager()
+    assert tray.menu is tray.command_menu
+    assert tray.toggle_action in tray.menu.actions()
+    with patch.object(tray.launcher, "popup") as popup:
+        tray.menu.actions()[0].trigger()
+        popup.assert_called_once()
+
+
+def test_launcher_resizes_for_update_and_refreshes_window_controls():
+    window = MagicMock()
+    tray = SystemTrayManager(window)
+    menu = tray.launcher
+    window.isVisible.return_value = True
+    window.isMinimized.return_value = False
+    with patch.object(system_tray, "can_copy_last_original", return_value=True):
+        try:
+            menu.popup(QPoint(30, 30))
+            QApplication.processEvents()
+            height = menu.height()
+            assert menu.buttons[tray.hide_action].isVisible()
+            assert not menu.buttons[tray.show_action].isVisible()
+            tray.set_update_available("2.9.0")
+            QApplication.processEvents()
+            assert menu.buttons[tray.update_action].isVisible()
+            assert menu.height() > height
+            assert menu.rect().contains(menu.buttons[tray.exit_action].geometry())
+            tray.set_update_available("")
+            QApplication.processEvents()
+            assert menu.height() == height
+        finally:
+            menu.close()
+
+
+def test_launcher_host_mode_follows_the_window_and_only_emits_on_click():
+    tray, _ = _make_tray(click_to_restore=False)
+    changes = []
+    tray.host_mode_toggled.connect(changes.append)
+    button = tray.launcher.buttons[tray.host_mode_action]
+    tray.set_host_mode(True)
+    assert button.isChecked()
+    assert changes == []
+    button.click()
+    assert changes == [False]
+    assert not button.isChecked()
+    tray.host_mode_action.setVisible(False)
+    assert button.isHidden()

@@ -229,7 +229,10 @@ class TestAppWiring:
 
     def test_tray_offers_the_new_actions_and_routes_them(self, app_ui, monkeypatch):
         tray = app_ui.tray_manager
-        texts = _menu_texts(tray.menu)
+        texts = _menu_texts(tray.command_menu)
+        for action in (tray.copy_original_action, tray.language_menu.menuAction(),
+                       tray.scratchpad_action, tray.stats_action):
+            assert action in tray.launcher.buttons
         for text in ("Copy original of last dictation", "Language", "Scratchpad", "Stats"):
             assert text in texts
         assert texts.index("Start Recording") < texts.index("Copy original of last dictation")
@@ -257,6 +260,26 @@ class TestAppWiring:
             ("original", app_ui),
             ("language", tray.language_menu, app_ui),
         ]
+
+    def test_launcher_tracks_partial_meeting_events_and_routes_controls(self, app_ui):
+        app_ui.on_meeting_pause = MagicMock()
+        app_ui.on_meeting_resume = MagicMock()
+        tray = app_ui.tray_manager
+        app_ui.on_meeting_state_changed({"active": False, "status": "starting"})
+        assert not tray.launcher.primary.isEnabled()
+        app_ui.on_meeting_state_changed({"active": True, "status": "active"})
+        tray.launcher.primary.click()
+        app_ui.on_meeting_pause.assert_called_once_with()
+        app_ui.on_meeting_state_changed({"status": "paused", "paused": True})
+        assert tray.toggle_action.text() == "Resume Meeting"
+        tray.launcher.primary.click()
+        app_ui.on_meeting_resume.assert_called_once_with()
+        app_ui.on_meeting_state_changed({"active": False, "status": "ended",
+                                         "finalization": {"status": "running"}})
+        assert tray.toggle_action.text() == "Start Recording"
+        assert not tray.meeting_toggle_action.isEnabled()
+        app_ui.on_meeting_state_changed({"finalization": {"status": "completed"}})
+        assert tray.meeting_toggle_action.isEnabled()
 
     def test_view_menu_opens_the_scratchpad_and_stats(self, app_ui, monkeypatch):
         window = app_ui.main_window

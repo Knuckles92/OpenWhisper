@@ -416,6 +416,12 @@ class UIController(QObject):
         self.tray_manager.meeting_toggle_requested.connect(
             self._on_tray_meeting_toggle
         )
+        self.tray_manager.meeting_pause_requested.connect(
+            lambda: self.on_meeting_pause and self.on_meeting_pause()
+        )
+        self.tray_manager.meeting_resume_requested.connect(
+            lambda: self.on_meeting_resume and self.on_meeting_resume()
+        )
         self.tray_manager.meeting_dashboard_requested.connect(
             self._on_meeting_open_dashboard
         )
@@ -2494,9 +2500,6 @@ class UIController(QObject):
             self.main_window.refresh_past_meetings()
         if "active" in payload:
             self._meeting_active = bool(payload["active"])
-            self.tray_manager.set_meeting_active(
-                self._meeting_active, dashboard_available=has_dashboard
-            )
             if self._meeting_active:
                 self.switch_to_meeting_mode()
                 self.main_window.tabbed_content.set_recording_state(
@@ -2506,9 +2509,19 @@ class UIController(QObject):
                 # Unlock other tabs once capture ends; finalization stays on
                 # the Meeting Mode tab without blocking Quick Record.
                 self.main_window.tabbed_content.set_recording_state(False, -1)
-        elif has_dashboard or payload.get("dashboard_available") is False:
+        # Dashboard pause/resume events can omit "active". The tray still
+        # needs the new phase without changing ownership of the microphone.
+        if payload.keys() & {"active", "status", "paused", "finalization", "dashboard_available"}:
+            status = str(payload.get("status") or "")
+            if not status and "paused" in payload and self._meeting_active:
+                status = "paused" if payload["paused"] else "active"
+            finalizing = None
+            if "finalization" in payload:
+                finalization = payload["finalization"]
+                finalizing = isinstance(finalization, dict) and finalization.get("status") == "running"
             self.tray_manager.set_meeting_active(
-                self._meeting_active, dashboard_available=has_dashboard
+                self._meeting_active, dashboard_available=has_dashboard,
+                status=status, finalizing=finalizing,
             )
 
     def set_meeting_status(self, status: str) -> None:
