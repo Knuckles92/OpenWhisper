@@ -193,28 +193,43 @@ slow, fails or answers badly keeps the words and publishes `filter.failed`.
 Filters apply to dictations and actions, never to Command Mode, transforms or
 file transcriptions.
 
-#### Example: append line breaks after each dictation
+#### Separate consecutive dictations
 
-To separate consecutive dictations with a blank line (or a single `\n`) without
-simulating an Enter keystroke, add a **Program** filter under **Settings →
-Automate → Hooks → Text filters** on the **After AI cleanup** stage:
+To leave a blank line between recordings, add a **Program** text filter
+under **Settings → Automate → Hooks** and choose **After AI cleanup**.
+This works with AI cleanup off. The line breaks are part of the pasted
+text. OpenWhisper never presses Enter for this filter.
+
+Choose one example below. Both run once per dictation and only add line
+breaks for the listed app IDs. Edit the list for your writing apps.
+Keep focus in the same text field until the paste finishes. A newline
+pasted into a terminal can run a command.
+
+**Python** — Save this as `append_newlines.py`. Choose your Python 3
+executable as the program and enter the full script path as its only
+argument. Change `"\n\n"` to `"\n"` for a single line break.
 
 ```python
-# append_newlines.py  — run as: python3 /path/to/append_newlines.py
-import json, sys
+import json
+import sys
 
-req = json.load(sys.stdin)
-app_name = ((req.get("app") or {}).get("name") or "").lower()
-# Skip actions and terminals (where pasting a newline can run a command).
-if req.get("mode") != "dictation" or any(t in app_name for t in ("terminal", "powershell", "cmd", "iterm", "kitty", "alacritty", "wezterm")):
-    print("{}")
+req = json.load(sys.stdin.buffer)
+app_id = (req.get("app") or {}).get("id", "").lower()
+if req["mode"] == "dictation" and app_id in {"notepad.exe", "com.apple.textedit", "gedit"}:
+    print(json.dumps({"text": req["text"] + "\n\n"}))
 else:
-    print(json.dumps({"text": req["text"] + "\n\n"}, ensure_ascii=False))
+    print("{}")
 ```
 
-On Windows, you can also run inline PowerShell with no external script file
-(program `powershell`, arguments one per line: `-NoProfile`, `-Command`,
-``$r = [Console]::In.ReadToEnd() | ConvertFrom-Json; if ($r.mode -eq 'dictation') { @{ text = $r.text + "`n`n" } | ConvertTo-Json -Compress } else { '{}' }``).
+**Windows PowerShell** — Set the program to `powershell.exe` and paste
+the following three lines into **Arguments**, one argument per line.
+This version needs no script file. Change `2` to `1` for a single line break.
+
+```text
+-NoProfile
+-Command
+[Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $r = [Console]::In.ReadToEnd() | ConvertFrom-Json; if ($r.mode -eq 'dictation' -and $r.app.id -in 'notepad.exe','winword.exe') { @{text = $r.text + ([string][char]10 * 2)} | ConvertTo-Json -Compress } else { '{}' }
+```
 
 ### Verifying signatures
 
