@@ -294,11 +294,13 @@ class AppConfig:
     # __post_init__.
     DEFAULT_BACKEND: str = None
 
+    OPENAI_AUDIO_INPUT_MODELS: tuple[str, ...] = ("gpt-6.3-astra",)
     API_MODEL_CHOICES: tuple[str, ...] = (
         "gpt-transcribe",
         "gpt-4o-transcribe",
         "gpt-4o-mini-transcribe",
         "whisper-1",
+        *OPENAI_AUDIO_INPUT_MODELS,
     )
     DEFAULT_API_MODEL: str = "gpt-transcribe"
 

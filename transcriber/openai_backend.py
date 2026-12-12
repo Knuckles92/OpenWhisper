@@ -1,4 +1,4 @@
-"""API transcription backend: OpenAI, another OpenAI-compatible server, AssemblyAI or Cohere."""
+"""API transcription with dedicated speech models or multimodal models."""
 import logging
 import threading
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
@@ -51,8 +51,8 @@ def transcription_hints(endpoint: SpeechEndpoint, api_model: str, recognition) -
     """The hint fields ``api_model`` on ``endpoint`` takes for a RecognitionContext.
 
     OpenAI's gpt-transcribe takes ``keywords`` and ``languages``; AssemblyAI's
-    Dictation API takes ``keyterms_prompt`` and ``language_codes``; every other
-    model, OpenAI's older ones and other servers' Whisper models alike, takes
+    Dictation API takes ``keyterms_prompt`` and ``language_codes``; inline audio
+    uses spelling and language hints. Whisper-compatible models take
     a ``prompt``, read as preceding text, and one ``language``. A server that
     assumes a language without the field is asked to detect it. Cohere takes
     no vocabulary, and its language is a required field (``request_fields``).
@@ -68,8 +68,17 @@ def transcription_hints(endpoint: SpeechEndpoint, api_model: str, recognition) -
         return {}
     phrases = recognition.phrases if recognition else ()
     language = language_code(recognition.language) if recognition else ""
-    hints = {}
-    if endpoint.is_openai and api_model == "gpt-transcribe":
+    hints: dict[str, str | list[str]] = {}
+    if endpoint.uses_inline_audio(api_model):
+        words = keywords(phrases)
+        if words:
+            hints["keywords"] = words
+        if language:
+            # Gemini Transcribe accepts locale-specific language codes.
+            if endpoint.upload_protocol(api_model) == speech_endpoints.PROTOCOL_GEMINI_TRANSCRIBE:
+                language = recognition.language.replace("_", "-")
+            hints["language"] = language
+    elif endpoint.is_openai and api_model == "gpt-transcribe":
         words = keywords(phrases)
         if words:
             hints["keywords"] = words
@@ -101,7 +110,7 @@ def response_format(endpoint: SpeechEndpoint, api_model: str) -> str:
 
 
 class OpenAIBackend(TranscriptionBackend):
-    """Uploads audio to the selected OpenAI-compatible transcription server.
+    """Uploads audio to the selected transcription server.
 
     ``model_type`` "api" follows the saved server and model; an OpenAI model
     id pins this backend to that OpenAI model.
@@ -144,12 +153,12 @@ class OpenAIBackend(TranscriptionBackend):
         raise ValueError(f"Unknown API transcription model: {self.model_type}")
 
     @staticmethod
-    def _connection(endpoint: SpeechEndpoint) -> tuple:
+    def _connection(endpoint: SpeechEndpoint, model: str) -> tuple:
         return (
             endpoint.base_url,
             speech_endpoints.api_key(endpoint),
             endpoint.timeout_s,
-            endpoint.protocol,
+            endpoint.upload_protocol(model),
         )
 
     def _build_client(self, connection: tuple):
@@ -161,13 +170,16 @@ class OpenAIBackend(TranscriptionBackend):
             api_key=api_key, base_url=base_url, read_timeout=timeout_s, **extra,
         )
 
-    def prepare_client(self, endpoint: Optional[SpeechEndpoint] = None) -> None:
+    def prepare_client(self, endpoint: Optional[SpeechEndpoint] = None, model: Optional[str] = None) -> None:
         """Build the client for ``endpoint`` (default: the selected one) if it isn't.
 
         Safe from any thread.
         """
-        endpoint = endpoint or self._target()[0]
-        connection = self._connection(endpoint)
+        if endpoint is None:
+            endpoint, model = self._target()
+        elif model is None:
+            model = speech_endpoints.endpoint_model(endpoint)
+        connection = self._connection(endpoint, model)
         with self._client_lock:
             if self.client is not None and self._client_connection == connection:
                 return
@@ -232,20 +244,15 @@ class OpenAIBackend(TranscriptionBackend):
     def _request_hinted(
         self, audio_path: str, endpoint: SpeechEndpoint, api_model: str, recognition,
     ) -> str:
-        """One request with ``recognition``'s hints, then once more without them.
-
-        Hints must never cost a dictation, and neither OpenAI nor the
-        compatible servers document limits for them.
-        """
+        """Retry rejected multipart hints once. Never replay an inline request."""
         fields = request_fields(endpoint, recognition)
         hints = transcription_hints(endpoint, api_model, recognition)
-        if not hints:
-            return self._request_transcript(audio_path, endpoint, api_model, **fields)
         try:
             return self._request_transcript(audio_path, endpoint, api_model, **fields, **hints)
         except Exception as exc:
             status = getattr(exc, "status_code", None)
-            if status not in _HINT_REJECTIONS or openai_retirement.is_model_gone_error(exc):
+            if (not hints or endpoint.uses_inline_audio(api_model)
+                    or status not in _HINT_REJECTIONS or openai_retirement.is_model_gone_error(exc)):
                 raise
             logger.warning(
                 "%s rejected a request with hints (HTTP %s: %d keywords, "
@@ -260,10 +267,11 @@ class OpenAIBackend(TranscriptionBackend):
     def _request_transcript(
         self, audio_path: str, endpoint: SpeechEndpoint, api_model: str, **hints,
     ) -> str:
-        if self.should_cancel:
+        client = self.client
+        if self.should_cancel or client is None:
             raise RuntimeError("Transcription canceled")
         with open(audio_path, "rb") as audio_file:
-            response = self.client.audio.transcriptions.create(
+            response = client.audio.transcriptions.create(
                 model=api_model,
                 file=audio_file,
                 response_format=response_format(endpoint, api_model),
@@ -273,8 +281,12 @@ class OpenAIBackend(TranscriptionBackend):
 
     def large_file_size_mb(self, audio_path: str) -> Optional[float]:
         """Return the file's size in MiB if it is over the API's upload limit."""
-        from services.audio.audio_processor import audio_processor
+        from services.audio.audio_processor import AudioProcessor, audio_processor
 
+        endpoint, model = self._target()
+        if endpoint.uses_inline_audio(model):
+            preview = AudioProcessor(inline_audio=True).preview_file(audio_path, engine_splits=True)
+            return preview.file_size_mb if preview.needs_splitting else None
         needs_splitting, file_size_mb = audio_processor.check_file_size(audio_path)
         return file_size_mb if needs_splitting else None
 
@@ -288,11 +300,13 @@ class OpenAIBackend(TranscriptionBackend):
         ``recognition``'s language and vocabulary go with every request, in
         the fields the model takes (``transcription_hints``).
         """
+        from services.audio.audio_processor import audio_processor
+
         try:
             self.is_transcribing = True
             self.reset_cancel_flag()
             endpoint, api_model = self._target()
-            self.prepare_client(endpoint)
+            self.prepare_client(endpoint, api_model)
             if self.should_cancel:
                 raise RuntimeError("Transcription canceled")
             if self.client is None:
@@ -304,7 +318,8 @@ class OpenAIBackend(TranscriptionBackend):
             logger.info(f"Using {endpoint.name} model: {api_model}")
             # Without a context the helpers are called exactly as before.
             extra = {"recognition": recognition} if recognition else {}
-            if self.large_file_size_mb(audio_path) is not None or not endpoint.takes_file(audio_path):
+            if (endpoint.uses_inline_audio(api_model) or not endpoint.takes_file(audio_path)
+                    or audio_processor.check_file_size(audio_path)[0]):
                 transcript = self._transcribe_split(audio_path, endpoint, api_model, **extra)
             else:
                 logger.info(f"Sending audio file to {endpoint.name}...")
@@ -334,7 +349,7 @@ class OpenAIBackend(TranscriptionBackend):
         Recording start asks this on the UI thread, so it never builds the
         client itself; the request does, on its worker.
         """
-        connection = self._connection(self._target()[0])
+        connection = self._connection(*self._target())
         return connection[1] is not None and connection != self._failed_connection
 
     def _transcribe_one_chunk(
@@ -349,33 +364,34 @@ class OpenAIBackend(TranscriptionBackend):
     def _transcribe_split(
         self, audio_path: str, endpoint: SpeechEndpoint, api_model: str, **extra,
     ) -> str:
-        """Split a file over the upload limit and upload the chunks.
+        """Prepare bounded WAV uploads, including short clips for inline audio."""
+        from services.audio.audio_processor import AudioProcessor, audio_processor
 
-        The chunks are temp files shared through ``audio_processor``, so they
-        are removed here however the job ends.
-        """
-        from services.audio.audio_processor import audio_processor
+        inline = endpoint.uses_inline_audio(api_model)
+        processor = AudioProcessor(inline_audio=True) if inline else audio_processor
 
         chunk_files: List[str] = []
         try:
-            chunk_files = audio_processor.split_audio_file(
-                audio_path, self._report_progress, should_cancel=lambda: self.should_cancel
+            chunk_files = processor.split_audio_file(
+                audio_path, None if inline else self._report_progress,
+                should_cancel=lambda: self.should_cancel,
             )
             if not chunk_files:
                 raise Exception("Failed to split audio file")
             if self.should_cancel:
                 raise Exception("Transcription canceled")
-            self._report_progress(
-                f"Transcribing {len(chunk_files)} chunks...", transcribing=True
-            )
+            if not inline or len(chunk_files) > 1:
+                self._report_progress(
+                    f"Transcribing {len(chunk_files)} chunks...", transcribing=True
+                )
             return self._transcribe_chunks(chunk_files, endpoint, api_model, **extra)
         finally:
             if chunk_files:
                 try:
                     try:
-                        audio_processor.cleanup_temp_files(chunk_files)
+                        processor.cleanup_temp_files(chunk_files)
                     except TypeError:
-                        audio_processor.cleanup_temp_files()
+                        processor.cleanup_temp_files()
                 except Exception as cleanup_error:
                     logger.warning(f"Failed to cleanup temp files: {cleanup_error}", exc_info=True)
 

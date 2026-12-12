@@ -13,10 +13,10 @@ limited.
 - **Sounds like:** add how the speech engine tends to write a word ("cube
   control" for *kubectl*). Those spellings are replaced in every transcript,
   even with AI cleanup off.
-- **Speech model:** with Local Whisper, the OpenAI API, and a remote host
-  running Whisper, the engine itself listens for your words. Parakeet,
-  Moonshine and Parakeet MLX fix them after recognition instead. The page says
-  which applies to your engine.
+- **Speech models** such as Local Whisper, Gemini Transcribe 1, Gemini 4,
+  OpenAI speech models, Astra and remote Whisper use your words as
+  recognition hints. Parakeet, Moonshine and Parakeet MLX fix them after
+  recognition instead. The page says which applies to your engine.
 - **AI cleanup** always receives the list and spells those words your way.
 - **Learning:** with **Read text near the cursor** on (see Styles), correcting
   the same dictated word twice in the app you dictated into adds it as a

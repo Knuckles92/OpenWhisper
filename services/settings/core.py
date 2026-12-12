@@ -517,8 +517,8 @@ class SettingsKey:
     API_TRANSCRIPTION_MODEL: Final = StrSetting(
         "api_transcription_model", config.DEFAULT_API_MODEL,
     )
-    # The API backend's server and the self-hosted servers' overrides; see
-    # services/speech_endpoints.py.
+    # The API backend's server, per-server models and connection overrides. See
+    # services/speech/speech_endpoints.py.
     API_TRANSCRIPTION_ENDPOINT: Final = StrSetting(
         "api_transcription_endpoint", "openai",
     )

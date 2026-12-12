@@ -120,6 +120,7 @@ class TestServerSettings:
             ("OPENAI_API_KEY", "OpenAI"), ("GROQ_API_KEY", "Groq"),
             ("ASSEMBLYAI_API_KEY", "AssemblyAI"),
             ("COHERE_API_KEY", "Cohere"),
+            ("GEMINI_API_KEY", "Google Gemini"),
             ("LOCALAI_API_KEY", "LocalAI"),
         ]
 

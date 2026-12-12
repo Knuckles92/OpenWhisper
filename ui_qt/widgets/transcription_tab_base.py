@@ -92,7 +92,7 @@ _REMOTE_MODEL_HELP = (
 _BACKEND_HELP = (
     "Choose which speech recognition engine turns your audio into text. "
     "Local engines process audio on this computer after download. "
-    "API sends audio to the server you choose: OpenAI, Groq, or a speech server you run. "
+    "API sends audio to OpenAI, Groq, Google Gemini, AssemblyAI, Cohere, or a speech server you run. "
     "This choice determines the available models."
 )
 

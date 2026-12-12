@@ -29,6 +29,7 @@ KEY_NAMES = (
     "LMSTUDIO_API_KEY",
     "ASSEMBLYAI_API_KEY",
     "COHERE_API_KEY",
+    "GEMINI_API_KEY",
     "TYPESAFE_API_KEY",
 )
 
@@ -116,13 +117,16 @@ class TestApiKeysSettingsPage(unittest.TestCase):
             "Sent as the API key to Groq for transcript cleanup and meeting "
             "intelligence, and to Groq for API transcription.",
         )
+        self._select("GEMINI_API_KEY")
+        self.assertEqual(self.dialog.api_key_uses_caption.text(),
+                         "Sent as the API key to Google Gemini for API transcription.")
         self._select("SPEACHES_API_KEY")
         self.assertEqual(
             self.dialog.api_key_uses_caption.text(),
             "Sent as the API key to Speaches for API transcription.",
         )
         self.assertEqual(self.dialog.api_keys.profile_for("SPEACHES_API_KEY").base_url, "http://gpu-box:8000/v1")
-        self.assertEqual(self.dialog.rail.value(API_KEYS), "0 of 9 set")
+        self.assertEqual(self.dialog.rail.value(API_KEYS), "0 of 10 set")
         self.assertIn("No key set", self.dialog.api_key_status.text())
 
     def test_field_hides_input_until_show_is_toggled(self):
@@ -154,7 +158,7 @@ class TestApiKeysSettingsPage(unittest.TestCase):
         self.assertNotIn(SECRET, status)
         self.assertEqual(self.dialog.api_key_status.property("tone"), "success")
         self.assertEqual(self.dialog.message_label.text(), "OpenAI API key saved.")
-        self.assertEqual(self.dialog.rail.value(API_KEYS), "1 of 8 set")
+        self.assertEqual(self.dialog.rail.value(API_KEYS), "1 of 9 set")
         self.assertTrue(self.dialog.api_key_remove_button.isEnabled())
         self.assertEqual(self.changes, [True])
         self.assertNotIn(SECRET, self._settings_file_text())

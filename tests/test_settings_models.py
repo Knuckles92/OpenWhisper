@@ -1569,7 +1569,7 @@ class TestApiModelSelection(_DialogTestCase):
                 SettingsKey.MEETING_SPEAKER_ID_BACKEND: MeetingSpeakerIdBackend.OPENAI,
             })
             combo = dialog.api_server.model_combo
-            assert [combo.itemData(i) for i in range(combo.count())] == ["gpt-transcribe"]
+            assert [combo.itemData(i) for i in range(combo.count())] == ["gpt-transcribe", "gpt-6.3-astra"]
             assert combo.currentData() == "gpt-transcribe"
             speaker = dialog.meeting_speaker_id_combo
             backends = [speaker.itemData(i) for i in range(speaker.count())]

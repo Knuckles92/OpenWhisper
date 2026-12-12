@@ -1878,8 +1878,7 @@ class TestRemoteModelField:
 
 
 class TestChunkCountFollowsTheEngine:
-    """Only the OpenAI API splits a file over its upload limit, so only it
-    gets an estimated chunk count. Preview never decodes either engine."""
+    """Only the API engine needs a chunk count. Preview uses audio headers."""
 
     @pytest.fixture
     def long_wav(self, tmp_path, monkeypatch):
@@ -1939,6 +1938,24 @@ class TestChunkCountFollowsTheEngine:
             tab.choose_backend("API")
         assert label.text().endswith(" chunks")
         assert decodes == []
+
+    def test_multimodal_counts_by_duration_when_switching_models(self, monkeypatch, tmp_path):
+        from tests.test_audio_processor import write_wav
+
+        monkeypatch.setattr("services.audio.audio_processor.INLINE_MAX_SECONDS", 1)
+        settings_manager.save_setting(SettingsKey.SELECTED_MODEL, "api")
+        tab = self._tab("API", [write_wav(tmp_path / "clip.wav", seconds=2.5)])
+        label = tab.file_info_card.chunk_label
+        assert label.text() == "One pass"
+        with _inline_threads():
+            models = tab.api_server.model_combo
+            models.setCurrentIndex(models.findData("gpt-6.3-astra"))
+            assert label.text() == "About 3 chunks"
+            models.setCurrentIndex(models.findData("gpt-transcribe"))
+            assert label.text() == "One pass"
+            servers = tab.api_server.server_combo
+            servers.setCurrentIndex(servers.findData("gemini"))
+            assert label.text() == "About 3 chunks"
 
     def test_a_reread_keeps_finished_rows_and_skips_small_files(
         self, long_wav, decodes, tmp_path

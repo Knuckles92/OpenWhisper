@@ -98,7 +98,8 @@ class TestApiBackendClient:
 
     def test_first_request_builds_it_once(self, built, monkeypatch):
         backend = OpenAIBackend("api")
-        monkeypatch.setattr(backend, "large_file_size_mb", lambda _path: None)
+        monkeypatch.setattr("services.audio.audio_processor.audio_processor.check_file_size",
+                            lambda _path: (False, 0.01))
         monkeypatch.setattr(
             backend, "_transcribe_file",
             lambda _path, _endpoint, _model: backend.client.api_key,

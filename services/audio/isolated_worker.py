@@ -145,7 +145,7 @@ def assemblyai_transcribe(request: dict) -> dict:
 
     with httpx.Client(timeout=timeout) as client:
         with open(audio_path, "rb") as audio:
-            files = []
+            files: list[tuple[str, tuple]] = []
             if config_payload:
                 # Send config before audio so the multipart layout also matches /v1/transcribe/live.
                 files.append(("config", (None, json.dumps(config_payload), "application/json")))
@@ -309,6 +309,10 @@ def _run_operation(op, request: dict, model, protocol, prepared: PreparedUpload)
         return openai_transcribe(request, prepared.take(request))
     if op == "assemblyai_transcribe":
         return assemblyai_transcribe(request)
+    if op == "inline_transcribe":
+        from services.audio.inline_audio import upload
+
+        return {"text": upload(request)}
     if op == "cohere_transcribe":
         return cohere_transcribe(request)
     if op == "ping":

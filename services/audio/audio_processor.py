@@ -25,6 +25,12 @@ class UnreadableAudioError(ValueError):
 
 NOT_AUDIO_MESSAGE = "This doesn't look like an audio file."
 
+# Five minutes of mono s16 at 16 kHz is 12.8 MB after base64, leaving
+# room for JSON and hints and bounding the transcript a model must generate.
+INLINE_SAMPLE_RATE = 16_000
+INLINE_MAX_SECONDS = 300
+
+
 @dataclass
 class AudioFilePreview:
     """Preview information for an audio file."""
@@ -38,10 +44,13 @@ class AudioFilePreview:
     needs_splitting: bool
     estimated_chunks: int
     chunk_durations: List[float] = field(default_factory=list)
+    inline_audio: bool = False
 
     @property
     def over_upload_limit(self) -> bool:
         """Whether the file is bigger than one API upload may be."""
+        if self.inline_audio:
+            return self.duration_seconds > INLINE_MAX_SECONDS
         return self.file_size_mb > config.MAX_FILE_SIZE_MB
 
     @property
@@ -125,9 +134,10 @@ def _moving_average(samples: np.ndarray, window: int) -> np.ndarray:
 class AudioProcessor:
     """Handles audio file processing including size checking and smart splitting."""
 
-    def __init__(self):
+    def __init__(self, *, inline_audio: bool = False):
         self.temp_files: List[str] = []
         self._temp_lock = threading.Lock()
+        self.inline_audio = inline_audio
 
     def check_file_size(self, audio_path: str) -> Tuple[bool, float]:
         """Return whether the file needs splitting and its size in MiB."""
@@ -152,8 +162,7 @@ class AudioProcessor:
 
         Args:
             audio_path: The file to read.
-            engine_splits: Whether the engine that will transcribe the file
-                splits one over the upload limit (only the OpenAI API does).
+            engine_splits: Whether the engine splits files over its upload limit.
 
         Use the header for every engine, including files that need splitting.
         Chunk counts are estimates based on decoded PCM size; silence-aware
@@ -166,7 +175,6 @@ class AudioProcessor:
         file_name = os.path.basename(audio_path)
         file_size_bytes = os.path.getsize(audio_path)
         file_size_mb = file_size_bytes / (1024 * 1024)
-        needs_splitting = engine_splits and file_size_mb > config.MAX_FILE_SIZE_MB
         if file_size_bytes == 0:
             raise UnreadableAudioError("This file is empty.")
 
@@ -184,6 +192,10 @@ class AudioProcessor:
             logger.info("Could not read %s as audio: %s", file_name, e)
             raise UnreadableAudioError(NOT_AUDIO_MESSAGE) from e
 
+        needs_splitting = engine_splits and (
+            duration_seconds > INLINE_MAX_SECONDS if self.inline_audio
+            else file_size_mb > config.MAX_FILE_SIZE_MB
+        )
         if needs_splitting:
             total_samples = round(duration_seconds * sample_rate)
             split_points = self._generate_time_based_splits(total_samples, sample_rate)
@@ -212,7 +224,8 @@ class AudioProcessor:
             channels=channels,
             needs_splitting=needs_splitting,
             estimated_chunks=estimated_chunks,
-            chunk_durations=chunk_durations
+            chunk_durations=chunk_durations,
+            inline_audio=self.inline_audio,
         )
 
     def split_audio_file(
@@ -226,7 +239,7 @@ class AudioProcessor:
         budget. One extra sample provides lookahead so an exact-sized final
         chunk does not create an extra chunk containing only overlap.
         """
-        chunk_files = []
+        chunk_files: List[str] = []
         temp_dir = None
         try:
             _raise_if_canceled(should_cancel)
@@ -287,7 +300,7 @@ class AudioProcessor:
                 pending[:remaining] = pending[retain:count].copy()
                 count = remaining
                 prefix = overlap
-        if count:
+        if count and pending is not None:
             save_chunk(pending[:count], sample_rate)
 
     def _discard_temp_dir(self, temp_dir: str) -> None:
@@ -379,7 +392,7 @@ class AudioProcessor:
             raise UnreadableAudioError(NOT_AUDIO_MESSAGE) from exc
 
     def _iter_audio_blocks(self, audio_path: str, should_cancel=None):
-        """Yield native-rate mono int16 PCM with the source's channel count.
+        """Yield mono int16 PCM with the source's channel count.
 
         Explicit conversion handles packed/planar layouts and integer/float
         formats. Multiplying decoded integer PCM by 32767 corrupts samples;
@@ -398,7 +411,7 @@ class AudioProcessor:
             if not container.streams.audio:
                 raise UnreadableAudioError("This file has no audio track.")
             stream = container.streams.audio[0]
-            sample_rate = stream.rate
+            sample_rate = INLINE_SAMPLE_RATE if self.inline_audio else stream.rate
             channels = stream.channels
             if not sample_rate or sample_rate <= 0:
                 raise ValueError("Invalid audio sample rate")
@@ -420,19 +433,31 @@ class AudioProcessor:
         """Stream mono int16 PCM from WAV locally or via paired host decode."""
         from services.local_asr.audio import (
             SAMPLE_RATE,
+            NumpyAudioResampler,
+            PcmFrame,
             is_wav_file,
             iter_wav_mono_int16,
         )
 
         found_audio = False
         if is_wav_file(audio_path):
+            converter = NumpyAudioResampler(rate=INLINE_SAMPLE_RATE) if self.inline_audio else None
             for samples, sample_rate, channels in iter_wav_mono_int16(audio_path):
                 _raise_if_canceled(should_cancel)
-                if samples.size:
-                    found_audio = True
+                if not samples.size:
+                    continue
+                found_audio = True
+                if converter is None:
                     yield samples, sample_rate, channels
+                    continue
+                frames = converter.resample(PcmFrame(samples, sample_rate))
+                for block in _nonempty_samples(frames, should_cancel):
+                    yield block, INLINE_SAMPLE_RATE, channels
             if not found_audio:
                 raise UnreadableAudioError("This file has no audio in it.")
+            if converter is not None:
+                for block in _nonempty_samples(converter.resample(None), should_cancel):
+                    yield block, INLINE_SAMPLE_RATE, channels
             return
 
         try:
@@ -464,6 +489,9 @@ class AudioProcessor:
         return np.concatenate(pieces), sample_rate, channels
 
     def _chunk_limits(self, sample_rate: int) -> Tuple[int, int]:
+        if self.inline_audio:
+            # Generated transcripts are concatenated, so never dictate an overlap twice.
+            return INLINE_MAX_SECONDS * sample_rate, 0
         # A mono PCM WAV written by wave has a 44-byte header.
         max_samples = (int(config.MAX_FILE_SIZE_MB * 1024 * 1024) - 44) // 2
         if max_samples < 4:

@@ -9,6 +9,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Added
 
+- **Transcribe dictation and files with Gemini Transcribe 1, Gemini 4 or GPT-6.3 Astra.** Choose **Cloud API** and select Google Gemini or OpenAI. Gemini Transcribe 1 uses verbatim mode. The picker marks Gemini 4 and Astra as **multimodal**. OpenWhisper sends recordings to your chosen provider after you stop recording.
 - **Optional speech segment timestamps in dictation text filters.** Before-cleanup hooks can receive segment text and start/end times from a full local faster-whisper decode, allowing pause-based formatting without AI cleanup. Timings are omitted when unavailable or after the text changes.
 
 ### Changed

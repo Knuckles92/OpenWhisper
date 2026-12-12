@@ -35,7 +35,7 @@ def cleanup_orphaned_preview_audio():
 
 
 def _process_exists(pid):
-    if os.name == "nt":
+    if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -286,13 +286,13 @@ class IsolatedOpenAIClient:
     def create(self, *, model, file, response_format, prompt=None, language=None,
                languages=None, keywords=None, keyterms_prompt=None, language_codes=None,
                transcript_mode=None):
+        extra: dict = {}
         if self._protocol == "assemblyai_dictation":
             hints = {name: value for name, value in (
                 ("keyterms_prompt", keyterms_prompt),
                 ("language_codes", language_codes),
             ) if value}
             op = "assemblyai_transcribe"
-            extra = {}
         elif self._protocol == "cohere":
             # Cohere takes a language and a transcript mode, and no vocabulary.
             hints = {name: value for name, value in (
@@ -300,7 +300,12 @@ class IsolatedOpenAIClient:
                 ("transcript_mode", transcript_mode),
             ) if value}
             op = "cohere_transcribe"
-            extra = {}
+        elif self._protocol in ("responses", "gemini", "gemini_transcribe"):
+            hints = {name: value for name, value in (
+                ("language", language), ("keywords", keywords),
+            ) if value}
+            op = "inline_transcribe"
+            extra = {"protocol": self._protocol}
         else:
             hints = {name: value for name, value in (
                 ("prompt", prompt), ("language", language),

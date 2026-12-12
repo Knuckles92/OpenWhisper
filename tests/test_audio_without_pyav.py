@@ -231,6 +231,17 @@ def test_compressed_file_delegates_to_paired_host_without_pyav(
 # -------------------------------------------- services/audio_processor.py
 
 
+def test_inline_wav_resamples_and_flushes_without_pyav(without_pyav, tmp_path):
+    audio = _write_pcm_wav(tmp_path / "stereo.wav", np.zeros(44100), rate=44100, channels=2)
+    processor = AudioProcessor(inline_audio=True)
+    try:
+        [chunk] = processor.split_audio_file(audio)
+        with wave.open(chunk, "rb") as clip:
+            assert (clip.getnchannels(), clip.getframerate(), clip.getnframes()) == (1, 16000, 16000)
+    finally:
+        processor.cleanup_temp_files()
+
+
 def test_audio_processor_preview_and_split_wav_without_pyav(
     without_pyav, tmp_path, monkeypatch
 ):
