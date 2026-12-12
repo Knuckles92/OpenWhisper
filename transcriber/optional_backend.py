@@ -75,6 +75,8 @@ class LocalSpeechBackend(TranscriptionBackend):
         # Why an Auto device runs on the CPU although a GPU is present.
         self.cpu_fallback_note = ""
         self.runtime_component: Optional[str] = None
+        # Only a failed runtime check should trigger a retry after installation.
+        self.waiting_for_runtime: Optional[str] = None
         self.device = "cpu"
         if model_name:
             self.model_name = model_name
@@ -150,11 +152,13 @@ class LocalSpeechBackend(TranscriptionBackend):
         self.runtime_component = component
         if not is_installed(component):
             self._explain_missing_runtime(component, device)
+            self.waiting_for_runtime = self.runtime_component
             return
         if runtime_outdated(self.backend_id):
             # An older runtime can't read this engine's models, and its own
             # error for that names an architecture, not what to do.
             self.last_error = f"Update the transcribe.cpp runtime in Downloads to use {self.name}."
+            self.waiting_for_runtime = component
             return
         model = MODELS[self.model_name]
         if model.custom and not cache.is_cached(self.model_name):
@@ -266,6 +270,7 @@ class LocalSpeechBackend(TranscriptionBackend):
     def cleanup(self):
         with self._state_lock:
             self._generation += 1
+            self.waiting_for_runtime = None
             process, self._process = self._process, None
             self.model = None
             scratch_dir = getattr(self, "_scratch_dir", None)

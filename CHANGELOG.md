@@ -20,6 +20,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Fixed
 
+- **Quick Record recovers after a paired computer updates the host's speech runtime.** If the selected model couldn't load because its runtime was missing or outdated, the host retries it automatically. The warning clears when the client reconnects, without switching models.
 - **Paired computers can update speech engines before switching models.** The host tab in Models & engines now offers **By Model** and **By Engine** views. If Cohere Transcribe needs a newer transcribe.cpp runtime, choose **Update engine** there before **Use on host** becomes available. The host keeps its current model until you confirm the switch.
 - **Fixed a crash while quitting for a Mac update.** OpenWhisper now keeps Qt alive until the outgoing process finishes its shutdown steps.
 

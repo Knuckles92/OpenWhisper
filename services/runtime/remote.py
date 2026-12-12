@@ -54,6 +54,8 @@ class RemoteRuntime(QObject):
 
     # The host's catalog of models arrived (pairing, ready, catalog).
     remote_catalog_received = pyqtSignal(object, object, object)
+    # A paired client installed the runtime this host's model was waiting for.
+    host_recovery_requested = pyqtSignal()
     # The Remote engine's link may read differently (emitted from any thread;
     # the slot takes a fresh RemoteLink on the Qt thread).
     remote_link_poke = pyqtSignal()
@@ -87,6 +89,10 @@ class RemoteRuntime(QObject):
         self._retry_timer = QTimer()
         self._retry_timer.setSingleShot(True)
         self._retry_timer.timeout.connect(self._retry)
+        self._recovery_timer = QTimer()
+        self._recovery_timer.setSingleShot(True)
+        self._recovery_timer.timeout.connect(self._recover_host_engine)
+        self._recovery_target = None
         self._retry_step = 0
         self._retry_at: Optional[float] = None
         self._restoring = False
@@ -103,6 +109,7 @@ class RemoteRuntime(QObject):
         self.client_model_switch_requested.connect(self._on_client_model_switch)
         self.remote_link_poke.connect(self._publish_link)
         self.remote_catalog_received.connect(self._on_catalog)
+        self.host_recovery_requested.connect(self._recover_host_engine)
         self.remote_settled.connect(self._on_settled)
         self.remote_retry_requested.connect(self._retry)
         self.remote_job_retry_requested.connect(self._retry_for_transcription)
@@ -117,6 +124,8 @@ class RemoteRuntime(QObject):
     def stop_timers(self) -> None:
         self._watch_timer.stop()
         self._retry_timer.stop()
+        self._recovery_timer.stop()
+        self._recovery_target = None
 
     # ---- client: choosing the paired computer's model ----
 
@@ -297,6 +306,48 @@ class RemoteRuntime(QObject):
         if not busy and remote_engine is not None:
             remote_engine.engine_changed()
 
+    def on_host_runtime_activated(self, component: str) -> None:
+        """Installer thread: mark recovery pending before publishing completion."""
+        controller = self.controller
+        backend = controller.current_backend
+        if controller._shutting_down or getattr(backend, "runtime_component", None) != component:
+            return
+        if not controller._reload_in_flight and getattr(backend, "waiting_for_runtime", None) != component:
+            return
+        self._recovery_target = (backend, component)
+        self.host_recovery_requested.emit()
+
+    def host_engine_settled(self) -> bool:
+        """Keep clients polling across the handoff from the installer to Qt."""
+        return self._recovery_target is None and self.controller._engine_settled()
+
+    def _recover_host_engine(self) -> None:
+        """Qt thread: retry only the model that needed this runtime."""
+        controller = self.controller
+        self._recovery_timer.stop()
+        target = self._recovery_target
+        if target is None:
+            return
+        backend, component = target
+        try:
+            if (controller._shutting_down or backend is not controller.current_backend
+                    or controller._reload_pending):
+                return
+            if controller._reload_in_flight:
+                self._recovery_timer.start(1000)
+                return
+            if backend.waiting_for_runtime != component or backend.is_available():
+                return
+            # A normal reload request would be dropped while audio is busy.
+            if _engine_switch_refusal(controller, "Host"):
+                self._recovery_timer.start(1000)
+                return
+            if not backend.is_model_missing:
+                controller.reload_whisper_model()
+        finally:
+            if self._recovery_target is target and not self._recovery_timer.isActive():
+                self._recovery_target = None
+
     def on_host_event(self, kind: str) -> None:
         """Host: which paired computers are connected, and busy (any thread)."""
         controller = self.controller
@@ -324,9 +375,25 @@ class RemoteRuntime(QObject):
         main_window.refresh_past_meetings()
 
     def _on_catalog(self, pairing, ready: dict, catalog: dict) -> None:
-        remote = self.controller.transcription_backends.get("remote")
-        if remote is not None and remote.refresh_host_catalog(pairing, ready, catalog):
-            self.controller.ui_controller.refresh_remote_models()
+        controller = self.controller
+        remote = controller.transcription_backends.get("remote")
+        if remote is None or controller._shutting_down:
+            return
+        if remote.refresh_host_catalog(pairing, ready, catalog):
+            controller.ui_controller.refresh_remote_models()
+            return
+        # An unavailable engine had no speech socket to notify. Reconnect to
+        # verify the new status instead of clearing Quick Record's warning here.
+        if (remote is not controller._selected_remote() or remote.is_available()
+                or controller.remote_engine.client_pairing() != pairing):
+            return
+        engine = catalog.get("engine") or {}
+        if catalog.get("engine_loading"):
+            if self._retry_step > 1:
+                self.cancel_retry()
+                self._schedule_retry()
+        elif engine.get("available") or (engine.get("status") and engine["status"] != remote.engine.get("status")):
+            self._retry()
 
     # ---- client: watching the connection ----
 

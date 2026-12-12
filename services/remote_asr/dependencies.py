@@ -135,10 +135,11 @@ def validate_model_device(family: str, model: str, device: str) -> dict:
 class HostRuntimeInstaller:
     """One background installation, coordinated with the host's Downloads page."""
 
-    def __init__(self, on_changed=lambda: None):
+    def __init__(self, on_changed=lambda: None, *, on_activated=None):
         self._lock = threading.Lock()
         self._job = {}
         self._on_changed = on_changed
+        self._on_activated = on_activated
 
     def job(self):
         with self._lock:
@@ -260,6 +261,13 @@ class HostRuntimeInstaller:
             )
         finally:
             component_coordinator.end_install(component)
+            # Tell the controller which runtime was activated before publishing
+            # completion. Another client can start a different job immediately.
+            if state == "complete" and self._on_activated is not None:
+                try:
+                    self._on_activated(component)
+                except Exception:
+                    logger.exception("Could not notify the host that %s is ready", component)
             with self._lock:
                 self._job.update(state=state, error=error)
             self._on_changed()

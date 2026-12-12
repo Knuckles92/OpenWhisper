@@ -489,9 +489,10 @@ class ApplicationController(QObject):
             lambda: self.current_backend,
             on_client_changed=self.remote.remote_pairing_changed.emit,
             on_host_catalog=self.remote.remote_catalog_received.emit,
+            on_runtime_activated=self.remote.on_host_runtime_activated,
             switch_engine=self.remote.switch_engine_for_client,
             configure_engine=self.remote.configure_engine_for_client,
-            engine_settled=self._engine_settled,
+            engine_settled=self.remote.host_engine_settled,
         )
         self.remote_engine.add_listener(self.remote.on_host_event)
         self.ui_controller.remote_engine = self.remote_engine

@@ -988,6 +988,13 @@ class RemoteModelsPane(_ModelBrowserPane):
         selected = model.get("selected_device")
         if selected in valid_devices:
             return selected
+        # Auto can settle on CPU even when a GPU runtime is installed. Show
+        # the actual device so a recovered model reads as active on the host.
+        running = self._catalog.get("engine") or {}
+        if running.get("available") and running.get("family") == family and running.get("device"):
+            for device in valid_devices:
+                if _device_matches_engine(device, running["device"]):
+                    return device
         return next(
             (opt["device"] for opt in reversed(options) if opt.get("ready") or opt.get("update_required")),
             options[0]["device"],
@@ -1146,7 +1153,7 @@ class RemoteModelsPane(_ModelBrowserPane):
         engine = self._catalog.get("engine") or {}
         job = self._catalog.get("download") or {}
         any_downloading = job.get("state") == "downloading"
-        can_select = bool(self._catalog.get("can_select"))
+        can_select = bool(self._catalog.get("can_select") and not self._catalog.get("engine_loading"))
         installing = (self._catalog.get("installation") or {}).get("state") == "installing"
         for key, row in self._rows.items():
             entry = self._models_by_key.get(key)
@@ -1157,6 +1164,7 @@ class RemoteModelsPane(_ModelBrowserPane):
             ready = bool(dep.get("ready")) if options else bool(entry.get("runtime_ready"))
             active = (
                 bool(engine.get("available"))
+                and not self._catalog.get("engine_loading")
                 and (entry.get("family"), entry.get("model"))
                 == (engine.get("family"), engine.get("model"))
                 and (not dep or _device_matches_engine(dep.get("device"), engine.get("device")))
@@ -1463,6 +1471,7 @@ class RemoteModelsPane(_ModelBrowserPane):
         engine = self._catalog.get("engine") or {}
         active = (
             bool(choice and engine.get("available"))
+            and not self._catalog.get("engine_loading")
             and key == (engine.get("family"), engine.get("model"))
             and (not dependency or _device_matches_engine(dependency["device"], engine.get("device")))
         )
@@ -1473,6 +1482,7 @@ class RemoteModelsPane(_ModelBrowserPane):
                 and choice.get("cached")
                 and ready
                 and self._catalog.get("can_select")
+                and not self._catalog.get("engine_loading")
                 and not active
             )
         )
@@ -1615,7 +1625,11 @@ class RemoteModelsPane(_ModelBrowserPane):
         self._catalog = result or {}
         engine = self._catalog.get("engine") or {}
         self._populate_models(self._catalog, engine)
-        summary = _engine_summary(engine, self._catalog.get("runtime") or {})
+        loading = self._catalog.get("engine_loading")
+        summary = (
+            f"Loading {engine.get('label') or 'speech engine'} on {self._host_name or 'host'}…"
+            if loading else _engine_summary(engine, self._catalog.get("runtime") or {})
+        )
         self.engine_label.setText(summary)
         self.engine_label.setToolTip(summary)
         job = self._catalog.get("download") or {}
@@ -1627,10 +1641,17 @@ class RemoteModelsPane(_ModelBrowserPane):
         )
         self._show_download_status(job, downloading)
         self._show_install_status(installation, installing)
-        if self.isVisible() and (downloading or installing):
+        if self.isVisible() and (downloading or installing or loading):
             self._poll.start()
 
     def _show_download_status(self, job: dict, downloading: bool) -> None:
+        engine = self._catalog.get("engine") or {}
+        installation = self._catalog.get("installation") or {}
+        source = job or installation
+        selected = (
+            source.get("state") == "complete"
+            and (engine.get("family"), engine.get("model")) == (source.get("family"), source.get("model"))
+        )
         if downloading:
             percent = (
                 f" ({self.download_progress.value()}%)"
@@ -1644,6 +1665,12 @@ class RemoteModelsPane(_ModelBrowserPane):
             self.status.setText(
                 job.get("error") or "Model download failed. Retry the download."
             )
+        elif self._catalog.get("engine_loading"):
+            self.status.setText("Waiting for the host to finish loading its model…")
+        elif selected and engine.get("available"):
+            self.status.setText(f"{engine.get('label') or 'The model'} is active on the host.")
+        elif selected and installation.get("state") == "complete" and engine.get("status"):
+            self.status.setText(engine["status"])
         elif job.get("state") == "complete":
             entry = self._models_by_key.get(f"{job.get('family')}:{job.get('model')}", {})
             dep = self._dependency_for_model(entry)
@@ -1672,7 +1699,7 @@ class RemoteModelsPane(_ModelBrowserPane):
         elif installation.get("state") == "complete":
             action = "updated" if installation.get("updating") else "installed"
             self.install_status.setText(
-                f"{installation.get('label', 'Runtime')} {action}. Ready to use on the host."
+                f"{installation.get('label', 'Runtime')} {action} on the host."
             )
         else:
             self.install_status.clear()

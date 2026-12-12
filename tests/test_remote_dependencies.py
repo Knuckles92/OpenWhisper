@@ -3,6 +3,7 @@
 # ruff: noqa: F811
 import threading
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -11,7 +12,7 @@ from services.system import gpu_info
 from services.remote_asr.client import RemoteEngineError
 from services.remote_asr.dependencies import HostRuntimeInstaller, dependency_options
 from services.settings import SettingsKey, settings_manager
-from tests.test_remote_engine import _connect, _host_controller, _wait_for
+from tests.test_remote_engine import _connect, _controller, _host_controller, _wait_for
 from tests.test_remote_model_management import (  # noqa: F401
     _pump_until,
     downloads,
@@ -403,6 +404,136 @@ def test_paired_host_updates_before_confirming_a_model_switch(
         pane.close()
 
 
+@pytest.mark.parametrize("load_error", ["", "Not enough memory to load the model."])
+def test_client_update_retries_the_selected_cohere_model_without_switching(
+    managed, runtimes, downloads, monkeypatch, load_error
+):
+    from services.local_asr import cache
+    from services.remote_asr.engines import SpeechWorkerEngine
+    from services.runtime.remote import RemoteRuntime
+    from transcriber.optional_backend import LocalSpeechBackend
+    from transcriber.remote_backend import RemoteSpeechBackend
+    from ui_qt.dialogs.remote_models import RemoteModelsPane
+
+    family, model = "cohere_transcribe", "cohere-transcribe-2.0-nano"
+    runtimes.installed.add("asr-transcribe")
+    runtimes.manifests["asr-transcribe"] = {"version": "0.4.1-linux"}
+    downloads.cached.add(model)
+    monkeypatch.setattr(cache, "is_cached", downloads.cached.__contains__)
+    monkeypatch.setattr("transcriber.optional_backend.resolve_runtime", lambda *_: ("asr-transcribe", "cpu"))
+    backend = LocalSpeechBackend(family, model, device="cpu")
+    start_worker = Mock()
+    start_worker.return_value.process.poll.return_value = None
+    start_worker.return_value.request.return_value = {"device": "cpu"}
+    if load_error:
+        start_worker.return_value.request.side_effect = RuntimeError(load_error)
+    monkeypatch.setattr("services.local_asr.process.SpeechProcess", start_worker)
+    monkeypatch.setattr(components, "active_component_dir", lambda _: "runtime")
+    monkeypatch.setattr(cache, "load_path", lambda _: "model")
+    backend.warmup = Mock()
+    backend.reload_model()
+    assert "Update the transcribe.cpp runtime" in backend.last_error
+    start_worker.assert_not_called()
+
+    # Use the real failed backend in both the speech and management handshakes.
+    service = managed.service
+    service.set_model_management(True)
+    monkeypatch.setattr(managed.engine, "describe", SpeechWorkerEngine(backend).describe)
+    host = _controller(backend, [])
+    host._current_model_name = family
+    host.transcription_backends = {family: backend}
+    host._reload_in_flight = False
+    host.reload_whisper_model.side_effect = lambda: setattr(host, "_reload_pending", True)
+    host._engine_settled = lambda: not host._reload_pending and not host._reload_in_flight
+    host.remote.host_recovery_requested.connect(host.remote._recover_host_engine)
+    service._runtime_installer._on_activated = host.remote.on_host_runtime_activated
+    service._engine_settled = managed.host._engine_settled = host.remote.host_engine_settled
+
+    remote = RemoteSpeechBackend()
+    events = []
+    client = _controller(remote, events)
+    client.remote_engine = service
+    client.remote = RemoteRuntime(client)
+    client.remote.connect_signals()
+    service.on_host_catalog = client.remote.remote_catalog_received.emit
+    pane = RemoteModelsPane(service, "studio")
+    pane._poll.setInterval(100)
+    monkeypatch.setattr(pane, "_confirm", lambda *_: True)
+    try:
+        client._reload_worker()
+        assert "Update the transcribe.cpp runtime" in remote.last_error
+        client.remote.cancel_retry()
+        client.remote._retry_step = 4
+        client.remote._schedule_retry()
+        pane.show()
+        assert _pump_until(lambda: pane._valid and not pane._busy)
+        pane.select_model(f"{family}:{model}")
+        pane.install_button.click()
+        # Even before Qt picks up the request, clients must keep polling.
+        assert _wait_for(lambda: service._runtime_installer.job().get("state") == "complete")
+        host.reload_whisper_model.assert_not_called()
+        assert not host.remote.host_engine_settled()
+        assert _pump_until(lambda: host._reload_pending and pane._catalog.get("engine_loading"))
+        host.reload_whisper_model.assert_called_once()
+        assert pane._poll.isActive() and "Loading" in pane.engine_label.text()
+        assert not pane.select_button.isEnabled() and not remote.is_available()
+
+        # Finish the queued reload. No Refresh or Use on host action is needed.
+        host._reload_in_flight = True
+        host._reload_pending = False
+        host._reload_worker()
+        assert backend.is_available() == (not load_error), backend.device_info
+        assert _pump_until(lambda: "Update the transcribe.cpp runtime" not in remote.last_error
+                           and not client.remote.restoring and not pane._busy
+                           and not pane._catalog.get("engine_loading"))
+        assert not pane._poll.isActive()
+        assert pane._rows[f"{family}:{model}"].is_active == (not load_error)
+        assert remote.model_name == model and remote.is_available() == (not load_error)
+        assert ("device_info_update", remote.device_info, not load_error) in events
+        if load_error:
+            assert load_error in remote.last_error
+            assert load_error in pane.status.text()
+        else:
+            assert not remote.last_error and not client.remote._retry_timer.isActive()
+            assert "active on the host" in pane.status.text()
+            assert pane.device_combo.currentData() == "cpu"
+            assert not pane.select_button.isEnabled()
+        host.remote.on_host_runtime_activated("asr-transcribe")
+        assert host.remote.host_engine_settled()
+        host.reload_whisper_model.assert_called_once()
+        start_worker.assert_called_once()
+    finally:
+        pane.close()
+        client.remote.stop_timers()
+        host.remote.stop_timers()
+        remote.cleanup()
+        backend.cleanup()
+
+
+def test_host_defers_recovery_until_idle_and_rechecks_the_selected_engine():
+    backend = SimpleNamespace(runtime_component="asr-transcribe", waiting_for_runtime="asr-transcribe",
+                              is_available=lambda: False, is_model_missing=False)
+    host = _controller(backend, [])
+    host._reload_in_flight = False
+    host.remote.host_recovery_requested.connect(host.remote._recover_host_engine)
+    host.recorder.is_recording = True
+    try:
+        host.remote.on_host_runtime_activated("asr-nvidia-cuda")
+        assert not host.remote._recovery_timer.isActive()
+        host.remote.on_host_runtime_activated("asr-transcribe")
+        assert host.remote._recovery_timer.isActive()
+        host.reload_whisper_model.assert_not_called()
+        host.recorder.is_recording = False
+        host.current_backend = None
+        host.remote._recover_host_engine()
+        host.reload_whisper_model.assert_not_called()
+        host.current_backend = backend
+        host.remote.on_host_runtime_activated("asr-transcribe")
+        host.reload_whisper_model.assert_called_once()
+    finally:
+        host.remote.stop_timers()
+
+
 def test_older_gpu_linux_host_installs_the_vulkan_runtime(runtimes, monkeypatch):
     monkeypatch.setattr(
         gpu_info,
@@ -439,7 +570,8 @@ def test_local_install_claim_prevents_duplicate_remote_install(runtimes):
 @pytest.mark.parametrize("failure", ["error", "incomplete", "cancel", "activation"])
 def test_install_failure_releases_claim_and_reports_recovery(runtimes, failure):
     finished = threading.Event()
-    installer = HostRuntimeInstaller(finished.set)
+    activated = []
+    installer = HostRuntimeInstaller(finished.set, on_activated=activated.append)
     if failure in ("error", "incomplete"):
         setattr(runtimes, failure, True)
     elif failure == "activation":
@@ -454,6 +586,7 @@ def test_install_failure_releases_claim_and_reports_recovery(runtimes, failure):
     assert finished.wait(2)
     job = installer.job()
     assert job["state"] == ("restart_required" if failure == "activation" else "failed")
+    assert not activated
     assert "secret" not in job["error"] and "private-host" not in job["error"]
     assert not runtimes.coordinator.is_any_installing()
     if failure == "error":
@@ -461,6 +594,7 @@ def test_install_failure_releases_claim_and_reports_recovery(runtimes, failure):
         finished.clear()
         installer.install("nemotron", "nemotron-3.5", "cuda", "laptop")
         assert finished.wait(2) and installer.job()["state"] == "complete"
+        assert activated == ["asr-nvidia-cuda"]
 
 
 def test_thread_start_failure_is_recoverable(runtimes, monkeypatch):
@@ -729,7 +863,6 @@ def test_management_window_cannot_follow_a_changed_pairing(managed, runtimes):
 
 
 def test_host_setup_navigation_opens_remote_settings_when_unpaired_and_models_when_paired():
-    from unittest.mock import Mock
 
     from ui_qt.ui_controller import UIController
 

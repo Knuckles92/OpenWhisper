@@ -133,6 +133,7 @@ class RemoteEngineService:
         engine_settled: Optional[Callable[[], bool]] = None,
         configure_engine: Optional[Callable[[str, str, dict, str], None]] = None,
         on_host_catalog: Optional[Callable[[object, dict, dict], None]] = None,
+        on_runtime_activated: Optional[Callable[[str], None]] = None,
         records_root: Optional[str] = None,
         ai_services=None,
         meeting_services=None,
@@ -197,7 +198,9 @@ class RemoteEngineService:
         self._model_manager = HostModelManager(lambda: self._notify("models"))
         from services.remote_asr.dependencies import HostRuntimeInstaller
 
-        self._runtime_installer = HostRuntimeInstaller(lambda: self._notify("components"))
+        self._runtime_installer = HostRuntimeInstaller(
+            lambda: self._notify("components"), on_activated=on_runtime_activated
+        )
 
     # ---- listeners ----
 
@@ -1157,10 +1160,11 @@ class RemoteEngineService:
             raise RuntimeError("Model management is disabled on the host.")
         if op == "model_catalog":
             result = self._model_manager.catalog()
+            result["installation"] = self._runtime_installer.job()
+            result["engine_loading"] = not self._engine_settled()
             result["engine"] = self._engine().describe()
             result["can_select"] = self._switch_engine is not None
             result["can_install_runtime"] = True
-            result["installation"] = self._runtime_installer.job()
             result["runtime"] = self.runtime_state()
             return result
         if op == "download_model":
