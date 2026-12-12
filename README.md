@@ -2,7 +2,7 @@
 
 A desktop app for dictation, audio-file transcription, and meeting notes on Windows, macOS, and Linux. Transcribe with local speech models, a speech server you run, or a cloud API, then optionally use AI, including models you run yourself, to clean up the text.
 
-[Website](https://openwhisper.fiorilabs.tech/) · [Download](https://github.com/Knuckles92/OpenWhisper/releases/latest) · [Run&nbsp;from&nbsp;source](#run-from-source) · [Install](#install) · [Watch walkthrough](https://openwhisper.fiorilabs.tech/#walkthroughs) · [Changelog](CHANGELOG.md)
+[Website](https://openwhisper.app/) · [Download](https://github.com/Knuckles92/OpenWhisper/releases/latest) · [Run&nbsp;from&nbsp;source](#run-from-source) · [Install](#install) · [Watch walkthrough](https://openwhisper.app/#walkthroughs) · [Changelog](CHANGELOG.md)
 
 Use a [packaged release](#install) with bundled Python and dependencies, or [run from source](#run-from-source) with uv.
 
@@ -38,7 +38,7 @@ Use a [packaged release](#install) with bundled Python and dependencies, or [run
 The app also includes microphone selection, a system tray where available, and dark, light, or system-matched themes.
 
 <p align="center">
-  <a href="https://openwhisper.fiorilabs.tech/#walkthroughs">
+  <a href="https://openwhisper.app/#walkthroughs">
     <img width="560" alt="An arrow points to the wrong print size in a shopping cart" src="docs/screenshots/walkthrough-promo-poster.jpg" />
     <br />
     <strong>▶ Watch how to share a bug report (0:40)</strong>

@@ -17,7 +17,7 @@
   #define OutputPrefix AppName
 #endif
 #define AppPublisher "Fiori Labs"
-#define AppURL "https://openwhisper.fiorilabs.tech"
+#define AppURL "https://openwhisper.app"
 #define AppExeName "OpenWhisper.exe"
 #ifndef SourceDir
   #define SourceDir "..\dist\OpenWhisper"
