@@ -46,7 +46,7 @@ See the [code signing policy](#code-signing-policy) for how releases are built a
 | Platform | Install |
 | --- | --- |
 | Windows | Run `OpenWhisper-Setup-<version>.exe` (slim; downloads your speech model on first use) or `OpenWhisper-AllInOne-Setup-<version>.exe` (ready offline out of the box). Both install per-user without admin rights and upgrade in place. |
-| macOS | Open the `.dmg` and drag OpenWhisper into Applications. Requires Apple Silicon and macOS 14+. Unless a release says it is notarized, approve first launch in **Privacy & Security → Open Anyway**. Intel Macs run [from source](#run-from-source). |
+| macOS | Open the `.dmg` and drag OpenWhisper into Applications. Requires Apple Silicon and macOS 14+. Starting with 2.9.11, both the full app and the Client are signed with Developer ID and notarized by Apple. Intel Macs run [from source](#run-from-source). |
 | Linux | Install the `.deb` on Debian 12+ / Ubuntu 22.04+, or `.pkg.tar.zst` on Arch-compatible distributions (`OpenWhisper-*` slim or `OpenWhisper-AllInOne-*` with the bundled English model). Both packages require x86_64. |
 
 On Linux, use the matching command, replacing `<version>` with your download's version:
@@ -62,6 +62,8 @@ Launch from your app menu; Linux packages also provide `ow` and `openwhisper` co
 Downloads include `SHA256SUMS.txt` for verification. Compare your file's hash using `Get-FileHash` in PowerShell, `shasum -a 256` on macOS, or `sha256sum` on Linux. Unless a release says its Windows build is signed (its `BUILD-METADATA.json` then has `"windows_signed": true`), the installer is unsigned; if SmartScreen blocks it, verify the download before choosing **More info → Run anyway**.
 
 ### macOS permissions
+
+If you upgraded from an older build, macOS may ask for permissions again when it first sees the new signature. If recording and auto-paste work, no action is needed. Future updates signed by the same developer should retain your permissions.
 
 In **System Settings → Privacy & Security**, allow **Microphone** for recording, **Screen & System Audio Recording** for meeting audio and walkthrough screenshots, and **Accessibility** for auto-paste and the optional **Read text near the cursor**. On macOS 14.2 or later, meeting audio needs only **System Audio Recording Only**. You can copy transcripts without Accessibility.
 

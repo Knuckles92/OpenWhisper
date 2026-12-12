@@ -33,10 +33,9 @@ WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
     updated="2026-12-11",
     text=(
-        "Clear individual shortcuts or turn off global hotkeys altogether in "
-        "Settings, and explore an upgraded transcript and meeting viewer with "
-        "in-document search, section jumps, Markdown/HTML/PDF export, printing, "
-        "and quick meeting actions."
+        "Start dictation, finish a walkthrough, or pause a meeting from the "
+        "new tray Launcher. With the Remote engine, Quick Record now starts "
+        "recording while it connects to your paired computer."
     ),
 )
 

@@ -7,11 +7,17 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.11] - 2026-12-11
+
 ### Changed
 
 - **OpenWhisper for Mac is now signed with Developer ID and notarized by Apple.** This update may prompt you to grant permissions again. If recording or auto-paste stops working, check **System Settings → Privacy & Security → Microphone** or **Accessibility**. If everything works, no action is needed. Future updates signed by the same developer should keep your permissions.
 - **The tray Launcher puts recording and meeting controls in one place.** Start or stop dictation, finish a walkthrough, or pause and resume a meeting from the main button. End meeting stays separate and asks for confirmation. On Linux desktops that draw their own tray menus, choose **Open Launcher** to see the new layout.
 - **Faster Quick Record with the Remote engine** — the microphone opens while OpenWhisper contacts the paired computer. Audio stays local until the host accepts. If it declines or times out, finish recording and retry the dictation from History.
+
+### Fixed
+
+- Fixed a crash that could occur when the tray Launcher refreshed after you showed or hid the main window.
 
 ## [2.9.10] - 2026-12-11
 
