@@ -36,6 +36,7 @@ from ui_qt.dialogs.settings_destinations import (
     MCP,
     MEETING_VOICE,
     OVERVIEW,
+    PLUGINS,
     SNIPPETS,
     STYLES,
 )
@@ -118,12 +119,14 @@ class TestPersonalizeRail:
     def test_personalize_and_automate_sit_between_dictation_and_meeting_mode(self, make_dialog):
         dialog, _store = make_dialog()
         personalize = (DICTIONARY, SNIPPETS, STYLES, CLEANUP_RULES, CLEANUP_PROFILES, COMMANDS)
-        automate = (ACTIONS, HOOKS, MCP)
+        automate = (ACTIONS, HOOKS, PLUGINS, MCP)
         assert dialog.rail.chapters()[:4] == ("Dictation", "Personalize", "Automate", "Meeting Mode")
         assert dialog.rail.chapter_keys("Personalize") == personalize
         assert dialog.rail.chapter_keys("Automate") == automate
         assert dialog.rail.chapter(MEETING_VOICE) == "Meeting Mode"
-        assert [dialog.rail.name(key) for key in automate] == ["Actions", "Hooks", "API & MCP"]
+        assert [dialog.rail.name(key) for key in automate] == [
+            "Actions", "Hooks", "Plugins (beta)", "API & MCP",
+        ]
         assert dialog.rail.chapter(CLEANUP) == "Dictation"
         assert [dialog.rail.name(key) for key in personalize] == [
             "Dictionary", "Snippets", "Apps & styles", "Learned rules", "Profiles", "Commands",

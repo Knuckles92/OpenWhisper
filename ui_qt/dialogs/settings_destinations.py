@@ -29,6 +29,7 @@ COMMANDS: Final[str] = "commands"
 # Automate (docs/design/automation/design.md); API & MCP is MCP below.
 ACTIONS: Final[str] = "actions"
 HOOKS: Final[str] = "hooks"
+PLUGINS: Final[str] = "plugins"
 
 # Meeting Mode
 MEETING_VOICE: Final[str] = "meeting_voice"

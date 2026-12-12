@@ -85,6 +85,11 @@ body:
     attributes:
       label: Text model and endpoint
       description: The model name, and for local servers or custom endpoints the server and version. Leave out API keys and private hostnames.
+  - type: input
+    id: plugins
+    attributes:
+      label: Does the issue persist with plugins disabled?
+      description: If you use plugins, try Settings → Automate → Plugins (beta) → Disable all. Include the ID and version of any plugin involved. Leave out private code, options and transcripts.
   - type: textarea
     id: diagnostics
     attributes:

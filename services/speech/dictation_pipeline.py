@@ -124,7 +124,7 @@ class DictationJob:
     route: str = ""
     #: Spoken routing turned this dictation into an ACTION job.
     routed: bool = False
-    #: A text filter a program leased over the live API changed the words
+    #: A plugin or a text filter leased over the live API changed the words
     #: (the user's own saved filters don't count).
     changed_by_program: bool = False
 

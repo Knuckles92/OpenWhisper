@@ -12,6 +12,8 @@ In short:
 
 | Destination | What starts it | Default | What is sent |
 | --- | --- | --- | --- |
+| `raw.githubusercontent.com` | **Add from GitHub** in [Plugins](plugins.md) | Off | A single HTTPS request for the public repository, revision and plugin file you choose. No GitHub credentials or automatic update checks. |
+| Destinations chosen by plugin code | Enabling a third-party Python plugin | Off | A plugin can send data it can access, including dictation and meeting text. Review the code and trust the author before enabling it. |
 | `api.github.com` (GitHub releases API) | Update check, 8 seconds after launch and then every 4 hours while running (an hour after a failed check), never automatically in a git checkout; **Help → Check for Updates** | **On** | A `GET` for the latest release (with **Get beta updates** on, the list of recent releases instead), with `User-Agent: OpenWhisper/<version>`. No account, device ID, or settings. |
 | `github.com`, `release-assets.githubusercontent.com` | Update check when GitHub's API is rate-limited (reads the latest-release redirect and its `SHA256SUMS.txt`); downloading an update you accepted | Follows the update check | Same user agent. |
 | `files.pythonhosted.org`, `download.pytorch.org`, `www.python.org`, `nodejs.org`, `github.com` (NVIDIA NeMo-Speech.cpp and OpenWhisper releases) | Installing a component from **Downloads → Components**, or accepting a runtime prompt | Off until you install | Same user agent; resumed downloads send a `Range` header. Each file is pinned to a size and SHA-256. |

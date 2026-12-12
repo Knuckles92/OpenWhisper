@@ -7,13 +7,13 @@ just your clipboard. Outside programs can follow what OpenWhisper does as
 **live events**, start actions and recordings, and change dictated text
 before it's pasted.
 
-Everything runs on this computer. Nothing here is reachable from the
-internet; if you want an event to go to a cloud service, a program or webhook
-you set up decides that.
+The automation service runs on this computer. Programs, plugins and webhooks
+you enable can send events to cloud services.
 
 - [Actions](#actions): what a hotkey or a spoken name does with your words
 - [Route by voice](#route-by-voice): "Claude, …" sends the words to that action
 - [Hooks](#hooks): webhooks, programs and text filters (Settings → Automate → Hooks)
+- [Plugins (beta)](plugins.md) package text filters and event handlers in a shareable Python file.
 - [Live API](#live-api): events, actions and recording over local HTTP
 - [Events](#events): every event and its fields
 - [MCP](#mcp): tools for agents, and MCP Events
@@ -140,6 +140,10 @@ agents**; otherwise a notice says so and, if you started it, your words are
 copied.
 
 ## Hooks
+
+For a reusable extension with its own options, see [Plugins](plugins.md).
+The [separate paragraphs example](plugins.md#try-separate-paragraphs) adds
+one or two line breaks after dictation in selected apps.
 
 Open **Settings → Automate → Hooks**. Hooks are saved only in Settings; the
 live API and agents can't create or change them.
@@ -491,7 +495,7 @@ Team or Enterprise organisations must allow channels.
   see [MCP](#mcp).
 - Deleting a dictation, clearing history or deleting a meeting also clears the
   events held for replay.
-- Programs, webhooks, saved filters and actions are created only in Settings.
+- Plugins, programs, webhooks, saved filters and actions are created only in Settings.
   The API and agents can list and run actions, but never add a program or
   webhook, change an action's address or turn on a permission.
 - Dictated words reach programs on standard input, links percent-encoded,

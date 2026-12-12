@@ -33,6 +33,7 @@ Use a [packaged release](#install) with bundled Python and dependencies, or [run
 - **History:** Search, play back, retranscribe, and export transcripts as Markdown, plain text, or JSON, and switch an entry between its original and AI-cleaned versions. See [export format support](docs/export-support.md) for what each format includes.
 - **Agent history API (preview):** Search saved transcripts and meeting notes through an opt-in, authenticated local API. See [API setup](docs/agent-api.md).
 - **MCP:** Enable **Settings → Automate → API & MCP** to connect an agent to history, transcripts, and meeting insights. Optionally allow retitling and choose which settings agents may change. See [MCP setup](docs/mcp.md).
+- **[Plugins (beta)](docs/plugins.md)** let you change dictation or respond to events. Add a Python file or a GitHub URL in **Settings → Automate → Plugins (beta)**. Try the [line break plugin](docs/plugins.md#try-separate-paragraphs) or [write your own](docs/plugins.md#write-a-plugin).
 - **Actions and automation:** Send what you say to a new Claude or ChatGPT chat, your coding agent, a running Claude Code session, a webhook or a program, with a shortcut or by naming it ("Claude, …"). Follow live events, run actions and change dictated text from your own tools over a local API, webhooks and MCP. See [Actions, live events and hooks](docs/automation.md).
 
 The app also includes microphone selection, a system tray where available, and dark, light, or system-matched themes.

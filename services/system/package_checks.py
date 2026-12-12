@@ -25,6 +25,9 @@ SERVICE_ON_DEMAND_MODULES = (
     "services.automation.service",
     "services.automation.signing",
     "services.automation.webhooks",
+    "services.plugins.library",
+    "services.plugins.runtime",
+    "services.plugins.worker",
     "services.audio.audio_devices",
     "services.system.process_env",
     "services.audio.audio_player",
@@ -64,6 +67,24 @@ def import_service_modules(platform: str = sys.platform) -> None:
     """Import every lazily loaded non-UI module for ``platform``."""
     for name in service_module_names(platform):
         importlib.import_module(name)
+
+
+def check_plugin_worker() -> None:
+    """Exercise the bundled Python and binary pipes without reading user plugins."""
+    import json
+
+    from services.plugins import library, runtime
+
+    example = library.parse(b'''# /// openwhisper
+# {"api":1,"id":"probe","name":"Probe","version":"1","triggers":["after_cleanup"]}
+# ///
+def handle(request, options):
+    return {"text": request["text"] + "!"}
+''')
+    runtime.check_source(example)
+    output, error = runtime._worker(example, {"text": "caf\u00e9"}, timeout_s=10)
+    if error or json.loads(output) != {"text": "caf\u00e9!"}:
+        raise RuntimeError(f"Plugin worker self-test failed ({error or 'unexpected reply'})")
 
 
 def _multiprocessing_probe(connection, lock):

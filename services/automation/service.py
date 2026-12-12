@@ -24,6 +24,7 @@ def start(controller) -> None:
     for name, starter in (
         ("webhooks", _start_webhooks),
         ("programs", _start_programs),
+        ("plugins", _start_plugins),
         ("MCP Events", _start_mcp_events),
     ):
         try:
@@ -44,6 +45,12 @@ def _start_programs() -> None:
     programs.start()
 
 
+def _start_plugins() -> None:
+    from services.plugins import runtime
+
+    runtime.reload()
+
+
 def _start_mcp_events() -> None:
     from services.agent_mcp import events_ext
 
@@ -51,7 +58,7 @@ def _start_mcp_events() -> None:
 
 
 def reload(kind: str) -> None:
-    """Settings changed ``kind``: webhooks, programs or mcp_events."""
+    """Settings changed a running automation service."""
     try:
         if kind == "webhooks":
             from services.automation import webhooks
@@ -61,6 +68,8 @@ def reload(kind: str) -> None:
             from services.automation import programs
 
             programs.reload()
+        elif kind == "plugins" and _started:
+            _start_plugins()
         elif kind == "mcp_events":
             from services.agent_mcp import events_ext
 
@@ -77,6 +86,7 @@ def stop() -> None:
     for name, module in (
         ("webhooks", "services.automation.webhooks"),
         ("programs", "services.automation.programs"),
+        ("plugins", "services.plugins.runtime"),
         ("MCP Events", "services.agent_mcp.events_ext"),
     ):
         try:

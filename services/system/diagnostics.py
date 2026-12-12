@@ -31,7 +31,7 @@ _metrics = None
 _COMPONENTS = (
     "recorder", "audio_processor", "application_controller", "database",
     "history_manager", "runtime.transcription", "components", "local_asr",
-    "streaming_transcriber", "app_update", "remote_engine",
+    "streaming_transcriber", "app_update", "remote_engine", "plugins",
 )
 _COMPONENT_PREFIXES = (
     ("services.audio.recorder", "recorder"),
@@ -265,10 +265,12 @@ def collect_report(*, root: Path | None = None) -> dict:
     from _version import __version__
     from config import SETTINGS_FILENAME, config, data_root
     from services.local_asr.catalog import BUILTIN_MODELS
+    from services.plugins.library import installed, safe_mode
 
     root = Path(root) if root is not None else Path(data_root())
     settings = _read_json(root / SETTINGS_FILENAME)
     settings = settings if isinstance(settings, dict) else {}
+    plugins = installed(settings)
     allowed = {
         "selected_model": {"local_whisper", "api", "remote", *[model.backend for model in BUILTIN_MODELS.values()]},
         "whisper_model": set(config.WHISPER_MODEL_CHOICES),
@@ -300,6 +302,8 @@ def collect_report(*, root: Path | None = None) -> dict:
                               machine=platform.machine(), cpu_count=os.cpu_count(),
                               python=platform.python_version(), nvidia_gpu=gpu_info),
                 engine=engine, packages=packages,
+                plugins=dict(installed=len(plugins), enabled=sum(p.enabled for p in plugins),
+                             safe_mode=safe_mode()),
                 recent_failures=_failure_events(_read_json(root / JOURNAL_NAME)),
                 recent_metrics=_metric_summary(_read_json(root / METRICS_NAME)),
                 privacy="No transcript, audio, log messages, paths, credentials, hostnames or pairing data included.")

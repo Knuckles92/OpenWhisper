@@ -3,9 +3,9 @@
 A filter sees the words of a live dictation or action at one stage
 (``before_cleanup`` or ``after_cleanup``) and answers with new text, no
 change, or "deliver nothing". Saved filters (Settings > Hooks) run first, in
-their saved order, then filters leased over the live API, in the order they
+their saved order, then plugins, then filters leased over the API in the order they
 were registered; a dictation Route by voice may send to an action is routed
-between the two (``StageRun``). Words a lease changed are a program's, not
+before plugins and leases (``StageRun``). Words either changed are a program's, not
 the user's (``FilterOutcome.program_changed``).
 
 Request: ``{"v":1,"stage","job_id","mode","action_id","text","language","app"}``
@@ -38,6 +38,7 @@ from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     import httpx
+    from services.plugins.runtime import Handler
 
 logger = logging.getLogger(__name__)
 
@@ -62,8 +63,7 @@ class FilterOutcome:
     text: str
     canceled: bool = False
     changed: bool = False
-    #: A filter leased over the live API (a program's, not one of the user's
-    #: saved filters) changed the words.
+    #: A plugin or filter leased over the live API changed the words.
     program_changed: bool = False
 
 
@@ -209,6 +209,7 @@ class _Step:
     timeout_s: float
     #: Leased over the live API by a program, rather than saved by the user.
     leased: bool = False
+    plugin: Optional[Handler] = None
 
 
 @dataclass(frozen=True)
@@ -382,6 +383,35 @@ def _step_verdict(step: _Step, body: bytes, timeout_s: float,
         return _Verdict(_FAILED, reason=f"The filter couldn't run ({type(exc).__name__})")
 
 
+def _plugin_verdict(handler: Handler, request: dict, timeout_s: float,
+                    cancel: Optional[threading.Event]) -> _Verdict:
+    from services.automation.programs import CANCELED
+
+    # A timed-out worker may still be winding down as the next step starts.
+    packet = dict(request)
+
+    def run():
+        output, error = handler.invoke(packet, timeout_s, cancel)
+        if error == CANCELED:  # Disabled during this dictation.
+            return _Verdict(_KEEP)
+        if error:
+            return _Verdict(_FAILED, reason=error)
+        return _interpret(output)
+
+    started = time.monotonic()
+    verdict = _await(run, timeout_s, cancel, "Plugin failed")
+    if verdict.kind == _FAILED:
+        result = verdict.reason
+    elif verdict.kind == _CANCEL or (verdict.kind == _REPLACE and not verdict.text.strip()):
+        result = "Canceled delivery"
+    elif verdict.kind == _REPLACE and verdict.text != packet["text"]:
+        result = "Changed text"
+    else:
+        result = "Canceled" if verdict is _CANCELED else "Kept text"
+    handler.record(packet["stage"], started, result, ok=verdict.kind != _FAILED)
+    return verdict
+
+
 def _failed(step: _Step, stage: str, reason: str) -> None:
     from services.automation import catalog, events
 
@@ -391,22 +421,14 @@ def _failed(step: _Step, stage: str, reason: str) -> None:
 
 def _skip_out_of_time(steps: list[_Step], stage: str) -> None:
     for skipped in steps:
-        _failed(skipped, stage,
-                f"Skipped: this stage's {STAGE_BUDGET_S:g} s for filters ran out")
+        reason = f"Skipped: this stage's {STAGE_BUDGET_S:g} s for filters ran out"
+        if skipped.plugin:
+            skipped.plugin.record(stage, time.monotonic(), reason, ok=False)
+        _failed(skipped, stage, reason)
 
 
-def _leases_apply(job, settings: Mapping) -> bool:
-    """Whether filters leased over the API may change this job's words.
-
-    They need the text filters permission. Words a lease changed are a
-    program's, and an action job whose action wouldn't take a program's
-    words (an agent or Claude Code channel action without "Send words to my
-    coding agents") skips leases, so the user's own words still go to it.
-    """
-    from services.automation import permissions
-
-    if not permissions.granted(settings, permissions.TEXT_FILTERS):
-        return False
+def _programs_apply(job, settings: Mapping) -> bool:
+    """Skip plugins and leases for actions that refuse program-supplied words."""
     if job.mode != "action":
         return True
     from services.actions.model import find_action
@@ -426,7 +448,21 @@ def _steps(stage: str, job, settings: Mapping, *, saved: bool = True,
             _Step(f.id, f.name, f.kind, f.url, (f.program, *f.args), f.timeout_ms / 1000)
             for f in load_filters(settings) if f.enabled and f.stage == stage
         ]
-    if leased and _leases_apply(job, settings):
+    if not leased:
+        return steps
+    from services.automation import permissions
+    from services.plugins import runtime
+
+    plugins = runtime.handlers(stage)
+    allow_leases = permissions.granted(settings, permissions.TEXT_FILTERS)
+    if not (plugins or allow_leases) or not _programs_apply(job, settings):
+        return steps
+    steps.extend(
+        _Step("plugin:" + handler.plugin.id, handler.plugin.name, "plugin", "", (),
+              runtime.FILTER_TIMEOUT_S, plugin=handler)
+        for handler in plugins
+    )
+    if allow_leases:
         steps.extend(
             _Step(lease.id, "API filter", FILTER_HTTP, lease.url, (), lease.timeout_ms / 1000,
                   leased=True)
@@ -492,12 +528,12 @@ def apply(stage: str, text: str, job, settings: Optional[Mapping] = None, *,
 
     Returns ``FilterOutcome(text)`` at once when none apply: a job of None,
     Command Mode, transforms, no words (silence: never a cancel), no enabled
-    saved filter for the stage and no live lease (leases also need the text
+    saved filter or plugin for the stage and no live lease (leases also need the text
     filters permission). Never raises for a filter's sake: a failing filter
     keeps the text.
 
     ``canceled`` is True only when a filter answered cancel, or turned the
-    words into none. ``program_changed`` is True when a lease left different
+    words into none. ``program_changed`` is True when a plugin or lease left different
     words than the saved filters did. When ``cancel`` is set (the dictation
     was canceled), the wait on the current filter ends at once, the rest are
     skipped, and ``FilterOutcome(text)`` comes back unchanged, without
@@ -510,9 +546,9 @@ class StageRun:
     """One stage's filters for one job, in two parts sharing ``STAGE_BUDGET_S``.
 
     A dictation Route by voice may send to an action runs the user's
-    ``saved`` filters, is routed, then runs the ``leased`` ones with the job
-    as routed: a lease sees where the words are going (``_leases_apply``),
-    and can't steer them. Each part returns what ``apply`` would for its
+    ``saved`` filters, is routed, then runs plugins and leases in ``leased``.
+    They see where the words are going and can't steer them.
+    Each part returns what ``apply`` would for its
     filters alone.
     """
 
@@ -528,7 +564,7 @@ class StageRun:
         return self._run(text, job, leased=False)
 
     def leased(self, text: str, job) -> FilterOutcome:
-        """The filters programs leased over the live API, for ``job`` as it is now."""
+        """Plugins and filters leased over the live API, for ``job`` as it is now."""
         return self._run(text, job, saved=False)
 
     def _run(self, text: str, job, *, saved: bool = True, leased: bool = True) -> FilterOutcome:
@@ -565,8 +601,12 @@ class StageRun:
                 _skip_out_of_time(steps[index:], stage)
                 break
             request["text"] = current
-            body = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            verdict = _step_verdict(step, body, min(step.timeout_s, remaining), cancel)
+            timeout = min(step.timeout_s, remaining)
+            if step.plugin:
+                verdict = _plugin_verdict(step.plugin, request, timeout, cancel)
+            else:
+                body = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                verdict = _step_verdict(step, body, timeout, cancel)
             if verdict is _CANCELED:
                 return FilterOutcome(text)
             if verdict.kind == _FAILED:
@@ -578,7 +618,7 @@ class StageRun:
                 # Only an actual edit invalidates the original timings.
                 request.pop("segments", None)
                 current = verdict.text
-                if not step.leased:
+                if not step.leased and not step.plugin:
                     users_text = current
         if cancel is not None and cancel.is_set():
             return FilterOutcome(text)

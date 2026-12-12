@@ -231,6 +231,7 @@ files = [
     "services/system/guided_setup.py",
     "services/input/hotkey_conflicts.py",
     "services/local_asr/catalog.py",
+    "services/plugins",
     "services/remote_asr/ai_client.py",
     "services/remote_asr/ai_host.py",
     "services/remote_asr/invite.py",
@@ -252,6 +253,8 @@ files = [
     "transcriber/optional_backend.py",
     "ui_qt/dialogs/settings_commands.py",
     "ui_qt/dialogs/settings_fast_judgments.py",
+    "ui_qt/dialogs/settings_plugins.py",
+    "ui_qt/widgets/plugins_panel.py",
     "ui_qt/widgets/tabbed_content.py",
 ]
 follow_imports = "silent"

@@ -488,11 +488,13 @@ def _short(text: str, limit: int = NOTICE_MAX_CHARS) -> str:
 def scripts_listening(settings) -> bool:
     """Whether anything outside OpenWhisper would act on ``action.ran`` now.
 
-    A live event stream, an enabled webhook or program hook that takes
+    A live event stream, a webhook, program or plugin subscribed to
     ``action.ran``, or an MCP Events subscription. Qt thread; never blocks.
     """
+    from services.plugins.runtime import ACTION_LISTENER
+
     bus = events.bus()
-    if bus.subscribers(SSE_LABEL):
+    if bus.subscribers(SSE_LABEL) or bus.subscribers(ACTION_LISTENER):
         return True
     from services.automation import models
 

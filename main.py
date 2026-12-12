@@ -32,7 +32,7 @@ def _run_package_self_test() -> None:
     """Import release-critical modules and initialize Qt without starting UI."""
     import importlib
 
-    from services.system.package_checks import check_multiprocessing
+    from services.system.package_checks import check_multiprocessing, check_plugin_worker
 
     if getattr(sys, "frozen", False):
         check_multiprocessing()
@@ -102,6 +102,7 @@ def _run_package_self_test() -> None:
     from ui_qt.package_checks import import_app_modules
 
     import_app_modules()
+    check_plugin_worker()
 
     from PyQt6.QtWidgets import QApplication
 
@@ -174,11 +175,17 @@ Environment:
                           Keep settings, history and recordings in PATH.
   OPENWHISPER_LOG_LEVEL=LEVEL
                           Log at DEBUG, INFO (the default), WARNING or ERROR.
+  OPENWHISPER_DISABLE_PLUGINS=1
+                          Start with all user plugins paused for this session.
 """
 
 
 def _handle_early_cli() -> None:
     """Handle worker and metadata modes before native-library bootstrap."""
+    if sys.argv[1:] == ["--plugin-worker"]:
+        from services.plugins.worker import main as plugin_main
+
+        raise SystemExit(plugin_main())
     if sys.argv[1:2] in (["-h"], ["--help"]):
         # Before anything loads Qt or CUDA: help must answer in a terminal
         # with no display, and at once.

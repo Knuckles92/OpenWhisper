@@ -664,7 +664,9 @@ class TestChapters:
                 "&" in action.text().replace("&&", "") for action in menu.actions()
             )
             assert texts[0] == "Home"
-            assert texts[texts.index("Automate") + 1:texts.index("Automate") + 4] == ["Actions", "Hooks", "API & MCP"]
+            assert texts[texts.index("Automate") + 1:texts.index("Automate") + 5] == [
+                "Actions", "Hooks", "Plugins (beta)", "API & MCP",
+            ]
             checked = [action.text() for action in menu.actions() if action.isChecked()]
             assert checked == ["Hooks"]
             headings = [
