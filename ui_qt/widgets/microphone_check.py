@@ -7,12 +7,15 @@ is cancelled.
 from __future__ import annotations
 
 import logging
+import sys
 from typing import Callable
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QProgressBar, QVBoxLayout, QWidget
 
 from ui_qt.utils.restyle import set_style_property
+from ui_qt.widgets.buttons import Button, neutral_button
 from ui_qt.widgets.wrapped_label import WrappedLabel
 
 logger = logging.getLogger(__name__)
@@ -58,6 +61,13 @@ class MicrophoneCheck(QWidget):
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setObjectName("guidedDetail")
         layout.addWidget(self.status)
+        self.settings_button = None
+        if sys.platform == "darwin":
+            self.settings_button = neutral_button(Button("Open Microphone Settings"))
+            self.settings_button.setAutoDefault(False)
+            self.settings_button.clicked.connect(self._open_microphone_settings)
+            self.settings_button.hide()
+            layout.addWidget(self.settings_button, alignment=Qt.AlignmentFlag.AlignLeft)
         self._stop_timer = QTimer(self)
         self._stop_timer.setSingleShot(True)
         self._stop_timer.setInterval(LISTEN_MS)
@@ -130,8 +140,20 @@ class MicrophoneCheck(QWidget):
                 logger.debug("Could not clean up the microphone check recorder", exc_info=True)
 
     def _say(self, text: str, tone: str = "") -> None:
+        if self.settings_button is not None:
+            self.settings_button.setVisible(tone == "attention")
+            if tone == "attention":
+                text += " Check System Settings → Privacy & Security → Microphone, then test again."
         self.status.setText(text)
         set_style_property(self.status, "tone", tone)
+
+    def _open_microphone_settings(self):
+        # Release the input before leaving the test. Keep the manual path
+        # visible even if the system can't open the pane directly.
+        self.stop()
+        QDesktopServices.openUrl(QUrl(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+        ))
 
     def _emit_level(self, level: float) -> None:
         try:

@@ -66,6 +66,7 @@ def test_other_builds_skip_the_probe(profile, monkeypatch, platform, frozen):
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_upgrade_notice_fits_and_dismissal_is_independent(profile, monkeypatch, qapp, theme):
+    monkeypatch.setattr(notice, "is_accessibility_trusted", lambda: False)
     profile.write_text('{"macos_accessibility_granted": true, "whats_new_seen": "2026-12-11"}')
     manager = relaunch(profile, monkeypatch)
     original = manager.load_all_settings()
@@ -83,6 +84,7 @@ def test_upgrade_notice_fits_and_dismissal_is_independent(profile, monkeypatch, 
     tile = banner.findChild(InfoTile)
     button = banner.findChild(QPushButton)
     assert tile.isVisible() and button.isVisible()
+    assert banner.setup_button.isVisible()
     assert widget.tab_bar.mapTo(widget, widget.tab_bar.rect().bottomLeft()).y() < banner.y()
     assert banner.geometry().bottom() < widget.stack.y()
     assert "Developer ID" in tile.title_label.text()
@@ -91,6 +93,9 @@ def test_upgrade_notice_fits_and_dismissal_is_independent(profile, monkeypatch, 
     for label in (tile.title_label, tile.description_label):
         assert label.height() >= label.heightForWidth(label.width())
     assert SettingsKey.MACOS_SIGNING_NOTICE_SEEN not in manager.load_all_settings()
+    monkeypatch.setattr(notice, "is_accessibility_trusted", lambda: True)
+    banner._refresh_access()
+    assert banner.setup_button.isHidden()
     button.click()
     assert banner.isHidden()
     widget.close()

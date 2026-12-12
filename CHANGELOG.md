@@ -7,6 +7,11 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Fixed
+
+- **Mac setup now checks Accessibility before promising auto-paste.** Open Accessibility settings directly from Guided setup, or use the signing notice to restore access after an update. If the microphone test fails or stays silent, you can open Microphone settings from the test.
+- **Mac auto-paste repair now helps you add the right copy.** If OpenWhisper disappears from Accessibility after repair, use the new steps and **Copy App Path** to select the running app, even when several copies are installed.
+
 ## [2.9.11] - 2026-12-11
 
 ### Changed

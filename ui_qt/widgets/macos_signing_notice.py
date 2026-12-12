@@ -3,8 +3,9 @@
 import logging
 
 from PyQt6.QtCore import QProcess, QTimer
-from PyQt6.QtWidgets import QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
+from services.input.hotkey_manager import is_accessibility_trusted
 from services.settings import SettingsKey, settings_manager
 from services.update.app_update_macos import running_bundle
 from ui_qt.utils.icons import design_icon
@@ -58,10 +59,27 @@ class MacSigningNotice(QWidget):
         fit_compact_button(dismiss, 80)
         dismiss.clicked.connect(self._dismiss)
         tile.add_trailing(dismiss)
+        self.setup_button = neutral_button(Button("Set up auto-paste…"))
+        self.setup_button.clicked.connect(self._setup_paste)
+        tile.add_trailing(self.setup_button)
+        self._refresh_access()
+        QApplication.instance().applicationStateChanged.connect(self._refresh_access)
         layout.addWidget(tile)
         self.show()
 
+    def _refresh_access(self):
+        enabled = SettingsKey.AUTO_PASTE.read(settings_manager.load_all_settings())
+        self.setup_button.setVisible(enabled and not is_accessibility_trusted())
+
+    def _setup_paste(self):
+        from ui_qt.dialogs.accessibility_dialog import show_accessibility_setup
+
+        dialog = show_accessibility_setup(self.window())
+        dialog.finished.connect(self._refresh_access)
+
     def _dismiss(self) -> None:
+        if hasattr(self, "setup_button"):
+            QApplication.instance().applicationStateChanged.disconnect(self._refresh_access)
         self.hide()
         try:
             settings_manager.save_setting(SettingsKey.MACOS_SIGNING_NOTICE_SEEN, True)
