@@ -501,11 +501,340 @@ def _remote_relay() -> _RemoteServiceRelay:
     return _remote_service_relay
 
 
-class DownloadsPage(QWidget):
+class _ModelBrowserPane(QWidget):
+    """Navigation shared by the local catalog and the paired host's catalog."""
+
+    RAIL_WIDTH = 240
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._rail_mode = "model"
+        self._active_rail_key = "all"
+        self._engine_rail_items: Dict[str, _EngineRailItem] = {}
+        self._family_backend: Dict[str, str] = {}
+
+    def _build_splitter(self, right_pane: QWidget) -> QSplitter:
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setObjectName("downloadsSplitter")
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(12)
+
+        split.addWidget(self.engine_rail)
+
+        split.addWidget(right_pane)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        # Give larger text a wider starting size while keeping the full drag range.
+        rail_width = max(
+            self.RAIL_WIDTH, round(self.engine_rail.minimumWidth() * current_ui_font_scale())
+        )
+        split.setSizes([rail_width, right_pane.minimumWidth()])
+        handle = split.handle(1)
+        handle.setCursor(Qt.CursorShape.SizeHorCursor)
+        handle.setToolTip("Drag to resize the model sidebar")
+        grip = QFrame()
+        grip.setObjectName("downloadsSplitterGrip")
+        grip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        grip.setFixedSize(4, 36)
+        handle_layout = QVBoxLayout(handle)
+        handle_layout.setContentsMargins(0, 0, 0, 0)
+        handle_layout.addWidget(grip, alignment=Qt.AlignmentFlag.AlignCenter)
+        return split
+
+    def _build_engine_rail(self, *, remote: bool = False) -> QFrame:
+        """Build the left rail with a By Model / By Engine pivot."""
+        from services.local_asr.catalog import engine_of
+
+        rail = QFrame()
+        rail.setObjectName("downloadsEngineRail")
+        rail.setMinimumWidth(208)
+        rail.setMaximumWidth(360)
+        outer = QVBoxLayout(rail)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        # Compact 2-way pivot pinned at the top of the rail.
+        pivot_wrap = QWidget(rail)
+        pivot_wrap.setObjectName("downloadsRailContent")
+        pivot_wrap_layout = QHBoxLayout(pivot_wrap)
+        pivot_wrap_layout.setContentsMargins(6, 6, 6, 2)
+        pivot_wrap_layout.setSpacing(0)
+
+        self.rail_pivot_bar = QFrame(pivot_wrap)
+        self.rail_pivot_bar.setObjectName("downloadsRailPivot")
+        pivot_layout = QHBoxLayout(self.rail_pivot_bar)
+        pivot_layout.setContentsMargins(2, 2, 2, 2)
+        pivot_layout.setSpacing(2)
+
+        self.pivot_by_model_button = QPushButton("By Model")
+        self.pivot_by_model_button.setObjectName("downloadsRailPivotButton")
+        self.pivot_by_model_button.setCheckable(True)
+        self.pivot_by_model_button.setChecked(True)
+        self.pivot_by_model_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pivot_by_model_button.setToolTip("Browse models grouped by model family")
+        self.pivot_by_model_button.clicked.connect(lambda: self.set_rail_mode("model"))
+
+        self.pivot_by_engine_button = QPushButton("By Engine")
+        self.pivot_by_engine_button.setObjectName("downloadsRailPivotButton")
+        self.pivot_by_engine_button.setCheckable(True)
+        self.pivot_by_engine_button.setChecked(False)
+        self.pivot_by_engine_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pivot_by_engine_button.setToolTip(
+            "Browse by inference engine (transcribe.cpp, NeMo-Speech, faster-whisper…)"
+        )
+        self.pivot_by_engine_button.clicked.connect(lambda: self.set_rail_mode("engine"))
+
+        pivot_layout.addWidget(self.pivot_by_model_button, stretch=1)
+        pivot_layout.addWidget(self.pivot_by_engine_button, stretch=1)
+        pivot_wrap_layout.addWidget(self.rail_pivot_bar)
+        outer.addWidget(pivot_wrap)
+
+        scroll = _CompactScrollArea()
+        scroll.setObjectName("downloadsEngineRailScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        scroll.setMinimumHeight(1)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.engine_rail_scroll = scroll
+
+        content = QWidget()
+        content.setObjectName("downloadsRailContent")
+        rail_layout = QVBoxLayout(content)
+        rail_layout.setContentsMargins(6, 4, 6, 6)
+        rail_layout.setSpacing(1)
+
+        self._rail_items: Dict[str, _EngineRailItem] = {}
+        self._engine_rail_items = {}
+        self._rail_backends = {}
+        self._rail_layout = rail_layout
+
+        def add_section(title: str) -> QLabel:
+            lbl = QLabel(title)
+            lbl.setObjectName("downloadsRailSection")
+            lbl.setIndent(0)
+            rail_layout.addWidget(lbl)
+            return lbl
+
+        def add_item(
+            key: str, label: str, *, dot_rgb: str = "", tooltip: str = ""
+        ) -> _EngineRailItem:
+            item = _EngineRailItem(
+                key, label, dot_rgb=dot_rgb, tooltip=tooltip, parent=content
+            )
+            item.clicked.connect(lambda _checked=False, k=key: self.select_rail(k))
+            self._rail_items[key] = item
+            rail_layout.addWidget(item)
+            return item
+
+        self._rail_overview_label = add_section("OVERVIEW")
+        add_item("all", "All models", tooltip="Show models from every speech family")
+        where = "the host" if remote else "this computer"
+        add_item("installed", "Installed", tooltip=f"Show models already downloaded on {where}")
+        self._rail_families_label = add_section("MODEL FAMILIES")
+        self._rail_engines_label = add_section("ENGINES")
+        if not remote:
+            self._rail_extras_label = add_section("EXTRAS")
+            comp_item = add_item(
+                "components", "Components", tooltip="Speech engines and optional meeting add-ons"
+            )
+            self._rail_extras_label.setVisible(bool(self._component_rows))
+            comp_item.setVisible(bool(self._component_rows))
+
+        rail_layout.addStretch()
+        scroll.setWidget(content)
+        outer.addWidget(scroll, stretch=1)
+        if not remote:
+            self._set_rail_backends({backend: engine_of(backend) for backend in _engine_order()})
+        self._sync_rail_mode_visibility()
+        return rail
+
+    def _set_rail_backends(self, backends: dict[str, str]) -> None:
+        """Group backend IDs by model family and by the engine on the target computer."""
+        from services.local_asr.catalog import ENGINES, MODEL_FAMILIES, family_of
+
+        if self._rail_backends == backends:
+            return
+        self._rail_backends = backends
+        for key in list(self._rail_items):
+            if key not in ("all", "installed", "components"):
+                item = self._rail_items.pop(key)
+                self._rail_layout.removeWidget(item)
+                item.hide()
+                item.deleteLater()
+        for item in self._engine_rail_items.values():
+            self._rail_layout.removeWidget(item)
+            item.hide()
+            item.deleteLater()
+        self._engine_rail_items.clear()
+
+        def insert(index, key, label, rgb, summary):
+            item = _EngineRailItem(key, label, dot_rgb=rgb, tooltip=f"{label} — {summary}")
+            item.clicked.connect(lambda _checked=False, k=key: self.select_rail(k))
+            self._rail_layout.insertWidget(index, item)
+            return item
+
+        families = {family_of(backend) for backend in backends}
+        for family, label in MODEL_FAMILIES.items():
+            if family in families:
+                meta = _engine_meta(family)
+                if family == "parakeet" and "parakeet_mlx" in backends:
+                    label = "Parakeet ★"
+                index = self._rail_layout.indexOf(self._rail_engines_label)
+                self._rail_items[family] = insert(index, family, label, meta.rgb, meta.tagline)
+
+        index = self._rail_layout.indexOf(self._rail_engines_label) + 1
+        for engine_id, engine in ENGINES.items():
+            if engine_id in backends.values():
+                self._engine_rail_items[engine_id] = insert(
+                    index, _engine_rail_key(engine_id), engine.label, engine.rgb, engine.summary
+                )
+                index += 1
+
+        if (self._active_rail_key not in self._rail_items
+                and _parse_engine_rail_key(self._active_rail_key) not in self._engine_rail_items):
+            self._active_rail_key = "all"
+            self._rail_mode = "model"
+        self._sync_rail_mode_visibility()
+
+    def _sync_rail_mode_visibility(self) -> None:
+        """Show either Model Families (By Model) or Engines (By Engine) in the rail."""
+        by_model = self._rail_mode == "model"
+        self.pivot_by_model_button.setChecked(by_model)
+        self.pivot_by_engine_button.setChecked(not by_model)
+        self._rail_overview_label.setVisible(by_model)
+        self._rail_families_label.setVisible(by_model and bool(self._rail_backends))
+        self.pivot_by_engine_button.setEnabled(bool(self._engine_rail_items))
+        for key, item in self._rail_items.items():
+            if key == "components":
+                continue
+            item.setVisible(by_model)
+        self._rail_engines_label.setVisible(not by_model)
+        for item in self._engine_rail_items.values():
+            item.setVisible(not by_model)
+
+    def rail_mode(self) -> str:
+        """Current left-rail pivot mode: ``"model"`` or ``"engine"``."""
+        return self._rail_mode
+
+    def set_rail_mode(self, mode: str) -> None:
+        """Switch the left rail between ``"model"`` (By Model) and ``"engine"`` (By Engine)."""
+        if mode not in ("model", "engine") or (mode == "engine" and not self._engine_rail_items):
+            return
+        if mode == self._rail_mode:
+            self._sync_rail_mode_visibility()
+            return
+        from services.local_asr.catalog import family_of
+
+        previous = self._active_rail_key
+        self._rail_mode = mode
+        self._sync_rail_mode_visibility()
+
+        if mode == "engine":
+            target_engine = ""
+            if previous not in ("all", "installed", "components") and not _parse_engine_rail_key(previous):
+                backend = self._banner_backend_for(previous)
+                candidate = self._rail_backends.get(backend)
+                if candidate in self._engine_rail_items:
+                    target_engine = candidate
+            if not target_engine:
+                candidate = self._rail_backends.get(self._active_backend())
+                if candidate in self._engine_rail_items:
+                    target_engine = candidate
+            if not target_engine and self._engine_rail_items:
+                target_engine = next(iter(self._engine_rail_items))
+            if target_engine:
+                self.select_rail(_engine_rail_key(target_engine))
+            return
+
+        # Switching back to By Model: land on a sensible family or All models.
+        prev_engine = _parse_engine_rail_key(previous)
+        target_key = "all"
+        if prev_engine:
+            families = list(dict.fromkeys(
+                family_of(b) for b, engine in self._rail_backends.items() if engine == prev_engine
+            ))
+            if len(families) == 1 and families[0] in self._rail_items:
+                target_key = families[0]
+            else:
+                active_family = family_of(self._active_backend())
+                if active_family in families and active_family in self._rail_items:
+                    target_key = active_family
+        elif previous in self._rail_items:
+            target_key = previous
+        self.select_rail(target_key)
+
+    def current_rail_key(self) -> str:
+        return self._active_rail_key
+
+    def _reveal_rail_selection(self) -> None:
+        engine_id = _parse_engine_rail_key(self._active_rail_key)
+        selected = (
+            self._engine_rail_items[engine_id]
+            if engine_id else self._rail_items[self._active_rail_key]
+        )
+        self.engine_rail_scroll.ensureWidgetVisible(selected, 0, 6)
+
+    def select_rail(self, key: str) -> None:
+        """Switch the left rail selection and refresh the focused pane."""
+        raw = key
+        key = _rail_key_for(key)
+        engine_id = _parse_engine_rail_key(key)
+        if engine_id:
+            if engine_id not in self._engine_rail_items:
+                key = "all"
+                engine_id = ""
+            else:
+                if self._rail_mode != "engine":
+                    self._rail_mode = "engine"
+                    self._sync_rail_mode_visibility()
+        else:
+            if key not in self._rail_items:
+                key = "all"
+            if key == "components" and self._rail_items[key].isHidden():
+                key = "all"
+            if key != "components" and self._rail_mode != "model":
+                self._rail_mode = "model"
+                self._sync_rail_mode_visibility()
+            if raw != key and raw not in ("all", "installed", "components") and key in self._rail_items:
+                self._family_backend[key] = raw
+        self._active_rail_key = key
+        self.close_inspector()
+        self._apply_rail_selection(key)
+
+    def _highlight_rail_selection(self, key: str) -> None:
+        for item_key, item in self._rail_items.items():
+            item.set_selected(item_key == key)
+        engine_id = _parse_engine_rail_key(key)
+        for eid, item in self._engine_rail_items.items():
+            item.set_selected(eid == engine_id)
+        self._reveal_rail_selection()
+
+    def _scope_backends(self, key: str) -> list[str]:
+        from services.local_asr.catalog import family_of
+
+        engine = _parse_engine_rail_key(key)
+        if engine:
+            return [backend for backend, eid in self._rail_backends.items() if eid == engine]
+        return [backend for backend in self._rail_backends if family_of(backend) == key]
+
+    def _banner_backend_for(self, key: str) -> str:
+        backends = self._scope_backends(key)
+        chosen = self._family_backend.get(key)
+        if chosen in backends:
+            return chosen
+        active = self._active_backend()
+        if active in backends:
+            return active
+        return backends[0] if backends else ""
+
+    def _active_backend(self) -> str:
+        raise NotImplementedError
+
+
+class DownloadsPage(_ModelBrowserPane):
     """The catalog page Settings hosts under Models & storage."""
 
-    #: Initial width of the resizable engine rail.
-    RAIL_WIDTH = 240
     #: Width the on-demand slide-over technical profile takes.
     INSPECTOR_WIDTH = 300
     #: Local Whisper quantization options (shared with Dictation & Meeting Mode).
@@ -572,11 +901,6 @@ class DownloadsPage(QWidget):
         self._downloads_blocked = False
         self._cached_sizes: Dict[str, int] = {}
         self._inspector_open = False
-        self._rail_mode = "model"  # "model" | "engine"
-        self._active_rail_key = "all"
-        self._engine_rail_items: Dict[str, _EngineRailItem] = {}
-        #: Which backend inside a multi-engine family (e.g. Parakeet) the banner targets.
-        self._family_backend: Dict[str, str] = {}
         self._banner_component_id: Optional[str] = None
         self._banner_action_mode = "manage"  # "manage" | "install" | "cancel"
         self._component_progress: Dict[str, Tuple[str, int, int]] = {}
@@ -850,14 +1174,7 @@ class DownloadsPage(QWidget):
         self.components_section = self._build_components_section()
         self.components_section.hide()
 
-        self._split = QSplitter(Qt.Orientation.Horizontal)
-        self._split.setObjectName("downloadsSplitter")
-        self._split.setChildrenCollapsible(False)
-        self._split.setHandleWidth(12)
-
         self.engine_rail = self._build_engine_rail()
-        self._split.addWidget(self.engine_rail)
-
         self.right_pane = QWidget()
         self.right_pane.setObjectName("downloadsRightPane")
         # Keep space for the filters and row actions even while Components
@@ -877,24 +1194,7 @@ class DownloadsPage(QWidget):
         right_layout.addWidget(self.models_section, stretch=1)
         right_layout.addWidget(self.components_section, stretch=1)
 
-        self._split.addWidget(self.right_pane)
-        self._split.setStretchFactor(0, 0)
-        self._split.setStretchFactor(1, 1)
-        # Give larger text a wider starting size while keeping the full drag range.
-        rail_width = max(
-            self.RAIL_WIDTH, round(self.engine_rail.minimumWidth() * current_ui_font_scale())
-        )
-        self._split.setSizes([rail_width, self.right_pane.minimumWidth()])
-        handle = self._split.handle(1)
-        handle.setCursor(Qt.CursorShape.SizeHorCursor)
-        handle.setToolTip("Drag to resize the model sidebar")
-        grip = QFrame()
-        grip.setObjectName("downloadsSplitterGrip")
-        grip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        grip.setFixedSize(4, 36)
-        handle_layout = QVBoxLayout(handle)
-        handle_layout.setContentsMargins(0, 0, 0, 0)
-        handle_layout.addWidget(grip, alignment=Qt.AlignmentFlag.AlignCenter)
+        self._split = self._build_splitter(self.right_pane)
         layout.addWidget(self._split, stretch=1)
 
         # Settings places the Hugging Face download policy cleanly in the quiet
@@ -1092,199 +1392,8 @@ class DownloadsPage(QWidget):
             return family
         return "all"
 
-    def _build_engine_rail(self) -> QFrame:
-        """Build the left rail with a By Model / By Engine pivot."""
-        from services.local_asr.catalog import ENGINES, MODEL_FAMILIES, supported_engines
-
-        rail = QFrame()
-        rail.setObjectName("downloadsEngineRail")
-        rail.setMinimumWidth(208)
-        rail.setMaximumWidth(360)
-        outer = QVBoxLayout(rail)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-
-        # Compact 2-way pivot pinned at the top of the rail.
-        pivot_wrap = QWidget(rail)
-        pivot_wrap.setObjectName("downloadsRailContent")
-        pivot_wrap_layout = QHBoxLayout(pivot_wrap)
-        pivot_wrap_layout.setContentsMargins(6, 6, 6, 2)
-        pivot_wrap_layout.setSpacing(0)
-
-        self.rail_pivot_bar = QFrame(pivot_wrap)
-        self.rail_pivot_bar.setObjectName("downloadsRailPivot")
-        pivot_layout = QHBoxLayout(self.rail_pivot_bar)
-        pivot_layout.setContentsMargins(2, 2, 2, 2)
-        pivot_layout.setSpacing(2)
-
-        self.pivot_by_model_button = QPushButton("By Model")
-        self.pivot_by_model_button.setObjectName("downloadsRailPivotButton")
-        self.pivot_by_model_button.setCheckable(True)
-        self.pivot_by_model_button.setChecked(True)
-        self.pivot_by_model_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.pivot_by_model_button.setToolTip("Browse models grouped by model family")
-        self.pivot_by_model_button.clicked.connect(lambda: self.set_rail_mode("model"))
-
-        self.pivot_by_engine_button = QPushButton("By Engine")
-        self.pivot_by_engine_button.setObjectName("downloadsRailPivotButton")
-        self.pivot_by_engine_button.setCheckable(True)
-        self.pivot_by_engine_button.setChecked(False)
-        self.pivot_by_engine_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.pivot_by_engine_button.setToolTip(
-            "Browse by inference engine (transcribe.cpp, NeMo-Speech, faster-whisper…)"
-        )
-        self.pivot_by_engine_button.clicked.connect(lambda: self.set_rail_mode("engine"))
-
-        pivot_layout.addWidget(self.pivot_by_model_button, stretch=1)
-        pivot_layout.addWidget(self.pivot_by_engine_button, stretch=1)
-        pivot_wrap_layout.addWidget(self.rail_pivot_bar)
-        outer.addWidget(pivot_wrap)
-
-        scroll = _CompactScrollArea()
-        scroll.setObjectName("downloadsEngineRailScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        scroll.setMinimumHeight(1)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self.engine_rail_scroll = scroll
-
-        content = QWidget()
-        content.setObjectName("downloadsRailContent")
-        rail_layout = QVBoxLayout(content)
-        rail_layout.setContentsMargins(6, 4, 6, 6)
-        rail_layout.setSpacing(1)
-
-        self._rail_items: Dict[str, _EngineRailItem] = {}
-        self._engine_rail_items = {}
-
-        def add_section(title: str) -> QLabel:
-            lbl = QLabel(title)
-            lbl.setObjectName("downloadsRailSection")
-            lbl.setIndent(0)
-            rail_layout.addWidget(lbl)
-            return lbl
-
-        def add_item(
-            key: str, label: str, *, dot_rgb: str = "", tooltip: str = ""
-        ) -> _EngineRailItem:
-            item = _EngineRailItem(
-                key, label, dot_rgb=dot_rgb, tooltip=tooltip, parent=content
-            )
-            item.clicked.connect(lambda _checked=False, k=key: self.select_rail(k))
-            self._rail_items[key] = item
-            rail_layout.addWidget(item)
-            return item
-
-        self._rail_overview_label = add_section("OVERVIEW")
-        add_item("all", "All models", tooltip="Show models from every speech family")
-        add_item("installed", "Installed", tooltip="Show models already downloaded on this computer")
-
-        self._rail_families_label = add_section("MODEL FAMILIES")
-        for family_id in _family_order():
-            meta = _engine_meta(family_id)
-            rail_name = MODEL_FAMILIES.get(family_id, meta.short)
-            if parakeet_mlx_supported() and family_id == "parakeet":
-                rail_name = "Parakeet ★"
-            tip = f"{rail_name} — {meta.tagline}" if meta.tagline else rail_name
-            add_item(family_id, rail_name, dot_rgb=meta.rgb, tooltip=tip)
-
-        self._rail_engines_label = add_section("ENGINES")
-        for engine_id in supported_engines():
-            engine = ENGINES[engine_id]
-            rail_key = _engine_rail_key(engine_id)
-            item = _EngineRailItem(
-                rail_key,
-                engine.label,
-                dot_rgb=engine.rgb,
-                tooltip=f"{engine.label} — {engine.summary}",
-                parent=content,
-            )
-            item.clicked.connect(lambda _checked=False, k=rail_key: self.select_rail(k))
-            self._engine_rail_items[engine_id] = item
-            rail_layout.addWidget(item)
-
-        self._rail_extras_label = add_section("EXTRAS")
-        comp_item = add_item(
-            "components",
-            "Components",
-            tooltip="Speech engines and optional meeting add-ons",
-        )
-        has_components = bool(self._component_rows)
-        self._rail_extras_label.setVisible(has_components)
-        comp_item.setVisible(has_components)
-
-        rail_layout.addStretch()
-        scroll.setWidget(content)
-        outer.addWidget(scroll, stretch=1)
-        self._sync_rail_mode_visibility()
-        return rail
-
-    def _sync_rail_mode_visibility(self) -> None:
-        """Show either Model Families (By Model) or Engines (By Engine) in the rail."""
-        by_model = self._rail_mode == "model"
-        self.pivot_by_model_button.setChecked(by_model)
-        self.pivot_by_engine_button.setChecked(not by_model)
-        self._rail_overview_label.setVisible(by_model)
-        self._rail_families_label.setVisible(by_model)
-        for key, item in self._rail_items.items():
-            if key == "components":
-                continue
-            item.setVisible(by_model)
-        self._rail_engines_label.setVisible(not by_model)
-        for item in self._engine_rail_items.values():
-            item.setVisible(not by_model)
-
-    def rail_mode(self) -> str:
-        """Current left-rail pivot mode: ``"model"`` or ``"engine"``."""
-        return self._rail_mode
-
-    def set_rail_mode(self, mode: str) -> None:
-        """Switch the left rail between ``"model"`` (By Model) and ``"engine"`` (By Engine)."""
-        if mode not in ("model", "engine"):
-            return
-        if mode == self._rail_mode:
-            self._sync_rail_mode_visibility()
-            return
-        from services.local_asr.catalog import backends_for_engine, engine_of, family_of
-
-        previous = self._active_rail_key
-        self._rail_mode = mode
-        self._sync_rail_mode_visibility()
-
-        if mode == "engine":
-            target_engine = ""
-            if previous not in ("all", "installed", "components") and not _parse_engine_rail_key(previous):
-                backend = self._banner_backend_for(previous)
-                candidate = engine_of(backend)
-                if candidate in self._engine_rail_items:
-                    target_engine = candidate
-            if not target_engine:
-                settings = self._settings_snapshot()
-                active_backend = SettingsKey.SELECTED_MODEL.read(settings)
-                candidate = engine_of(active_backend)
-                if candidate in self._engine_rail_items:
-                    target_engine = candidate
-            if not target_engine and self._engine_rail_items:
-                target_engine = next(iter(self._engine_rail_items))
-            if target_engine:
-                self.select_rail(_engine_rail_key(target_engine))
-            return
-
-        # Switching back to By Model: land on a sensible family or All models.
-        prev_engine = _parse_engine_rail_key(previous)
-        target_key = "all"
-        if prev_engine:
-            families = list(dict.fromkeys(family_of(b) for b in backends_for_engine(prev_engine)))
-            if len(families) == 1 and families[0] in self._rail_items:
-                target_key = families[0]
-            else:
-                active_family = family_of(SettingsKey.SELECTED_MODEL.read(self._settings_snapshot()))
-                if active_family in families and active_family in self._rail_items:
-                    target_key = active_family
-        elif previous in self._rail_items:
-            target_key = previous
-        self.select_rail(target_key)
+    def _active_backend(self) -> str:
+        return SettingsKey.SELECTED_MODEL.read(self._settings_snapshot())
 
     def _build_import_banner(self) -> QFrame:
         """Compact first-time alert when reusable speech models are found on disk."""
@@ -1690,51 +1799,8 @@ class DownloadsPage(QWidget):
 
     # ---- rail navigation & context banner ----
 
-    def current_rail_key(self) -> str:
-        return self._active_rail_key
-
-    def _reveal_rail_selection(self) -> None:
-        engine_id = _parse_engine_rail_key(self._active_rail_key)
-        selected = (
-            self._engine_rail_items[engine_id]
-            if engine_id else self._rail_items[self._active_rail_key]
-        )
-        self.engine_rail_scroll.ensureWidgetVisible(selected, 0, 6)
-
-    def select_rail(self, key: str) -> None:
-        """Switch the left rail selection and refresh the focused pane."""
-        raw = key
-        key = _rail_key_for(key)
-        engine_id = _parse_engine_rail_key(key)
-        if engine_id:
-            if engine_id not in self._engine_rail_items:
-                key = "all"
-                engine_id = ""
-            else:
-                if self._rail_mode != "engine":
-                    self._rail_mode = "engine"
-                    self._sync_rail_mode_visibility()
-        else:
-            if key not in self._rail_items:
-                key = "all"
-            if key == "components" and not self._component_rows:
-                key = "all"
-            if key != "components" and self._rail_mode != "model":
-                self._rail_mode = "model"
-                self._sync_rail_mode_visibility()
-            if raw != key and raw not in ("all", "installed", "components") and key in self._rail_items:
-                self._family_backend[key] = raw
-        self._active_rail_key = key
-        self.close_inspector()
-        self._apply_rail_selection(key)
-
     def _apply_rail_selection(self, key: str) -> None:
-        for item_key, item in self._rail_items.items():
-            item.set_selected(item_key == key)
-        engine_id = _parse_engine_rail_key(key)
-        for eid, item in self._engine_rail_items.items():
-            item.set_selected(eid == engine_id)
-        self._reveal_rail_selection()
+        self._highlight_rail_selection(key)
         show_components = key == "components"
         self.models_section.setVisible(not show_components)
         self.components_section.setVisible(show_components)
@@ -1745,28 +1811,6 @@ class DownloadsPage(QWidget):
             self._apply_filter()
             self._update_selection_bar()
             self.library_scroll_area.verticalScrollBar().setValue(0)
-
-    def _supported_family_backends(self, family: str) -> list[str]:
-        from services.local_asr.catalog import backend_supported_here, backends_in_family
-
-        return [b for b in backends_in_family(family) if backend_supported_here(b)]
-
-    def _banner_backend_for(self, family: str) -> str:
-        from services.local_asr.catalog import WHISPER_BACKEND, WHISPER_FAMILY
-
-        if family == WHISPER_FAMILY:
-            return WHISPER_BACKEND
-        backends = self._supported_family_backends(family)
-        if not backends:
-            return family
-        chosen = self._family_backend.get(family)
-        if chosen in backends:
-            return chosen
-        settings = self._settings_snapshot()
-        active = SettingsKey.SELECTED_MODEL.read(settings)
-        if active in backends:
-            return active
-        return backends[0]
 
     def _on_banner_runtime_backend_changed(self, _index: int) -> None:
         backend_id = self.engine_runtime_combo.currentData()
@@ -1869,7 +1913,7 @@ class DownloadsPage(QWidget):
             selected_device,
         )
 
-        backends = self._supported_family_backends(family_id) if show_engine_switcher else []
+        backends = self._scope_backends(family_id) if show_engine_switcher else []
         show_runtime_switcher = len(backends) > 1
         self.engine_runtime_label.setVisible(show_runtime_switcher)
         self.engine_runtime_combo.setVisible(show_runtime_switcher)
@@ -3429,7 +3473,7 @@ class DownloadsPage(QWidget):
         show_all_scope = key in ("all", "installed")
         multi_engine_family = (
             not show_all_scope and not engine_scope
-            and len(self._supported_family_backends(key)) > 1
+            and len(self._scope_backends(key)) > 1
         )
         multi_family_engine = False
         if engine_scope:

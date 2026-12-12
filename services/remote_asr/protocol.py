@@ -41,6 +41,10 @@ resolves a platform-compatible, pinned component and installs it in the backgrou
 using its shared component coordinator. Clients cannot supply URLs, paths or
 commands. ``model_catalog`` includes per-device dependency readiness and reasons,
 download sizes, plus ``installation`` progress, failure and restart status.
+``engine_by_backend`` maps model family IDs to inference engines on the host.
+An installed dependency with ``update_available`` can be updated through
+``install_runtime``. It stays ready unless ``update_required`` is true for
+that family. The host checks readiness again before switching models.
 The same host model-management opt-in is rechecked for every install request.
 Accepted installations survive disconnect and permission changes. On these hosts,
 ``select_model`` may include ``device`` to load a cached model with a ready runtime

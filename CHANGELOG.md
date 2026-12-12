@@ -19,6 +19,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Fixed
 
+- **Paired computers can update speech engines before switching models.** The host tab in Models & engines now offers **By Model** and **By Engine** views. If Cohere Transcribe needs a newer transcribe.cpp runtime, choose **Update engine** there before **Use on host** becomes available. The host keeps its current model until you confirm the switch.
 - **Fixed a crash while quitting for a Mac update.** OpenWhisper now keeps Qt alive until the outgoing process finishes its shutdown steps.
 
 ## [2.9.12] - 2026-12-11

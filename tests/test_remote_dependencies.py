@@ -23,6 +23,7 @@ from tests.test_remote_model_management import (  # noqa: F401
 def runtimes(monkeypatch):
     state = SimpleNamespace(
         installed=set(),
+        manifests={},
         calls=[],
         entered=threading.Event(),
         release=threading.Event(),
@@ -35,6 +36,7 @@ def runtimes(monkeypatch):
     monkeypatch.setattr(components, "component_coordinator", coordinator)
     monkeypatch.setattr(components, "current_platform_tag", lambda: "linux_x86_64")
     monkeypatch.setattr(components, "is_installed", lambda key: key in state.installed)
+    monkeypatch.setattr(components, "read_manifest", state.manifests.get)
     monkeypatch.setattr(
         components,
         "gpu_runtime_available",
@@ -62,6 +64,7 @@ def runtimes(monkeypatch):
             raise components.ComponentCanceled()
         if not state.incomplete:
             state.installed.add(key)
+            state.manifests[key] = entry
         progress("Installing", 100, 100)
 
     monkeypatch.setattr(components, "install_component", install)
@@ -210,6 +213,38 @@ def test_legacy_host_explains_runtime_upgrade(managed, runtimes, monkeypatch):
     assert not runtimes.calls
 
 
+def test_legacy_catalog_cannot_override_the_hosts_cohere_readiness(managed, downloads, monkeypatch):
+    from ui_qt.dialogs.remote_models import RemoteModelsPane
+
+    model = "cohere-transcribe-2.0"
+    managed.service.set_model_management(True)
+    downloads.cached.add(model)
+    send = managed.host._send
+
+    def legacy(ws, message):
+        result = message.get("result") or {}
+        if result.pop("engine_by_backend", None):
+            entry = next(m for m in result["models"] if m["model"] == model)
+            entry["runtime_ready"] = True
+            for dep in entry["dependencies"]:
+                dep.pop("update_required")
+                dep.pop("update_available")
+                dep.update(installed=True, ready=True, installable=False, reason="")
+        send(ws, message)
+
+    monkeypatch.setattr(managed.host, "_send", legacy)
+    pane = RemoteModelsPane(managed.service, "studio")
+    pane.show()
+    try:
+        assert _pump_until(lambda: pane._valid and not pane._busy)
+        pane.select_model(f"cohere_transcribe:{model}")
+        assert not pane._choice()["runtime_ready"]
+        assert not pane.select_button.isEnabled() and not pane.install_button.isEnabled()
+        assert "Update OpenWhisper" in pane.runtime_detail.text()
+    finally:
+        pane.close()
+
+
 def test_install_rejects_missing_or_older_gpu_and_unsupported_platform(
     runtimes, monkeypatch
 ):
@@ -238,6 +273,134 @@ def test_qwen_gpu_option_uses_shared_runtime_without_an_nvidia_gpu(runtimes, mon
     assert gpu["installable"]
     runtimes.installed.add("asr-transcribe")
     assert dependency_options("qwen_asr")[1]["ready"]
+
+
+def test_shared_runtime_update_is_required_only_for_models_that_need_it(runtimes, downloads):
+    from services.remote_asr.model_management import HostModelManager
+    from services.remote_asr.runtime import runtime_state, validate_runtime
+
+    runtimes.installed.add("asr-transcribe")
+    runtimes.manifests["asr-transcribe"] = {"version": "0.5.2-linux"}
+    downloads.cached.update(("cohere-transcribe-2.0", "parakeet-unified-en", "qwen-0.6b"))
+    catalog = HostModelManager().catalog()
+    models = {m["model"]: m for m in catalog["models"]}
+    cohere = models["cohere-transcribe-2.0"]
+    assert cohere["cached"] and not cohere["runtime_ready"]
+    for dep in cohere["dependencies"]:
+        assert dep["installed"] and not dep["ready"] and dep["installable"]
+        assert dep["update_available"] and dep["update_required"]
+        assert "Update the transcribe.cpp runtime" in dep["reason"]
+    assert not runtime_state(cohere)["devices"]
+    with pytest.raises(ValueError, match="Update the transcribe.cpp runtime"):
+        validate_runtime(cohere, cohere["family"], cohere["model"], {"device": "cpu"})
+    for name in ("parakeet-unified-en", "qwen-0.6b"):
+        other = models[name]
+        assert catalog["engine_by_backend"][other["family"]] == "transcribe_cpp"
+        assert other["runtime_ready"]
+        for dep in other["dependencies"]:
+            assert dep["ready"] and dep["update_available"] and not dep["update_required"]
+
+
+def test_optional_update_verifies_the_new_manifest_and_can_retry(runtimes):
+    runtimes.installed.add("asr-transcribe")
+    runtimes.manifests["asr-transcribe"] = {"version": "0.5.2-linux"}
+    runtimes.incomplete = True
+    finished = threading.Event()
+    installer = HostRuntimeInstaller(finished.set)
+    installer.install("qwen_asr", "qwen-0.6b", "cpu", "laptop")
+    assert finished.wait(2) and installer.job()["state"] == "failed"
+    assert not dependency_options("cohere_transcribe")[0]["ready"]
+    runtimes.incomplete = False
+    finished.clear()
+    installer.install("qwen_asr", "qwen-0.6b", "cpu", "laptop")
+    assert finished.wait(2) and installer.job()["state"] == "complete"
+    installer.install("cohere_transcribe", "cohere-transcribe-2.0", "cuda", "laptop")
+    assert [key for key, _ in runtimes.calls] == ["asr-transcribe", "asr-transcribe"]
+    assert all(dep["ready"] and not dep["update_available"] for dep in dependency_options("cohere_transcribe"))
+
+
+@pytest.mark.parametrize("ui_mode", ["classic", "omarchy"])
+@pytest.mark.usefixtures("isolated_app_theme")
+def test_paired_host_updates_before_confirming_a_model_switch(
+    managed, runtimes, downloads, monkeypatch, ui_mode, qapp
+):
+    from ui_qt.dialogs.remote_models import RemoteModelsPane
+    from ui_qt.utils.font_scale import apply_ui_font_scale
+    from ui_qt.utils.theme_manager import ThemeManager
+
+    monkeypatch.setenv("OPENWHISPER_UI", ui_mode)
+    apply_ui_font_scale(100, app=qapp, theme_manager=ThemeManager())
+    managed.service.set_model_management(True)
+    runtimes.installed.add("asr-transcribe")
+    runtimes.manifests["asr-transcribe"] = {"version": "0.5.2-linux"}
+    family, model = "cohere_transcribe", "cohere-transcribe-2.0-nano"
+    key = f"{family}:{model}"
+    pane = RemoteModelsPane(managed.service, "studio")
+    prompts = []
+
+    def confirm(title, text):
+        prompts.append((title, text))
+        return True
+
+    monkeypatch.setattr(pane, "_confirm", confirm)
+    pane.resize(670, 500)
+    pane.show()
+    try:
+        assert _pump_until(lambda: pane._valid and not pane._busy)
+        pane.select_rail("cohere")
+        row = pane._rows[key]
+        row.action_button.click()
+        assert _pump_until(lambda: row.is_cached and not pane._busy)
+        assert downloads.calls == [model] and not runtimes.calls
+        assert "Update the transcribe.cpp runtime" in pane.status.text()
+        assert row.secondary_button.text() == "Update engine"
+        assert row.action_button.isHidden() and not pane.select_button.isEnabled()
+        assert pane.install_button.isEnabled() and "Update" in pane.install_button.text()
+        for device in ("cpu", "cuda"):
+            with pytest.raises(RuntimeError, match="Update the transcribe.cpp runtime"):
+                managed.service.remote_model_request("select_model", family=family, model=model, device=device)
+        assert managed.engine.model == "parakeet-v3"
+
+        pane.pivot_by_engine_button.click()
+        assert pane.current_rail_key() == "engine:transcribe_cpp"
+        assert pane._engine_rail_items["transcribe_cpp"].count_label.property("attention")
+        assert pane._rows["qwen_asr:qwen-0.6b"].isVisible()
+        assert pane._rows["parakeet_unified:parakeet-unified-en"].isVisible()
+        assert not pane._rows["parakeet:parakeet-v3"].isVisible()
+        assert row.engine_badge.text() == "Cohere Transcribe"
+        assert pane.banner_runtime_box_button.text() == "Update engine"
+        assert pane.banner_runtime_box_button.isVisible()
+        assert row.width() <= pane.library_scroll_area.viewport().width()
+        assert pane.banner_runtime_box_button.width() >= pane.banner_runtime_box_button.sizeHint().width()
+        pane.banner_device_combo.setCurrentIndex(pane.banner_device_combo.findData("cpu"))
+        assert pane.device_combo.currentData() == "cpu"
+        monkeypatch.setattr(pane, "_confirm", lambda *_: False)
+        row.secondary_button.click()
+        assert not pane._busy and not runtimes.calls
+        monkeypatch.setattr(pane, "_confirm", confirm)
+        runtimes.release.clear()
+        pane.banner_runtime_box_button.click()
+        assert _pump_until(lambda: pane._poll.isActive() and pane.install_progress.value() == 25)
+        assert prompts[-1][0] == "Update engine on host?"
+        assert "transcribe.cpp" in prompts[-1][1]
+        assert not pane.select_button.isEnabled() and not pane.install_button.isEnabled()
+        runtimes.release.set()
+        assert _wait_for(lambda: managed.service._runtime_installer.job().get("state") == "complete")
+        pane.refresh_host()
+        assert _pump_until(lambda: not pane._busy and pane.select_button.isEnabled())
+        assert not pane._engine_rail_items["transcribe_cpp"].count_label.property("attention")
+        assert pane.device_combo.currentData() == "cpu"
+        assert len(runtimes.calls) == 1 and runtimes.calls[0][0] == "asr-transcribe"
+        assert managed.engine.model == "parakeet-v3"
+        row.engine_badge.clicked.emit()
+        assert pane.rail_mode() == "model" and pane.current_rail_key() == "cohere"
+        assert row.action_button.text() == "Use on host"
+        row.action_button.click()
+        assert "every connected client" in prompts[-1][1]
+        assert _pump_until(lambda: not pane._busy and managed.engine.model == model)
+    finally:
+        runtimes.release.set()
+        pane.close()
 
 
 def test_older_gpu_linux_host_installs_the_vulkan_runtime(runtimes, monkeypatch):
@@ -359,6 +522,21 @@ def test_controller_applies_target_device_and_refuses_activity(runtimes, downloa
     assert settings_manager.get(SettingsKey.LOCAL_ASR_DEVICES)["nemotron"] == "cuda"
 
 
+def test_controller_rechecks_runtime_before_saving_a_stale_host_selection(runtimes, downloads):
+    model = "cohere-transcribe-2.0-nano"
+    downloads.cached.add(model)
+    runtimes.installed.add("asr-transcribe")
+    runtimes.manifests["asr-transcribe"] = {"version": "0.5.2-linux"}
+    controller = _host_controller()
+    controller._reload_in_flight = False
+    before = settings_manager.load_all_settings()
+    with pytest.raises(RuntimeError, match="Update the transcribe.cpp runtime"):
+        controller._switch_engine_to("cohere_transcribe", model, "laptop", target_device="cpu")
+    assert settings_manager.load_all_settings() == before
+    controller.ui_controller.select_transcription_backend.assert_not_called()
+    controller.reload_whisper_model.assert_not_called()
+
+
 def test_browser_installs_then_enables_selected_gpu_without_changing_local_settings(
     managed, runtimes, downloads, monkeypatch
 ):
@@ -439,6 +617,50 @@ def test_browser_legacy_host_keeps_use_action_and_explains_setup():
     assert "Update OpenWhisper" in pane.runtime_detail.text()
     assert not pane.install_button.isEnabled()
     pane.close()
+
+
+def test_host_engine_groups_follow_the_host_and_stage_device_choices_locally(runtimes, downloads, monkeypatch):
+    from services.remote_asr.model_management import HostModelManager
+    from ui_qt.dialogs.remote_models import RemoteModelsPane
+
+    monkeypatch.setattr(components, "current_platform_tag", lambda: "darwin_arm64")
+    mac = HostModelManager().catalog()
+    monkeypatch.setattr(components, "current_platform_tag", lambda: "win_amd64")
+    win = HostModelManager().catalog()
+    before = settings_manager.load_all_settings()
+    pane = RemoteModelsPane(None, "studio")
+    pane.show()
+    try:
+        pane._on_finished(0, "model_catalog", mac, "")
+        pane.select_rail("qwen")
+        pane.pivot_by_engine_button.click()
+        assert pane.current_rail_key() == "engine:pytorch"
+        assert "mlx" in pane._engine_rail_items
+        assert "transcribe_cpp" not in pane._engine_rail_items
+        pane.select_rail("parakeet")
+        assert pane.engine_runtime_combo.findData("parakeet_mlx") >= 0
+        pane.engine_runtime_combo.setCurrentIndex(pane.engine_runtime_combo.findData("parakeet_mlx"))
+        assert pane._banner_install_dep["component"] == "asr-parakeet-mlx"
+        pane.pivot_by_engine_button.click()
+        assert pane.current_rail_key() == "engine:mlx"
+
+        pane._on_finished(0, "model_catalog", win, "")
+        assert "mlx" not in pane._engine_rail_items and "pytorch" not in pane._engine_rail_items
+        assert pane.current_rail_key() == "all"
+        pane.search.setText("transcribe.cpp")
+        assert pane._rows["qwen_asr:qwen-0.6b"].isVisible()
+        assert pane._rows["local_whisper:tiny"].isHidden()
+        pane._rows["qwen_asr:qwen-0.6b"].engine_badge.clicked.emit()
+        assert pane.current_rail_key() == "engine:transcribe_cpp"
+        pane.banner_device_combo.setCurrentIndex(pane.banner_device_combo.findData("cuda"))
+        for key in ("cohere_transcribe:cohere-transcribe-2.0", "qwen_asr:qwen-0.6b",
+                    "parakeet_unified:parakeet-unified-en"):
+            pane.select_model(key)
+            assert pane.device_combo.currentData() == "cuda"
+            assert pane.inspector_engine.text() == "transcribe.cpp"
+        assert settings_manager.load_all_settings() == before
+    finally:
+        pane.close()
 
 
 def test_browser_marks_vulkan_gpu_engine_active_and_allows_cpu_switch():

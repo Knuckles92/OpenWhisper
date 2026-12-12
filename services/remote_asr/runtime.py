@@ -72,6 +72,9 @@ def runtime_state(engine: dict) -> dict:
             devices.insert(0, "auto")
         selected = {"device": selected_device(family, settings),
                     "language": selected_language(family, SettingsKey.LOCAL_ASR_LANGUAGE.read(settings))}
+    dependencies = dependency_options(family)
+    if any(option["update_required"] for option in dependencies):
+        devices = []
     return {
         "family": family,
         "model": engine.get("model", ""),
@@ -80,7 +83,7 @@ def runtime_state(engine: dict) -> dict:
         "compute_types": compute_types,
         "languages": list(language_choices(family)),
         "gpu": {"name": gpu.name, "total_mib": gpu.total_mib} if gpu else {},
-        "dependencies": dependency_options(family),
+        "dependencies": dependencies,
     }
 
 
@@ -93,6 +96,9 @@ def validate_runtime(engine: dict, family: str, model: str, changes: dict) -> di
     state = runtime_state(engine)
     if not state:
         raise ValueError("Select a local speech engine on the host first.")
+    for option in state["dependencies"]:
+        if option["update_required"]:
+            raise ValueError(option["reason"])
     device = changes.get("device", state["selected"]["device"])
     if not isinstance(device, str) or device not in state["devices"]:
         raise ValueError("That device isn't ready on the host. Check its hardware and installed runtimes.")

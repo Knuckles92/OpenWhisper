@@ -14,6 +14,28 @@ from collections.abc import Callable
 logger = logging.getLogger(__name__)
 
 
+def reconcile_legacy_catalog(ready: dict, catalog: dict) -> None:
+    """Older hosts checked Cohere's minimum runtime only in the handshake.
+
+    Both devices use the same runtime, so a device override can't make an
+    omitted Cohere model load. Other engines can have separate CPU/GPU installs.
+    """
+    if not catalog.get("can_select") or not isinstance(ready.get("models"), list):
+        return
+    offered = {m.get("model") for m in ready["models"] if m.get("family") == "cohere_transcribe"}
+    for model in catalog.get("models", []):
+        if (model.get("family") != "cohere_transcribe" or not model.get("cached")
+                or not model.get("runtime_ready") or model.get("model") in offered):
+            continue
+        model["runtime_ready"] = False
+        for option in model.get("dependencies", []):
+            option.update(
+                ready=False, installable=False, update_required=True,
+                reason="Check transcribe.cpp in Models & engines on the host. "
+                       "Update OpenWhisper there to manage engine updates from here.",
+            )
+
+
 def model_choices() -> list[dict]:
     from config import config
     from services.local_asr.catalog import (
@@ -52,7 +74,9 @@ class HostModelManager:
         from services.speech.hf_access import format_download_size, is_model_cached
         from services.local_asr.catalog import (
             WHISPER_BACKEND,
+            engine_of,
             resolve_runtime,
+            runtime_outdated,
             selected_device,
         )
         from services.remote_asr.dependencies import dependency_options
@@ -68,7 +92,7 @@ class HostModelManager:
                 dependencies[family] = dependency_options(family)
             if family not in runtimes:
                 component, _device = resolve_runtime(family, selected_device(family, settings))
-                runtimes[family] = is_installed(component)
+                runtimes[family] = is_installed(component) and not runtime_outdated(family)
             entry.update(
                 cached=is_model_cached(model),
                 runtime_ready=runtimes[family],
@@ -77,7 +101,12 @@ class HostModelManager:
                 selected_device=(SettingsKey.WHISPER_DEVICE.read(settings) if family == WHISPER_BACKEND
                                  else selected_device(family, settings)),
             )
-        return {"models": models, "download": self.job()}
+        # The same backend can use a different engine on the paired computer.
+        return {
+            "models": models,
+            "engine_by_backend": {backend: engine_of(backend) for backend in dependencies},
+            "download": self.job(),
+        }
 
     def download(self, family: str, model: str, device_name: str) -> dict:
         from services.speech.hf_access import AccessDecision

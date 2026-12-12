@@ -8,6 +8,15 @@ import threading
 logger = logging.getLogger(__name__)
 
 
+def _has_update(component: str, entry: dict | None) -> bool:
+    """Compare the host's release pin without walking the installed tree for its size."""
+    from services.update.components import read_manifest
+
+    available = (entry or {}).get("version")
+    installed = (read_manifest(component) or {}).get("version")
+    return bool(available and installed and available != installed)
+
+
 def dependency_options(family: str) -> list[dict]:
     from services.update.component_catalog import get_component_details
     from services.update.components import (
@@ -24,12 +33,15 @@ def dependency_options(family: str) -> list[dict]:
         WHISPER_BACKEND,
         apple_silicon,
         runtime_id,
+        runtime_outdated,
     )
 
     if family not in (*BACKENDS, WHISPER_BACKEND):
         return []
     gpu = nvidia_gpu()
     available = available_component_ids()
+    # One shared runtime may still run Parakeet and Qwen but predate Cohere.
+    update_required = runtime_outdated(family)
     options = []
     devices = (
         ("cpu",) if family == "moonshine"
@@ -62,11 +74,17 @@ def dependency_options(family: str) -> list[dict]:
         elif installed and not ready:
             reason = "Runtime installed but unavailable. Restart OpenWhisper on the host and check its NVIDIA driver."
         entry = catalog_entry_for_platform(component) if component else None
+        update_available = bool(
+            installed and entry and not reason and (update_required or _has_update(component, entry))
+        )
         label = (
             get_component_details(component).display_name
             if component
             else "Built-in CPU runtime"
         )
+        installable = bool(entry and not reason and (not ready or update_available))
+        if update_required and not reason:
+            reason = f"Update the {label} on the host to use {BACKENDS[family]}."
         options.append(
             dict(
                 device=device,
@@ -74,9 +92,9 @@ def dependency_options(family: str) -> list[dict]:
                 label=label,
                 ready=bool(ready and not reason),
                 installed=installed,
-                installable=bool(
-                    component and not installed and not ready and not reason
-                ),
+                installable=installable,
+                update_available=update_available,
+                update_required=update_required,
                 reason=reason,
                 download_bytes=sum(
                     int(a.get("size_bytes", 0))
@@ -150,7 +168,7 @@ class HostRuntimeInstaller:
                 raise RuntimeError(
                     "Another remote runtime installation is in progress. Wait for it to finish."
                 )
-            if option["ready"]:
+            if option["ready"] and not option["update_available"]:
                 return {"installation": {**option, "state": "complete"}}
             if not option["installable"]:
                 raise RuntimeError(
@@ -166,6 +184,7 @@ class HostRuntimeInstaller:
             self._job = dict(
                 component=component,
                 label=option["label"],
+                updating=option["update_available"],
                 family=family,
                 model=model,
                 device=device,
@@ -178,7 +197,7 @@ class HostRuntimeInstaller:
             try:
                 threading.Thread(
                     target=self._install,
-                    args=(component, cancel, device_name),
+                    args=(family, component, cancel, device_name),
                     name="remote-runtime-install",
                     daemon=True,
                 ).start()
@@ -192,7 +211,8 @@ class HostRuntimeInstaller:
                 raise RuntimeError(self._job["error"]) from None
             return {"installation": dict(self._job)}
 
-    def _install(self, component, cancel, device_name):
+    def _install(self, family, component, cancel, device_name):
+        from services.local_asr.catalog import runtime_outdated
         from services.update.component_runtime import activate_component
         from services.update.components import (
             ComponentCanceled,
@@ -207,16 +227,19 @@ class HostRuntimeInstaller:
                     phase=str(phase), done=max(0, int(done)), total=max(0, int(total))
                 )
 
+        def current(entry):
+            return is_installed(component) and not runtime_outdated(family) and not _has_update(component, entry)
+
         error, state = "", "complete"
         try:
             logger.info("Installing %s for paired computer %s", component, device_name)
             # A local install may have completed between inventory and our claim.
-            if not is_installed(component):
-                entry = component_coordinator.catalog_entry(component)
-                if entry is None:
-                    raise RuntimeError("Runtime unavailable")
+            entry = component_coordinator.catalog_entry(component)
+            if entry is None:
+                raise RuntimeError("Runtime unavailable")
+            if not current(entry):
                 install_component(component, entry, progress, cancel)
-            if not is_installed(component):
+            if not current(entry):
                 raise RuntimeError("Runtime installation is incomplete")
             activated, _reason = activate_component(component)
             if not activated:

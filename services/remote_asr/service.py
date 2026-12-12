@@ -1715,8 +1715,13 @@ class RemoteEngineService:
             # A model switch replies only once the host has loaded it.
             timeout = SWITCH_TIMEOUT_S + 10 if op == "select_model" else 30
             result = connection.request(op, timeout=timeout, **fields)
-            if op == "model_catalog" and self.on_host_catalog is not None:
-                self.on_host_catalog(pairing, ready, result)
+            if op == "model_catalog":
+                if "engine_by_backend" not in result:
+                    from services.remote_asr.model_management import reconcile_legacy_catalog
+
+                    reconcile_legacy_catalog(ready, result)
+                if self.on_host_catalog is not None:
+                    self.on_host_catalog(pairing, ready, result)
             return result
         finally:
             connection.close()
