@@ -193,6 +193,29 @@ slow, fails or answers badly keeps the words and publishes `filter.failed`.
 Filters apply to dictations and actions, never to Command Mode, transforms or
 file transcriptions.
 
+#### Example: append line breaks after each dictation
+
+To separate consecutive dictations with a blank line (or a single `\n`) without
+simulating an Enter keystroke, add a **Program** filter under **Settings →
+Automate → Hooks → Text filters** on the **After AI cleanup** stage:
+
+```python
+# append_newlines.py  — run as: python3 /path/to/append_newlines.py
+import json, sys
+
+req = json.load(sys.stdin)
+app_name = ((req.get("app") or {}).get("name") or "").lower()
+# Skip actions and terminals (where pasting a newline can run a command).
+if req.get("mode") != "dictation" or any(t in app_name for t in ("terminal", "powershell", "cmd", "iterm", "kitty", "alacritty", "wezterm")):
+    print("{}")
+else:
+    print(json.dumps({"text": req["text"] + "\n\n"}, ensure_ascii=False))
+```
+
+On Windows, you can also run inline PowerShell with no external script file
+(program `powershell`, arguments one per line: `-NoProfile`, `-Command`,
+``$r = [Console]::In.ReadToEnd() | ConvertFrom-Json; if ($r.mode -eq 'dictation') { @{ text = $r.text + "`n`n" } | ConvertTo-Json -Compress } else { '{}' }``).
+
 ### Verifying signatures
 
 Webhooks, webhook actions and MCP Events are signed with
