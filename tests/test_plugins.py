@@ -82,7 +82,8 @@ def activate(manager, plugin):
         source(options={"key": 10_000_000}),
         source(enabled=True),
         source().replace(b"def handle", b"def other"),
-        source() + b"x" * library.MAX_BYTES,
+        # The raw bytes would push PYTEST_CURRENT_TEST past Windows' 32,767-character limit.
+        pytest.param(source() + b"x" * library.MAX_BYTES, id="oversized-plugin"),
     ],
 )
 def test_invalid_or_incompatible_files_are_rejected(raw):
