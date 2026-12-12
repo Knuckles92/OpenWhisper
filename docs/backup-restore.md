@@ -11,6 +11,8 @@ Backups include the SQLite database, application settings, and, when selected, l
 
 Speech models, downloaded runtimes, temporary remote caches, API keys, device pairing credentials, and private host keys are excluded. Restored settings disable sharing and MCP services, select local record storage, and require devices to be paired again. Credentials already stored in the destination computer's operating-system keyring remain there.
 
+Backups exclude [plugins](plugins.md), their options and approvals. After a restore, reinstall the plugins you trust.
+
 Archives contain private transcripts and may contain recordings. They are **not encrypted**; choose a private destination. A removable drive or a different disk also protects against loss of the computer's main disk.
 
 The app waits for recording, transcription, and meeting processing to finish before starting. It copies on a worker, pauses local record transfers, waits for active incoming host record requests to finish, and verifies file checksums. While the host is backing up, new record requests receive a retryable busy response. Clients keep their local copies and resume after the pause; the pause does not use up a record's failure retry limit. If an active request cannot finish within 30 seconds, backup stops and transfers resume. SQLite's *online backup API* creates a consistent database snapshot while the app is open. Here, “online” means the database can remain open; it does not mean uploading anything.

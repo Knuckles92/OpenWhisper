@@ -323,7 +323,8 @@ def _sanitize_settings(settings: dict[str, Any]) -> dict[str, Any]:
     # Keyring values are not in this JSON. Clear metadata that would point to
     # missing tokens/certificates, and disable services on the restored host.
     cleaned = dict(settings)
-    for key in ("remote_engine_client", "remote_host_devices",
+    # Exclude executable code, plugin options and approvals on export and restore.
+    for key in ("remote_engine_client", "remote_host_devices", "automation_plugins",
                 "remote_host_save_directory", "remote_host_client_directories",
                 "save_directory", "recordings_directory",
                 "meetings_directory", "captures_directory",

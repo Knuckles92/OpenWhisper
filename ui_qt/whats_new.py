@@ -31,11 +31,11 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-11",
+    updated="2026-12-12",
     text=(
-        "Start dictation, finish a walkthrough, or pause a meeting from the "
-        "new tray Launcher. With the Remote engine, Quick Record now starts "
-        "recording while it connects to your paired computer."
+        "Try a plugin to change dictated text or respond to events like a meeting ending. "
+        "In Automate → Plugins (beta), paste a GitHub URL or drop a Python plugin file, "
+        "then review its code before you enable it."
     ),
 )
 

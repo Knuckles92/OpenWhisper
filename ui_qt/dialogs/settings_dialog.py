@@ -103,6 +103,7 @@ from ui_qt.dialogs.settings_destinations import (
     MEETING_INTELLIGENCE,
     MEETING_VOICE,
     OVERVIEW,
+    PLUGINS,
     RECORDING,
     REMOTE_ENGINE,
     SNIPPETS,
@@ -290,6 +291,7 @@ _PAGE_MODULES = (
     (COMMANDS, "ui_qt.dialogs.settings_commands", "wand-purple.svg"),
     (ACTIONS, "ui_qt.dialogs.settings_actions", "bolt-green.svg"),
     (HOOKS, "ui_qt.dialogs.settings_hooks", "webhook-blue.svg"),
+    (PLUGINS, "ui_qt.dialogs.settings_plugins", "layout-grid-blue.svg"),
 )
 _PAGE_MODULE_ICONS = {key: icon for key, _path, icon in _PAGE_MODULES}
 
@@ -314,6 +316,7 @@ _CHAPTERS = (
     ("Automate", "bolt-green.svg", (
         (ACTIONS, "Actions", _PAGE_MODULE_ICONS[ACTIONS]),
         (HOOKS, "Hooks", _PAGE_MODULE_ICONS[HOOKS]),
+        (PLUGINS, "Plugins (beta)", _PAGE_MODULE_ICONS[PLUGINS]),
         (MCP, "API & MCP", "server-blue.svg"),
     )),
     ("Meeting Mode", "users-amber.svg", (

@@ -675,7 +675,7 @@ class ApplicationController(QObject):
             # Transforms, actions and the newer standard shortcuts register
             # as global shortcuts.
             self.hotkey_runtime.refresh_profile_hotkeys()
-        if kind in ("webhooks", "programs", "filters", "mcp_events"):
+        if kind in ("webhooks", "programs", "filters", "plugins", "mcp_events"):
             from services.automation import service as automation_service
 
             automation_service.reload(kind)

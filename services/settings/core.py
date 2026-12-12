@@ -1041,6 +1041,7 @@ class SettingsKey:
     AUTOMATION_WEBHOOKS: Final = ListSetting("automation_webhooks")
     AUTOMATION_PROGRAMS: Final = ListSetting("automation_programs")
     AUTOMATION_FILTERS: Final = ListSetting("automation_filters")
+    AUTOMATION_PLUGINS: Final = ListSetting("automation_plugins")
     # The MCP Events draft extension (events/subscribe with webhook delivery).
     MCP_EVENTS_ENABLED: Final = BoolSetting("mcp_events_enabled", False)
     # How a walkthrough's PDF and Markdown look (services/walkthrough/document.py):

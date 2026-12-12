@@ -24,6 +24,7 @@ UI_ON_DEMAND_MODULES = (
     "ui_qt.widgets.action_relay",
     "ui_qt.widgets.command_settings",
     "ui_qt.widgets.hooks_panel",
+    "ui_qt.widgets.plugins_panel",
     "ui_qt.widgets.dictionary_library",
     "ui_qt.widgets.history_playback",
     "ui_qt.widgets.hotkey_row",

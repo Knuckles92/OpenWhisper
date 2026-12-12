@@ -2144,7 +2144,7 @@ class TranscriptionRuntime:
         """``(job, text)`` for a dictation that may be routed; worker.
 
         The user's saved before-cleanup filters, then routing, then the
-        filters programs leased, on the job as routed: a lease never sees
+        plugins and leased filters on the job as routed. Neither sees
         words routed to an action that wouldn't take a program's words, and
         can't steer where they go. Text None when a filter took over delivery.
         """
@@ -2177,7 +2177,7 @@ class TranscriptionRuntime:
 
         A filter takes over by canceling, or by turning words into nothing;
         a transcript that was empty to begin with is no speech, not that.
-        The job notes when a program's leased filter changed the words
+        The job notes when a plugin or leased filter changed the words
         (DictationJob.program_words). Never raises: a failing filter keeps
         the text (services.automation.filters).
         """

@@ -51,6 +51,12 @@ Reading history and following live events are on once MCP is on; running actions
 
 Nothing is configured by default. Webhooks are signed with Standard Webhooks HMAC-SHA256 signatures and never follow redirects. Programs run without a shell, with a time limit, and receive events as JSON on standard input; they inherit your environment minus OpenWhisper's `.env` keys and internal tokens. A text filter added over the API must listen on this computer. MCP Events callbacks must pass a signed challenge and use HTTPS (or HTTP to loopback). Restoring a backup turns webhooks, programs, filters, actions that run something, Host Mode, MCP, and the API permission switches off. See [Automation](docs/automation.md) and [Backup and restore](docs/backup-restore.md).
 
+### User plugins
+
+[Plugins](docs/plugins.md) contain executable Python. Users can install a local file or request a public GitHub file over HTTPS. Installation checks the header and syntax without running the plugin. A plugin starts disabled and requires explicit approval for its exact contents. Only desktop Settings can grant approval. Backups exclude plugins, options and approvals.
+
+Workers run with the user's permissions and can access files, programs and the network. Process separation and time limits contain failures but provide no security sandbox. Reports about bypassing consent, changing approved code or leaking data through OpenWhisper's logs are welcome.
+
 ### Component and model downloads
 
 The list of downloadable components is built into the app, not fetched. Every component archive and native speech model is pinned to an HTTPS URL, an exact size, and a SHA-256 digest; a download that does not match is deleted. Archives are extracted with checks that reject paths outside the target folder. Whisper models are pinned to an exact Hugging Face revision and downloaded through `huggingface_hub`. **Settings → Downloads → When a model is missing from this computer** and `HF_HUB_OFFLINE=1` control whether model downloads can happen.
