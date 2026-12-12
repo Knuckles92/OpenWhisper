@@ -12,6 +12,7 @@ cd "$REPO_ROOT"
 
 CLEAN=0
 SKIP_DMG=0
+MODE=build
 EDITION="full"
 MOUNT_POINT=""
 STAGE_DIR=""
@@ -23,6 +24,8 @@ Usage: ./scripts/build_installer_macos.sh [--clean] [--skip-dmg] [--edition full
 
   --clean                 Remove build/, dist/, and installer/Output first.
   --skip-dmg              Freeze and verify OpenWhisper.app without packing a DMG.
+  --package-frozen        CI only. Package an existing app without executing it.
+  --verify-dmg            CI only. Test an existing DMG on a separate runner.
   --edition full|client   Edition to build (default: full).
 
 Environment:
@@ -49,6 +52,8 @@ while (($#)); do
     case "$1" in
         --clean) CLEAN=1 ;;
         --skip-dmg) SKIP_DMG=1 ;;
+        --package-frozen) MODE=package ;;
+        --verify-dmg) MODE=verify ;;
         --edition)
             shift
             (($#)) || { echo "Missing value for --edition" >&2; usage >&2; exit 2; }
@@ -125,6 +130,10 @@ trap cleanup EXIT
 [[ "$(uname -m)" == "arm64" ]] || fail "only Apple Silicon (arm64) is supported for the macOS DMG"
 
 PYTHON="${OPENWHISPER_PYTHON:-}"
+if [[ "$MODE" != build ]]; then
+    (( ! CLEAN && ! SKIP_DMG )) || fail "CI packaging modes cannot clean or skip the DMG"
+    PYTHON=/usr/bin/python3
+fi
 if [[ -z "$PYTHON" ]]; then
     if [[ -x "$REPO_ROOT/venv/bin/python" ]]; then
         PYTHON="$REPO_ROOT/venv/bin/python"
@@ -179,10 +188,14 @@ notarize() {
     echo "    $label notarized (submission $id)"
 }
 
-VERSION="$("$PYTHON" -c 'import _version; print(_version.__version__)')"
+if [[ "$MODE" == build ]]; then
+    VERSION="$("$PYTHON" -c 'import _version; print(_version.__version__)')"
+    "$PYTHON" -c 'import PyInstaller' >/dev/null 2>&1 || \
+        fail "PyInstaller is missing; install the release requirements and constraints"
+else
+    VERSION="${OPENWHISPER_RELEASE_VERSION:?Missing verified release version}"
+fi
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "invalid _version.py value: $VERSION"
-"$PYTHON" -c 'import PyInstaller' >/dev/null 2>&1 || \
-    fail "PyInstaller is missing; install the release requirements and constraints"
 
 BUNDLE_ID="tech.fiorilabs.openwhisper"
 MIN_OS="14.0"
@@ -222,6 +235,7 @@ else
     echo "    Sign   : ad-hoc (unnotarized preview)"
 fi
 
+freeze_app() {
 if (( CLEAN )); then
     step "Cleaning previous build output"
     rm -rf -- build dist installer/Output
@@ -233,12 +247,13 @@ step "Generating application icons"
 
 step "Freezing with PyInstaller"
 "$PYTHON" -m PyInstaller --noconfirm --clean --log-level WARN OpenWhisper.spec
+}
+
+verify_frozen_app() {
 
 [[ -d "$DIST_APP" ]] || fail "expected app bundle not found: $DIST_APP"
 [[ -x "$APP_BIN" ]] || fail "expected executable not found: $APP_BIN"
 [[ -f "$INFO_PLIST" ]] || fail "expected Info.plist not found: $INFO_PLIST"
-
-WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/openwhisper-macos-build.XXXXXX")"
 
 step "Verifying Info.plist identity and privacy keys"
 plutil -lint "$INFO_PLIST" >/dev/null
@@ -326,12 +341,14 @@ if [[ "$EDITION" == "client" ]]; then
     fi
 fi
 
+if [[ "$MODE" == build ]]; then
 step "Running frozen --version and --self-test"
 actual_version_cli="$("$APP_BIN" --version)"
 [[ "$actual_version_cli" == "OpenWhisper $VERSION" ]] || \
     fail "frozen executable reported '$actual_version_cli', expected 'OpenWhisper $VERSION'"
 "$APP_BIN" --self-test
 "$PYTHON" scripts/check_release_health.py --executable "$APP_BIN" --output "$HEALTH_OUTPUT" --timeout 45
+fi
 
 step "Verifying code signature"
 if [[ -z "${OPENWHISPER_MACOS_CODESIGN_IDENTITY:-}" && -n "${OPENWHISPER_MACOS_LOCAL_CODESIGN_IDENTITY:-}" ]]; then
@@ -430,6 +447,9 @@ if [[ -s "$LINK_FAILURES" ]]; then
 fi
 echo "    all Mach-O files include arm64 and load on macOS $MIN_OS (newest minimum $NEWEST_MINOS)"
 echo "    no absolute host library paths"
+}
+
+package_app() {
 
 app_bytes="$(du -sk "$DIST_APP" | awk '{print $1 * 1024}')"
 echo "    app size: $(format_size "$app_bytes")"
@@ -490,7 +510,9 @@ create_dmg() {
 create_dmg
 
 [[ -f "$DMG_ARTIFACT" ]] || fail "DMG was not created: $DMG_ARTIFACT"
+}
 
+verify_dmg() {
 step "Verifying DMG mount and nested app"
 MOUNT_POINT="$(mktemp -d "${TMPDIR:-/tmp}/openwhisper-macos-mount.XXXXXX")"
 hdiutil attach "$DMG_ARTIFACT" -readonly -nobrowse -mountpoint "$MOUNT_POINT" >/dev/null
@@ -498,6 +520,12 @@ hdiutil attach "$DMG_ARTIFACT" -readonly -nobrowse -mountpoint "$MOUNT_POINT" >/
 [[ -L "$MOUNT_POINT/Applications" ]] || fail "mounted DMG is missing Applications symlink"
 MOUNTED_APP="$MOUNT_POINT/${APP_NAME}.app"
 codesign --verify --deep --strict --verbose=2 "$MOUNTED_APP"
+if [[ "${MACOS_REQUIRE_SIGNING:-}" == true ]]; then
+    xcrun stapler validate "$DMG_ARTIFACT"
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG_ARTIFACT"
+    xcrun stapler validate "$MOUNTED_APP"
+    spctl --assess --type execute --verbose=2 "$MOUNTED_APP"
+fi
 mounted_version="$("$MOUNTED_APP/Contents/MacOS/${APP_NAME}" --version)"
 [[ "$mounted_version" == "OpenWhisper $VERSION" ]] || \
     fail "mounted app reported '$mounted_version', expected 'OpenWhisper $VERSION'"
@@ -513,6 +541,27 @@ codesign --verify --deep --strict --verbose=2 "$INSTALLED_APP"
 hdiutil detach "$MOUNT_POINT" >/dev/null
 rm -rf -- "$MOUNT_POINT"
 MOUNT_POINT=""
+}
+
+WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/openwhisper-macos-build.XXXXXX")"
+if [[ "$MODE" == verify ]]; then
+    mkdir -p build
+    verify_dmg
+    exit 0
+fi
+if [[ "$MODE" == build ]]; then
+    freeze_app
+elif (( NOTARIZE )); then
+    /usr/bin/python3 -I scripts/sign_macos_bundle.py "$DIST_APP" \
+        "$REPO_ROOT/installer/macos/OpenWhisper.entitlements"
+elif [[ "${MACOS_REQUIRE_SIGNING:-}" == true ]]; then
+    fail "protected packaging requires signing and notarization"
+fi
+verify_frozen_app
+package_app
+if [[ "$MODE" == build ]]; then
+    verify_dmg
+fi
 
 if (( NOTARIZE )); then
     step "Signing, notarizing and stapling the DMG"

@@ -17,7 +17,7 @@
   #define OutputPrefix AppName
 #endif
 #define AppPublisher "Fiori Labs"
-#define AppURL "https://openwhisper.fiorilabs.tech"
+#define AppURL "https://openwhisper.app"
 #define AppExeName "OpenWhisper.exe"
 #ifndef SourceDir
   #define SourceDir "..\dist\OpenWhisper"
@@ -33,8 +33,8 @@ AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 AppPublisher={#AppPublisher}
 AppPublisherURL={#AppURL}
-AppSupportURL={#AppURL}
-AppUpdatesURL={#AppURL}
+AppSupportURL={#AppURL}/docs/
+AppUpdatesURL={#AppURL}/#download
 VersionInfoVersion={#AppVersion}
 ;
 ; Code signing: build_installer.ps1 defines SignToolName and passes the

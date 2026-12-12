@@ -125,6 +125,86 @@ class TestPageShell(_DialogTestCase):
     #: default, kept narrower than today's default so clipping still shows.
     SETTINGS_BODY = (1120 - 258 - 56, 560)
 
+    def test_dragging_the_rail_gives_it_space_from_the_catalog(self):
+        page, _values = self._make_dialog()
+        page.resize(1000, 560)
+        page.show()
+        self.app.processEvents()
+        before = page.engine_rail.width()
+        catalog = page.right_pane.width()
+        handle = page._split.handle(1)
+        center = handle.rect().center()
+        QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=center)
+        QTest.mouseMove(handle, center + QPoint(60, 0))
+        QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=center)
+        self.app.processEvents()
+
+        wider = page.engine_rail.width()
+        assert wider > before
+        assert page.right_pane.width() == catalog - (wider - before)
+        page.pivot_by_engine_button.click()
+        page.resize(1100, 560)
+        self.app.processEvents()
+        assert page.rail_mode() == "engine"
+        assert page.engine_rail.width() == wider
+        page.pivot_by_model_button.click()
+        assert page.engine_rail.width() == wider
+
+    @pytest.mark.usefixtures("isolated_app_theme")
+    @pytest.mark.parametrize("ui_mode", ["classic", "omarchy"])
+    def test_large_rail_labels_fit_beside_counts_and_wrap_when_narrow(
+        self, monkeypatch, ui_mode
+    ):
+        from ui_qt.utils.font_scale import apply_ui_font_scale
+
+        monkeypatch.setenv("OPENWHISPER_UI", ui_mode)
+        monkeypatch.setattr(
+            "services.update.components.current_platform_tag", lambda: "win_amd64"
+        )
+        apply_ui_font_scale(130, app=self.app, theme_manager=ThemeManager())
+        page, _values = self._make_dialog()
+        page.select_rail("cohere")
+        page.resize(1000, 560)
+        page.show()
+        self.app.processEvents()
+        item = page._rail_items["cohere"]
+        label = item.name_label
+        assert label.width() >= label.fontMetrics().horizontalAdvance(label.text())
+
+        page.resize(1000, 320)
+        page._split.setSizes([0, 1000])
+        self.app.processEvents()
+        assert page.engine_rail_scroll.verticalScrollBar().isVisible()
+        needed = label.heightForWidth(label.width())
+        assert label.height() >= needed > label.fontMetrics().height()
+        assert item.count_label.width() >= item.count_label.sizeHint().width()
+        assert not label.geometry().intersects(item.count_label.geometry())
+        for button in (page.pivot_by_model_button, page.pivot_by_engine_button):
+            assert button.width() >= button.sizeHint().width()
+
+    @pytest.mark.usefixtures("isolated_app_theme")
+    @pytest.mark.parametrize("scale", [115, 130])
+    def test_shared_model_and_download_fit_at_minimum_catalog_width(self, scale):
+        from ui_qt.utils.font_scale import apply_ui_font_scale
+
+        apply_ui_font_scale(scale, app=self.app, theme_manager=ThemeManager())
+        page, _values = self._make_dialog(active_model="base", meeting_model="base")
+        page.select_rail("whisper")
+        page.resize(700, 360)
+        page.show()
+        page._split.setSizes([1000, 0])
+        self.app.processEvents()
+
+        scroll = page.library_scroll_area
+        row = page.rows["base"]
+        usage = row.usage_label
+        button = row.download_button
+        assert usage.isVisible() and button.isVisible()
+        assert usage.height() >= usage.heightForWidth(usage.width())
+        assert button.width() >= button.sizeHint().width()
+        assert scroll.widget().minimumSizeHint().width() <= scroll.viewport().width()
+        assert page.right_pane.minimumSizeHint().width() <= page.right_pane.width()
+
     def test_rows_are_not_clipped_at_the_settings_minimum_width(self):
         from ui_qt.dialogs.settings_dialog import SettingsDialog
 

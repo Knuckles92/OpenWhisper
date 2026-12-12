@@ -549,7 +549,7 @@ class RemoteSpeechBackend(LocalSpeechBackend):
         return (connection.ready.get("capabilities") or {}).get("recording_activity") is True
 
     def reserve_recording(self) -> str:
-        """Tell the host about a capture before the microphone opens."""
+        """Reserve the host while the microphone opens, before sending audio."""
         from services.remote_asr.client import RemoteEngineError
 
         with self._recording_lock:

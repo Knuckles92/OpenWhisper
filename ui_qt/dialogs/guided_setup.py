@@ -858,6 +858,8 @@ class GuidedSetupDialog(QDialog):
         self.paste_switch.toggled.connect(
             lambda value: self._apply_switch(GENERAL, "auto_paste_check", SettingsKey.AUTO_PASTE, value)
         )
+        self.output_access = self._link_row(card, "Enable Accessibility", self._setup_accessibility)
+        self.output_access.hide()
         self.copy_switch = SettingsSwitch()
         self._row(
             card,
@@ -920,6 +922,8 @@ class GuidedSetupDialog(QDialog):
         card.addWidget(self.try_box)
         self.try_note = _label("")
         card.addWidget(self.try_note)
+        self.ready_access = self._link_row(card, "Enable Accessibility", self._setup_accessibility)
+        self.ready_access.hide()
         column.addWidget(
             _label("Change any of this later in Settings, or run setup again from File → Guided setup.")
         )
@@ -1195,8 +1199,8 @@ class GuidedSetupDialog(QDialog):
                 switch.setChecked(resolve_bool_setting(key, settings))
         self._refresh_cleanup(settings)
         self._refresh_speech()
-        self._refresh_output()
-        self._refresh_ready(settings, hotkey)
+        paste_blocked = self._refresh_output()
+        self._refresh_ready(settings, hotkey, paste_blocked)
         self._refresh_connect_host()
         self._refresh_host_ai()
         self._refresh_host_setup(settings)
@@ -1351,21 +1355,33 @@ class GuidedSetupDialog(QDialog):
         self._update_speech_status()
         self.refresh()
 
-    def _refresh_output(self):
+    def _setup_accessibility(self):
+        from ui_qt.dialogs.accessibility_dialog import show_accessibility_setup
+
+        dialog = show_accessibility_setup(self)
+        dialog.open_settings()
+
+    def _refresh_output(self) -> bool:
+        """Return whether the user wants auto-paste but macOS blocks it."""
+        blocked = False
         if self._settings._native_wayland:
             self.paste_detail.setText(
                 "Uses the desktop's paste shortcut on Hyprland; other Wayland desktops paste manually."
             )
         elif sys.platform == "darwin":
-            from services.input.hotkey_manager import is_accessibility_trusted
+            from ui_qt.dialogs.accessibility_dialog import paste_status
 
-            self.paste_detail.setText(
-                "Insert the text into the app you're typing in."
-                if is_accessibility_trusted()
-                else "Needs Accessibility access. Open More output options to grant it, or paste with ⌘V."
-            )
+            blocked, detail = paste_status(self.paste_switch.isChecked())
+            self.paste_detail.setText(detail)
+            set_style_property(self.paste_detail, "tone", "attention" if blocked else "")
+            self.output_access.setVisible(blocked)
+            self.ready_access.setVisible(blocked)
+        return blocked
 
-    def _refresh_ready(self, settings, hotkey):
+    def _refresh_ready(self, settings, hotkey, paste_blocked):
+        if paste_blocked and self.ready_speech.isHidden():
+            self.ready_title.setText("Ready for dictation")
+            self.ready_lede.setText("Auto-paste needs Accessibility access. For now, paste with ⌘V.")
         shown = format_hotkey_display(hotkey)
         self.keycap.setText(shown or "No shortcut")
         if shown:
@@ -1380,6 +1396,8 @@ class GuidedSetupDialog(QDialog):
         set_style_property(self.try_note, "tone", self._try_result[0] if self._try_result else "")
         if self._try_result:
             self.try_note.setText(self._try_result[1])
+        elif paste_blocked:
+            self.try_note.setText("After you speak, press ⌘V to paste the copied text.")
         elif not self.paste_switch.isChecked():
             self.try_note.setText(
                 f"Auto-paste is off, so click here and press {paste_key} after you speak."
@@ -2030,7 +2048,7 @@ class GuidedSetupDialog(QDialog):
         if self.page != READY or not self.isVisible() or not text:
             return
         self._tried_text = text
-        self._try_result = ("ready", "That worked. OpenWhisper is set up.")
+        self._try_result = ("ready", "That worked. Your speech was transcribed.")
         # A first dictation may have just downloaded the model.
         self._update_speech_status()
         self._queue_refresh()
@@ -2053,7 +2071,9 @@ class GuidedSetupDialog(QDialog):
         if self.page != READY or self.try_box.toPlainText().strip():
             return
         self.try_box.setPlainText(self._tried_text)
-        if self.copy_switch.isChecked():
+        if not self.ready_access.isHidden():
+            where = "Use ⌘V to paste this transcript."
+        elif self.copy_switch.isChecked():
             where = "It's on your clipboard too."
         else:
             where = "It's saved in History."

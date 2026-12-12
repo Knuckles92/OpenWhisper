@@ -577,7 +577,13 @@ def main() -> int:
     file_open_bridge = None
 
     def _on_qt_app_ready(qt_app) -> None:
+        global _process_qt_app
         nonlocal file_open_bridge
+        if __name__ == "__main__":
+            # Returning from bootstrap can drop the last QApplication reference.
+            # SIP then walks partially torn-down widgets and can crash before
+            # os._exit. Keep the Qt owner (including its style) alive until then.
+            _process_qt_app = qt_app
         try:
             file_open_bridge = install_qt_file_open_filter(
                 dispatch_incoming_invite,

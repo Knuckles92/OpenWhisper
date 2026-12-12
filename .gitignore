@@ -42,6 +42,16 @@ openwhisper.db-shm
 # Remote engine host identity (its private key must never be committed)
 remote_engine_host_cert.pem
 remote_engine_host_key.pem
+
+# Apple signing and notarization credentials
+*.p12
+*.p8
+*.pfx
+*.pkcs8.dpapi
+*.p8.dpapi
+OpenWhisper-Backup-*.zip
+*.certSigningRequest
+developerID_application*.cer
 transcription_history.json
 transcription_history.json.bak
 meetings.json

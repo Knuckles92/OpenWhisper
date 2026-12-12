@@ -36,6 +36,7 @@ import threading
 import time
 import wave
 import zlib
+from collections.abc import Callable
 from typing import Optional
 
 import numpy as np
@@ -139,7 +140,8 @@ class DictationSession:
         """Windows decoded before ``finish``."""
         return len(self._texts)
 
-    def start(self) -> None:
+    def start(self, wait_for_host: Callable[[], bool] | None = None) -> None:
+        self._wait_for_host = wait_for_host
         self._thread.start()
 
     def discard(self, reason: str = "discarded") -> None:
@@ -154,6 +156,8 @@ class DictationSession:
 
     def _run(self) -> None:
         try:
+            if self._wait_for_host is not None and not self._wait_for_host():
+                return
             while self.poll():
                 self._stop.wait(self._poll_sec)
         except Exception as exc:
@@ -407,7 +411,9 @@ class IncrementalDictation:
         #: ``(FinishedStream, recorded seconds)`` of the stopped dictation.
         self._stream_final: Optional[tuple] = None
 
-    def start(self, controller, *, recognition=None) -> None:
+    def start(
+        self, controller, *, recognition=None, wait_for_host: Callable[[], bool] | None = None,
+    ) -> None:
         """Follow the recording that just started, where its engine allows.
 
         ``recognition`` is the job's RecognitionContext; early windows
@@ -424,7 +430,7 @@ class IncrementalDictation:
         if previous is not None:
             previous.discard("a new recording started")
         if session is not None:
-            session.start()
+            session.start(wait_for_host)
 
     def discard(self) -> None:
         """Drop the session of a canceled recording without waiting on it."""

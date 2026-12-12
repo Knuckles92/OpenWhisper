@@ -98,6 +98,46 @@ assert 'services.application_controller' not in sys.modules
     assert result.returncode == 0, result.stderr
 
 
+def test_qapplication_survives_bootstrap_return_until_process_exit():
+    # A separate interpreter gives the bootstrap sole ownership of QApplication.
+    # The suite's shared qapp would mask the early deallocation.
+    code = """
+import gc, os, runpy, weakref
+from types import SimpleNamespace
+from ui_qt import bootstrap
+
+def run_gui(*, on_qt_app_ready, on_main_window_shown):
+    global app_ref
+    from PyQt6.QtCore import QTimer
+    from PyQt6.QtWidgets import QApplication
+
+    app = QApplication([])
+    app_ref = weakref.ref(app)
+    on_qt_app_ready(SimpleNamespace(app=app))
+    QTimer.singleShot(0, lambda: QApplication.exit(17))
+    return app.exec()
+
+real_exit = os._exit
+def check_exit(code):
+    gc.collect()
+    assert app_ref() is not None, "QApplication destroyed before process exit"
+    real_exit(code)
+
+bootstrap.main = run_gui
+os._exit = check_exit
+runpy.run_path("main.py", run_name="__main__")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=PROJECT_ROOT,
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 17, result.stdout + result.stderr
+
+
 def test_main_disables_huggingface_telemetry_for_app_and_workers_only():
     code = """
 import os

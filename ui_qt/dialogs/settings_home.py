@@ -806,15 +806,11 @@ class HomePage(QWidget):
     def refresh_accessibility_status(self):
         if sys.platform != "darwin":
             return
-        from services.input.hotkey_manager import is_accessibility_trusted
+        from ui_qt.dialogs.accessibility_dialog import paste_status
 
-        trusted = is_accessibility_trusted()
-        self.accessibility_button.setVisible(not trusted)
-        self.paste_description.setText(
-            "Insert the transcript into the active window."
-            if trusted
-            else "Auto-paste needs Accessibility access. Use ⌘V to paste for now."
-        )
+        blocked, detail = paste_status(self.controls[SettingsKey.AUTO_PASTE].isChecked())
+        self.accessibility_button.setVisible(blocked)
+        self.paste_description.setText(detail)
 
     def _refresh_microphone(self, settings):
         combo = self.controls[SettingsKey.AUDIO_INPUT_PRIORITY]
