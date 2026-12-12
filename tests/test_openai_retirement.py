@@ -56,12 +56,13 @@ class TestApiModelChoices:
     def test_retiring_models_stay_listed_with_a_label_until_shutdown(self):
         assert api_model_choices(BEFORE) == (
             "gpt-transcribe", "gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1",
+            "gpt-6.3-astra",
         )
         assert api_model_label("whisper-1", BEFORE) == "whisper-1 (retiring Feb 26, 2027)"
         assert api_model_label("gpt-transcribe", BEFORE) == "gpt-transcribe"
 
-    def test_only_gpt_transcribe_remains_after_shutdown(self):
-        assert api_model_choices(AFTER) == ("gpt-transcribe",)
+    def test_non_retiring_models_remain_after_shutdown(self):
+        assert api_model_choices(AFTER) == ("gpt-transcribe", "gpt-6.3-astra")
 
     @pytest.mark.parametrize("model", RETIRING)
     def test_saved_retiring_model_is_kept_until_shutdown(self, model):

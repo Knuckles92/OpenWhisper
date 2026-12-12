@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 from config import config
 from services.audio.audio_processor import (
     AudioFilePreview,
+    AudioProcessor,
     UnreadableAudioError,
     audio_processor,
 )
@@ -1198,12 +1199,11 @@ class FileUploadMixin:
     def _start_previews(self, paths: list[str]) -> None:
         """Read file facts off the UI thread; results come back by path.
 
-        ``preview_file`` decodes the whole of a file the engine will split, to
-        count its chunks, so a run of long files would otherwise freeze the
-        window once per file. One worker per drop keeps a ten-file drop from
-        decoding ten files at once.
+        One worker per drop bounds concurrent decodes for files without
+        duration metadata.
         """
         engine_splits = self._engine_splits_files()
+        processor = AudioProcessor(inline_audio=True) if self._inline_audio() else audio_processor
         # Bound here: the worker must not reach back into the tab.
         token = self._preview_token
         ready = _preview_relay().ready
@@ -1211,7 +1211,7 @@ class FileUploadMixin:
         def worker() -> None:
             for path in paths:
                 try:
-                    result: object = audio_processor.preview_file(
+                    result: object = processor.preview_file(
                         path, engine_splits=engine_splits
                     )
                 except FileNotFoundError:
@@ -1263,20 +1263,22 @@ class FileUploadMixin:
         """
         return config.MODEL_VALUE_MAP.get(self.current_model) == "api"
 
-    def _refresh_chunk_estimates(self) -> None:
-        """Re-read the queued files whose chunk count the engine changes.
+    def _inline_audio(self) -> bool:
+        model = self.api_server.model_combo.currentData()
+        return self._engine_splits_files() and self.api_server.endpoint.uses_inline_audio(model)
 
-        That is a file over the upload limit read for an engine that splits
-        it, now queued for one that does not, or the other way round.
-        """
+    def _refresh_chunk_estimates(self) -> None:
+        """Inline uploads split by duration, multipart uploads by size."""
         if self.is_transcribing:
             return
         engine_splits = self._engine_splits_files()
+        inline = self._inline_audio()
         stale = [
             item for item in self._items
             if item.preview is not None
-            and item.preview.over_upload_limit
-            and item.preview.needs_splitting != engine_splits
+            and (item.preview.inline_audio != inline or (
+                item.preview.over_upload_limit and item.preview.needs_splitting != engine_splits
+            ))
         ]
         if not stale:
             return

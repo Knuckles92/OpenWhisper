@@ -756,6 +756,12 @@ def verify_api_key(
             return True, f"{host} accepted the key."
         return False, f"{host} answered HTTP {response.status_code}."
     try:
+        if profile.kind == "gemini":
+            response = httpx.get(f"{profile.base_url}/models", timeout=timeout,
+                                 headers={"x-goog-api-key": api_key})
+            if not response.is_success:
+                return False, f"{host} answered HTTP {response.status_code}."
+            return True, f"{host} accepted the key."
         client = create_openai_client(profile, timeout=timeout, api_key=api_key)
         try:
             if profile.kind == PROFILE_KIND_OPENROUTER:
@@ -770,7 +776,7 @@ def verify_api_key(
         return False, f"{host} rejected the key (HTTP 401)."
     except openai.PermissionDeniedError:
         return False, f"{host} accepted the key but denied access (HTTP 403)."
-    except openai.APIConnectionError:
+    except (openai.APIConnectionError, httpx.RequestError):
         return False, f"Couldn't reach {host}."
     except openai.APIStatusError as exc:
         return False, f"{host} answered HTTP {exc.status_code}."

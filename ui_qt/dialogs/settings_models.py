@@ -163,7 +163,7 @@ def _fill_thinking_combo(combo, offered, saved: str):
 _ENGINE_CAPTIONS = {
     "local_whisper": "Local faster-whisper on this computer.",
     "api": (
-        "OpenAI, Groq, or an OpenAI-compatible speech server you run. Hosted "
+        "OpenAI, Groq, Google Gemini, AssemblyAI, Cohere, or an OpenAI-compatible speech server you run. Hosted "
         "services need an API key in Settings → App → API keys."
     ),
     "remote": (

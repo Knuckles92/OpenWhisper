@@ -1,6 +1,7 @@
 """Speech-to-text servers the API backend can upload audio to.
 
-Most endpoints speak OpenAI's ``POST /audio/transcriptions``; AssemblyAI uses
+Gemini uses generateContent or Interactions. OpenAI's Astra uses Responses.
+Most speech models use OpenAI's ``POST /audio/transcriptions``; AssemblyAI uses
 its Dictation API (``POST /v1/transcribe``) and Cohere its Audio
 Transcriptions API (``POST /v2/audio/transcriptions``, the same route with
 fields of its own). OpenAI stays the default and keeps its own model list,
@@ -13,7 +14,7 @@ base URL and credential variable the text side uses, so the loopback test,
 key lookup and destination copy are shared rather than repeated.
 
 Settings: ``api_transcription_endpoint`` names the selected endpoint and
-``api_transcription_servers`` holds each configurable endpoint's overrides
+``api_transcription_servers`` holds each endpoint's overrides
 (``base_url``, ``api_key_env``, ``model``). OpenAI's model stays under
 ``api_transcription_model``, so existing settings mean what they always did.
 """
@@ -47,11 +48,20 @@ logger = logging.getLogger(__name__)
 OPENAI_ENDPOINT_ID = "openai"
 ASSEMBLYAI_ENDPOINT_ID = "assemblyai"
 COHERE_ENDPOINT_ID = "cohere"
+GEMINI_ENDPOINT_ID = "gemini"
 CUSTOM_ENDPOINT_ID = "custom"
 
 PROTOCOL_OPENAI = "openai"
 PROTOCOL_ASSEMBLYAI_DICTATION = "assemblyai_dictation"
 PROTOCOL_COHERE = "cohere"
+PROTOCOL_RESPONSES = "responses"
+PROTOCOL_GEMINI = "gemini"
+PROTOCOL_GEMINI_TRANSCRIBE = "gemini_transcribe"
+
+GEMINI_MULTIMODAL_MODELS = (
+    "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-argon", "gemini-4-carbon",
+)
+GEMINI_TRANSCRIBE_MODEL = "gemini-transcribe-1"
 
 ASSEMBLYAI_CLEANED_MODEL = "cleaned"
 ASSEMBLYAI_VERBATIM_MODEL = "verbatim"
@@ -128,6 +138,19 @@ class SpeechEndpoint:
     def is_cohere(self) -> bool:
         return self.protocol == PROTOCOL_COHERE
 
+    def upload_protocol(self, model: str) -> str:
+        """Model ids on a self-hosted server must never reroute its uploads."""
+        if self.is_openai and model in config.OPENAI_AUDIO_INPUT_MODELS:
+            return PROTOCOL_RESPONSES
+        if self.protocol == PROTOCOL_GEMINI and model == GEMINI_TRANSCRIBE_MODEL:
+            return PROTOCOL_GEMINI_TRANSCRIBE
+        return self.protocol
+
+    def uses_inline_audio(self, model: str) -> bool:
+        return self.upload_protocol(model) in (
+            PROTOCOL_RESPONSES, PROTOCOL_GEMINI, PROTOCOL_GEMINI_TRANSCRIBE,
+        )
+
     def takes_file(self, path: str) -> bool:
         """Whether ``path``'s file type can be uploaded as it is."""
         return (
@@ -181,7 +204,7 @@ ENDPOINTS: Tuple[SpeechEndpoint, ...] = (
     _endpoint(
         OPENAI_ENDPOINT_ID, "OpenAI", None, "OPENAI_API_KEY",
         config.DEFAULT_API_MODEL, hosted=True,
-        description="OpenAI's transcription models. Needs an OpenAI API key.",
+        description="OpenAI speech models and multimodal Astra. Needs an OpenAI API key.",
     ),
     _endpoint(
         "groq", "Groq", "https://api.groq.com/openai/v1", "GROQ_API_KEY",
@@ -221,6 +244,14 @@ ENDPOINTS: Tuple[SpeechEndpoint, ...] = (
             "Cohere's Transcribe 2 models: 14 languages with automatic detection, "
             "and a verbatim or a clean transcript. Needs a Cohere API key."
         ),
+    ),
+    _endpoint(
+        GEMINI_ENDPOINT_ID, "Google Gemini", "https://generativelanguage.googleapis.com/v1beta",
+        "GEMINI_API_KEY", GEMINI_MULTIMODAL_MODELS[0], hosted=True, models_path=None,
+        protocol=PROTOCOL_GEMINI,
+        known_models=(*GEMINI_MULTIMODAL_MODELS, GEMINI_TRANSCRIBE_MODEL),
+        model_labels=((GEMINI_TRANSCRIBE_MODEL, "Gemini Transcribe 1"),),
+        description="Gemini Transcribe 1 and Gemini 4 models. Needs a Gemini API key.",
     ),
     _endpoint(
         "speaches", "Speaches", "http://127.0.0.1:8000/v1", "",
@@ -326,6 +357,8 @@ def endpoint_model(
 
 def model_label(endpoint: SpeechEndpoint, model: str) -> str:
     """Display label for ``model`` on ``endpoint``."""
+    if endpoint.upload_protocol(model) in (PROTOCOL_RESPONSES, PROTOCOL_GEMINI):
+        return f"{model} (multimodal)"
     if endpoint.is_openai:
         return api_model_label(model)
     if endpoint.model_labels:

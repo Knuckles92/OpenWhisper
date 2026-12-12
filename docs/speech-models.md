@@ -67,14 +67,21 @@ After installation, local transcription runs on this computer. Downloading conne
 
 ## API transcription servers
 
-The **API** engine uploads each recording to a server that speaks OpenAI's `POST /audio/transcriptions`, AssemblyAI's Dictation API (`POST /v1/transcribe`) or Cohere's Audio Transcriptions API (`POST /v2/audio/transcriptions`). Choose **API** as the recording engine on **Dictation → Voice model**, then pick a **Server** and **Model** there or in the main window. OpenAI stays the default, so existing settings keep sending audio where they did.
+Add your provider's key in **Settings → App → API keys**. Choose **Cloud API** in the main window or **API** on **Dictation → Voice model**, then pick a **Server** and **Model**. OpenWhisper remembers each server's model. OpenAI's `gpt-transcribe` remains the default.
+
+For dedicated speech recognition from Google, choose **Google Gemini → Gemini Transcribe 1**. It uses verbatim mode with automatic language detection unless you choose a language. OpenWhisper sends your language and dictionary hints as structured settings through Google's Interactions API.
+
+Gemini 4 and OpenAI GPT-6.3 Astra are labeled **multimodal**. OpenWhisper asks them to transcribe the recording verbatim in its original language and includes your language and spelling hints when available. Check important transcripts because a generative model can paraphrase, omit words or add text.
+
+Google Gemini and Astra receive audio only after you stop recording or start a file transcription. OpenWhisper converts audio to mono 16 kHz WAV, splits it into clips of up to five minutes and joins the results in order. Builds without PyAV decode WAV locally and need a paired host to decode compressed files. If a request fails, OpenWhisper reports the error without resending that clip or switching models.
 
 | Server | Preset address | Key | Models listed |
 | --- | --- | --- | --- |
-| OpenAI | `api.openai.com` | `OPENAI_API_KEY` | OpenAI's transcription models, with their retirement dates |
+| OpenAI | `api.openai.com` | `OPENAI_API_KEY` | OpenAI's speech models with their retirement dates, plus `gpt-6.3-astra` |
 | Groq | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | `whisper-large-v3-turbo` (default) and `whisper-large-v3` |
 | AssemblyAI | `https://dictation.assemblyai.com/v1` | `ASSEMBLYAI_API_KEY` | `Cleaned (default)` (`llm_response`, falling back to `text`) and `Verbatim` (`text`) |
 | Cohere | `https://api.cohere.com/v2` | `COHERE_API_KEY` | `Transcribe 2` (`cohere-transcribe-2.0`, default) and `Transcribe 2 Nano` (`cohere-transcribe-2.0-nano`) |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta` | `GEMINI_API_KEY` | `gemini-4-hydrogen` (default), `gemini-4-neon`, `gemini-4-argon`, `gemini-4-carbon` and `gemini-transcribe-1` |
 | Speaches | `http://127.0.0.1:8000/v1` | none | The speech models the server has downloaded |
 | LocalAI | `http://127.0.0.1:8080/v1` | none | Installed models with the transcript capability |
 | vLLM | `http://127.0.0.1:8000/v1` | none | The models `vllm serve` is running, for example `openai/whisper-large-v3-turbo` |
@@ -83,10 +90,10 @@ The **API** engine uploads each recording to a server that speaks OpenAI's `POST
 
 - **Edit server…** changes a self-hosted preset's or the Custom slot's address, API key variable and model id. An address without a path gets `/v1`; addresses with credentials or query parameters are refused. Speaches and vLLM share port 8000, and LocalAI and whisper.cpp share 8080, so change one when you run both.
 - whisper.cpp's `whisper-server` answers on `/inference` unless it is started with `--inference-path /v1/audio/transcriptions`, so start it with that flag. It assumes English when no language is sent, so OpenWhisper sends `language: auto` when you have not chosen one.
-- Dictionary words go as a `prompt` and the language as `language` to OpenAI-compatible servers, except OpenAI's `gpt-transcribe` (`keywords` and `languages`) and AssemblyAI's Dictation API (`keyterms_prompt` and `language_codes` in the JSON `config` part). A request whose hints are rejected (HTTP 400 or 422) is retried once without them.
+- OpenAI-compatible `/audio/transcriptions` requests use `prompt` and `language` for dictionary and language hints. OpenAI's `gpt-transcribe` uses `keywords` and `languages`. AssemblyAI's Dictation API uses `keyterms_prompt` and `language_codes` in the JSON `config` part. These servers get one retry without hints if they reject a request with HTTP 400 or 422.
 - Cohere takes no dictionary words. Every request names a language, which Cohere requires: one of the models' 14, or `auto` to detect it (also for a language the models don't cover). The **Style** field beside Model sends `transcript_mode=clean` when set to **Clean**. Cohere accepts FLAC, MP3, MPEG, MPGA, OGG and WAV files; any other type, such as M4A, is decoded on this computer and uploaded as WAV.
-- Recordings over 23 MB are split into pieces and uploaded separately, on every server.
-- Each upload waits up to 120 seconds for an answer from a hosted service (OpenAI, Groq, AssemblyAI, Cohere, a Custom server elsewhere), and up to 600 seconds from a server you run (any self-hosted preset, or any address on this computer), which may load the model on the first request or run on a CPU. Cancel stops an upload at once.
+- OpenWhisper splits recordings over 23 MB for multipart uploads. Gemini and Astra use the five-minute limit described above.
+- Each upload waits up to 120 seconds for an answer from a hosted service (OpenAI, Google Gemini, Groq, AssemblyAI, Cohere or a remote Custom server), and up to 600 seconds from a server you run (any self-hosted preset, or any address on this computer), which may load the model on the first request or run on a CPU. Cancel stops an upload at once.
 - Audio sent to a server on `localhost` or `127.0.0.1` stays on this computer; anything else is uploaded to that host. The Server field and **Settings → App → API keys** name the destination and which key goes where.
 
 Meeting speaker identification is separate: on-device labels (WeSpeaker) are the default, and the optional cloud pass always uses OpenAI's diarization model with the OpenAI key, whichever server dictation uses.

@@ -76,7 +76,7 @@ class SpeechServerControls(QWidget):
         self.model_combo = engine_combo(())
         self.server_field = engine_field(
             "Server", self.server_combo,
-            "Choose where the API backend sends your audio: OpenAI, Groq, "
+            "Send audio to OpenAI, Groq, Google Gemini, "
             "AssemblyAI, Cohere, or a speech server you run, such as Speaches, LocalAI, "
             "vLLM or whisper.cpp. Audio sent to a server on this computer stays "
             "on it. Hosted services need an API key.",
@@ -84,7 +84,7 @@ class SpeechServerControls(QWidget):
         )
         self.model_field = engine_field(
             "Model", self.model_combo,
-            "The speech model or output mode the server uses. "
+            "Choose a speech model, a multimodal model or an output mode. "
             "A server you run lists the models it has; choose Edit server… "
             "to enter another model id.",
             [("Open Settings → App → API keys", "api_keys")], self.help_requested.emit,

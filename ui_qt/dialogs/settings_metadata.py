@@ -431,8 +431,8 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_history_tile',
  'voice_model': [('ondemand_whisper_picker', 'Model', ''),
                  ('api_server',
                   'API server and model',
-                  'Where the API engine sends audio: OpenAI, Groq, Speaches, LocalAI, vLLM, '
-                  'whisper.cpp or a custom OpenAI-compatible server.'),
+                  'Send audio to OpenAI (including Astra), Groq, Google Gemini, AssemblyAI, Cohere, Speaches, '
+                  'LocalAI, vLLM, whisper.cpp or a custom OpenAI-compatible server.'),
                  ('engine_combo', 'Recording engine', '')],
  'meeting_voice': [('meeting_whisper_picker', 'Meeting speech model', ''),
                    ('meeting_engine_combo', 'Speech engine',

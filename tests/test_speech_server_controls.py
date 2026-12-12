@@ -86,6 +86,37 @@ def test_picking_assemblyai_shows_cleaned_and_verbatim_modes():
     assert speech_endpoints.selected_model() == "verbatim"
 
 
+@pytest.mark.parametrize("desktop", ["classic", "omarchy"])
+def test_multimodal_choices_are_explicit_and_remembered(monkeypatch, desktop, catalog):
+    monkeypatch.setenv("OPENWHISPER_UI", desktop)
+    controls = SpeechServerControls()
+    controls.resize(330, controls.sizeHint().height())
+    controls.show()
+    QApplication.processEvents()
+    choose(controls.model_combo, "gpt-6.3-astra")
+    assert "multimodal" in controls.model_combo.currentText()
+    choose(controls.server_combo, "gemini")
+    assert "generativelanguage.googleapis.com" in controls.server_combo.toolTip()
+    assert items(controls.model_combo) == [
+        "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-argon", "gemini-4-carbon",
+        "gemini-transcribe-1",
+    ]
+    assert controls.model_combo.currentData() == "gemini-4-hydrogen"
+    assert not controls.server_combo.model().item(controls.server_combo.findData("__edit__")).isEnabled()
+    choose(controls.model_combo, "gemini-4-carbon")
+    choose(controls.server_combo, "openai")
+    assert controls.model_combo.currentData() == "gpt-6.3-astra"
+    choose(controls.server_combo, "gemini")
+    assert controls.model_combo.currentData() == "gemini-4-carbon"
+    assert "multimodal" in controls.model_combo.currentText()
+    choose(controls.model_combo, "gemini-transcribe-1")
+    assert controls.model_combo.currentText() == "Gemini Transcribe 1"
+    assert speech_endpoints.selected_model() == "gemini-transcribe-1"
+    assert controls.server_combo.isVisible() and controls.model_combo.isVisible()
+    assert catalog.asked == []
+    controls.close()
+
+
 def test_picking_a_local_server_saves_it_and_lists_its_models(catalog):
     controls = SpeechServerControls()
     changes = []
