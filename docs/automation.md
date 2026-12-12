@@ -193,6 +193,44 @@ slow, fails or answers badly keeps the words and publishes `filter.failed`.
 Filters apply to dictations and actions, never to Command Mode, transforms or
 file transcriptions.
 
+#### Separate consecutive dictations
+
+To leave a blank line between recordings, add a **Program** text filter
+under **Settings → Automate → Hooks** and choose **After AI cleanup**.
+This works with AI cleanup off. The line breaks are part of the pasted
+text. OpenWhisper never presses Enter for this filter.
+
+Choose one example below. Both run once per dictation and only add line
+breaks for the listed app IDs. Edit the list for your writing apps.
+Keep focus in the same text field until the paste finishes. A newline
+pasted into a terminal can run a command.
+
+**Python** — Save this as `append_newlines.py`. Choose your Python 3
+executable as the program and enter the full script path as its only
+argument. Change `"\n\n"` to `"\n"` for a single line break.
+
+```python
+import json
+import sys
+
+req = json.load(sys.stdin.buffer)
+app_id = (req.get("app") or {}).get("id", "").lower()
+if req["mode"] == "dictation" and app_id in {"notepad.exe", "com.apple.textedit", "gedit"}:
+    print(json.dumps({"text": req["text"] + "\n\n"}))
+else:
+    print("{}")
+```
+
+**Windows PowerShell** — Set the program to `powershell.exe` and paste
+the following three lines into **Arguments**, one argument per line.
+This version needs no script file. Change `2` to `1` for a single line break.
+
+```text
+-NoProfile
+-Command
+[Console]::InputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $r = [Console]::In.ReadToEnd() | ConvertFrom-Json; if ($r.mode -eq 'dictation' -and $r.app.id -in 'notepad.exe','winword.exe') { @{text = $r.text + ([string][char]10 * 2)} | ConvertTo-Json -Compress } else { '{}' }
+```
+
 ### Verifying signatures
 
 Webhooks, webhook actions and MCP Events are signed with
