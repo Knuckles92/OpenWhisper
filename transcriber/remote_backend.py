@@ -788,8 +788,8 @@ class RemoteSpeechBackend(LocalSpeechBackend):
             except RemoteConnectionLost as exc:
                 # A connection that died while idle (the host restarted, the
                 # laptop slept) failed before the host saw anything, so one
-                # reconnect and resend is safe. A request the host may have
-                # started is not repeated.
+                # reconnect and resend is safe. Only the recording runtime
+                # can decide to retry saved audio after a request started.
                 if exc.sent:
                     self._drop(process, str(exc))
                     raise RuntimeError(str(exc)) from exc

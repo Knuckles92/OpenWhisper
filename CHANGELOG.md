@@ -15,6 +15,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Changed
 
+- **Quick Record automatically retries interrupted transcriptions.** The overlay shows up to three retries. Recovered text is ready to copy, and if the retries fail you can still retry the saved recording from History.
 - **The Models & engines sidebar is wider and resizable.** Drag the divider to adjust the width of both **By Model** and **By Engine**. Long names wrap beside their download counts when space is tight.
 - **New website address.** OpenWhisper’s About dialog and Windows and Linux installers now link to [openwhisper.app](https://openwhisper.app/). The About dialog also links to the [user guides](https://openwhisper.app/docs/) and [GitHub repository](https://openwhisper.dev/).
 
