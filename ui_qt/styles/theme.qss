@@ -331,6 +331,7 @@ QDialog#pairRequestDialog QLabel {
 
 QWidget#modelManagerBody,
 QWidget#modelManagerStack,
+QSplitter#downloadsSplitter,
 QWidget#downloadsRightPane,
 QWidget#downloadsRailContent,
 QWidget#downloadsModelsSection,
@@ -705,17 +706,15 @@ QComboBox#modelManagerStatusFilter:focus {
     border-color: @accent;
 }
 
-/* The search field shares its row with three eliding combos. These minimums
-   are content widths (padding and border are added on top), and their sum
-   must fit the catalog column at the window's minimum size under a large
-   font scale: the combos elide long items rather than squeeze the search. */
+/* Reserve room for "Search models" and "Recommended" at large text sizes.
+   The two combos already reserve space for their arrows. With padding,
+   borders, gaps and the scrollbar, this row must fit in 432px. */
 QLineEdit#modelManagerSearch {
-    min-width: 90px;
+    min-width: 118px;
 }
 
 QComboBox#modelManagerSort {
-    min-width: 115px;
-    padding-right: 28px;
+    min-width: 138px;
 }
 
 QComboBox#modelManagerBackendFilter {
@@ -724,8 +723,7 @@ QComboBox#modelManagerBackendFilter {
 }
 
 QComboBox#modelManagerStatusFilter {
-    min-width: 105px;
-    padding-right: 28px;
+    min-width: 72px;
 }
 
 QLabel#downloadsEnvBanner {
@@ -857,6 +855,21 @@ QFrame#downloadsComponentStrip {
 }
 
 /* Engine Sidebar Rail (Downloads master-detail navigation). */
+QSplitter#downloadsSplitter::handle:horizontal {
+    background-color: transparent;
+}
+
+QSplitter#downloadsSplitter::handle:horizontal:hover {
+    background-color: @accent-tint;
+    border-radius: 6px;
+}
+
+QFrame#downloadsSplitterGrip {
+    background-color: @slate-text-4;
+    border: none;
+    border-radius: 2px;
+}
+
 QFrame#downloadsEngineRail {
     background-color: @slate-rail;
     border: 1px solid @slate-border;
@@ -874,9 +887,9 @@ QPushButton#downloadsRailPivotButton {
     border: 1px solid transparent;
     border-radius: 6px;
     color: @slate-text-3;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
-    padding: 3px 4px;
+    padding: 5px 4px;
 }
 
 QPushButton#downloadsRailPivotButton:hover {
@@ -891,13 +904,13 @@ QPushButton#downloadsRailPivotButton:checked {
 }
 
 QLabel#downloadsRailSection {
-    color: @slate-text-4;
+    color: @slate-text-3;
     background-color: transparent;
     border: none;
     font-size: 10px;
     font-weight: 700;
     letter-spacing: 0.8px;
-    padding: 4px 8px 1px 8px;
+    padding: 8px 8px 3px 8px;
 }
 
 QPushButton#downloadsRailItem {
@@ -922,7 +935,7 @@ QLabel#downloadsRailItemLabel {
     color: @slate-text-2;
     background-color: transparent;
     border: none;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
 }
 
@@ -932,10 +945,10 @@ QLabel#downloadsRailItemLabel[selected="true"] {
 }
 
 QLabel#downloadsRailItemCount {
-    color: @slate-text-4;
+    color: @slate-text-3;
     background-color: transparent;
     border: none;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
 }
 

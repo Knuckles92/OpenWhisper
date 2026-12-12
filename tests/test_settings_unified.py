@@ -374,6 +374,48 @@ class TestRouting:
         assert dialog.rail.current_key() == DOWNLOADS
         assert dialog.downloads.current_rail_key() == "parakeet"
 
+    @pytest.mark.usefixtures("isolated_app_theme")
+    def test_downloads_splitters_fit_at_minimum_size(self, make_dialog, qapp):
+        from ui_qt.utils.font_scale import apply_ui_font_scale
+        from ui_qt.utils.theme_manager import ThemeManager
+
+        apply_ui_font_scale(115, app=qapp, theme_manager=ThemeManager())
+        dialog, _store = make_dialog()
+        dialog.show()
+        dialog.show_downloads("local_whisper")
+        page = dialog.downloads
+        dialog.resize(dialog.MINIMUM_SIZE)
+        dialog.settings_splitter.setSizes([1000, 0])
+        page._split.setSizes([1000, 0])
+        for _ in range(4):
+            qapp.processEvents()
+
+        assert dialog.size() == dialog.MINIMUM_SIZE
+        assert page.right_pane.geometry().right() < page.width()
+        assert page.right_pane.width() >= page.right_pane.minimumSizeHint().width()
+        viewport = page.engine_rail_scroll.viewport()
+        selected = page._rail_items["whisper"]
+        bounds = selected.rect().translated(selected.mapTo(viewport, QPoint()))
+        assert viewport.rect().contains(bounds)
+
+    def test_downloads_uses_the_page_menu_below_the_usual_window_minimum(
+        self, make_dialog, qapp
+    ):
+        dialog, _store = make_dialog()
+        dialog.show()
+        # Simulate Settings fitting itself to a smaller screen.
+        dialog.setMinimumWidth(850)
+        dialog.resize(850, 600)
+        dialog.show_downloads()
+        qapp.processEvents()
+        assert dialog.page_menu_button.isVisible()
+        assert dialog.downloads.width() >= dialog.downloads.minimumSizeHint().width()
+
+        dialog.select_destination(OVERVIEW)
+        qapp.processEvents()
+        assert dialog.rail_pane.isVisible()
+        assert dialog.stack.width() < dialog.downloads.minimumSizeHint().width()
+
     def test_cleanup_profiles_model_link_opens_the_cleanup_model(self, make_dialog):
         dialog, _store = make_dialog()
         dialog.cleanup_profiles_panel.model_requested.emit()

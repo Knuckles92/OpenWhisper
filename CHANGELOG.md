@@ -9,6 +9,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Changed
 
+- **The Models & engines sidebar is wider and resizable.** Drag the divider to adjust the width of both **By Model** and **By Engine**. Long names wrap beside their download counts when space is tight.
 - **New website address.** OpenWhisper’s About dialog and Windows and Linux installers now link to [openwhisper.app](https://openwhisper.app/). The About dialog also links to the [user guides](https://openwhisper.app/docs/) and [GitHub repository](https://openwhisper.dev/).
 
 ## [2.9.12] - 2026-12-11
