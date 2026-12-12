@@ -203,7 +203,8 @@ saved in History). Each filter has its own time limit (1.5 s by default, at
 most 5 s) and all the filters of a stage share 3 seconds; a filter that is
 slow, fails or answers badly keeps the words and publishes `filter.failed`.
 Filters apply to dictations and actions, never to Command Mode, transforms or
-file transcriptions.
+file transcriptions. OpenWhisper starts a Program filter each time it
+needs it. You don't need to keep a script running in the background.
 
 #### Start a paragraph after a pause
 
