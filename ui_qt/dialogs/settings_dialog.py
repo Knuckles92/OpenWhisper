@@ -1914,8 +1914,11 @@ class SettingsDialog(QDialog):
         )
 
     def _open_accessibility_setup(self):
-        from ui_qt.dialogs.accessibility_dialog import show_accessibility_setup
+        from services.input.hotkey_manager import is_accessibility_trusted
+        from ui_qt.dialogs.accessibility_dialog import open_accessibility_pane, show_accessibility_setup
 
+        if is_accessibility_trusted() and open_accessibility_pane():
+            return
         show_accessibility_setup(self)
 
     def _fit_to_screen(self) -> None:

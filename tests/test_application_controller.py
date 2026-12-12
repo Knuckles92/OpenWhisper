@@ -2173,6 +2173,8 @@ class TestApplicationController:
         assert ui.clipboard_stages == []
         assert ui.copied[-1] == "hello world"
         assert "Copied to clipboard" in ui.statuses[-1]
+        assert "Accessibility" in ui.statuses[-1]
+        assert "Settings → Home" in ui.statuses[-1]
 
     def test_upload_audio_file_uses_preview_duration(self):
         controller = self._create_controller()

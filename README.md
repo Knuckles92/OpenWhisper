@@ -75,9 +75,9 @@ If you upgraded from an older build, macOS may ask for permissions again when it
 
 In **System Settings → Privacy & Security**, allow **Microphone** for recording, **Screen & System Audio Recording** for meeting audio and walkthrough screenshots, and **Accessibility** for auto-paste and the optional **Read text near the cursor**. On macOS 14.2 or later, meeting audio needs only **System Audio Recording Only**. You can copy transcripts without Accessibility.
 
-**Settings → Home → Set up auto-paste…** shows which app to allow and checks access automatically. If an old entry is enabled but access is still missing, choose **Repair old Accessibility entry…**, then enable the current app in macOS Settings. See [macOS auto-paste setup and recovery](docs/macos-accessibility.md).
+**Recording works but your words only reach the clipboard?** Check **Settings → Home → Paste text automatically**. In Guided setup, choose **Enable Accessibility**, or go to **Settings → Home → Set up auto-paste…**. Allow the running copy of OpenWhisper. If its switch is already on but setup still reports missing access, expand **Already enabled or missing from the list?** and choose **Repair old Accessibility entry…**. Enable the current app again, then try dictating into TextEdit. See [macOS auto-paste setup and recovery](docs/macos-accessibility.md).
 
-When macOS asks whether OpenWhisper may use your **login** Keychain (to read saved API keys, the MCP token, or a remote engine's connection key), enter your Mac password and choose **Always Allow**. **Allow** works for that one read only, so macOS asks again at every launch. Builds that aren't notarized may ask once more after an update.
+If the app you installed asks to read a saved credential from your **login** Keychain, **Allow** grants access once and **Always Allow** remembers your choice for that item. You may see this prompt again when moving to the new signing identity. Keychain access is separate from Accessibility.
 
 ## Run from source
 

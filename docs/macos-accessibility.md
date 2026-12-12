@@ -7,17 +7,24 @@ does not authorize auto-paste.
 
 ## User recovery
 
-1. Open Settings → Home → Set up auto-paste… in OpenWhisper.
+1. Check that automatic paste is on in OpenWhisper. Choose **Enable Accessibility**
+   in Guided setup or **Settings → Home → Set up auto-paste…**. The signing
+   notice also offers setup when automatic paste is on and access is missing.
 2. Open Accessibility Settings and turn on OpenWhisper. Check the app path shown
    in setup if multiple copies are installed.
 3. Return to OpenWhisper. Setup checks the running process every second and
    reports when access is enabled.
-4. If the switch is already on but access remains undetected, choose
+4. If the switch is already on but access remains undetected, expand
+   **Already enabled or missing from the list?** and choose
    **Repair old Accessibility entry…**. This removes only this app's Accessibility
    entry and requests access again. Enable the current app in System Settings;
    use + to add the displayed bundle if necessary.
 5. If repair fails, setup explains how to remove and re-add the entry manually.
    Quit and reopen the installed app if macOS still does not detect access.
+
+6. Try dictating into a blank TextEdit document. A transcript in the Guided
+   setup test box confirms dictation. The box can fill itself even when
+   macOS blocks automatic paste into other apps.
 
 Opening Settings never resets permissions. Repair is explicit, unavailable
 while access is working, and runs at most once successfully per setup window.
@@ -28,7 +35,18 @@ Home checks permission while visible, so its warning and setup link update
 after access is granted or revoked without reopening Settings. This check only
 reads Accessibility status; it does not refresh devices or models.
 
-## Preserve permission across releases
+## Signed releases
+
+Starting with 2.9.11, both Mac editions use Developer ID signing and Apple
+notarization. macOS may ask again when you replace a previous ad-hoc build.
+Keep your existing permissions if everything works. Later updates with a
+compatible signing identity should retain your choices.
+
+If the microphone test fails or stays silent, use **Open Microphone Settings**
+to check **System Settings → Privacy & Security → Microphone**. Check the input
+device and mute switch too. Test again before moving on.
+
+### Earlier ad-hoc builds
 
 The installed copy inspected on November 15, 2026 was ad-hoc signed, with no Team
 Identifier and a designated requirement consisting of a specific code hash.
@@ -53,6 +71,8 @@ Ad-hoc signing also explains why permission may need granting again after an
 update: its designated requirement identifies one build. Apple explains how
 compatible designated requirements preserve access to privacy-protected
 resources in [TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/).
+
+### Maintaining the signing identity
 
 For distributed releases, use the existing Developer ID signing path in
 `scripts/build_installer_macos.sh` and `.github/workflows/build-installers.yml`:
@@ -113,10 +133,6 @@ repair running once, failed repair remaining retryable, and preserving working
 access. It also checks wrapped guidance layout with a long development path.
 `tests/test_settings_unified.py` checks that Home updates after access changes
 and stops polling when hidden.
-
-The setup, unified Settings, Carbon hotkey, and macOS installer suites passed together:
-161 tests and 64 subtests. The new source changes have not been packaged or
-installed over the existing app.
 
 For release qualification, test the actual installed bundle:
 

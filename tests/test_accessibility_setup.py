@@ -99,7 +99,7 @@ def test_setup_reopens_and_updates_live_without_requesting_permission(app, setti
         dialog.timer.timeout.emit()
         assert "enabled" in dialog.status.text()
         assert dialog.done_button.text() == "Done"
-        assert dialog.open_button.isEnabled()
+        assert dialog.open_button.isHidden()
         with patch.object(setup.QDesktopServices, "openUrl", return_value=True):
             dialog.open_button.click()
         request.assert_not_called()
@@ -168,10 +168,29 @@ def test_instructions_fit_with_recovery_expanded(app, settings, monkeypatch, ui_
         dialog = setup.AccessibilityDialog()
         dialog.setStyleSheet(ThemeManager().stylesheet)
         dialog.show()
-        dialog.recovery.show()
+        dialog.help_button.click()
         app.processEvents()
         for label in dialog.findChildren(WrappedLabel):
             assert label.height() >= label.heightForWidth(label.width()), label.text()
+        dialog.close()
+
+
+def test_recovery_actions_stay_hidden_until_needed(app, settings):
+    with patch.object(setup, "is_accessibility_trusted", return_value=False) as trust, patch.object(
+        setup, "accessibility_app_bundle", return_value=Path("/Applications/OpenWhisper.app")
+    ), patch.object(grant, "_frozen_bundle_id", return_value="tech.fiorilabs.openwhisper"), patch.object(
+        grant, "reset_stale_grant"
+    ) as reset:
+        dialog = setup.AccessibilityDialog()
+        actions = [dialog.recovery, dialog.repair_button, dialog.copy_fix_prompt_button]
+        assert all(action.isHidden() for action in actions)
+        dialog.help_button.click()
+        assert all(not action.isHidden() for action in actions)
+        trust.return_value = True
+        dialog.refresh_status()
+        assert all(action.isHidden() for action in actions)
+        assert dialog.open_button.isHidden() and dialog.help_button.isHidden()
+        reset.assert_not_called()
         dialog.close()
 
 

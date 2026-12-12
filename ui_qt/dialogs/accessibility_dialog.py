@@ -20,6 +20,23 @@ from ui_qt.widgets.wrapped_label import WrappedLabel
 logger = logging.getLogger(__name__)
 
 
+def paste_status(enabled: bool) -> tuple[bool, str]:
+    """Whether to offer setup and what to show beside the auto-paste switch."""
+    from services.input import hotkey_manager
+
+    if not enabled:
+        return False, "Insert the transcript into the active window."
+    if hotkey_manager.is_accessibility_trusted():
+        return False, "Accessibility enabled. Text goes to the app you're typing in."
+    return True, "Auto-paste needs Accessibility access. Use ⌘V to paste for now."
+
+
+def open_accessibility_pane() -> bool:
+    return QDesktopServices.openUrl(QUrl(
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+    ))
+
+
 class AccessibilityDialog(QDialog):
     def __init__(self, parent=None, lost=False):
         super().__init__(parent)
@@ -43,20 +60,18 @@ class AccessibilityDialog(QDialog):
             layout.addWidget(label)
             return label
 
-        if lost:
-            paragraph("Auto-paste needs Accessibility access again", "headerLabel")
-            paragraph(
-                "This copy no longer has access. This can happen after an update. "
-                "Turn on the app in Accessibility Settings. If the switch is already "
-                "on but access is not detected, use the recovery steps below. Until then, "
-                "paste copied text with ⌘V."
-            )
-        else:
-            paragraph("Paste transcriptions into the app you’re using", "headerLabel")
-            paragraph(
-                "Auto-paste needs Accessibility access. Recording and global hotkeys "
-                "work without it, and you can paste copied text with ⌘V."
-            )
+        self.heading = paragraph("", "headerLabel")
+        self._setup_title = (
+            "Auto-paste needs Accessibility access again" if lost
+            else "Paste transcriptions into the app you’re using"
+        )
+        self.explanation = paragraph(
+            "macOS can ask again after an update changes the app’s signature. "
+            "Allow this copy in Accessibility Settings. Until then, paste with ⌘V."
+            if lost else
+            "Auto-paste needs Accessibility access, separate from microphone access. "
+            "You can still record and paste copied text with ⌘V."
+        )
         self.bundle = accessibility_app_bundle()
         name = self.bundle.stem if self.bundle else "OpenWhisper"
         if self.bundle:
@@ -68,9 +83,9 @@ class AccessibilityDialog(QDialog):
         else:
             instructions = accessibility_permission_instructions()
         # Empty off macOS, where there is no Accessibility pane to describe.
-        paragraph(instructions).setVisible(bool(instructions))
+        self.instructions = paragraph(instructions)
         if self.bundle:
-            path_label = WrappedLabel(f"App to allow: {self.bundle}", break_long_words=True)
+            path_label = WrappedLabel(f"Running app: {self.bundle}", break_long_words=True)
             path_label.setObjectName("infoLabel")
             path_label.setTextFormat(Qt.TextFormat.PlainText)
             path_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -83,10 +98,10 @@ class AccessibilityDialog(QDialog):
             self.finder_button = neutral_button(Button("Show App in Finder"))
             self.finder_button.clicked.connect(self._reveal_app)
             helpers.addWidget(self.finder_button)
-        help_button = neutral_button(Button("Already enabled or missing from the list?"))
-        help_button.setCheckable(True)
-        help_button.setAutoDefault(False)
-        helpers.addWidget(help_button)
+        self.help_button = neutral_button(Button("Already enabled or missing from the list?"))
+        self.help_button.setCheckable(True)
+        self.help_button.setAutoDefault(False)
+        helpers.addWidget(self.help_button)
         helpers.addStretch()
         layout.addLayout(helpers)
         self.recovery = paragraph(
@@ -95,11 +110,8 @@ class AccessibilityDialog(QDialog):
             "with −, add this copy, and enable it. "
             "If access still isn’t detected, quit and reopen OpenWhisper."
         )
-        # When access was lost after an update, show recovery steps right away
-        # so the user doesn't waste time toggling a stale System Settings entry.
-        self.recovery.setVisible(bool(lost))
-        help_button.setChecked(bool(lost))
-        help_button.toggled.connect(self.recovery.setVisible)
+        self.help_button.setChecked(bool(lost))
+        self.help_button.toggled.connect(self._show_recovery)
         self.repair_button = neutral_button(Button("Repair old Accessibility entry…"))
         self.repair_button.setAutoDefault(False)
         self.repair_button.setToolTip(
@@ -107,7 +119,7 @@ class AccessibilityDialog(QDialog):
         )
         self.repair_button.clicked.connect(self._repair_access)
         # Never reset Python.app's grant for a development launch.
-        self.repair_button.setVisible(bool(accessibility_grant._frozen_bundle_id()))
+        self._can_repair = bool(accessibility_grant._frozen_bundle_id())
         recovery_actions = QHBoxLayout()
         recovery_actions.setSpacing(8)
         recovery_actions.addWidget(self.repair_button)
@@ -120,8 +132,8 @@ class AccessibilityDialog(QDialog):
         recovery_actions.addStretch()
         layout.addLayout(recovery_actions)
         self.status = paragraph("")
-        paragraph(
-            "We won’t ask again at launch. Set up auto-paste anytime in Settings → General.",
+        self.return_hint = paragraph(
+            "You can return to setup from Settings → Home → Set up auto-paste…",
             "infoLabel",
         )
 
@@ -134,7 +146,7 @@ class AccessibilityDialog(QDialog):
         self.done_button.clicked.connect(self.close)
         actions.addWidget(self.done_button)
         self.open_button = compact_primary_button(Button("Open Accessibility Settings"))
-        self.open_button.clicked.connect(self._open_settings)
+        self.open_button.clicked.connect(self.open_settings)
         actions.addWidget(self.open_button)
         layout.addLayout(actions)
         self.open_button.setDefault(True)
@@ -166,20 +178,38 @@ class AccessibilityDialog(QDialog):
         if trusted is not self._trusted:
             self._trusted = trusted
             accessibility_grant.remember_grant(trusted)
+            self.heading.setText("Accessibility enabled" if trusted else self._setup_title)
+            self.explanation.setVisible(not trusted)
+            self.instructions.setVisible(not trusted and bool(self.instructions.text()))
+            self.return_hint.setVisible(not trusted)
+            self.help_button.setVisible(not trusted)
+            self.open_button.setVisible(not trusted)
+            self._show_recovery(self.help_button.isChecked())
+            if trusted:
+                self.done_button.setDefault(True)
+            else:
+                self.open_button.setDefault(True)
         self.status.setText(
-            "Accessibility access is enabled. Permission setup is complete."
+            "Accessibility is enabled. Try dictating into a blank TextEdit document."
             if trusted else self._repair_status or "Access not detected yet. Clipboard paste is available."
         )
         self.done_button.setText("Done" if trusted else "Continue with clipboard")
         self.repair_button.setEnabled(not trusted and not self._stale_entry_cleared)
 
-    def _open_settings(self):
-        if not is_accessibility_trusted():
-            request_accessibility_trust()
-        opened = QDesktopServices.openUrl(QUrl(
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
-        ))
-        if not opened:
+    def _show_recovery(self, expanded):
+        visible = expanded and not self._trusted
+        self.recovery.setVisible(visible)
+        self.repair_button.setVisible(visible and self._can_repair)
+        if self.bundle:
+            self.copy_fix_prompt_button.setVisible(visible)
+
+    def open_settings(self):
+        """Request access only after an explicit click in setup."""
+        if is_accessibility_trusted():
+            self.refresh_status()
+            return
+        request_accessibility_trust()
+        if not open_accessibility_pane():
             self._repair_status = "Open System Settings → Privacy & Security → Accessibility."
             self.refresh_status()
 
@@ -198,7 +228,7 @@ class AccessibilityDialog(QDialog):
                 "Couldn’t remove the old entry. In Accessibility Settings, select "
                 "OpenWhisper, remove it with −, then use + to add this copy and enable it."
             )
-        self._open_settings()
+        self.open_settings()
         self.refresh_status()
 
     def _copy_fix_prompt(self):
