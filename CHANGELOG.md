@@ -12,6 +12,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 - **The Models & engines sidebar is wider and resizable.** Drag the divider to adjust the width of both **By Model** and **By Engine**. Long names wrap beside their download counts when space is tight.
 - **New website address.** OpenWhisper’s About dialog and Windows and Linux installers now link to [openwhisper.app](https://openwhisper.app/). The About dialog also links to the [user guides](https://openwhisper.app/docs/) and [GitHub repository](https://openwhisper.dev/).
 
+### Fixed
+
+- **Fixed a crash while quitting for a Mac update.** OpenWhisper now keeps Qt alive until the outgoing process finishes its shutdown steps.
+
 ## [2.9.12] - 2026-12-11
 
 ### Fixed

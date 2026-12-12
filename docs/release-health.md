@@ -123,6 +123,12 @@ and promote it later without rebuilding, as described in
 
 ## Shutdown limits
 
+When testing an in-place Mac update, check both processes. The outgoing
+app must exit without a crash report, and the new version must acknowledge
+startup. A successful install can still follow a crash during shutdown.
+Match the process ID and launch time against the update timeline because
+the app at the reported path may already have been replaced.
+
 There is no application-wide hard shutdown deadline. Isolated native inference
 and supported network workers have bounded cancellation, while cooperative
 history persistence and component filesystem operations can still await disk
