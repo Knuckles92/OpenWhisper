@@ -503,6 +503,27 @@ def test_before_cleanup_filters_receive_timings_until_text_changes(receiver):
     assert "segments" not in third
 
 
+@pytest.mark.parametrize("edit", [False, True])
+def test_leased_filter_gets_timings_only_if_saved_filter_kept_words(receiver, edit):
+    from transcriber.base import TimedSegment, TimedTranscript
+
+    text = TimedTranscript("Hello", (TimedSegment("Hello", 0.0, 0.5),))
+    receiver.answer("/saved", Answer(reply=reply_text(str.upper if edit else str)))
+    receiver.answer("/leased", Answer(body=b"{}"))
+    settings = settings_with(http_filter("saved", receiver.url("/saved")), leases_allowed=True)
+    filters.register_lease(receiver.url("/leased"), BEFORE_CLEANUP)
+    stage = filters.StageRun(BEFORE_CLEANUP, settings)
+    target = job()
+    saved = stage.saved(text, target)
+    stage.leased(saved.text, target)
+    first, second = (r.json() for r in receiver.requests)
+    if edit:
+        assert second["text"] == "HELLO"
+        assert "segments" not in second
+    else:
+        assert second["segments"] == first["segments"]
+
+
 def test_after_cleanup_does_not_expose_original_timings(receiver):
     from transcriber.base import TimedSegment, TimedTranscript
 

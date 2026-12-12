@@ -1,6 +1,6 @@
 """Base transcription backend interface."""
 from abc import ABC, abstractmethod
-from typing import Callable, Optional, NamedTuple
+from typing import Callable, NamedTuple, Optional
 
 
 class TimedSegment(NamedTuple):

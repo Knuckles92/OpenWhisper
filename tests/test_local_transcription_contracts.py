@@ -147,16 +147,18 @@ def test_worker_job_shows_the_split_a_backend_reports(tmp_path):
 
 
 def test_local_transcribe_preserves_segment_timings(backend):
+    import numpy as np
     from transcriber.base import TimedSegment, TimedTranscript
 
     info = SimpleNamespace(language="en", language_probability=1.0)
     backend.model.transcribe.return_value = (iter([
         SimpleNamespace(text="  hello\n", start=0.1, end=0.8),
-        SimpleNamespace(text=" world  ", start=3.0, end=4.2),
+        SimpleNamespace(text=" world  ", start=np.float32(3.0), end=4.2),
     ]), info)
     result = backend.transcribe("synthetic.wav")
     assert isinstance(result, TimedTranscript)
     assert result == "hello world"
+    assert type(result.segments[1].start_s) is float
     assert result.segments == (
         TimedSegment("hello", 0.1, 0.8),
         TimedSegment("world", 3.0, 4.2),
@@ -174,3 +176,17 @@ def test_local_transcribe_omits_incomplete_timings(backend):
     result = backend.transcribe("synthetic.wav")
     assert result == "hello world"
     assert not isinstance(result, TimedTranscript)
+
+
+@pytest.mark.parametrize("start,end", [
+    (True, 1), (0, False), (float("nan"), 1), (0, float("inf")),
+    (-1, 0), (1, 0), ("bad", 2), (0, None),
+])
+def test_invalid_timestamps_keep_the_original_words(backend, start, end):
+    backend.model.transcribe.return_value = (iter([
+        SimpleNamespace(text="hello", start=0, end=0.5),
+        SimpleNamespace(text="world", start=start, end=end),
+    ]), SimpleNamespace(language="en", language_probability=1.0))
+    result = backend.transcribe("synthetic.wav")
+    assert type(result) is str
+    assert result == "hello world"

@@ -121,6 +121,28 @@ def test_a_webhook_receives_the_completed_dictation(h, receiver, monkeypatch):
     assert got[0].json()["data"]["job_id"] == got[1].json()["data"]["job_id"] == job.id
 
 
+@pytest.mark.parametrize("cancel", [False, True])
+def test_timing_metadata_stays_out_of_history_and_default_paste(h, receiver, cancel):
+    from transcriber.base import TimedSegment, TimedTranscript
+
+    h.settings.values[SettingsKey.TRANSCRIPT_CLEANUP_ENABLED] = False
+    h.controller.current_backend.transcribe = lambda path: TimedTranscript(
+        "One. Two.", (TimedSegment("One.", 0.0, 1.0), TimedSegment("Two.", 5.0, 6.0)),
+    )
+    if cancel:
+        receiver.answer("/before", Answer(body=b'{"cancel": true}'))
+        add_filters(h, receiver, ("before_cleanup", "/before", {}))
+    dictate(h)
+    entry, = h.history.entries
+    assert type(entry["text"]) is str
+    assert entry["text"] == "One. Two."
+    if cancel:
+        h.paste.assert_not_called()
+    else:
+        assert h.ui.stages == ["One. Two."]
+        assert type(h.ui.stages[0]) is str
+
+
 def test_pause_formatting_works_without_ai_cleanup(h, receiver):
     from transcriber.base import TimedSegment, TimedTranscript
 

@@ -185,6 +185,11 @@ Request:
  "action_id": null, "text": "the words", "language": "en", "app": {"id": "…", "name": "…", "category": "…"}}
 ```
 
+The `app` field identifies the app in focus when recording started. It can
+be `null` if **Know which app I'm dictating into** is off or the app is
+unknown. Keep focus in your writing app until the paste finishes. Pasting
+a newline into a terminal can run a command.
+
 For a full local faster-whisper decode, a `before_cleanup` request may also
 contain `segments`, an array of objects with `text`, `start_s` and `end_s`
 (seconds from the recording start). Use adjacent segments to detect pauses.
@@ -199,6 +204,35 @@ most 5 s) and all the filters of a stage share 3 seconds; a filter that is
 slow, fails or answers badly keeps the words and publishes `filter.failed`.
 Filters apply to dictations and actions, never to Command Mode, transforms or
 file transcriptions.
+
+#### Start a paragraph after a pause
+
+To split a **single recording** at gaps of at least two seconds between
+speech segments, save this as `pause_paragraphs.py`. In **Settings →
+Automate → Hooks**, add a **Program** text filter, choose **Before AI
+cleanup**, select your Python 3 executable and enter the full script
+path as its only argument. Edit the app IDs for your writing apps.
+
+```python
+import json
+import sys
+
+req = json.load(sys.stdin.buffer)
+app_id = (req.get("app") or {}).get("id", "").lower()
+segments = req.get("segments") or []
+reply = {}
+apps = {"notepad.exe", "com.apple.textedit", "gedit"}
+if req["mode"] == "dictation" and app_id in apps and len(segments) > 1:
+    parts = [segments[0]["text"]]
+    for left, right in zip(segments, segments[1:]):
+        gap = right["start_s"] - left["end_s"]
+        parts.append(("\n\n" if gap >= 2.0 else " ") + right["text"])
+    reply["text"] = "".join(parts)
+print(json.dumps(reply))
+```
+
+This works with AI cleanup off. A pause inside a single segment does
+not create a break. Without timings the filter keeps the original text.
 
 ### Verifying signatures
 

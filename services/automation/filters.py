@@ -10,7 +10,8 @@ the user's (``FilterOutcome.program_changed``).
 
 Request: ``{"v":1,"stage","job_id","mode","action_id","text","language","app"}``
 as JSON (POSTed to an ``http`` filter; on stdin, with a newline, for a
-``program`` filter). Reply: ``{"text": "…"}`` replaces the text, ``{}``, an
+``program`` filter). Before cleanup, unchanged text may also carry timed
+``segments``. Reply: ``{"text": "…"}`` replaces the text, ``{}``, an
 empty body or HTTP 204 keeps it, ``{"cancel": true}`` delivers nothing (so
 does an empty ``text``). Anything else (an error, a timeout, a reply that
 isn't a JSON object or has the wrong types) keeps the text and publishes
@@ -564,9 +565,6 @@ class StageRun:
                 _skip_out_of_time(steps[index:], stage)
                 break
             request["text"] = current
-            # Timings refer to the original words, not a previous filter's edits.
-            if current != text:
-                request.pop("segments", None)
             body = json.dumps(request, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             verdict = _step_verdict(step, body, min(step.timeout_s, remaining), cancel)
             if verdict is _CANCELED:
@@ -576,7 +574,9 @@ class StageRun:
             elif verdict.kind == _CANCEL or (verdict.kind == _REPLACE and not verdict.text.strip()):
                 return FilterOutcome(current, canceled=True, changed=current != text,
                                      program_changed=current != users_text)
-            elif verdict.kind == _REPLACE:
+            elif verdict.kind == _REPLACE and verdict.text != current:
+                # Only an actual edit invalidates the original timings.
+                request.pop("segments", None)
                 current = verdict.text
                 if not step.leased:
                     users_text = current
