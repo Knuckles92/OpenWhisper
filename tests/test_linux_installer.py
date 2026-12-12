@@ -45,6 +45,7 @@ def test_pkginfo_template_has_native_runtime_dependencies():
     assert "pkgname = @PKGNAME@" in pkginfo
     assert "pkgbase = @PKGNAME@" in pkginfo
     assert "pkgver = @VERSION@-1" in pkginfo
+    assert "url = https://openwhisper.app" in pkginfo.splitlines()
     assert "conflict = @CONFLICT@" in pkginfo
     assert "replaces = @CONFLICT@" in pkginfo
     assert "builddate = @BUILDDATE@" in pkginfo
@@ -76,6 +77,7 @@ def test_control_template_has_native_runtime_dependencies():
     control = (LINUX_INSTALLER / "control.in").read_text(encoding="utf-8")
     assert "Package: @PACKAGE@" in control
     assert "Version: @VERSION@" in control
+    assert "Homepage: https://openwhisper.app" in control.splitlines()
     assert "Architecture: @ARCHITECTURE@" in control
     assert "Conflicts: @CONFLICTS@" in control
     assert "Replaces: @REPLACES@" in control

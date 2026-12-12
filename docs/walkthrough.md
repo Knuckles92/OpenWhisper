@@ -5,6 +5,9 @@ your words with each screenshot right after what you said about it, ready
 to share with an agent. Outside a walkthrough the same screenshot
 tool copies a single annotated screenshot.
 
+[Watch the 40-second demo](https://openwhisper.app/#walkthroughs) or follow
+the [step-by-step guide](https://openwhisper.app/docs/walkthroughs/).
+
 Code: `services/runtime/walkthrough.py` (what each shortcut press does),
 `services/runtime/transcription.py` (the `walkthrough` job),
 `services/walkthrough/` (`session`, `sections`, `finish`, `document`,
