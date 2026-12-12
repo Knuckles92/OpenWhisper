@@ -3236,8 +3236,9 @@ class UIController(QObject):
             "&bull; Cool waveform visualizations<br>"
             "&bull; Auto-pastes text for you<br>"
             "&bull; Runs in the background</p>"
-            '<p>Website: <a href="https://openwhisper.fiorilabs.tech/">'
-            "openwhisper.fiorilabs.tech</a><br>"
+            '<p><a href="https://openwhisper.app/">openwhisper.app</a> · '
+            '<a href="https://openwhisper.app/docs/">Documentation</a> · '
+            '<a href="https://openwhisper.dev/">GitHub</a><br>'
             "Open source and free to use.</p>"
         )
 
