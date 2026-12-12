@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import time
+from concurrent.futures import CancelledError
 from typing import Any, Dict, Optional
 
 from config import config
@@ -60,6 +61,7 @@ from services.runtime.state import (
 logger = logging.getLogger(__name__)
 
 EMPTY_ASR_MESSAGE = "No speech detected (empty after VAD)"
+TRANSCRIPTION_RETRY_DELAYS_S = (1.0, 2.0, 4.0)
 REMOTE_RECOVERY_DELAYS_S = (0.0, 1.0, 2.0)
 REMOTE_RECOVERY_WAIT_S = 12.0
 #: How the overlay, the status line and History name a walkthrough.
@@ -74,6 +76,26 @@ def _start_failure_message(exc: Exception) -> str:
     if isinstance(exc, EngineNotReadyError):
         return str(exc)
     return f"Failed to process audio: {exc}"
+
+
+def _retryable_decode_error(exc: Exception) -> bool:
+    """Skip permanent failures and waits the backend has already exhausted."""
+    from services.remote_asr.client import RemoteRequestError
+
+    if isinstance(exc, (CancelledError, CommandRefused, EngineNotReadyError, FileNotFoundError,
+                        PermissionError, ValueError, TypeError)):
+        return False
+    if str(exc).casefold() in ("transcription canceled", "transcription cancelled"):
+        return False
+    if isinstance(exc, RemoteRequestError) and exc.code in ("bad_request", "forbidden", "unsupported"):
+        return False
+    # The remote backend already waited for room on a busy host.
+    if isinstance(exc.__cause__, RemoteRequestError) and exc.__cause__.code == "busy":
+        return False
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and 400 <= status < 500:
+        return status in (408, 409, 429)
+    return True
 
 
 def _reads_selection(action) -> bool:
@@ -1145,13 +1167,17 @@ class TranscriptionRuntime:
             logger.error("Failed to start transcription: %s", exc, exc_info=True)
             self.controller.transcription_failed.emit(_start_failure_message(exc))
 
+    def _prepare_recording_retry(self) -> None:
+        # Focus may move while we wait. Leave recovered text ready to copy.
+        if self._deliver_to_clipboard:
+            self._deliver_to_clipboard = False
+            self.controller.ui_controller.discard_clipboard_prefetch()
+
     def _retry_remote_for_recording(self, backend) -> None:
         """Join the controller's reconnects for a bounded time before decoding."""
         if backend.link().state == "unpaired":
             raise EngineNotReadyError(backend.device_info)
-        # Focus may move while the engine is down.
-        self._deliver_to_clipboard = False
-        self.controller.ui_controller.discard_clipboard_prefetch()
+        self._prepare_recording_retry()
         deadline = time.monotonic() + REMOTE_RECOVERY_WAIT_S
         attempts = 0
         for delay in REMOTE_RECOVERY_DELAYS_S:
@@ -1904,23 +1930,41 @@ class TranscriptionRuntime:
             self._state.remote_timing = backend.timing_since(mark)
         return result
 
-    def _decode_and_complete(self, backend, audio_path: str, recognition, job):
-        """Decode one recording or file and finish its text; ``(text, raw_text, info)``."""
-        from services.remote_asr.client import RemoteDecodeNotStarted
-
+    def _decode_audio(self, backend, audio_path: str, recognition, job) -> str:
+        """Only retry speech recognition, before cleanup or delivery can run."""
         def decode():
             return recognition_context.transcribe(self._incremental, backend, audio_path, recognition)
 
-        try:
-            raw = self._timed_decode(backend, decode)
-        except RemoteDecodeNotStarted:
-            has_saved_audio = self._state.audio_path or self._retry_entry_id
-            if not has_saved_audio or (job is not None and job.mode != JobMode.DICTATION):
-                raise
-            self._retry_remote_for_recording(backend)
+        has_saved_audio = self._state.audio_path or self._retry_entry_id
+        if not has_saved_audio or (job is not None and job.mode != JobMode.DICTATION):
+            return self._timed_decode(backend, decode)
+
+        delays = TRANSCRIPTION_RETRY_DELAYS_S
+        for attempt, delay in enumerate(delays, 1):
+            try:
+                return self._timed_decode(backend, decode)
+            except Exception as exc:
+                self._raise_if_canceled()
+                if not _retryable_decode_error(exc):
+                    raise
+                logger.warning("Recording decode failed (%s), retrying in %s s", type(exc).__name__, delay)
+
+            self._prepare_recording_retry()
+            progress = f"Retrying transcription ({attempt}/{len(delays)})..."
+            self.controller.transcription_retry_progress.emit(progress)
+            self.controller.status_update.emit(progress)
+            self._cancel_requested.wait(delay)
             self._raise_if_canceled()
+            if getattr(backend, "is_remote", False) is True and not backend.is_available():
+                self._retry_remote_for_recording(backend)
+                self._raise_if_canceled()
             self._announce_transcription(backend, audio_path)
-            raw = self._timed_decode(backend, decode)
+            self._raise_if_canceled()
+        return self._timed_decode(backend, decode)
+
+    def _decode_and_complete(self, backend, audio_path: str, recognition, job):
+        """Decode one recording or file and finish its text; ``(text, raw_text, info)``."""
+        raw = self._decode_audio(backend, audio_path, recognition, job)
         self._complete_preview_fallback(audio_path, raw)
         self._raise_if_canceled()
         if job is not None and job.mode in (JobMode.COMMAND, JobMode.TRANSFORM):
