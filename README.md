@@ -2,7 +2,17 @@
 
 A desktop app for dictation, audio-file transcription, and meeting notes on Windows, macOS, and Linux. Transcribe with local speech models, a speech server you run, or a cloud API, then optionally use AI, including models you run yourself, to clean up the text.
 
-[Website](https://openwhisper.fiorilabs.tech/) · [Download](https://github.com/Knuckles92/OpenWhisper/releases/latest) · [Run from source](#run-from-source) · [Install](#install) · [Changelog](CHANGELOG.md)
+[Website](https://openwhisper.fiorilabs.tech/) · [Watch walkthrough](https://openwhisper.fiorilabs.tech/#walkthroughs) · [Download](https://github.com/Knuckles92/OpenWhisper/releases/latest) · [Run&nbsp;from&nbsp;source](#run-from-source) · [Install](#install) · [Changelog](CHANGELOG.md)
+
+<p align="center">
+  <a href="https://openwhisper.fiorilabs.tech/#walkthroughs">
+    <img width="724" alt="An arrow points to the wrong print size in a shopping cart" src="docs/screenshots/walkthrough-promo-poster.jpg" />
+    <br />
+    <strong>▶ Watch the 40-second demo</strong>
+  </a>
+  <br />
+  Turn a spoken bug report and annotated screenshots into one PDF for your coding agent.
+</p>
 
 Use a [packaged release](#install) with bundled Python and dependencies, or [run from source](#run-from-source) with uv.
 
@@ -23,7 +33,7 @@ Use a [packaged release](#install) with bundled Python and dependencies, or [run
 ## What it does
 
 - **Dictation:** Record from any app with a global hotkey, see a live preview on supported engines, and paste the result into the active window.
-- **Walkthroughs:** Talk through a task while keeping screenshots, then get a PDF, Word and Markdown document with each screenshot after the words that describe it, ready to paste into a coding agent. Review and correct saved walkthroughs, or have your own agent write one up. Windows, macOS, and Linux (X11, Hyprland); see the [Walkthrough guide](docs/walkthrough.md).
+- **Walkthroughs:** Annotate screenshots as you talk through a task. OpenWhisper pairs each screenshot with the words that describe it. Review and edit the result or ask your agent to write it up, then share it as a PDF, Word document, or Markdown file. Available on Windows, macOS, and Linux (X11 and Hyprland). See the [Walkthrough guide](docs/walkthrough.md).
 - **Audio files:** Transcribe one file or a queue, keep results separate or combine them, and copy the output when ready.
 - **Meetings:** Capture microphone and system audio, follow the live transcript and notes in the app or in an optional browser dashboard, review searchable transcripts and AI insights, play recordings, and export. Available on Windows and macOS 13+; Linux system audio is a [preview](docs/linux-system-audio.md).
 - **AI cleanup:** Choose Light, Medium, or High cleanup, which handles spoken corrections and lists, then apply spelling and style rules or reusable [cleanup profiles](docs/cleanup-profiles.md), with separate text-model choices for dictation and meetings.
