@@ -2,17 +2,7 @@
 
 A desktop app for dictation, audio-file transcription, and meeting notes on Windows, macOS, and Linux. Transcribe with local speech models, a speech server you run, or a cloud API, then optionally use AI, including models you run yourself, to clean up the text.
 
-[Website](https://openwhisper.fiorilabs.tech/) · [Watch walkthrough](https://openwhisper.fiorilabs.tech/#walkthroughs) · [Download](https://github.com/Knuckles92/OpenWhisper/releases/latest) · [Run&nbsp;from&nbsp;source](#run-from-source) · [Install](#install) · [Changelog](CHANGELOG.md)
-
-<p align="center">
-  <a href="https://openwhisper.fiorilabs.tech/#walkthroughs">
-    <img width="724" alt="An arrow points to the wrong print size in a shopping cart" src="docs/screenshots/walkthrough-promo-poster.jpg" />
-    <br />
-    <strong>▶ Watch the 40-second demo</strong>
-  </a>
-  <br />
-  Turn a spoken bug report and annotated screenshots into one PDF for your coding agent.
-</p>
+[Website](https://openwhisper.fiorilabs.tech/) · [Download](https://github.com/Knuckles92/OpenWhisper/releases/latest) · [Run&nbsp;from&nbsp;source](#run-from-source) · [Install](#install) · [Watch walkthrough](https://openwhisper.fiorilabs.tech/#walkthroughs) · [Changelog](CHANGELOG.md)
 
 Use a [packaged release](#install) with bundled Python and dependencies, or [run from source](#run-from-source) with uv.
 
@@ -33,7 +23,7 @@ Use a [packaged release](#install) with bundled Python and dependencies, or [run
 ## What it does
 
 - **Dictation:** Record from any app with a global hotkey, see a live preview on supported engines, and paste the result into the active window.
-- **Walkthroughs:** Annotate screenshots as you talk through a task. OpenWhisper pairs each screenshot with the words that describe it. Review and edit the result or ask your agent to write it up, then share it as a PDF, Word document, or Markdown file. Available on Windows, macOS, and Linux (X11 and Hyprland). See the [Walkthrough guide](docs/walkthrough.md).
+- **Walkthroughs:** Mark up screenshots as you explain a bug or task. Review the transcript alongside each screenshot, then press `Ctrl+Shift+F12` to paste the latest PDF and instructions into your coding agent’s chat. You choose when to send. OpenWhisper also saves Word and Markdown copies. Available on Windows, macOS, and Linux (X11 and Hyprland). See the [Walkthrough guide](docs/walkthrough.md).
 - **Audio files:** Transcribe one file or a queue, keep results separate or combine them, and copy the output when ready.
 - **Meetings:** Capture microphone and system audio, follow the live transcript and notes in the app or in an optional browser dashboard, review searchable transcripts and AI insights, play recordings, and export. Available on Windows and macOS 13+; Linux system audio is a [preview](docs/linux-system-audio.md).
 - **AI cleanup:** Choose Light, Medium, or High cleanup, which handles spoken corrections and lists, then apply spelling and style rules or reusable [cleanup profiles](docs/cleanup-profiles.md), with separate text-model choices for dictation and meetings.
@@ -46,6 +36,14 @@ Use a [packaged release](#install) with bundled Python and dependencies, or [run
 - **Actions and automation:** Send what you say to a new Claude or ChatGPT chat, your coding agent, a running Claude Code session, a webhook or a program, with a shortcut or by naming it ("Claude, …"). Follow live events, run actions and change dictated text from your own tools over a local API, webhooks and MCP. See [Actions, live events and hooks](docs/automation.md).
 
 The app also includes microphone selection, a system tray where available, and dark, light, or system-matched themes.
+
+<p align="center">
+  <a href="https://openwhisper.fiorilabs.tech/#walkthroughs">
+    <img width="560" alt="An arrow points to the wrong print size in a shopping cart" src="docs/screenshots/walkthrough-promo-poster.jpg" />
+    <br />
+    <strong>▶ Watch how to share a bug report (0:40)</strong>
+  </a>
+</p>
 
 ## Install
 
