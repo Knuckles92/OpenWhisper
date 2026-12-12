@@ -223,12 +223,19 @@ class TestRouting:
                 assert "needs Accessibility" in home.paste_description.text()
                 trusted.return_value = True
                 home._accessibility_timer.timeout.emit()
-                assert "needs Accessibility" not in home.paste_description.text()
+                assert "Accessibility enabled" in home.paste_description.text()
                 assert home.accessibility_button.isHidden()
+                with patch("ui_qt.dialogs.accessibility_dialog.open_accessibility_pane") as pane:
+                    dialog._open_accessibility_setup()
+                    pane.assert_called_once()
                 trusted.return_value = False
                 home._accessibility_timer.timeout.emit()
                 assert not home.accessibility_button.isHidden()
                 assert "needs Accessibility" in home.paste_description.text()
+                home.controls[SettingsKey.AUTO_PASTE].click()
+                home._accessibility_timer.timeout.emit()
+                assert home.accessibility_button.isHidden()
+                assert "Accessibility" not in home.paste_description.text()
                 dialog.hide()
                 assert not home._accessibility_timer.isActive()
             finally:

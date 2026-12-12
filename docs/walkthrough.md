@@ -5,6 +5,9 @@ your words with each screenshot right after what you said about it, ready
 to share with an agent. Outside a walkthrough the same screenshot
 tool copies a single annotated screenshot.
 
+[Watch the 40-second demo](https://openwhisper.app/#walkthroughs) or follow
+the [step-by-step guide](https://openwhisper.app/docs/walkthroughs/).
+
 Code: `services/runtime/walkthrough.py` (what each shortcut press does),
 `services/runtime/transcription.py` (the `walkthrough` job),
 `services/walkthrough/` (`session`, `sections`, `finish`, `document`,
@@ -596,9 +599,9 @@ PDF-then-instructions paste.
   If the switch is already on, fully quit OpenWhisper and launch it again.
   If this persists after an update, remove OpenWhisper from the permission
   list with **−**, add the updated `/Applications/OpenWhisper.app` with **+**,
-  enable it, and reopen the app. Ad-hoc signed builds can lose their grant
-  when updated, even while the old entry remains enabled; releases signed
-  with a stable Developer ID identity avoid that particular cause of resets.
+  enable it, and reopen the app. When upgrading from an older ad-hoc build
+  to a Developer ID release (2.9.11 or later), macOS may still show the old
+  entry as enabled. Later updates with the same identity should retain access.
   See [Apple's explanation of signing and capture permissions](https://developer.apple.com/forums/thread/819406).
   Manual Snap briefly hides the recording
   overlay and walkthrough column while capturing, then restores them while

@@ -2,7 +2,7 @@
 
 A desktop app for dictation, audio-file transcription, and meeting notes on Windows, macOS, and Linux. Transcribe with local speech models, a speech server you run, or a cloud API, then optionally use AI, including models you run yourself, to clean up the text.
 
-[Website](https://openwhisper.fiorilabs.tech/) · [Download](https://github.com/Knuckles92/OpenWhisper/releases/latest) · [Run from source](#run-from-source) · [Install](#install) · [Changelog](CHANGELOG.md)
+[Website](https://openwhisper.app/) · [Docs](https://openwhisper.app/docs/) · [Download](https://github.com/Knuckles92/OpenWhisper/releases/latest) · [Run&nbsp;from&nbsp;source](#run-from-source) · [Install](#install) · [Watch walkthrough](https://openwhisper.app/#walkthroughs) · [Changelog](CHANGELOG.md)
 
 Use a [packaged release](#install) with bundled Python and dependencies, or [run from source](#run-from-source) with uv.
 
@@ -23,7 +23,7 @@ Use a [packaged release](#install) with bundled Python and dependencies, or [run
 ## What it does
 
 - **Dictation:** Record from any app with a global hotkey, see a live preview on supported engines, and paste the result into the active window.
-- **Walkthroughs:** Talk through a task while keeping screenshots, then get a PDF, Word and Markdown document with each screenshot after the words that describe it, ready to paste into a coding agent. Review and correct saved walkthroughs, or have your own agent write one up. Windows, macOS, and Linux (X11, Hyprland); see the [Walkthrough guide](docs/walkthrough.md).
+- **Walkthroughs:** Mark up screenshots as you explain a bug or task. Review the transcript alongside each screenshot, then press `Ctrl+Shift+F12` to paste the latest PDF and instructions into your coding agent’s chat. You choose when to send. OpenWhisper also saves Word and Markdown copies. Available on Windows, macOS, and Linux (X11 and Hyprland). See the [Walkthrough guide](docs/walkthrough.md).
 - **Audio files:** Transcribe one file or a queue, keep results separate or combine them, and copy the output when ready.
 - **Meetings:** Capture microphone and system audio, follow the live transcript and notes in the app or in an optional browser dashboard, review searchable transcripts and AI insights, play recordings, and export. Available on Windows and macOS 13+; Linux system audio is a [preview](docs/linux-system-audio.md).
 - **AI cleanup:** Choose Light, Medium, or High cleanup, which handles spoken corrections and lists, then apply spelling and style rules or reusable [cleanup profiles](docs/cleanup-profiles.md), with separate text-model choices for dictation and meetings.
@@ -37,6 +37,14 @@ Use a [packaged release](#install) with bundled Python and dependencies, or [run
 
 The app also includes microphone selection, a system tray where available, and dark, light, or system-matched themes.
 
+<p align="center">
+  <a href="https://openwhisper.app/#walkthroughs">
+    <img width="560" alt="An arrow points to the wrong print size in a shopping cart" src="docs/screenshots/walkthrough-promo-poster.jpg" />
+    <br />
+    <strong>▶ Watch how to share a bug report (0:40)</strong>
+  </a>
+</p>
+
 ## Install
 
 Download the package for your platform from [Releases](https://github.com/Knuckles92/OpenWhisper/releases/latest). Native packages include Python, the app dependencies, and (on Windows x64 and Linux x86_64) the `transcribe.cpp` speech runtime. Choose the **All-in-One** (`OpenWhisper-AllInOne-*`) installer on Windows or Linux to also bundle the compact English **Parakeet TDT-CTC 110M** model (~135 MB) so offline dictation, live preview, and meetings work right out of the box with no extra download.
@@ -46,7 +54,7 @@ See the [code signing policy](#code-signing-policy) for how releases are built a
 | Platform | Install |
 | --- | --- |
 | Windows | Run `OpenWhisper-Setup-<version>.exe` (slim; downloads your speech model on first use) or `OpenWhisper-AllInOne-Setup-<version>.exe` (ready offline out of the box). Both install per-user without admin rights and upgrade in place. |
-| macOS | Open the `.dmg` and drag OpenWhisper into Applications. Requires Apple Silicon and macOS 14+. Unless a release says it is notarized, approve first launch in **Privacy & Security → Open Anyway**. Intel Macs run [from source](#run-from-source). |
+| macOS | Open the `.dmg` and drag OpenWhisper into Applications. Requires Apple Silicon and macOS 14+. Starting with 2.9.11, both the full app and the Client are signed with Developer ID and notarized by Apple. Intel Macs run [from source](#run-from-source). |
 | Linux | Install the `.deb` on Debian 12+ / Ubuntu 22.04+, or `.pkg.tar.zst` on Arch-compatible distributions (`OpenWhisper-*` slim or `OpenWhisper-AllInOne-*` with the bundled English model). Both packages require x86_64. |
 
 On Linux, use the matching command, replacing `<version>` with your download's version:
@@ -63,17 +71,21 @@ Downloads include `SHA256SUMS.txt` for verification. Compare your file's hash us
 
 ### macOS permissions
 
+If you upgraded from an older build, macOS may ask for permissions again when it first sees the new signature. If recording and auto-paste work, no action is needed. Future updates signed by the same developer should retain your permissions.
+
 In **System Settings → Privacy & Security**, allow **Microphone** for recording, **Screen & System Audio Recording** for meeting audio and walkthrough screenshots, and **Accessibility** for auto-paste and the optional **Read text near the cursor**. On macOS 14.2 or later, meeting audio needs only **System Audio Recording Only**. You can copy transcripts without Accessibility.
 
-**Settings → Home → Set up auto-paste…** shows which app to allow and checks access automatically. If an old entry is enabled but access is still missing, choose **Repair old Accessibility entry…**, then enable the current app in macOS Settings. See [macOS auto-paste setup and recovery](docs/macos-accessibility.md).
+**Recording works but your words only reach the clipboard?** Check **Settings → Home → Paste text automatically**. In Guided setup, choose **Enable Accessibility**, or go to **Settings → Home → Set up auto-paste…**. Allow the running copy of OpenWhisper. If its switch is already on but setup still reports missing access, expand **Already enabled or missing from the list?** and choose **Repair old Accessibility entry…**. Enable the current app again, then try dictating into TextEdit. See [macOS auto-paste setup and recovery](docs/macos-accessibility.md).
 
-When macOS asks whether OpenWhisper may use your **login** Keychain (to read saved API keys, the MCP token, or a remote engine's connection key), enter your Mac password and choose **Always Allow**. **Allow** works for that one read only, so macOS asks again at every launch. Builds that aren't notarized may ask once more after an update.
+If the app you installed asks to read a saved credential from your **login** Keychain, **Allow** grants access once and **Always Allow** remembers your choice for that item. You may see this prompt again when moving to the new signing identity. Keychain access is separate from Accessibility.
 
 ## Run from source
 
 Use **Git** and **uv** for the default source setup on Windows, Apple Silicon Macs running macOS 14 or later, and Linux. On Intel Macs and older macOS versions, follow [setup with pip](CONTRIBUTING.md#setup-with-pip) so pip can select compatible dependency versions.
 
 ### One-time setup
+
+You can open the GitHub repository at [openwhisper.dev](https://openwhisper.dev/).
 
 [Install uv](https://docs.astral.sh/uv/getting-started/installation/), then open a new terminal and run these commands:
 

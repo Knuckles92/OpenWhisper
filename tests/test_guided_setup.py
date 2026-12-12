@@ -108,6 +108,8 @@ def test_speech_status_counts_a_missing_runtime_as_not_downloaded():
 
 @pytest.fixture
 def make_setup(tmp_path, monkeypatch):
+    # The runner's own Accessibility grant must not decide setup readiness.
+    monkeypatch.setattr("services.input.hotkey_manager.is_accessibility_trusted", lambda: True)
     store = SettingsManager(str(tmp_path / "settings.json"))
     for module in (
         settings_dialog,
@@ -512,6 +514,46 @@ def test_ready_page_explains_where_the_try_it_text_goes(make_setup, paste, copy,
     assert expected in setup.try_note.text()
 
 
+def test_mac_paste_setup_follows_live_permission_through_try_it(make_setup, monkeypatch):
+    setup, _, _ = make_setup({SettingsKey.AUTO_PASTE: True, SettingsKey.COPY_CLIPBOARD: False})
+    setup.show()
+    monkeypatch.setattr(setup_ui, "sys", SimpleNamespace(platform="darwin"))
+    trust = MagicMock(return_value=False)
+    monkeypatch.setattr("services.input.hotkey_manager.is_accessibility_trusted", trust)
+    with patch("ui_qt.dialogs.accessibility_dialog.show_accessibility_setup") as open_setup:
+        setup.show_page(setup_ui.OUTPUT)
+        assert "Accessibility" in setup.paste_detail.text()
+        assert setup.output_access.isVisible()
+        open_setup.assert_not_called()
+        setup.output_access.click()
+        open_setup.assert_called_once_with(setup)
+        open_setup.return_value.open_settings.assert_called_once()
+        setup.show_page(setup_ui.READY)
+        assert setup.ready_access.isVisible()
+        assert "Accessibility" in setup.ready_lede.text()
+        assert "⌘V" in setup.try_note.text()
+        setup.dictation_received("sample")
+        setup._try_fill_timer.timeout.emit()
+        assert "⌘V" in setup.try_note.text()
+        assert "is set up" not in setup.try_note.text()
+        trust.return_value = True
+        setup.refresh()
+        assert setup.ready_access.isHidden() and setup.output_access.isHidden()
+        assert "Accessibility enabled" in setup.paste_detail.text()
+        assert "Accessibility" not in setup.ready_lede.text()
+        assert open_setup.call_count == 1
+
+
+def test_mac_manual_paste_does_not_request_access(make_setup, monkeypatch):
+    setup, _, _ = make_setup({SettingsKey.AUTO_PASTE: False, SettingsKey.COPY_CLIPBOARD: True})
+    monkeypatch.setattr(setup_ui, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr("services.input.hotkey_manager.is_accessibility_trusted", lambda: False)
+    setup.show_page(setup_ui.READY)
+    assert setup.ready_access.isHidden() and setup.output_access.isHidden()
+    assert "⌘V" in setup.try_note.text()
+    assert "Accessibility" not in setup.ready_lede.text()
+
+
 def test_closing_a_finished_setup_keeps_it_completed(make_setup):
     setup, _, store = make_setup()
     setup.show()
@@ -646,6 +688,32 @@ def test_microphone_test_reports_silence_and_a_microphone_that_will_not_open(mak
     assert "Device unavailable" in setup.mic_check.status.text()
     assert setup.mic_test_button.text() == "Test"
     assert not setup.mic_check.running
+
+
+def test_mac_mic_permission_link_only_after_a_problem(monkeypatch, qapp):
+    from ui_qt.widgets import microphone_check
+
+    monkeypatch.setattr(microphone_check, "sys", SimpleNamespace(platform="darwin"))
+    mic = _Microphone(starts=False)
+    check = microphone_check.MicrophoneCheck(lambda: mic)
+    with patch.object(microphone_check.QDesktopServices, "openUrl") as opened:
+        assert not check.start()
+        assert "Device unavailable" in check.status.text()
+        assert "Privacy & Security → Microphone" in check.status.text()
+        assert not check.settings_button.isHidden()
+        opened.assert_not_called()
+        check.settings_button.click()
+        assert opened.call_args.args[0].toString().endswith("?Privacy_Microphone")
+        mic = _Microphone()
+        assert check.start()
+        assert check.settings_button.isHidden()
+        check._quiet_timer.timeout.emit()
+        assert not check.settings_button.isHidden()
+        mic.heard(0.08)
+        assert check.settings_button.isHidden()
+        check.stop()
+        assert opened.call_count == 1
+    check.close()
 
 
 def test_press_or_hold_saves_through_settings_and_restores_a_failed_save(make_setup):

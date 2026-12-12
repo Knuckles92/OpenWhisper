@@ -2968,8 +2968,7 @@ class TranscriptionRuntime:
                     "Auto-paste skipped: macOS Accessibility permission not granted."
                 )
                 _status(
-                    "Copied to clipboard — press Cmd+V "
-                    "(enable Accessibility to auto-paste)"
+                    "Copied to clipboard (⌘V). Set up Accessibility in Settings → Home."
                 )
             else:
                 _status("Transcription complete (copy failed)")

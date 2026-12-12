@@ -89,6 +89,11 @@ class TabbedContentWidget(QWidget):
 
         layout.addWidget(tab_container)
 
+        if sys.platform == "darwin" and getattr(sys, "frozen", False):
+            from ui_qt.widgets.macos_signing_notice import MacSigningNotice
+
+            layout.addWidget(MacSigningNotice())
+
         self.stack = QStackedWidget()
         self.stack.setObjectName("contentStack")
         layout.addWidget(self.stack, stretch=1)

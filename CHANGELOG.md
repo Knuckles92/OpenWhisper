@@ -10,8 +10,26 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 ### Changed
 
 - **The Models & engines sidebar is wider and resizable.** Drag the divider to adjust the width of both **By Model** and **By Engine**. Long names wrap beside their download counts when space is tight.
+- **New website address.** OpenWhisper’s About dialog and Windows and Linux installers now link to [openwhisper.app](https://openwhisper.app/). The About dialog also links to the [user guides](https://openwhisper.app/docs/) and [GitHub repository](https://openwhisper.dev/).
+
+## [2.9.12] - 2026-12-11
+
+### Fixed
+
+- **Mac setup now checks Accessibility before promising auto-paste.** Open Accessibility settings directly from Guided setup, or use the signing notice to restore access after an update. If the microphone test fails or stays silent, you can open Microphone settings from the test.
+- **Mac auto-paste repair now helps you add the right copy.** If OpenWhisper disappears from Accessibility after repair, use the new steps and **Copy App Path** to select the running app, even when several copies are installed.
+
+## [2.9.11] - 2026-12-11
+
+### Changed
+
+- **OpenWhisper for Mac is now signed with Developer ID and notarized by Apple.** This update may prompt you to grant permissions again. If recording or auto-paste stops working, check **System Settings → Privacy & Security → Microphone** or **Accessibility**. If everything works, no action is needed. Future updates signed by the same developer should keep your permissions.
 - **The tray Launcher puts recording and meeting controls in one place.** Start or stop dictation, finish a walkthrough, or pause and resume a meeting from the main button. End meeting stays separate and asks for confirmation. On Linux desktops that draw their own tray menus, choose **Open Launcher** to see the new layout.
 - **Faster Quick Record with the Remote engine** — the microphone opens while OpenWhisper contacts the paired computer. Audio stays local until the host accepts. If it declines or times out, finish recording and retry the dictation from History.
+
+### Fixed
+
+- Fixed a crash that could occur when the tray Launcher refreshed after you showed or hid the main window.
 
 ## [2.9.10] - 2026-12-11
 
@@ -1353,7 +1371,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 - **Windows Installer** - First binary distribution. `OpenWhisper-Setup-2.0.0.exe` installs per-user to `%LOCALAPPDATA%\Programs\OpenWhisper` with no admin rights and no UAC prompt; Start Menu, optional desktop, and optional sign-in-startup shortcuts; proper Add/Remove Programs registration. Built with PyInstaller (onedir) plus Inno Setup via `scripts\build_installer.ps1`. Not yet code-signed, so SmartScreen warns on first run
 - **Downloadable Components** - Optional add-ons are fetched on demand instead of shipping in the installer, keeping the download near 135 MB rather than over 1 GB. **GPU Acceleration** (NVIDIA cuBLAS + cuDNN, ~2 GB) is the first component, installed from *Manage models → Components* with determinate progress, cancel, and removal. Downloads resume from a partial file, verify SHA-256 before use, and are committed with two atomic renames so an interruption leaves either the old install or the new one — never a mixture. Components live in `%LOCALAPPDATA%\OpenWhisper\components`, outside the install directory, so upgrading the app does not delete them
 - **Application Icon** - A real multi-resolution icon (16-256 px) for the executable, taskbar, window, and system tray, rendered from the same microphone mark as the loading screen. Small sizes use a simplified solid glyph so the shape still reads at 16 px. Regenerate with `python scripts/generate_icon.py`
-- **Project website** - [openwhisper.fiorilabs.tech](https://openwhisper.fiorilabs.tech/)
+- **Project website** - [openwhisper.app](https://openwhisper.app/)
 - **Model Technical Profiles** - Model Manager tiles now open bundled, offline technical profiles with model origin, practical guidance, specifications, limitations, and explicit links to the conversion and upstream model pages
 - **Explicit Hugging Face Download Consent** - Model loading is now cache-first: cached models always load locally with zero network checks. A missing model triggers a consent dialog (Download once / Always allow / Cancel) governed by a three-value policy in Settings → Advanced (`ask`/`always`/`never`). The legacy fully-offline toggle migrates automatically (`true`→`never`, otherwise `ask`); `HF_HUB_OFFLINE=1` in the environment remains a hard override that disables downloads entirely
 - **Fully Offline Setting** - Settings → Advanced toggle to skip HuggingFace Hub metadata checks on startup (same effect as `HF_HUB_OFFLINE=1`, without needing an environment variable); superseded in this cycle by the download-consent policy above
