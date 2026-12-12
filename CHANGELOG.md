@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Fixed
+
+- **Fixed a crash while quitting for a Mac update.** OpenWhisper now keeps Qt alive until the outgoing process finishes its shutdown steps.
+
 ## [2.9.12] - 2026-12-11
 
 ### Fixed
