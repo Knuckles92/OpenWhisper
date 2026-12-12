@@ -263,9 +263,11 @@ class ModelRowWidget(DownloadRow):
         self.usage_label = QLabel("")
         self.usage_label.setObjectName("modelRowUsage")
         self.usage_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.usage_label.setFixedHeight(22)
+        # A long usage chip must not push every row's actions out of the viewport.
+        self.usage_label.setWordWrap(True)
+        self.usage_label.setMinimumHeight(22)
         self.usage_label.setVisible(False)
-        layout.addWidget(self.usage_label)
+        layout.addWidget(self.usage_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.badge = QLabel("")
         self.badge.setObjectName("modelRowBadge")
@@ -275,7 +277,7 @@ class ModelRowWidget(DownloadRow):
 
         self.download_button = PrimaryButton("Download")
         self.download_button.setObjectName("modelDownloadButton")
-        self._compact_button(self.download_button, 90)
+        self._compact_button(self.download_button, 0)
         self.download_button.clicked.connect(
             lambda: self.download_clicked.emit(self.model_name)
         )

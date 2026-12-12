@@ -36,6 +36,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -73,6 +74,7 @@ from services.settings import (
 )
 from ui_qt.dialogs.component_details_dialog import ComponentDetailsDialog
 from ui_qt.utils.app_icon import app_icon
+from ui_qt.utils.font_scale import current_ui_font_scale
 from ui_qt.utils.restyle import repolish, set_style_property
 from ui_qt.widgets import Button, ElidingComboBox, ElidingLabel, PrimaryButton
 from ui_qt.widgets.button_row import ButtonRow
@@ -240,13 +242,14 @@ class _EngineRailItem(QPushButton):
         self.key = key
         self.setObjectName("downloadsRailItem")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedHeight(25)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.setMinimumHeight(32)
         self.setToolTip(tooltip or label)
         self.setAccessibleName(label)
 
         row = QHBoxLayout(self)
-        row.setContentsMargins(7, 0, 7, 0)
-        row.setSpacing(6)
+        row.setContentsMargins(8, 5, 8, 5)
+        row.setSpacing(8)
 
         if dot_rgb:
             dot = QLabel()
@@ -257,7 +260,8 @@ class _EngineRailItem(QPushButton):
             dot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             row.addWidget(dot, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self.name_label = ElidingLabel(label)
+        self.name_label = QLabel(label)
+        self.name_label.setWordWrap(True)
         self.name_label.setObjectName("downloadsRailItemLabel")
         self.name_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         row.addWidget(self.name_label, stretch=1)
@@ -500,8 +504,8 @@ def _remote_relay() -> _RemoteServiceRelay:
 class DownloadsPage(QWidget):
     """The catalog page Settings hosts under Models & storage."""
 
-    #: Width of the left Engine Rail.
-    RAIL_WIDTH = 172
+    #: Initial width of the resizable engine rail.
+    RAIL_WIDTH = 240
     #: Width the on-demand slide-over technical profile takes.
     INSPECTOR_WIDTH = 300
     #: Local Whisper quantization options (shared with Dictation & Meeting Mode).
@@ -846,15 +850,19 @@ class DownloadsPage(QWidget):
         self.components_section = self._build_components_section()
         self.components_section.hide()
 
-        self._split = QHBoxLayout()
-        self._split.setContentsMargins(0, 0, 0, 0)
-        self._split.setSpacing(10)
+        self._split = QSplitter(Qt.Orientation.Horizontal)
+        self._split.setObjectName("downloadsSplitter")
+        self._split.setChildrenCollapsible(False)
+        self._split.setHandleWidth(12)
 
         self.engine_rail = self._build_engine_rail()
         self._split.addWidget(self.engine_rail)
 
         self.right_pane = QWidget()
         self.right_pane.setObjectName("downloadsRightPane")
+        # Keep space for the filters and row actions even while Components
+        # is showing and the catalog's size hint is temporarily absent.
+        self.right_pane.setMinimumWidth(432)
         right_layout = QVBoxLayout(self.right_pane)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(0)
@@ -869,8 +877,25 @@ class DownloadsPage(QWidget):
         right_layout.addWidget(self.models_section, stretch=1)
         right_layout.addWidget(self.components_section, stretch=1)
 
-        self._split.addWidget(self.right_pane, stretch=1)
-        layout.addLayout(self._split, stretch=1)
+        self._split.addWidget(self.right_pane)
+        self._split.setStretchFactor(0, 0)
+        self._split.setStretchFactor(1, 1)
+        # Give larger text a wider starting size while keeping the full drag range.
+        rail_width = max(
+            self.RAIL_WIDTH, round(self.engine_rail.minimumWidth() * current_ui_font_scale())
+        )
+        self._split.setSizes([rail_width, self.right_pane.minimumWidth()])
+        handle = self._split.handle(1)
+        handle.setCursor(Qt.CursorShape.SizeHorCursor)
+        handle.setToolTip("Drag to resize the model sidebar")
+        grip = QFrame()
+        grip.setObjectName("downloadsSplitterGrip")
+        grip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        grip.setFixedSize(4, 36)
+        handle_layout = QVBoxLayout(handle)
+        handle_layout.setContentsMargins(0, 0, 0, 0)
+        handle_layout.addWidget(grip, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self._split, stretch=1)
 
         # Settings places the Hugging Face download policy cleanly in the quiet
         # footer area so the engine rail and model list start immediately.
@@ -909,6 +934,7 @@ class DownloadsPage(QWidget):
 
         self._active_rail_key = self._default_rail_key()
         self._apply_rail_selection(self._active_rail_key)
+        self.engine_rail_scroll.viewport().installEventFilter(self)
         self._refresh_remote_pairing()
 
     # ---- local / remote host target switcher ----
@@ -1072,7 +1098,8 @@ class DownloadsPage(QWidget):
 
         rail = QFrame()
         rail.setObjectName("downloadsEngineRail")
-        rail.setFixedWidth(self.RAIL_WIDTH)
+        rail.setMinimumWidth(208)
+        rail.setMaximumWidth(360)
         outer = QVBoxLayout(rail)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -1134,6 +1161,7 @@ class DownloadsPage(QWidget):
         def add_section(title: str) -> QLabel:
             lbl = QLabel(title)
             lbl.setObjectName("downloadsRailSection")
+            lbl.setIndent(0)
             rail_layout.addWidget(lbl)
             return lbl
 
@@ -1449,6 +1477,7 @@ class DownloadsPage(QWidget):
 
         self.banner_controls_hint = ElidingLabel("Shared with Dictation & Meetings")
         self.banner_controls_hint.setObjectName("downloadsControlHint")
+        self.banner_controls_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.banner_controls_hint.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
@@ -1538,6 +1567,7 @@ class DownloadsPage(QWidget):
 
         self.selection_summary = ElidingLabel("")
         self.selection_summary.setObjectName("downloadsSelectionSummary")
+        self.selection_summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         bar_layout.addWidget(self.selection_summary, stretch=1)
 
         self.download_selected_button = PrimaryButton("Download selected")
@@ -1628,6 +1658,11 @@ class DownloadsPage(QWidget):
             self._toolbar_layout.setContentsMargins(0, 0, reserved, 0)
 
     def eventFilter(self, watched, event):
+        if (
+            watched is self.engine_rail_scroll.viewport()
+            and event.type() == event.Type.Resize
+        ):
+            self._reveal_rail_selection()
         if watched is self.library_scroll_area.verticalScrollBar() and event.type() in (
             event.Type.Show,
             event.Type.Hide,
@@ -1657,6 +1692,14 @@ class DownloadsPage(QWidget):
 
     def current_rail_key(self) -> str:
         return self._active_rail_key
+
+    def _reveal_rail_selection(self) -> None:
+        engine_id = _parse_engine_rail_key(self._active_rail_key)
+        selected = (
+            self._engine_rail_items[engine_id]
+            if engine_id else self._rail_items[self._active_rail_key]
+        )
+        self.engine_rail_scroll.ensureWidgetVisible(selected, 0, 6)
 
     def select_rail(self, key: str) -> None:
         """Switch the left rail selection and refresh the focused pane."""
@@ -1691,6 +1734,7 @@ class DownloadsPage(QWidget):
         engine_id = _parse_engine_rail_key(key)
         for eid, item in self._engine_rail_items.items():
             item.set_selected(eid == engine_id)
+        self._reveal_rail_selection()
         show_components = key == "components"
         self.models_section.setVisible(not show_components)
         self.components_section.setVisible(show_components)

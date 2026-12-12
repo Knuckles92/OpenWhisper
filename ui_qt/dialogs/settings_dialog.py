@@ -3176,7 +3176,12 @@ class SettingsDialog(QDialog):
         self.settings_brand.setVisible(self.width() >= round(560 * scale))
         self.settings_label.setVisible(self.width() >= round(700 * scale))
         self.search_text.setVisible(self.width() >= round(720 * scale))
-        narrow = self.width() < round(self.NARROW_WIDTH * scale)
+        threshold = round(self.NARROW_WIDTH * scale)
+        # Screen fitting can lower the window minimum. Give Downloads the
+        # full width once the two sidebars no longer fit beside the catalog.
+        if self.rail.current_key() == DOWNLOADS:
+            threshold = max(threshold, self.MINIMUM_SIZE.width())
+        narrow = self.width() < threshold
         if narrow != self._narrow:
             self._narrow = narrow
             self.rail_pane.setVisible(not narrow)
@@ -3252,7 +3257,13 @@ class SettingsDialog(QDialog):
         if page is None:
             return
         self.ensure_page(key)
+        # Only Downloads needs both panes to fit side by side. Release its
+        # width when navigating away so the other pages can still reflow.
+        self.stack.setMinimumWidth(
+            page.minimumSizeHint().width() if key == DOWNLOADS else 0
+        )
         self.stack.setCurrentWidget(self._page_scrolls.get(key, page))
+        self._sync_responsive_chrome()
         self.rail.scrollToItem(self.rail.currentItem())
         title, subtitle = self._headings[key]
         self.page_crumb.setText((self.rail.chapter(key) or "Settings").upper())

@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: OpenWhisper documentation
+    url: https://openwhisper.app/docs/
+    about: Find installation instructions, feature guides, and troubleshooting steps.
   - name: Questions and ideas
     url: https://github.com/Knuckles92/OpenWhisper/discussions
     about: Ask for help, share setups, or talk through an idea before filing it.

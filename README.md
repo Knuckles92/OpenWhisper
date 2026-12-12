@@ -2,7 +2,7 @@
 
 A desktop app for dictation, audio-file transcription, and meeting notes on Windows, macOS, and Linux. Transcribe with local speech models, a speech server you run, or a cloud API, then optionally use AI, including models you run yourself, to clean up the text.
 
-[Website](https://openwhisper.fiorilabs.tech/) · [Download](https://github.com/Knuckles92/OpenWhisper/releases/latest) · [Run&nbsp;from&nbsp;source](#run-from-source) · [Install](#install) · [Watch walkthrough](https://openwhisper.fiorilabs.tech/#walkthroughs) · [Changelog](CHANGELOG.md)
+[Website](https://openwhisper.app/) · [Docs](https://openwhisper.app/docs/) · [Download](https://github.com/Knuckles92/OpenWhisper/releases/latest) · [Run&nbsp;from&nbsp;source](#run-from-source) · [Install](#install) · [Watch walkthrough](https://openwhisper.app/#walkthroughs) · [Changelog](CHANGELOG.md)
 
 Use a [packaged release](#install) with bundled Python and dependencies, or [run from source](#run-from-source) with uv.
 
@@ -38,7 +38,7 @@ Use a [packaged release](#install) with bundled Python and dependencies, or [run
 The app also includes microphone selection, a system tray where available, and dark, light, or system-matched themes.
 
 <p align="center">
-  <a href="https://openwhisper.fiorilabs.tech/#walkthroughs">
+  <a href="https://openwhisper.app/#walkthroughs">
     <img width="560" alt="An arrow points to the wrong print size in a shopping cart" src="docs/screenshots/walkthrough-promo-poster.jpg" />
     <br />
     <strong>▶ Watch how to share a bug report (0:40)</strong>
@@ -84,6 +84,8 @@ If the app you installed asks to read a saved credential from your **login** Key
 Use **Git** and **uv** for the default source setup on Windows, Apple Silicon Macs running macOS 14 or later, and Linux. On Intel Macs and older macOS versions, follow [setup with pip](CONTRIBUTING.md#setup-with-pip) so pip can select compatible dependency versions.
 
 ### One-time setup
+
+You can open the GitHub repository at [openwhisper.dev](https://openwhisper.dev/).
 
 [Install uv](https://docs.astral.sh/uv/getting-started/installation/), then open a new terminal and run these commands:
 
@@ -194,7 +196,7 @@ Choose **Settings → App → Appearance → Theme → Omarchy desktop** to foll
 | API | OpenAI: GPT-Transcribe; GPT-4o Transcribe, GPT-4o Mini Transcribe, and Whisper until OpenAI retires them on February 26, 2027. Groq: Whisper Large v3 / Turbo. AssemblyAI: Dictation API. Cohere: Transcribe 2 / Transcribe 2 Nano. Your own server: whatever it serves | OpenAI, Groq, AssemblyAI or Cohere in the cloud (API key required), or an OpenAI-compatible speech server you run: Speaches, LocalAI, vLLM, whisper.cpp, or custom | Dictation, uploads |
 | Remote computer | Whichever engine the paired computer has selected | Another computer running OpenWhisper on your network | Dictation with that engine's preview, uploads, meetings with a supported host model |
 
-- **Models & engines:** Install both the model and its required runtime in **Settings → Models & storage → Models & engines**. Each entry shows its size, publisher, license, and download checks.
+- **Models & engines** — Install both the model and its required runtime in **Settings → Models & storage → Models & engines**. Switch between **By Model** and **By Engine** and drag the sidebar's right edge to resize it. Each entry shows its size, publisher, license, and download checks.
 - **Languages:** Choose a supported language or **Auto** for detection. Coverage varies by engine; Moonshine and Parakeet Unified are English-only, and Cohere Transcribe lists its 14. Language selection controls transcription, not translation.
 - **Style:** Cohere Transcribe, on this computer or through Cohere's API, writes a **Verbatim** transcript or a **Clean** one without filler words and repetitions.
 - **Apple Silicon:** Choose **Auto** to use the Apple GPU where supported. See [GPU acceleration](#gpu-acceleration) for engine-specific support.

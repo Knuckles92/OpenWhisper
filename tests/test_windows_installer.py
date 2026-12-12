@@ -6,6 +6,14 @@ from pathlib import Path
 INSTALLER = Path(__file__).resolve().parents[1] / "installer" / "OpenWhisper.iss"
 
 
+def test_installer_links_to_website_docs_and_downloads():
+    lines = INSTALLER.read_text(encoding="utf-8").splitlines()
+    assert '#define AppURL "https://openwhisper.app"' in lines
+    assert "AppPublisherURL={#AppURL}" in lines
+    assert "AppSupportURL={#AppURL}/docs/" in lines
+    assert "AppUpdatesURL={#AppURL}/#download" in lines
+
+
 def test_existing_install_uses_condensed_in_place_upgrade():
     script = INSTALLER.read_text(encoding="utf-8")
     assert "AppId={{CA36AD0A-13B9-4737-87AD-ADB54A28EFC9}" in script
