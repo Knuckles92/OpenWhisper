@@ -179,10 +179,11 @@ class DownloadRow(QFrame):
 
     @staticmethod
     def _compact_button(button: Button, width: int) -> None:
-        """Fix a shared application button to the row's 28 px action size."""
+        """Use a compact row button, with width 0 to follow the text size."""
         button.set_base_minimum_size(width, 28)
         button.setMinimumWidth(width)
-        button.setMaximumWidth(width)
+        if width:
+            button.setMaximumWidth(width)
         button.setMinimumHeight(28)
         button.setMaximumHeight(28)
         apply_scaled_font(button, 10)

@@ -74,6 +74,7 @@ from services.settings import (
 )
 from ui_qt.dialogs.component_details_dialog import ComponentDetailsDialog
 from ui_qt.utils.app_icon import app_icon
+from ui_qt.utils.font_scale import current_ui_font_scale
 from ui_qt.utils.restyle import repolish, set_style_property
 from ui_qt.widgets import Button, ElidingComboBox, ElidingLabel, PrimaryButton
 from ui_qt.widgets.button_row import ButtonRow
@@ -879,7 +880,11 @@ class DownloadsPage(QWidget):
         self._split.addWidget(self.right_pane)
         self._split.setStretchFactor(0, 0)
         self._split.setStretchFactor(1, 1)
-        self._split.setSizes([self.RAIL_WIDTH, self.right_pane.minimumWidth()])
+        # Give larger text a wider starting size while keeping the full drag range.
+        rail_width = max(
+            self.RAIL_WIDTH, round(self.engine_rail.minimumWidth() * current_ui_font_scale())
+        )
+        self._split.setSizes([rail_width, self.right_pane.minimumWidth()])
         handle = self._split.handle(1)
         handle.setCursor(Qt.CursorShape.SizeHorCursor)
         handle.setToolTip("Drag to resize the model sidebar")
@@ -1472,6 +1477,7 @@ class DownloadsPage(QWidget):
 
         self.banner_controls_hint = ElidingLabel("Shared with Dictation & Meetings")
         self.banner_controls_hint.setObjectName("downloadsControlHint")
+        self.banner_controls_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.banner_controls_hint.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
@@ -1561,6 +1567,7 @@ class DownloadsPage(QWidget):
 
         self.selection_summary = ElidingLabel("")
         self.selection_summary.setObjectName("downloadsSelectionSummary")
+        self.selection_summary.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         bar_layout.addWidget(self.selection_summary, stretch=1)
 
         self.download_selected_button = PrimaryButton("Download selected")

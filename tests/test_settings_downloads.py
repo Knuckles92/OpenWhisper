@@ -182,6 +182,29 @@ class TestPageShell(_DialogTestCase):
         for button in (page.pivot_by_model_button, page.pivot_by_engine_button):
             assert button.width() >= button.sizeHint().width()
 
+    @pytest.mark.usefixtures("isolated_app_theme")
+    @pytest.mark.parametrize("scale", [115, 130])
+    def test_shared_model_and_download_fit_at_minimum_catalog_width(self, scale):
+        from ui_qt.utils.font_scale import apply_ui_font_scale
+
+        apply_ui_font_scale(scale, app=self.app, theme_manager=ThemeManager())
+        page, _values = self._make_dialog(active_model="base", meeting_model="base")
+        page.select_rail("whisper")
+        page.resize(700, 360)
+        page.show()
+        page._split.setSizes([1000, 0])
+        self.app.processEvents()
+
+        scroll = page.library_scroll_area
+        row = page.rows["base"]
+        usage = row.usage_label
+        button = row.download_button
+        assert usage.isVisible() and button.isVisible()
+        assert usage.height() >= usage.heightForWidth(usage.width())
+        assert button.width() >= button.sizeHint().width()
+        assert scroll.widget().minimumSizeHint().width() <= scroll.viewport().width()
+        assert page.right_pane.minimumSizeHint().width() <= page.right_pane.width()
+
     def test_rows_are_not_clipped_at_the_settings_minimum_width(self):
         from ui_qt.dialogs.settings_dialog import SettingsDialog
 
