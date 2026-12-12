@@ -98,16 +98,26 @@ class AccessibilityDialog(QDialog):
             self.finder_button = neutral_button(Button("Show App in Finder"))
             self.finder_button.clicked.connect(self._reveal_app)
             helpers.addWidget(self.finder_button)
+            self.copy_path_button = neutral_button(Button("Copy App Path"))
+            self.copy_path_button.setAutoDefault(False)
+            self.copy_path_button.setToolTip("Replace the clipboard with the path to the running app.")
+            self.copy_path_button.clicked.connect(self._copy_app_path)
+            helpers.addWidget(self.copy_path_button)
         self.help_button = neutral_button(Button("Already enabled or missing from the list?"))
         self.help_button.setCheckable(True)
         self.help_button.setAutoDefault(False)
         helpers.addWidget(self.help_button)
         helpers.addStretch()
         layout.addLayout(helpers)
+        # Never reset Python.app's grant for a development launch.
+        self._can_repair = bool(accessibility_grant._frozen_bundle_id())
         self.recovery = paragraph(
-            ("Use + to add the app shown above. " if self.bundle else "Use + to add the app. ")
-            + f"If an older {name} entry is enabled but access still fails, remove that entry "
-            "with −, add this copy, and enable it. "
+            "If the app is missing, use + to add the running copy. "
+            "An enabled switch can still belong to an older build. If access stays "
+            "undetected, choose Repair old Accessibility entry… and allow this copy again."
+            if self._can_repair else
+            f"Use + to add {name}. If an older entry is enabled but access still fails, "
+            "remove it with −, add this copy, and enable it. "
             "If access still isn’t detected, quit and reopen OpenWhisper."
         )
         self.help_button.setChecked(bool(lost))
@@ -118,8 +128,6 @@ class AccessibilityDialog(QDialog):
             "Removes only OpenWhisper’s Accessibility entry. You must enable it again."
         )
         self.repair_button.clicked.connect(self._repair_access)
-        # Never reset Python.app's grant for a development launch.
-        self._can_repair = bool(accessibility_grant._frozen_bundle_id())
         recovery_actions = QHBoxLayout()
         recovery_actions.setSpacing(8)
         recovery_actions.addWidget(self.repair_button)
@@ -182,7 +190,6 @@ class AccessibilityDialog(QDialog):
             self.explanation.setVisible(not trusted)
             self.instructions.setVisible(not trusted and bool(self.instructions.text()))
             self.return_hint.setVisible(not trusted)
-            self.help_button.setVisible(not trusted)
             self.open_button.setVisible(not trusted)
             self._show_recovery(self.help_button.isChecked())
             if trusted:
@@ -197,11 +204,14 @@ class AccessibilityDialog(QDialog):
         self.repair_button.setEnabled(not trusted and not self._stale_entry_cleared)
 
     def _show_recovery(self, expanded):
-        visible = expanded and not self._trusted
+        troubleshooting = not self._trusted and not self._stale_entry_cleared
+        self.help_button.setVisible(troubleshooting)
+        visible = expanded and troubleshooting
         self.recovery.setVisible(visible)
         self.repair_button.setVisible(visible and self._can_repair)
         if self.bundle:
-            self.copy_fix_prompt_button.setVisible(visible)
+            self.copy_path_button.setVisible(self._stale_entry_cleared and not self._trusted)
+            self.copy_fix_prompt_button.setVisible(expanded and not self._trusted)
 
     def open_settings(self):
         """Request access only after an explicit click in setup."""
@@ -219,10 +229,21 @@ class AccessibilityDialog(QDialog):
             return
         if accessibility_grant.reset_stale_grant():
             self._stale_entry_cleared = True
-            self._repair_status = (
-                "Old entry removed. Turn on this app in Accessibility Settings. "
-                "If it is missing, use + to add the app shown above."
+            self._repair_status = "Old entry removed. Waiting for Accessibility access."
+            self.explanation.setText(
+                "Turn on OpenWhisper in Accessibility Settings. If it’s missing, "
+                "add the copy you’re running."
             )
+            self.instructions.setText(
+                "1. In Accessibility Settings, click + and authenticate if asked.\n"
+                "2. Select the app shown below, click Open and turn it on.\n\n"
+                "To find this exact copy, use Copy App Path. In the file picker, "
+                "press ⇧⌘G, paste with ⌘V and press Return."
+                if self.bundle else
+                "Click +, authenticate if asked, then select the running OpenWhisper app and click Open."
+            )
+            self.instructions.show()
+            self._show_recovery(self.help_button.isChecked())
         else:
             self._repair_status = (
                 "Couldn’t remove the old entry. In Accessibility Settings, select "
@@ -230,6 +251,11 @@ class AccessibilityDialog(QDialog):
             )
         self.open_settings()
         self.refresh_status()
+
+    def _copy_app_path(self):
+        QApplication.clipboard().setText(str(self.bundle))
+        button = self.copy_path_button
+        QToolTip.showText(button.mapToGlobal(button.rect().bottomLeft()), "App path copied", button)
 
     def _copy_fix_prompt(self):
         QApplication.clipboard().setText(

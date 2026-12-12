@@ -239,8 +239,53 @@ def test_lost_grant_dialog_repairs_only_when_requested_and_only_once(app, settin
         assert not dialog.repair_button.isEnabled()
         dialog.timer.timeout.emit()
         assert "Old entry removed" in dialog.status.text()
+        assert "click +" in dialog.instructions.text().lower()
+        assert "Copy App Path" not in dialog.instructions.text()
+        assert not hasattr(dialog, "copy_path_button")
         dialog.close()
     parent.close()
+
+
+@pytest.mark.parametrize("ui_mode", ["classic", "omarchy"])
+def test_repair_guides_manual_add_until_running_copy_is_trusted(app, settings, monkeypatch, ui_mode):
+    monkeypatch.setenv("OPENWHISPER_UI", ui_mode)
+    bundle = Path("/Applications/Custom Builds/OpenWhisper.app")
+    with (
+        patch.object(setup, "is_accessibility_trusted", return_value=False) as trust,
+        patch.object(setup, "accessibility_app_bundle", return_value=bundle),
+        patch.object(grant, "_frozen_bundle_id", return_value="tech.fiorilabs.openwhisper"),
+        patch.object(grant, "reset_stale_grant", return_value=True) as reset,
+        patch.object(setup, "request_accessibility_trust", return_value=False),
+        patch.object(setup, "open_accessibility_pane", return_value=True),
+        patch.object(QApplication, "clipboard") as clipboard,
+    ):
+        dialog = setup.AccessibilityDialog()
+        dialog.setStyleSheet(ThemeManager().stylesheet)
+        dialog.resize(520, 1)
+        dialog.show()
+        dialog.help_button.click()
+        assert "older build" in dialog.recovery.text()
+        assert dialog.copy_path_button.isHidden()
+        dialog.repair_button.click()
+        dialog.timer.timeout.emit()
+        app.processEvents()
+        assert dialog.repair_button.isHidden() and dialog.recovery.isHidden()
+        assert dialog.copy_path_button.isVisible()
+        assert "click +" in dialog.instructions.text()
+        assert "⇧⌘G" in dialog.instructions.text()
+        for label in dialog.findChildren(WrappedLabel):
+            if label.isVisible():
+                assert label.height() >= label.heightForWidth(label.width()), label.text()
+        clipboard.return_value.setText.assert_not_called()
+        dialog.copy_path_button.click()
+        clipboard.return_value.setText.assert_called_once_with(str(bundle))
+        dialog.open_button.click()
+        reset.assert_called_once()
+        trust.return_value = True
+        dialog.timer.timeout.emit()
+        assert dialog.copy_path_button.isHidden() and dialog.instructions.isHidden()
+        assert "TextEdit" in dialog.status.text()
+        dialog.close()
 
 
 def test_failed_repair_shows_manual_recovery_and_can_retry(app, settings):

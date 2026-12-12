@@ -14,17 +14,27 @@ does not authorize auto-paste.
    in setup if multiple copies are installed.
 3. Return to OpenWhisper. Setup checks the running process every second and
    reports when access is enabled.
-4. If the switch is already on but access remains undetected, expand
+4. An enabled switch can belong to an older build. If OpenWhisper still
+   reports no access, expand
    **Already enabled or missing from the list?** and choose
-   **Repair old Accessibility entry…**. This removes only this app's Accessibility
-   entry and requests access again. Enable the current app in System Settings;
-   use + to add the displayed bundle if necessary.
-5. If repair fails, setup explains how to remove and re-add the entry manually.
+   **Repair old Accessibility entry…**. This resets only Accessibility for
+   OpenWhisper’s bundle identifier, which can cover multiple installations.
+   If repair fails, follow the manual removal steps in setup.
+5. Turn on OpenWhisper in **System Settings → Privacy & Security → Accessibility**.
+   If the row disappeared, click **+**, authenticate if asked, select the app
+   shown in setup (usually `/Applications/OpenWhisper.app`) and click **Open**.
+   Check that the switch is on.
+
+   With multiple copies, use **Copy App Path** after repair to put the running
+   app’s path on the clipboard. In the file picker, press **Shift–Command–G**,
+   paste with **Command–V** and press **Return** to select that exact copy.
    Quit and reopen the installed app if macOS still does not detect access.
 
 6. Try dictating into a blank TextEdit document. A transcript in the Guided
    setup test box confirms dictation. The box can fill itself even when
    macOS blocks automatic paste into other apps.
+
+![OpenWhisper shows the running app path and how to add it after repair](screenshots/macos-repair-after.png)
 
 Opening Settings never resets permissions. Repair is explicit, unavailable
 while access is working, and runs at most once successfully per setup window.
@@ -126,6 +136,15 @@ requirement, preview builds remain available and emit an explicit warning
 about permission loss across updates.
 
 ## Validation
+
+On macOS 26.7.3, the notarized 2.9.11 app reported no access despite an
+enabled switch. A live dictation left a blank TextEdit document empty.
+Repair removed the row and requesting access again did not repopulate it.
+Adding the installed bundle with **+** restored access without a restart.
+TextEdit received the next dictation and a different dictation in a fresh
+document after relaunch. The old entry’s build could not be identified.
+This test used the released app and does not establish permission continuity
+between two Developer ID releases.
 
 Automated coverage: `tests/test_accessibility_setup.py` checks permission polling,
 startup recovery, opening Settings without a reset, explicit repair, successful
