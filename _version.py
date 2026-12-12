@@ -12,6 +12,6 @@ Note: ``services.database.SCHEMA_VERSION`` is the *database schema* version and
 is unrelated to this number.
 """
 
-__version__ = "2.9.11"
+__version__ = "2.9.12"
 
 __all__ = ["__version__"]

@@ -7,6 +7,8 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.12] - 2026-12-11
+
 ### Fixed
 
 - **Mac setup now checks Accessibility before promising auto-paste.** Open Accessibility settings directly from Guided setup, or use the signing notice to restore access after an update. If the microphone test fails or stays silent, you can open Microphone settings from the test.
