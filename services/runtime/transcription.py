@@ -1596,7 +1596,7 @@ class TranscriptionRuntime:
             raise RuntimeError("No transcription backend is configured")
         self.controller.overlay_state_update.emit(OverlayState.PROCESSING)
         self._announce_transcription(backend, audio_path)
-        return backend.transcribe(audio_path)
+        return str(backend.transcribe(audio_path))
 
     def _announce_transcription(self, backend, audio_path: str) -> None:
         """Show the stage a file starts in, from the worker thread.
@@ -1924,10 +1924,10 @@ class TranscriptionRuntime:
         self._complete_preview_fallback(audio_path, raw)
         self._raise_if_canceled()
         if job is not None and job.mode in (JobMode.COMMAND, JobMode.TRANSFORM):
-            return self._complete_command(raw, job)
+            return self._complete_command(str(raw), job)
         if job is not None:
             return self._complete_live(raw, job)
-        return self._maybe_cleanup_transcript(raw)
+        return self._maybe_cleanup_transcript(str(raw))
 
     def _complete_walkthrough(self, backend, audio_path: str, recognition):
         """Decode, clean up and write a walkthrough section by section; worker.
@@ -1948,7 +1948,7 @@ class TranscriptionRuntime:
         shots = list(board.shots)
         texts, notes = self._timed_decode(backend, lambda: finish.transcribe_sections(
             audio_path, board,
-            lambda path: recognition_context.transcribe(self._incremental, backend, path, recognition),
+            lambda path: str(recognition_context.transcribe(self._incremental, backend, path, recognition)),
             before_each=self._report_section,
         ))
         self._raise_if_canceled()
@@ -2120,7 +2120,9 @@ class TranscriptionRuntime:
         else:
             job, text = self._run_filters(BEFORE_CLEANUP, raw, job, settings)
         if text is None:
-            return raw, None, None
+            return str(raw), None, None
+        # Only before-cleanup filters use the decoder's segment timings.
+        text = str(text)
         # A Cancel during any stage ends the job here: canceled words never
         # reach the next filter, the judge or cleanup.
         self._raise_if_canceled()

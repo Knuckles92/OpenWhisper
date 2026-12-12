@@ -361,7 +361,7 @@ def leases() -> list[Lease]
 @dataclass(frozen=True) class Lease: id, url, stage, timeout_ms, modes, expires_at: float
 LEASE_TTL_S = 60.0
 ```
-Filter request body: `{"v":1,"stage","job_id","mode","action_id","text","language","app"}`.
+Filter request body: `{"v":1,"stage","job_id","mode","action_id","text","language","app"}`. Optional `segments` in before-cleanup requests contains the original timed speech segments (`text`, `start_s`, `end_s`) when available and the text is unchanged.
 
 ### `services/automation/service.py` (FULL, coordinator-owned)
 

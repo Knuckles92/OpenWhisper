@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Added
+
+- **Optional speech segment timestamps in dictation text filters.** Before-cleanup hooks can receive segment text and start/end times from a full local faster-whisper decode, allowing pause-based formatting without AI cleanup. Timings are omitted when unavailable or after the text changes.
+
 ### Changed
 
 - **The Models & engines sidebar is wider and resizable.** Drag the divider to adjust the width of both **By Model** and **By Engine**. Long names wrap beside their download counts when space is tight.

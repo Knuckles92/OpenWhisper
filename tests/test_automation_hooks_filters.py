@@ -476,3 +476,59 @@ def test_logs_never_carry_the_text_or_the_address(receiver, failures, caplog):
     wait_for(failures, 2)
     for needle in (TEXT, "sekrit", f":{receiver.port}"):
         assert needle not in caplog.text
+
+
+def test_before_cleanup_filters_receive_timings_until_text_changes(receiver):
+    from transcriber.base import TimedSegment, TimedTranscript
+
+    text = TimedTranscript("Hello world", (
+        TimedSegment("Hello", 0.0, 0.5),
+        TimedSegment("world", 3.0, 4.0),
+    ))
+    receiver.answer("/first", Answer(body=b"{}"))
+    receiver.answer("/second", Answer(reply=reply_text(str.upper)))
+    receiver.answer("/third", Answer(body=b"{}"))
+    settings = settings_with(
+        http_filter("first", receiver.url("/first")),
+        http_filter("second", receiver.url("/second")),
+        http_filter("third", receiver.url("/third")),
+    )
+    outcome = filters.apply(BEFORE_CLEANUP, text, job(), settings)
+    assert outcome.text == "HELLO WORLD"
+    first, second, third = (r.json() for r in receiver.requests)
+    assert first["segments"] == second["segments"] == [
+        {"text": "Hello", "start_s": 0.0, "end_s": 0.5},
+        {"text": "world", "start_s": 3.0, "end_s": 4.0},
+    ]
+    assert "segments" not in third
+
+
+@pytest.mark.parametrize("edit", [False, True])
+def test_leased_filter_gets_timings_only_if_saved_filter_kept_words(receiver, edit):
+    from transcriber.base import TimedSegment, TimedTranscript
+
+    text = TimedTranscript("Hello", (TimedSegment("Hello", 0.0, 0.5),))
+    receiver.answer("/saved", Answer(reply=reply_text(str.upper if edit else str)))
+    receiver.answer("/leased", Answer(body=b"{}"))
+    settings = settings_with(http_filter("saved", receiver.url("/saved")), leases_allowed=True)
+    filters.register_lease(receiver.url("/leased"), BEFORE_CLEANUP)
+    stage = filters.StageRun(BEFORE_CLEANUP, settings)
+    target = job()
+    saved = stage.saved(text, target)
+    stage.leased(saved.text, target)
+    first, second = (r.json() for r in receiver.requests)
+    if edit:
+        assert second["text"] == "HELLO"
+        assert "segments" not in second
+    else:
+        assert second["segments"] == first["segments"]
+
+
+def test_after_cleanup_does_not_expose_original_timings(receiver):
+    from transcriber.base import TimedSegment, TimedTranscript
+
+    text = TimedTranscript("Hello", (TimedSegment("Hello", 0.0, 0.5),))
+    receiver.answer("/f", Answer(body=b"{}"))
+    filters.apply(AFTER_CLEANUP, text, job(),
+                  settings_with(http_filter("f", receiver.url("/f"), AFTER_CLEANUP)))
+    assert "segments" not in receiver.requests[0].json()

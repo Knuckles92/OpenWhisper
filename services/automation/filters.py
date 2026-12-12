@@ -10,7 +10,8 @@ the user's (``FilterOutcome.program_changed``).
 
 Request: ``{"v":1,"stage","job_id","mode","action_id","text","language","app"}``
 as JSON (POSTed to an ``http`` filter; on stdin, with a newline, for a
-``program`` filter). Reply: ``{"text": "…"}`` replaces the text, ``{}``, an
+``program`` filter). Before cleanup, unchanged text may also carry timed
+``segments``. Reply: ``{"text": "…"}`` replaces the text, ``{}``, an
 empty body or HTTP 204 keeps it, ``{"cancel": true}`` delivers nothing (so
 does an empty ``text``). Anything else (an error, a timeout, a reply that
 isn't a JSON object or has the wrong types) keeps the text and publishes
@@ -450,7 +451,7 @@ def _context(job, settings: Mapping) -> tuple[Optional[str], Optional[dict]]:
 def _filter_request(stage: str, job, settings: Mapping, text: str) -> dict:
     """The JSON request every filter of this stage gets; ``text`` changes per step."""
     language, app = _context(job, settings)
-    return {
+    request = {
         "v": REQUEST_VERSION,
         "stage": stage,
         "job_id": getattr(job, "id", "") or "",
@@ -460,6 +461,12 @@ def _filter_request(stage: str, job, settings: Mapping, text: str) -> dict:
         "language": language,
         "app": app,
     }
+    from services.automation.models import BEFORE_CLEANUP
+    from transcriber.base import TimedTranscript
+
+    if stage == BEFORE_CLEANUP and isinstance(text, TimedTranscript):
+        request["segments"] = [segment._asdict() for segment in text.segments]
+    return request
 
 
 def _prepare_clients(steps: list[_Step]) -> None:
@@ -567,7 +574,9 @@ class StageRun:
             elif verdict.kind == _CANCEL or (verdict.kind == _REPLACE and not verdict.text.strip()):
                 return FilterOutcome(current, canceled=True, changed=current != text,
                                      program_changed=current != users_text)
-            elif verdict.kind == _REPLACE:
+            elif verdict.kind == _REPLACE and verdict.text != current:
+                # Only an actual edit invalidates the original timings.
+                request.pop("segments", None)
                 current = verdict.text
                 if not step.leased:
                     users_text = current
