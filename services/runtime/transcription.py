@@ -713,7 +713,7 @@ class TranscriptionRuntime:
             return False
         # Before the preview and early decoding look at the engine.
         self._rearm_remote_engine()
-        plan = self._recording_format(profile_id, mode, action_id, route)
+        plan = self._recording_format(profile_id, mode, action_id, route, source)
         if plan is None:
             return False
         action, settings, profile, route = plan
@@ -903,7 +903,7 @@ class TranscriptionRuntime:
                 self._profile_settings = None
                 self._auto_profiles = ()
 
-    def _recording_format(self, profile_id: str, mode: str, action_id: str, route: str):
+    def _recording_format(self, profile_id: str, mode: str, action_id: str, route: str, source: str):
         """``(action, settings, profile, route)`` for a new recording, or None after saying why not."""
         action = None
         settings = None
@@ -916,6 +916,14 @@ class TranscriptionRuntime:
             profile_id = action.profile_id()
         elif mode == JobMode.DICTATION and not profile_id and not route:
             route, settings = self._dictation_settings()
+            # The normal shortcut has no widget to pass the explicit Quick
+            # Record selection. Read it from the same snapshot as app rules.
+            if source == "hotkey" and settings:
+                selected = SettingsKey.QUICK_RECORD_PROFILE.read(settings)
+                if selected:
+                    manual = find_cleanup_profile(settings, selected)
+                    if manual is not None:
+                        return action, settings, manual, ""
         if profile_id and settings is None:
             settings = settings_manager.load_all_settings()
         # Loaded above whenever there is a profile to find.

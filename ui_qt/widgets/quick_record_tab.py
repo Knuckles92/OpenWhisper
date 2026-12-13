@@ -250,8 +250,10 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         settings = settings_manager.load_all_settings()
         hotkeys_enabled = SettingsKey.HOTKEYS_ENABLED.read(settings)
         profile = next((p for p in self._cleanup_profiles if p.id == selected), None)
+        shortcut = getattr(self, "_standard_record_key", "") if hotkeys_enabled else ""
         if profile:
-            shortcut = format_hotkey_display(profile.hotkey) if hotkeys_enabled else ""
+            if hotkeys_enabled and profile.hotkey:
+                shortcut = format_hotkey_display(profile.hotkey)
             self.profile_hint.setText(
                 "Always uses AI cleanup · " + (f"Record with {shortcut}" if shortcut else "Click Start Recording")
             )
@@ -269,10 +271,6 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         self._refresh_command_hint()
         self.load_cleanup_setting()
         if hasattr(self, "record_button"):
-            if not hotkeys_enabled:
-                shortcut = ""
-            else:
-                shortcut = format_hotkey_display(profile.hotkey) if profile else getattr(self, "_standard_record_key", "")
             self.record_button.set_hotkey(shortcut)
             self.stop_button.set_hotkey(shortcut)
 

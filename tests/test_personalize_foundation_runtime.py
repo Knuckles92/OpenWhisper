@@ -659,3 +659,20 @@ def test_paste_text_now_pastes_without_history_and_refuses_while_busy(h):
     assert h.runtime._claim_job()
     assert not h.runtime.paste_text_now("again")
     assert h.paste.call_count == 1
+
+
+@pytest.mark.parametrize("selected,expected", [("manual", "Manual"), ("missing", "Automatic")])
+def test_normal_hotkey_respects_quick_record_selection(h, monkeypatch, selected, expected):
+    focus = Future()
+    focus.set_result(FocusSnapshot(OUTLOOK))
+    monkeypatch.setattr(focus_context, "get_service", lambda: Mock(request=Mock(return_value=focus)))
+    h.settings.values.update({
+        SettingsKey.TRANSCRIPT_CLEANUP_ENABLED: True,
+        SettingsKey.QUICK_RECORD_PROFILE: selected,
+        SettingsKey.TRANSCRIPT_CLEANUP_PROFILES: [
+            dict(id="auto", name="Automatic", instructions="Short", targets=["Outlook"]),
+            dict(id="manual", name="Manual", instructions="Long"),
+        ],
+    })
+    h.runtime.toggle_recording()
+    assert h.runtime._recording_profile.name == expected

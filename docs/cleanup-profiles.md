@@ -28,8 +28,10 @@ site. Save the profile. Clear its list and save again to stop automatic use.
 Turn on **AI cleanup**. Under **Personalize → Styles**, enable
 **Know which app I'm dictating into**. The standard
 recording shortcut uses the app in focus when recording starts. A recognized
-site takes priority over the browser. An explicitly selected profile or
-dedicated shortcut takes priority over both. To move a name between profiles,
+site takes priority over the browser. Leave Quick Record on **Standard
+dictation** for automatic selection. Choosing a profile there overrides app
+and site rules for the normal recording shortcut, too. A dedicated profile
+shortcut always uses its own profile. To move a name between profiles,
 remove it from the first list before adding it to the other.
 
 Automatic selection changes the output instructions. It keeps your speech

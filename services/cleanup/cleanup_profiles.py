@@ -175,12 +175,16 @@ def validate_profile(profile: CleanupProfile, settings: dict) -> None:
         for p in load_cleanup_profiles(settings)
     ):
         raise ValueError("A profile with that name already exists.")
-    targets = {name.casefold() for name in profile.targets}
-    for other in load_cleanup_profiles(settings):
-        if other.id != profile.id:
-            for target in other.targets:
-                if target.casefold() in targets:
-                    raise ValueError(f"{target} already uses {other.name}. Remove it there first.")
+    assigned = {
+        target.casefold(): (target, other.name)
+        for other in load_cleanup_profiles(settings) if other.id != profile.id
+        for target in other.targets
+    }
+    conflicts = catalog.overlapping_targets(profile.targets, assigned)
+    for key in assigned:
+        if key in conflicts:
+            target, name = assigned[key]
+            raise ValueError(f"{target} already uses {name}. Remove it there first.")
     conflict = profile_hotkey_conflict(profile.hotkey, settings, exclude_id=profile.id)
     if conflict:
         raise ValueError(

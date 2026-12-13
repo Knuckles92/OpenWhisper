@@ -379,3 +379,17 @@ def test_leaving_settings_asks_before_dropping_a_draft_that_cannot_save():
     ):
         assert panel.save_draft(ask=True)
     assert not panel.has_unsaved_changes()
+
+
+@pytest.mark.parametrize("first, second", [
+    ("Notepad", "notepad.exe"),
+    ("NOTEPAD.EXE", "Notepad"),
+    ("VS Code", "code.exe"),
+    ("custom-tool.exe", "Custom Tool"),
+])
+def test_profile_targets_reject_overlapping_app_names(first, second):
+    settings = {}
+    save_cleanup_profile(settings, replace(STARTER_PROFILES[0], targets=(first,)))
+    with pytest.raises(ValueError, match="already uses Support ticket"):
+        save_cleanup_profile(settings, replace(STARTER_PROFILES[1], targets=(second,)))
+    assert not load_cleanup_profiles(settings)[1].targets
