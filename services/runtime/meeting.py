@@ -1371,6 +1371,7 @@ class MeetingRuntime(QObject):
         effective_web_ui = has_dashboard if web_ui is None else bool(web_ui)
         self.meeting_state_changed.emit(
             {"active": True, "paused": False, "status": "active",
+             "meeting_id": getattr(engine, "meeting_id", None),
              "cloud_enabled": cloud, "web_ui_enabled": effective_web_ui,
              "dashboard_available": has_dashboard, **_clock_fields(engine)}
         )
@@ -1915,6 +1916,15 @@ class MeetingRuntime(QObject):
         except Exception as exc:
             logger.error(f"Failed to set live meeting title: {exc}", exc_info=True)
             return False
+
+    def live_screenshot_folder(self, meeting_id: str) -> str:
+        """Resolve the actual recording directory again after the annotation overlay closes."""
+        if not meeting_id or not self.is_active or not _engine_runs(self._engine, meeting_id):
+            return ""
+        meeting = self._repository().get_meeting(meeting_id) or {}
+        if meeting.get("origin_device_id") or meeting.get("status") != "active":
+            return ""
+        return str(meeting.get("spool_dir") or "")
 
     def add_live_note(self, text: str) -> bool:
         """Add a timestamped user note to the active meeting."""

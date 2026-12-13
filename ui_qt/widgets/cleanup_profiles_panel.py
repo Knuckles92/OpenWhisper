@@ -8,6 +8,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QBoxLayout,
     QCheckBox,
+    QComboBox,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -27,8 +28,10 @@ from services.cleanup.cleanup_profiles import (
     delete_cleanup_profile,
     find_cleanup_profile,
     load_cleanup_profiles,
+    profile_targets,
     save_cleanup_profile,
 )
+from services.focus_context import catalog
 from services.input.hotkey_manager import format_hotkey_display
 from services.settings import settings_manager
 from ui_qt.widgets.button_row import ButtonRow
@@ -64,9 +67,8 @@ class CleanupProfilesPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         intro = WrappedLabel(
-            "Choose a profile on Quick Record, or give it a dedicated recording "
-            "shortcut. Profiles always run AI cleanup using your configured text "
-            "model. Standard dictation and uploads keep their usual settings."
+            "Choose a format on Quick Record, assign it to an app, or give it a shortcut. "
+            "Choosing a profile manually always runs AI cleanup."
         )
         intro.setObjectName("infoLabel")
         layout.addWidget(intro)
@@ -160,6 +162,28 @@ class CleanupProfilesPanel(QWidget):
         self.rules_check = QCheckBox("Also apply my learned rules")
         layout.addWidget(self.rules_check)
 
+        label = QLabel("Use automatically in apps or sites")
+        label.setObjectName("textModelFieldLabel")
+        self.targets_edit = QLineEdit()
+        self.targets_edit.setPlaceholderText("Gmail, Outlook, notepad.exe")
+        label.setBuddy(self.targets_edit)
+        layout.addWidget(label)
+        targets = QHBoxLayout()
+        targets.addWidget(self.targets_edit, 1)
+        self.target_picker = QComboBox()
+        self.target_picker.setAccessibleName("Add app or site")
+        self.target_picker.addItems(["Add…", *catalog.known_names()])
+        self.target_picker.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.target_picker.setMinimumContentsLength(6)
+        self.target_picker.activated.connect(self._add_target)
+        targets.addWidget(self.target_picker)
+        layout.addLayout(targets)
+        hint = WrappedLabel("Separate names with commas. Automatic profiles need app awareness and AI cleanup.")
+        hint.setObjectName("infoLabel")
+        layout.addWidget(hint)
+
         shortcut_label = QLabel("Recording shortcut (optional)")
         shortcut_label.setObjectName("textModelFieldLabel")
         self.hotkey_input = ProfileHotkeyInput()
@@ -207,6 +231,12 @@ class CleanupProfilesPanel(QWidget):
         self._library.setMaximumWidth(16777215 if narrow else LIBRARY_WIDTH)
         self.profile_list.setMaximumHeight(160 if narrow else 16777215)
 
+    def _add_target(self, index: int) -> None:
+        if index > 0:
+            names = self.targets_edit.text().split(",") + [self.target_picker.itemText(index)]
+            self.targets_edit.setText(", ".join(profile_targets(names)))
+            self.target_picker.setCurrentIndex(0)
+
     def _draft(self) -> CleanupProfile:
         return CleanupProfile(
             self._profile_id,
@@ -214,6 +244,7 @@ class CleanupProfilesPanel(QWidget):
             self.instructions_edit.toPlainText().strip(),
             self.hotkey_input.hotkey,
             self.rules_check.isChecked(),
+            profile_targets(self.targets_edit.text().split(",")),
         )
 
     def has_unsaved_changes(self) -> bool:
@@ -270,6 +301,8 @@ class CleanupProfilesPanel(QWidget):
         selected = None
         for profile in profiles:
             label = profile.name
+            if profile.targets:
+                label += "\n" + ", ".join(profile.targets)
             if profile.hotkey:
                 label += f"\n{format_hotkey_display(profile.hotkey)}"
             item = QListWidgetItem(label)
@@ -302,6 +335,7 @@ class CleanupProfilesPanel(QWidget):
         self.instructions_edit.setPlainText(profile.instructions)
         self.hotkey_input.set_hotkey(profile.hotkey)
         self.rules_check.setChecked(profile.use_learned_rules)
+        self.targets_edit.setText(", ".join(profile.targets))
         self._saved = profile
         exists = any(
             p.id == profile.id

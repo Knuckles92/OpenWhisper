@@ -8,19 +8,19 @@ from services.settings import SettingsKey, resolve_snippets_enabled
 from services.cleanup.snippets import load_snippets
 
 TITLE = "Snippets"
-SUBTITLE = "Say a short phrase to insert text you use often, exactly as written."
+SUBTITLE = "Say a short phrase to insert saved text or fill in variables."
 SEARCH_FIELDS = [
     (
         "snippets_enabled_tile",
         "Expand snippets as you dictate",
-        "Say a trigger phrase, alone or mid-sentence, and its text is typed "
-        "exactly as saved, with no AI. Live dictation only.",
+        "Say a trigger phrase alone or mid-sentence to insert a snippet without AI. "
+        "Live dictation only.",
     ),
     (
         "snippets_library_tile",
         "Your snippets",
-        "Pick one to edit, or add a new one. Triggers ignore capitals and "
-        "punctuation.",
+        "Triggers ignore capitals and punctuation. Insert variables for dates, "
+        "times, clipboard text and more.",
     ),
 ]
 CONTROL_ATTRS = (

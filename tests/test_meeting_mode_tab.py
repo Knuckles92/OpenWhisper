@@ -1807,6 +1807,19 @@ class TestMeetingModeLightweightQtWorkspace(unittest.TestCase):
         self.assertEqual(self.tab._live_segments, [])
         self.assertIn("Listening", self.tab.live_transcript_view.toPlainText())
 
+    def test_snap_uses_recording_clock_and_resets_for_new_meeting(self):
+        requested = []
+        self.tab.live_snap_requested.connect(lambda *args: requested.append(args))
+        self.tab.set_meeting_state({"active": True, "status": "active", "meeting_id": "m_1"})
+        self.tab.set_meeting_state({"elapsed_s": 62})
+        self.tab.live_snap_button.click()
+        self.assertEqual(requested, [("m_1", 62)])
+        self.tab.set_meeting_state({"paused": True})
+        self.assertFalse(self.tab.live_snap_button.isEnabled())
+        self.tab.set_meeting_state({"active": True, "status": "active", "meeting_id": "m_2"})
+        self.tab.show_meeting_screenshot("m_1", "gone", 62)
+        self.assertTrue(self.tab.live_shots_button.isHidden())
+
     def test_live_digest_tabs_and_quick_note_submission(self):
         notes_submitted = []
         self.tab.live_note_submitted.connect(notes_submitted.append)

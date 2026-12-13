@@ -220,6 +220,8 @@ def test_legacy_catalog_cannot_override_the_hosts_cohere_readiness(
     from ui_qt.dialogs.remote_models import RemoteModelsPane
 
     model = "cohere-transcribe-2.0"
+    runtimes.installed.add("asr-transcribe")
+    runtimes.manifests["asr-transcribe"] = {"version": "0.5.2-linux"}
     managed.service.set_model_management(True)
     downloads.cached.add(model)
     send = managed.host._send

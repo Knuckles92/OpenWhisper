@@ -11,6 +11,9 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Added
 
+- **Choose cleanup profiles by app or website.** Assign apps and sites under **Settings → Personalize → Profiles**. With AI cleanup and app awareness enabled, a site takes priority over its browser. Selecting a profile in Quick Record overrides both.
+- **Insert variables in snippets.** Add dates, times, the focused app or site, and text from other saved snippets. Clipboard text requires permission for each snippet.
+- **Save annotated screenshots with meetings.** Capture a region during recording and reopen it by timestamp from **Past Meetings → Read meeting**. Images follow the recording into backups and configured paired storage. Guest dashboards and AI notes exclude them.
 - **Get a reminder during long meetings.** Choose an interval in **Settings → Meeting Mode → Call detection → Meeting check-in**. The reminder counts only recording time and lets you keep recording or end the meeting. It's off by default.
 
 ### Changed

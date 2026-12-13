@@ -322,15 +322,30 @@ def _stem(app_id: str) -> str:
     return lowered
 
 
+def _id_keys(app_id: str) -> set[str]:
+    return {app_id.strip().casefold(), _stem(app_id), app_name(app_id).casefold()} - {""}
+
+
+def overlapping_targets(targets: Iterable[str], existing: Iterable[str]) -> set[str]:
+    """Existing targets that could match the same app or site as a new target."""
+    new = {name.strip().casefold() for name in targets}
+    old = {name.strip().casefold() for name in existing}
+    conflicts = new & old
+    if new and old:
+        # A catalogue name, stem and executable can name one window. Include
+        # user-supplied ids too, for apps outside the catalogue.
+        for app_id in _BY_ID.keys() | new | old:
+            keys = _id_keys(app_id)
+            if keys & new:
+                conflicts.update(keys & old)
+    return conflicts
+
+
 def app_keys(identity) -> set[str]:
     """Every name an app-level override or exclusion may use for ``identity``."""
     app_id = getattr(identity, "app_id", "") or ""
-    keys = {
-        app_id.strip().casefold(),
-        _stem(app_id),
-        (getattr(identity, "name", "") or "").strip().casefold(),
-        app_name(app_id).casefold(),
-    }
+    keys = _id_keys(app_id)
+    keys.add((getattr(identity, "name", "") or "").strip().casefold())
     keys.discard("")
     return keys
 

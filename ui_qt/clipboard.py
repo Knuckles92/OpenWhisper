@@ -9,6 +9,7 @@ import secrets
 import sys
 import time
 from collections.abc import Sequence
+from concurrent.futures import Future
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -383,6 +384,7 @@ class TemporaryClipboard(QObject):
     _prefetch_requested = pyqtSignal(int)
     _prefetch_discard_requested = pyqtSignal()
     _selection_requested = pyqtSignal(object, object, int)
+    _snippet_requested = pyqtSignal(object)
 
     def __init__(
         self,
@@ -404,6 +406,7 @@ class TemporaryClipboard(QObject):
         """
         super().__init__(parent)
         self._clipboard = clipboard
+        self._snippet_requested.connect(self._read_snippet)
         self._sees_foreign_copies = (
             foreign_copies_visible() if sees_foreign_copies is None else sees_foreign_copies
         )
@@ -792,6 +795,21 @@ class TemporaryClipboard(QObject):
             if sequence is not None:
                 self._prefetched = _PrefetchedSnapshot(capture.original, sequence)
         self._call_back(capture.callback, text)
+
+    def snippet_text(self) -> str:
+        """Read on the GUI thread only, with a bounded wait on the decode worker."""
+        result: Future[str] = Future()
+        self._snippet_requested.emit(result)
+        try:
+            return result.result(timeout=0.5)
+        except TimeoutError:
+            result.cancel()
+            return ""
+
+    @pyqtSlot(object)
+    def _read_snippet(self, result) -> None:
+        if result.set_running_or_notify_cancel():
+            result.set_result(self._clipboard_text())
 
     def _clipboard_text(self) -> str:
         try:

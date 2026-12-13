@@ -305,7 +305,8 @@ def recognition_for(job: Optional[DictationJob], settings: Mapping) -> Recogniti
         return RecognitionContext()
 
 
-def prepare_text(raw: str, job: Optional[DictationJob], settings: Mapping) -> PreparedText:
+def prepare_text(raw: str, job: Optional[DictationJob], settings: Mapping, *,
+                 read_clipboard=None) -> PreparedText:
     """Apply the dictionary to every transcript and plan live dictation's snippets."""
     settings = settings or {}
     original = raw or ""
@@ -322,7 +323,17 @@ def prepare_text(raw: str, job: Optional[DictationJob], settings: Mapping) -> Pr
         and resolve_snippets_enabled(settings)
     ):
         try:
-            plan = snippets.plan_expansion(text, snippets.load_snippets(settings))
+            library = snippets.load_snippets(settings)
+            plan = snippets.plan_expansion(text, library)
+            if plan.whole or plan.placeholders:
+                snapshot = job.snapshot()
+                app = (focus_context.catalog.classify(snapshot.identity)
+                       if snapshot and not getattr(snapshot.identity, "is_self", False) else None)
+                plan = snippets.bind_variables(
+                    plan, library, app_name=app.name if app else "",
+                    read_clipboard=(read_clipboard if job.mode == JobMode.DICTATION
+                                    and not job.program_words else None),
+                )
         except Exception:
             logger.warning("Snippet planning failed; no snippets expanded", exc_info=True)
             plan = SnippetPlan(text)

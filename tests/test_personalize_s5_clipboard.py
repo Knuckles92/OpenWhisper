@@ -74,6 +74,20 @@ def renders(monkeypatch):
     return SimpleNamespace(calls=calls, install=install)
 
 
+def test_snippet_reads_on_ui_thread_without_changing_clipboard():
+    from concurrent.futures import ThreadPoolExecutor
+
+    app = QApplication.instance() or QApplication([])
+    clipboard = FakeClipboard("copied text")
+    manager = TemporaryClipboard(clipboard)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        request = executor.submit(manager.snippet_text)
+        while not request.done():
+            app.processEvents()
+        assert request.result() == "copied text"
+    assert clipboard.writes == []
+
+
 def test_staged_html_sits_beside_the_text_and_the_ownership_marker():
     clipboard = FakeClipboard("previous text")
     temporary = TemporaryClipboard(clipboard)

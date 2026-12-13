@@ -28,7 +28,7 @@ limited.
 
 ## Snippets
 
-Say a trigger phrase to insert saved text exactly, with no AI involved.
+Say a trigger phrase to insert saved text, optionally filling in variables locally.
 
 1. Open **Settings → Personalize → Snippets** and click **New snippet**.
 2. Enter the trigger (for example *my calendar link*) and the text to insert.
@@ -40,6 +40,29 @@ Say the trigger on its own and the snippet replaces the whole dictation, with
 AI cleanup skipped. Say it inside a sentence and the snippet is protected
 during cleanup and inserted afterwards. Triggers ignore capitals and
 punctuation. Snippets apply to live dictation only.
+
+### Insert a variable
+
+Choose **Insert variable** above the editor to add a field at the cursor.
+For example, make a snippet triggered by *daily log* with the text
+`## {{date}} — {{weekday}}`. When you dictate it, the fields use your
+computer's local date and time.
+
+| Field | Inserted value |
+| --- | --- |
+| `{{date}}`, `{{tomorrow}}` | Today or tomorrow in YYYY-MM-DD format |
+| `{{time}}`, `{{datetime}}` | 24-hour HH:MM, optionally preceded by the date |
+| `{{weekday}}` | Local day name |
+| `{{app_name}}` | App or recognized site in focus at recording start, with app awareness on |
+| `{{snippet:my email}}` | Plain text from the saved *my email* snippet. Pick a snippet without variables under **Saved snippet**. |
+| `{{clipboard}}` | Up to 10,000 characters of plain text with **Allow clipboard text in this snippet** on |
+
+Clipboard expansion only runs for your own dictation, including manual profile
+dictation. Actions, program-started recordings and walkthroughs cannot use it.
+Unavailable values, oversized clipboard contents and unknown fields leave the
+token in place. Values are inserted after AI cleanup, so the snippet content
+stays out of the cleanup prompt. The finished text can be saved in History,
+synced, backed up or read by enabled tools and filters.
 
 ## Styles and app awareness
 

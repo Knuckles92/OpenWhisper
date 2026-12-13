@@ -443,6 +443,13 @@ class TranscriptViewerDialog(QDialog):
         self.page_tabs.currentChanged.connect(self._on_page_changed)
         self.page_tabs.hide()
         nav.addWidget(self.page_tabs, stretch=1)
+        self.screenshots_btn = QPushButton("Screenshots", nav_bar)
+        self.screenshots_btn.setObjectName("transcriptViewerToolButton")
+        self.screenshots_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.screenshots_btn.setFixedHeight(26)
+        self.screenshots_btn.clicked.connect(self._show_screenshots)
+        self.screenshots_btn.hide()
+        nav.addWidget(self.screenshots_btn)
 
         self._toolbar_spacer = QWidget(nav_bar)
         self._toolbar_spacer.setObjectName("transcriptViewerToolbarSpacer")
@@ -721,6 +728,11 @@ class TranscriptViewerDialog(QDialog):
         self._web_available = False
         self._sync_meeting_chrome()
 
+    def _show_screenshots(self) -> None:
+        from ui_qt.dialogs.meeting_screenshots import MeetingScreenshots
+
+        MeetingScreenshots(self._spool_dir, self).exec()
+
     def _sync_meeting_chrome(self) -> None:
         if self._meeting_ref:
             self.ref_badge.setText(self._meeting_ref)
@@ -735,6 +747,11 @@ class TranscriptViewerDialog(QDialog):
             self.ref_badge.hide()
 
         has_id = bool(self._is_meeting and self._meeting_id)
+        from meeting.persist.screenshots import list_screenshots
+
+        count = len(list_screenshots(self._spool_dir)) if has_id else 0
+        self.screenshots_btn.setText(f"Screenshots ({count})")
+        self.screenshots_btn.setVisible(count > 0)
         self.edit_btn.setVisible(has_id and self._can_edit)
         self.notes_btn.setVisible(has_id and self._can_annotate)
         if self._has_annotation:
@@ -1032,6 +1049,7 @@ class TranscriptViewerDialog(QDialog):
             not self.page_tabs.isHidden()
             or not self.version_toggle.isHidden()
             or not self.sections_btn.isHidden()
+            or not self.screenshots_btn.isHidden()
         )
         self.nav_bar.setVisible(show_nav)
 

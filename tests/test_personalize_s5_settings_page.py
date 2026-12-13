@@ -67,6 +67,21 @@ def test_rail_value_counts_snippets_and_says_when_off():
     assert settings_snippets.rail_value({**_library(CAL), SettingsKey.SNIPPETS_ENABLED: False}) == "Off"
 
 
+def test_variable_menu_inserts_at_caret_and_clipboard_permission_roundtrips(make_dialog):
+    dialog, store, panel = _open(make_dialog, CAL)
+    panel.new_snippet("debug this")
+    panel.text_edit.insertPlainText("Debug ")
+    panel._populate_variables()
+    next(a for a in panel.variable_menu.actions() if "{{clipboard}}" in a.text()).trigger()
+    assert panel.text_edit.toPlainText() == "Debug {{clipboard}}"
+    assert not panel.clipboard_check.isChecked()
+    panel.clipboard_check.click()
+    assert panel.save_snippet()
+    assert load_snippets(store.load_all_settings())[-1].allow_clipboard
+    panel.duplicate_snippet()
+    assert not panel.clipboard_check.isChecked()
+
+
 def test_the_switch_saves_and_tells_the_app(make_dialog):
     dialog, store, _panel = _open(make_dialog, CAL)
     assert dialog.snippets_enabled_check.isChecked()

@@ -944,7 +944,14 @@ def test_a_wide_page_opens_as_the_signal_flow_and_a_narrow_one_stacks(service, h
     assert all(tile.isVisibleTo(page) for tile in page._stat_tiles)
 
 
-def test_the_signal_flow_wires_each_paired_computer_to_the_engine(service, host_ui):
+@pytest.mark.parametrize("minute, expected_bars", [(5, (0, 3)), (15, (1, 2))])
+def test_the_signal_flow_wires_each_paired_computer_to_the_engine(
+    service, host_ui, monkeypatch, minute, expected_bars,
+):
+    # _busy_host saves requests 3, 2 and 1 seconds ago. At 12:15:02 only
+    # the oldest belongs to the previous quarter hour.
+    now = datetime.now().replace(hour=12, minute=minute, second=2, microsecond=0)
+    monkeypatch.setattr(time, "time", Clock(now.timestamp()))
     page = _wide(_page(_busy_host(service)), "flow")
     nodes = [page._nodes_layout.itemAt(i).widget() for i in range(page._nodes_layout.count())]
     # Whoever is being served first, then the connected, then those away.
@@ -962,7 +969,8 @@ def test_the_signal_flow_wires_each_paired_computer_to_the_engine(service, host_
     # What went back, with the day's bars and the speed of each request.
     assert page.stat_transcriptions.isVisibleTo(page) and page.session_bars.isVisibleTo(page)
     assert page.stat_transcriptions.value.text() == "3"
-    assert page.session_bars.values[-1] == 3 and sum(page.session_bars.values) == 3  # All just now.
+    assert page.session_bars.values[-2:] == expected_bars
+    assert sum(page.session_bars.values) == 3
     assert page.speed_line.values == (20.0, 30.0, 20.0)  # Oldest first.
 
     service.clients = [dict(client, busy=False) for client in service.clients]

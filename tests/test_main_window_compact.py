@@ -469,3 +469,15 @@ class TestMainWindowCompactMode:
 
         top = stats.mapTo(area.viewport(), stats.rect().topLeft()).y()
         assert 0 <= top and top + stats.height() <= area.viewport().height()
+
+    def test_reshow_after_snap_preserves_current_geometry(self):
+        from ui_qt.snap.capture import hide_windows, restore_windows
+
+        self.window.show()
+        self.app.processEvents()
+        self.window.resize(1080, 790)
+        before = self.window.geometry()
+        hidden = hide_windows([self.window])
+        assert hidden
+        restore_windows(hidden)
+        assert self.window.geometry() == before

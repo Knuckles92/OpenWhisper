@@ -1010,6 +1010,7 @@ class MeetingModeTab(QWidget):
     live_title_changed = pyqtSignal(str)
     #: Timestamped personal note submitted from the Qt live workspace.
     live_note_submitted = pyqtSignal(str)
+    live_snap_requested = pyqtSignal(str, int)
     #: Copy the running live meeting transcript to the clipboard.
     copy_live_transcript_requested = pyqtSignal()
     #: Open the native Qt reader for a saved meeting id.
@@ -2168,8 +2169,30 @@ class MeetingModeTab(QWidget):
         note_bar.addWidget(self.live_note_add_button, 0)
         notes_layout.addLayout(note_bar)
         self.live_stack.addWidget(self.live_notes_page)
-
         ws_layout.addWidget(self.live_stack, 1)
+
+        # Both live pages can capture a slide without shrinking the quick note field.
+        shots_bar = QHBoxLayout()
+        self.live_snap_button = Button("Snap screenshot")
+        self.live_snap_button.set_base_minimum_size(0, 32)
+        self.live_snap_button.setAccessibleName("Take a meeting screenshot")
+        self.live_snap_button.setToolTip(
+            "Select and mark up a region. Screenshots stay with the recording, "
+            "including its backups and any paired record storage. Hidden from guests."
+        )
+        self.live_snap_button.clicked.connect(self._request_snap)
+        self.live_snap_button.setEnabled(False)
+        shots_bar.addWidget(self.live_snap_button)
+        self.live_shot_time = self._text("Saved with recording", "meetingHint", wrap=True)
+        shots_bar.addWidget(self.live_shot_time, 1)
+        self.live_shots_button = Button("View")
+        self.live_shots_button.set_base_minimum_size(0, 32)
+        self.live_shots_button.setAccessibleName("View meeting screenshots")
+        self.live_shots_button.clicked.connect(self._view_shots)
+        self.live_shots_button.hide()
+        self._shots_folder = ""
+        shots_bar.addWidget(self.live_shots_button)
+        ws_layout.addLayout(shots_bar)
         outer.addWidget(self.live_workspace, 1)
 
         self.live_hint = self._text(
@@ -2667,6 +2690,9 @@ class MeetingModeTab(QWidget):
         elif incoming_mid is not None and bool(payload.get("active", self._active)):
             self._live_meeting_id = incoming_mid
 
+        if incoming_status == "ending" or payload.get("active") is False:
+            self._live_meeting_id = None
+
         if "capture" in payload:
             self._apply_capture_status(payload.get("capture"))
 
@@ -2744,6 +2770,27 @@ class MeetingModeTab(QWidget):
             self._live_title_text = text
             self.live_title_changed.emit(text)
 
+    def _request_snap(self) -> None:
+        if self._active and not self._paused and self._live_meeting_id:
+            self.live_snap_requested.emit(self._live_meeting_id, self.elapsed_seconds())
+
+    def show_meeting_screenshot(self, meeting_id: str, folder: str, seconds: int) -> None:
+        if self._live_meeting_id != meeting_id:
+            return
+        from meeting.persist.screenshots import list_screenshots, timestamp
+
+        self._shots_folder = folder
+        count = len(list_screenshots(folder))
+        self.live_shot_time.setText(f"Saved at {timestamp(seconds)}")
+        self.live_shots_button.setText(f"View ({count})")
+        self.live_shots_button.setToolTip(f"View screenshots · Last captured at {timestamp(seconds)}")
+        self.live_shots_button.show()
+
+    def _view_shots(self) -> None:
+        from ui_qt.dialogs.meeting_screenshots import MeetingScreenshots
+
+        MeetingScreenshots(self._shots_folder, self).exec()
+
     def _submit_live_note(self) -> None:
         text = self.live_note_input.text().strip()
         if not text:
@@ -2752,6 +2799,9 @@ class MeetingModeTab(QWidget):
         self.live_note_submitted.emit(text)
 
     def _reset_live_views(self) -> None:
+        self.live_shots_button.hide()
+        self.live_shot_time.setText("Saved with recording")
+        self._shots_folder = ""
         self._live_segments = []
         self._speech_previews = {}
         self._live_digest = {}
@@ -3255,6 +3305,9 @@ class MeetingModeTab(QWidget):
 
     def _apply_layout_state(self) -> None:
         """Show idle, in-meeting, and/or finalization controls."""
+        self.live_snap_button.setEnabled(
+            bool(self._active and not self._paused and self._live_meeting_id)
+        )
         finalization = self._finalization
         final_status = (finalization or {}).get("status") or ""
         running_finalization = final_status == "running"

@@ -212,6 +212,44 @@ def _run_submitted(h):
 # --- job lifetime ------------------------------------------------------------
 
 
+@pytest.mark.parametrize("enabled,override,expected", [
+    (True, "", "Work mail"), (False, "", None), (True, "browser", "Browser"),
+])
+def test_profile_picked_from_initial_focus_only(h, monkeypatch, enabled, override, expected):
+    focus = Future()
+    focus.set_result(FocusSnapshot(AppIdentity("chrome.exe", "Chrome", title_hint="Gmail")))
+    monkeypatch.setattr(focus_context, "get_service", lambda: Mock(request=Mock(return_value=focus)))
+    h.settings.values.update({
+        SettingsKey.TRANSCRIPT_CLEANUP_ENABLED: enabled,
+        SettingsKey.APP_CONTEXT_ENABLED: True,
+        SettingsKey.TRANSCRIPT_CLEANUP_PROFILES: [
+            dict(id="browser", name="Browser", instructions="Short", targets=["chrome.exe"]),
+            dict(id="email", name="Work mail", instructions="Long", targets=["gmail"]),
+        ],
+    })
+    assert h.runtime.start_recording(profile_id=override)
+    assert getattr(h.runtime._recording_profile, "name", None) == expected
+    if expected:
+        assert expected in h.controller.status_update.calls[-1][0]
+
+
+def test_delayed_focus_uses_profile_snapshot(h, monkeypatch):
+    focus = Future()
+    monkeypatch.setattr(focus_context, "get_service", lambda: Mock(request=Mock(return_value=focus)))
+    h.settings.values.update({
+        SettingsKey.TRANSCRIPT_CLEANUP_ENABLED: True,
+        SettingsKey.TRANSCRIPT_CLEANUP_PROFILES: [
+            dict(id="email", name="Mail", instructions="Write email", targets=["Outlook"]),
+        ],
+    })
+    assert h.runtime.start_recording()
+    assert h.runtime._recording_profile is None
+    h.settings.values[SettingsKey.TRANSCRIPT_CLEANUP_PROFILES] = []
+    focus.set_result(FocusSnapshot(OUTLOOK))
+    h.runtime._resolve_auto_profile(h.runtime._job)
+    assert h.runtime._recording_profile.name == "Mail"
+
+
 def test_recording_job_starts_before_the_preview_and_is_claimed_by_the_stop(h, monkeypatch):
     order = []
     h.controller.streaming_runtime.start_streaming_session.side_effect = (
@@ -621,3 +659,20 @@ def test_paste_text_now_pastes_without_history_and_refuses_while_busy(h):
     assert h.runtime._claim_job()
     assert not h.runtime.paste_text_now("again")
     assert h.paste.call_count == 1
+
+
+@pytest.mark.parametrize("selected,expected", [("manual", "Manual"), ("missing", "Automatic")])
+def test_normal_hotkey_respects_quick_record_selection(h, monkeypatch, selected, expected):
+    focus = Future()
+    focus.set_result(FocusSnapshot(OUTLOOK))
+    monkeypatch.setattr(focus_context, "get_service", lambda: Mock(request=Mock(return_value=focus)))
+    h.settings.values.update({
+        SettingsKey.TRANSCRIPT_CLEANUP_ENABLED: True,
+        SettingsKey.QUICK_RECORD_PROFILE: selected,
+        SettingsKey.TRANSCRIPT_CLEANUP_PROFILES: [
+            dict(id="auto", name="Automatic", instructions="Short", targets=["Outlook"]),
+            dict(id="manual", name="Manual", instructions="Long"),
+        ],
+    })
+    h.runtime.toggle_recording()
+    assert h.runtime._recording_profile.name == expected

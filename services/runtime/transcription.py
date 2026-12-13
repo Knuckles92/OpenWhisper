@@ -27,7 +27,12 @@ from services.cleanup.transcript_cleanup import (
     CleanupInfo,
     TranscriptCleanup,
 )
-from services.cleanup.cleanup_profiles import find_cleanup_profile
+from services.cleanup.cleanup_profiles import (
+    CleanupProfile,
+    automatic_profile,
+    find_cleanup_profile,
+    load_cleanup_profiles,
+)
 from services.speech.incremental_dictation import IncrementalDictation
 from services.speech.batch_upload import (
     BatchItemResult,
@@ -233,8 +238,9 @@ class TranscriptionRuntime:
         self._remote_recording: _RemoteRecording | None = None
         self._reservation_lock = threading.Lock()
         self._remote_retry_exhausted = False
-        self._recording_profile = None
+        self._recording_profile: CleanupProfile | None = None
         self._profile_settings: Optional[Dict[str, Any]] = None
+        self._auto_profiles: tuple[CleanupProfile, ...] = ()
         # The recording's DictationJob from its start until its stop claims
         # the slot; uploads never inherit one.
         self._job: Optional[dictation_pipeline.DictationJob] = None
@@ -383,6 +389,7 @@ class TranscriptionRuntime:
             self._previewing = None
             self._recording_profile = None
             self._profile_settings = None
+            self._auto_profiles = ()
         # A stop that failed leaves no transcript, but the screenshots stay.
         self._end_walkthrough(keep=True)
 
@@ -537,6 +544,7 @@ class TranscriptionRuntime:
         with self._job_lock:
             self._recording_profile = None
             self._profile_settings = None
+            self._auto_profiles = ()
             self._job = None
             self._active_job = None
             self._delivery_html = ""
@@ -685,8 +693,9 @@ class TranscriptionRuntime:
         return (action if action is not None and action.enabled else None), settings
 
     @staticmethod
-    def _dictation_route() -> str:
-        """"auto" when spoken routing also listens to plain dictations; never raises."""
+    def _dictation_settings() -> tuple[str, dict | None]:
+        """Use one settings snapshot for routing, focus capture and profile selection."""
+        settings = None
         try:
             from services.settings import (
                 resolve_voice_routing_enabled,
@@ -696,11 +705,11 @@ class TranscriptionRuntime:
             settings = settings_manager.load_all_settings()
             if (resolve_voice_routing_enabled(settings)
                     and resolve_voice_routing_on_dictation(settings)):
-                return "auto"
+                return "auto", settings
         except Exception:
             logger.warning("Routing setting unavailable; spoken routing off for this dictation",
                            exc_info=True)
-        return ""
+        return "", settings
 
     def _start_recording(self, profile_id: str, mode: str = JobMode.DICTATION,
                          selection=None, *, action_id: str = "", source: str = "hotkey",
@@ -709,7 +718,7 @@ class TranscriptionRuntime:
             return False
         # Before the preview and early decoding look at the engine.
         self._rearm_remote_engine()
-        plan = self._recording_format(profile_id, mode, action_id, route)
+        plan = self._recording_format(profile_id, mode, action_id, route, source)
         if plan is None:
             return False
         action, settings, profile, route = plan
@@ -753,10 +762,23 @@ class TranscriptionRuntime:
             route=route,
             include_selection=action is not None and _reads_selection(action),
         )
+        self._auto_profiles = ()
+        if (mode == JobMode.DICTATION and not profile and route != "hotkey"
+                and event_catalog.user_started(source) and self._job.focus is not None):
+            # Keep the start-of-recording rules even if Settings changes mid-sentence.
+            if settings and SettingsKey.TRANSCRIPT_CLEANUP_ENABLED.read(settings):
+                self._auto_profiles = tuple(p for p in load_cleanup_profiles(settings) if p.targets)
+                if self._auto_profiles:
+                    self._profile_settings = settings
+                    self._resolve_auto_profile(self._job)
+                    profile = self._recording_profile
         self._prepare_backend(backend)
         # Publish before streaming can show the overlay, using the action
         # resolved for this capture rather than re-reading mutable settings.
-        self.controller.recording_destination_changed.emit(_recording_destination(action, mode))
+        destination = _recording_destination(action, mode)
+        if profile and self._auto_profiles:
+            destination = profile.name
+        self.controller.recording_destination_changed.emit(destination)
         logger.info("Recording started")
         self.controller.ui_controller.clear_transcription_stats()
         self.controller.ui_controller.main_window.clear_partial_transcription()
@@ -876,7 +898,17 @@ class TranscriptionRuntime:
             return False
         return True
 
-    def _recording_format(self, profile_id: str, mode: str, action_id: str, route: str):
+    def _resolve_auto_profile(self, job) -> None:
+        if job is None or not self._auto_profiles or self._recording_profile:
+            return
+        snapshot = job.snapshot()
+        if snapshot is not None:
+            self._recording_profile = automatic_profile(self._auto_profiles, snapshot.identity)
+            if self._recording_profile is None:
+                self._profile_settings = None
+                self._auto_profiles = ()
+
+    def _recording_format(self, profile_id: str, mode: str, action_id: str, route: str, source: str):
         """``(action, settings, profile, route)`` for a new recording, or None after saying why not."""
         action = None
         settings = None
@@ -888,7 +920,15 @@ class TranscriptionRuntime:
             # The action's own shaping decides the format.
             profile_id = action.profile_id()
         elif mode == JobMode.DICTATION and not profile_id and not route:
-            route = self._dictation_route()
+            route, settings = self._dictation_settings()
+            # The normal shortcut has no widget to pass the explicit Quick
+            # Record selection. Read it from the same snapshot as app rules.
+            if source == "hotkey" and settings:
+                selected = SettingsKey.QUICK_RECORD_PROFILE.read(settings)
+                if selected:
+                    manual = find_cleanup_profile(settings, selected)
+                    if manual is not None:
+                        return action, settings, manual, ""
         if profile_id and settings is None:
             settings = settings_manager.load_all_settings()
         # Loaded above whenever there is a profile to find.
@@ -1064,6 +1104,8 @@ class TranscriptionRuntime:
                 self.controller.recorder.get_recording_duration()
             )
             self._state.file_size = file_size
+            # Linux resolves the foreground window asynchronously.
+            self._resolve_auto_profile(self._active_job)
             self._state.source_name = self._recording_source_name(self._active_job)
 
             capture_error = getattr(self.controller.recorder, 'last_capture_error', None)
@@ -1797,7 +1839,10 @@ class TranscriptionRuntime:
             return raw, None, None
         # Before the switch below: the dictionary applies with cleanup off,
         # and to uploads and batches too.
-        prepared = dictation_pipeline.prepare_text(raw, job, settings)
+        prepared = dictation_pipeline.prepare_text(
+            raw, job, settings,
+            read_clipboard=lambda: self.controller.ui_controller.snippet_clipboard_text(),
+        )
         self._spoken_text = prepared.text
         self._stats_counts = dictation_pipeline.stats_counts(prepared)
         enabled = profile is not None or SettingsKey.TRANSCRIPT_CLEANUP_ENABLED.read(settings)

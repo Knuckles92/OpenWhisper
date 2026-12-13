@@ -843,7 +843,10 @@ class MainWindow(QMainWindow):
         widget = self._screen_widgets.get(key)
         if key == "meeting" and method == "set_meeting_state":
             if args and isinstance(args[0], dict) and args[0].get("status") == "starting":
-                for stale in ("append_live_segments", "set_speech_preview", "set_live_digest"):
+                # A new recording must not inherit the previous result's title,
+                # duration, meeting id or screenshot gallery on the next partial update.
+                for stale in (method, "append_live_segments", "set_speech_preview",
+                              "set_live_digest", "show_meeting_screenshot"):
                     self._screen_updates[key].pop(stale, None)
             previous = self._screen_updates[key].get(method, (({},), {}))[0][0]
             args = ({**previous, **args[0]},)
@@ -2689,6 +2692,11 @@ class MainWindow(QMainWindow):
             self._initial_show_complete = True
             self._refit_page(animate=False)
             self._schedule_meeting_mode_intro()
+            return
+
+        # Snap temporarily hides the window to photograph the desktop.
+        # Restoring from that hide must preserve the current size and position.
+        if self.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating):
             return
 
         if not self.isMaximized():
