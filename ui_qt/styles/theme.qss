@@ -4475,6 +4475,54 @@ QPushButton[meetingLink="true"]:disabled {
     background-color: transparent;
 }
 
+QPushButton[meetingResultRow="true"] {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-top-color: @border;
+    border-radius: 0;
+    padding: 0;
+}
+
+QPushButton[meetingResultRow="true"]:hover {
+    background-color: @surface-hover;
+}
+
+QPushButton[meetingResultRow="true"]:pressed {
+    background-color: @surface-active;
+}
+
+QWidget#meetingModeTab QPushButton[meetingResultRow="true"]:focus {
+    border-color: @accent;
+    text-decoration: none;
+}
+
+QLabel#meetingResultRowTitle {
+    color: @text;
+    background-color: transparent;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+QLabel#meetingResultRowDetail,
+QLabel#meetingResultOffIcon,
+QLabel#meetingResultOffLabel {
+    color: @text-secondary-strong;
+    background-color: transparent;
+    font-size: 12px;
+}
+
+QLabel#meetingResultRowMark {
+    color: @text-secondary-strong;
+    background-color: transparent;
+    font-size: 21px;
+}
+
+QLabel#meetingResultRowTitle:disabled,
+QLabel#meetingResultRowDetail:disabled,
+QLabel#meetingResultRowMark:disabled {
+    color: @text-muted;
+}
+
 QPushButton[meetingResultAction="true"] {
     background-color: @surface-hover;
     color: @text;
@@ -4506,19 +4554,6 @@ QPushButton#meetingFinalizationRetryButton:hover {
 
 QPushButton#meetingFinalizationRetryButton:pressed {
     background-color: @accent-pressed;
-}
-
-QPushButton#meetingFinalizationDoneButton {
-    background-color: @success;
-    color: @on-accent;
-}
-
-QPushButton#meetingFinalizationDoneButton:hover {
-    background-color: @success-hover;
-}
-
-QPushButton#meetingFinalizationDoneButton:pressed {
-    background-color: @success-pressed;
 }
 
 QPushButton#meetingFinalizationStepAction {

@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenWhisper · After a meeting</title>
+<style>
+:root{color-scheme:dark;--ink:var(--foreground,#f3f4f6);--sub:var(--muted-foreground,#a2a6b1);--line:var(--border,#393b43);--wash:var(--secondary,#272930);--curve:var(--radius,10px)}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:14px/1.45 var(--font-sans,"Segoe UI",system-ui,sans-serif)}
+main{max-width:1120px;margin:auto;container-type:inline-size}
+h1,h2,h3,p{margin:0}
+button,select,input{color:inherit;font:inherit}
+button,select{cursor:pointer}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;background:none;padding:0;border-radius:7px}
+button:focus-visible,select:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid #64b1ff;outline-offset:2px}
+svg{display:inline-block;width:16px;height:16px;flex:none;vertical-align:middle}
+.flex,.between,.group,.controls,.modes{display:flex;align-items:center;gap:8px}
+.between,.controls{justify-content:space-between}
+.controls{margin-bottom:16px;flex-wrap:wrap}
+.modes{gap:2px;padding:3px;background:color-mix(in srgb,var(--wash) 72%,transparent);border-radius:9px}
+.modes button,.step button,.pair select{font-size:12px;font-weight:550;height:30px;padding:0 11px;color:var(--sub)}
+.modes button[aria-pressed=true],.modes button:hover,.step button:hover,nav button:hover{color:var(--ink);background:var(--line)}
+.step button,.pair select{border:1px solid var(--line);color:var(--ink)}
+.step button{width:32px;padding:0}
+.counter,.num{font:12px var(--font-mono,Consolas,monospace);color:var(--sub);font-variant-numeric:tabular-nums}
+.counter{margin-right:5px}
+.tour{display:grid;grid-template-columns:166px minmax(0,1fr);gap:20px;max-width:830px;margin:auto}
+nav{display:grid;gap:3px;align-content:start}
+nav button{height:39px;padding:0 10px;justify-content:flex-start;font-size:13px;font-weight:500;gap:11px;color:var(--sub);text-align:left}
+nav button[aria-current=true]{background:color-mix(in srgb,#419bfa 15%,transparent);color:var(--ink);font-weight:650}
+nav button[aria-current=true] .num,.pick{color:#68b2ff}
+.pick{display:inline-flex;gap:4px;align-items:center;font-weight:600;font-size:11.5px;letter-spacing:0;white-space:nowrap}
+.pick svg{width:13px}
+.tour article{min-width:0}
+.notes{padding:17px 2px 0}
+.notes h2,.overview h2{font-weight:650;letter-spacing:-.45px;font-size:18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.notes p{margin-top:5px;line-height:1.55;font-size:13.5px;text-wrap:pretty}
+.notes p+p,.thumb>p,.hint{color:var(--sub)}
+.hint{border-top:1px solid var(--line);margin-top:17px;padding-top:10px;display:flex;align-items:center;gap:7px;font-size:12px}
+.pair,.overview{display:grid;gap:24px 15px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.pair select{border-radius:7px;width:100%;margin-bottom:12px;background:var(--wash);font-size:13px}
+.pair .notes h2{font-size:16px}
+.thumb{display:block;text-align:left;min-width:0;align-self:start;cursor:pointer}
+.thumb:focus-visible{outline:2px solid #64b1ff}
+.demo input{display:block;margin-top:10px;width:100%;color:white;background:#18181b;padding:10px;border:1px solid #ffffff30;border-radius:6px}
+.overview h2{margin:8px 0 2px;font-size:15px;gap:7px}
+.thumb>p{font-size:12px}
+.thumb:hover .pane{border-color:#72b8ff}
+.mini{pointer-events:none;display:grid;align-items:center;border-radius:12px;background:#1d1d20;padding:10px;container-type:inline-size}
+.mini .pane{zoom:.66}
+@supports (zoom:calc(100cqi / 470px)){.mini .pane{zoom:calc(100cqi / 470px)}}
+@container (min-width:900px){.tour{grid-template-columns:190px minmax(0,1fr);gap:32px}nav button{height:43px;font-size:14px}.notes p{font-size:14px}}
+@container (max-width:670px){
+ .tour{display:block;max-width:535px}
+ nav{grid-template-columns:repeat(10,minmax(0,1fr));margin-bottom:12px}
+ nav button{justify-content:center;height:30px;padding:0}
+ nav button span:last-child{display:none}
+ .controls{margin-bottom:10px}
+ .counter{display:none}
+}
+@container (max-width:560px){.pair,.overview{grid-template-columns:minmax(0,1fr)}.modes button{padding:0 8px}.modes svg{display:none}.notes p{font-size:13px}.step{gap:4px}.overview{gap:20px}.mini{padding:7px}.pick{font-size:11px}}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--ink:var(--foreground,#202125);--line:var(--border,#dddfe6);--sub:var(--muted-foreground,#575e67);--wash:var(--secondary,#f1f2f5)}.pick,nav button[aria-current=true] .num{color:#1266bf}}
+/* The charcoal meeting pane is the product surface in all ten studies. */
+.pane{
+ color-scheme:dark;--dim:#a8a9b2;--fg:#f6f6f8;--rule:#ffffff1c;--blue:#81bdff;--mint:#64dfa1;
+ background:#27272a;color:var(--fg);border-radius:15px;border:1px solid #ffffff1c;
+ container:panel / inline-size;position:relative;float:none;isolation:isolate;
+ font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+ box-shadow:0 3px 10px #00000010,inset 0 1px #ffffff04;
+}
+.sheet{padding:23px;--space:22px}
+.sheet>*+*{margin-top:var(--space)}
+.pane h3{font-size:21px;font-weight:650;line-height:1.28;letter-spacing:-.65px;overflow-wrap:anywhere;text-wrap:pretty}
+.meta,.status,.saved,.byline,.muted{display:flex;align-items:center;flex-wrap:wrap;gap:7px;font-size:12.5px;color:var(--dim);font-weight:450}
+.meta{margin-top:7px;gap:5px 9px}
+.meta span{display:inline-flex;align-items:center;gap:6px}
+.meta i,.dot{width:3px;height:3px;border-radius:50%;background:#85858d;display:inline-block}
+.meta svg,.status svg,.saved svg{width:15px;height:15px}
+.saved{color:var(--mint);font-weight:550}
+.status{font-size:12px}
+.fine{font-size:12px;font-weight:450;line-height:1.4;color:var(--dim)}
+.rule{border-top:1px solid var(--rule);padding-top:16px}
+.group{flex-wrap:wrap}
+.ctl{height:36px;padding:0 13px;font-size:13px;font-weight:580;letter-spacing:-.1px;white-space:nowrap;background:#ffffff0e;border:1px solid #ffffff17;border-radius:8px;box-shadow:0 1px 2px #0001;color:#f0f0f3}
+.ctl:hover,button.lineItem:hover,summary:hover,.tile:hover{background-color:#ffffff1c}
+.ctl:active,.tile:active,.lineItem:active{transform:translateY(1px)}
+.ctl.primary,.ctl.primary:hover{background:#1676e6;border-color:#469cff99;box-shadow:inset 0 1px #ffffff13,0 1px 4px #0002;color:white}
+.ctl.green,.ctl.green:hover{background:var(--mint);color:#0b3020;border-color:transparent;font-weight:650}
+.ctl.green:hover,.ctl.primary:hover{filter:brightness(1.12)}
+.ctl.subtle,.ctl.icon{background:none;border-color:transparent;box-shadow:none;color:#c7c8cf}
+.ctl.subtle:hover,.ctl.icon:hover{background:#fff1;color:white}
+.ctl.icon{padding:0;width:32px;height:32px;flex:none}
+.ctl.small{height:31px;font-size:12.5px;padding:0 10px}
+.ctl.copied{color:#79efb2;background:#163b2c;border-color:#34624b}
+.pane strong,.pane b{font-weight:600}
+.kicker{text-transform:uppercase;letter-spacing:1.45px;font-size:10.5px;font-weight:650;color:var(--dim)}
+.leadicon{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:10px;flex:none;background:#60adff1c;color:var(--blue)}
+.leadicon svg{width:19px;height:19px}
+.leadicon.mint{background:#5ce4ad15;color:var(--mint)}
+.leadicon.grey{background:#ffffff0d;color:#cbcad3}
+.preview{font-size:14px;line-height:1.6;color:#dfdfe5;padding:13px 0 1px}
+summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:550;border-radius:5px}
+summary::-webkit-details-marker{display:none}
+summary svg:last-child{margin-left:auto;color:var(--dim)}
+details[open] summary svg:last-child{transform:rotate(180deg)}
+.s1 .group .ctl:not(.subtle){flex:1}
+.s1 .group{margin-bottom:23px}
+.s1 .status{margin-top:13px}
+.s1 summary{padding:3px 0}
+.s1 .rule{padding-top:14px}
+.s2 .byline,.s7 .byline{gap:10px;margin-bottom:12px}
+.s2 .resource{padding:15px 0;border-block:1px solid var(--rule)}
+.s2 .resource .flex,.lineItem .flex{gap:12px}
+.s2 .resource p,.lineItem p{margin-top:2px}
+.s2 .foot,.s6 .foot,.s9 .foot{flex-wrap:wrap;gap:12px}
+.s3{background:#202926;border-color:#33413b}
+.s3 .sheet{--space:19px}
+.s3 .paper{background:#17201d;border:1px solid #ffffff14;border-radius:10px;padding:16px}
+.s3 .paper .kicker{color:#8cd7b4}
+.s3 .preview{font-size:16px;line-height:1.5;padding:14px 0 18px}
+.s3 .green,.s5 .primary,.s10 .green{width:100%}
+.s3 .group{gap:6px}
+.s3 .group .ctl:last-child{margin-left:auto}
+.s4 .list{border-block:1px solid var(--rule)}
+.lineItem{display:flex;width:100%;justify-content:space-between;text-align:left;gap:10px;padding:13px 5px;border-radius:0}
+.lineItem+.lineItem{border-top:1px solid var(--rule)}
+.lineItem>svg{color:var(--dim)}
+.s4 .sheet{--space:17px}
+.s5{background:#232326}
+.s5 .sheet{--space:16px}
+.s5 .compact{display:flex;gap:11px;align-items:flex-start}
+.s5 .compact h3{font-size:18px}
+.s5 .compact .leadicon{width:40px;height:40px}
+.s5 .compact .ctl{margin-left:auto}
+.s5 .group{display:grid;grid-template-columns:1fr auto auto}
+.more{position:relative}
+.pop{z-index:3;position:absolute;right:0;bottom:calc(100% + 6px);background:#353539;border:1px solid #ffffff20;border-radius:10px;box-shadow:0 5px 22px #0006;padding:5px;width:170px}
+.pop button{width:100%;justify-content:flex-start}
+.s6 .tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tile{position:relative;flex-direction:column;align-items:flex-start;padding:17px 14px 15px;gap:2px;background:linear-gradient(145deg,#71acff18,#71acff05);border:1px solid #76b1ff38;border-radius:12px;text-align:left}
+.tile+.tile{background:linear-gradient(145deg,#5adfa91a,#5adfa902);border-color:#78ddae38}
+.tile>svg:last-child{position:absolute;right:13px;top:14px;color:var(--dim)}
+.tile .art{width:52px;height:48px;margin:1px 0 13px;color:#89bfff}
+.tile+.tile .art{color:#6fdbad}
+.s6 .foot{margin-top:15px}
+.s7 .sheet{display:grid;grid-template-columns:minmax(0,1fr) 153px;gap:18px;padding:0}
+.s7 .info{padding:22px 0 22px 21px}
+.s7 .info h3{font-size:19px}
+.s7 .meta i:last-of-type{display:none}
+.s7 .rail{display:flex;flex-direction:column;gap:6px;margin:0;background:#0002;border-left:1px solid var(--rule);padding:17px 10px;border-radius:0 15px 15px 0}
+.s7 .rail button{justify-content:flex-start;padding:0 9px;font-size:12.5px}
+.s7 .rail .end{margin-top:auto;padding-top:12px;border-top:1px solid var(--rule)}
+.s7 .rail .end button{width:100%;justify-content:center}
+.s7 .rule{margin-top:20px}
+.s7 .status{margin-top:12px}
+.s8{background:#222225}
+.s8 .sheet{--space:18px}
+.s8 .reader{border-block:1px solid var(--rule);padding:13px 0 15px}
+.s8 .segment{display:flex;gap:16px;align-items:baseline;margin-top:12px;font-size:15px}
+.s8 .segment span{color:#8abefb;font:12px var(--font-mono,monospace)}
+.s8 .foot{flex-wrap:wrap}
+.s9 .facts{display:grid;grid-template-columns:max-content 1fr;gap:12px 22px;align-items:center;font-size:13px}
+.s9 .facts .flex{color:var(--dim)}
+.s9 .dock{padding:14px 18px;border-radius:0 0 15px 15px;background:#1f1f22;border-top:1px solid var(--rule)}
+.s9 .dock .ctl:last-child{margin-left:auto}
+.s10{background:radial-gradient(ellipse 60% 65% at 50% 0%,#24523f77,transparent),#252627}
+.s10 .sheet{text-align:center;--space:17px;padding-top:28px}
+.seal{display:inline-grid;place-items:center;background:#60e09f1a;border:1px solid #7bf1ad38;border-radius:50%;width:47px;height:47px;color:var(--mint);box-shadow:0 0 0 6px #65efae08}
+.seal svg{width:25px;height:25px}
+.s10 .saved,.s10 .meta,.s10 .group,.s10 .byline{justify-content:center}
+.s10 .saved{margin:12px 0 7px}
+.s10 .green{max-width:280px;height:38px}
+.s10 .group{gap:4px;margin-top:13px}
+.s10 .byline{margin-top:8px}
+.s10 h3{font-size:19px}
+@container panel (max-width:420px){
+ .sheet{padding:17px;--space:17px}
+ .pane h3{font-size:18px}
+ .ctl{font-size:12px;padding:0 10px;gap:6px}
+ .s1 .group,.s3 .group,.s10 .group,.s9 .dock{gap:5px}
+ .s1 .group .subtle,.s10 .group .subtle,.s3 .group .subtle,.s9 .dock .subtle{padding:0 5px}
+ .meta,.status,.fine,.saved,.byline{font-size:11.5px}
+ .s7 .sheet{gap:11px;grid-template-columns:minmax(0,1fr) 132px}
+ .s7 .info{padding:15px 0 15px 13px}
+ .s7 .rail{padding:12px 5px}
+ .s7 .rail button{gap:5px;padding:0 5px;font-size:12px}
+ .s7 .info h3{font-size:17px}
+ .s6 .tiles{gap:8px}
+ .tile{padding:13px 10px;font-size:13px}
+ .s9 .dock{padding:12px}
+ .s9 .facts{column-gap:12px}
+}
+@container panel (max-width:365px){
+ .s1 .group .subtle span,.s3 .group .subtle span,.s9 .dock .edit span,.s10 .edit span{display:none}
+ .s1 .group .subtle,.s9 .dock .edit,.s10 .edit{width:30px}
+ .s5 .compact .leadicon{display:none}
+ .s3 .paper{padding:12px}
+ .s10 .group .ctl,.s9 .dock .ctl{font-size:11.5px}
+ .s10 .group .ctl{padding:0 4px}
+}
+@container panel (max-width:334px){
+ .s7 .sheet{display:block}
+ .s7 .rail{display:grid;grid-template-columns:1fr 1fr;border:0;border-top:1px solid var(--rule);border-radius:0 0 15px 15px;padding:10px}
+ .s7 .rail .end{border:0;padding:0}
+ .s7 .info{padding:16px}
+ .s7 .info .rule{margin-top:12px;padding-top:12px}
+}
+@container panel (max-width:315px){
+ .s1 .group,.s5 .group{display:flex;flex-wrap:wrap}
+ .s1 .group .primary,.s5 .group .primary{flex-basis:100%!important}
+ .s5 .group .copy{flex:1}
+ .s6 .tiles{grid-template-columns:1fr}
+ .s9 .facts{grid-template-columns:1fr;gap:4px}
+ .s2 .resource{flex-wrap:wrap}
+ .s2 .resource .leadicon{display:none}
+}
+@media print{.controls,.hint{display:none}.overview{grid-template-columns:1fr 1fr}.thumb{break-inside:avoid}.pane{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<main>
+<div class="controls" id="controls"></div>
+<div id="display"></div>
+<div class="hint" id="hint"></div>
+</main>
+<script>
+{
+
+
+const shapes={
+ check:'M5 12l4.5 4.5L19 7',
+ saved:'M6.8 12.5l3.2 3.2 7-7 M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0',
+ copy:'M9 8h10q2 0 2 2v10q0 2-2 2H9q-2 0-2-2V10q0-2 2-2ZM16 5V4q0-2-2-2H5Q3 2 3 4v10q0 2 2 2',
+ edit:'M4 15.5 16.5 3a2 2 0 0 1 3 0l1.5 1.5a2 2 0 0 1 0 3L8.5 20l-5.5 1 1-5.5ZM14 5.5l4.5 4.5',
+ out:'M14 4h6v6M20 4 9.5 14.5M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5',
+ doc:'M5 4a2 2 0 0 1 2-2h7l5 5v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2ZM14 2v5h5M9 12h6M9 16h5',
+ cloud:'M3 3l18 18M7 8a5.5 5.5 0 0 0 .5 11H17M10 5a7.3 7.3 0 0 1 9 6 4 4 0 0 1 2 6',
+ calendar:'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M7 3v4m10-4v4M3 10h18',
+ clock:'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0 M12 6v6l4 2',
+ wave:'M2 10v4m4-8v12m4-16v20m4-14v8m4-11v14m4-9v4',
+ lines:'M4 5h16M4 10h12M4 15h16M4 20h9',
+ close:'M6 6l12 12M18 6 6 18',
+ right:'M9 5l7 7-7 7',left:'M15 5l-7 7 7 7',down:'M5 9l7 7 7-7',
+ more:'M4 12h.2m7.7 0h.2m7.7 0h.2',
+ star:'M12 2.5l3 6.4 7 1-5 4.9 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-4.9 7-1Z',
+ tour:'M3 4h18v16H3ZM9 4v16',
+ grid:'M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z',
+ pair:'M2 4h8v16H2ZM14 4h8v16h-8Z',
+ pointer:'M4 3l16 8-7 2-2 7Z'
+}
+const ic=k=>`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${k==='more'?4:1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${shapes[k]}"/></svg>`
+const concepts=[
+ ['Action bar','Keep all three actions visible in one row.',
+  'Open report leads. Copy transcript sits beside it, and Edit takes the last slot. Done stays above the row because the meeting is already saved.',
+  'This is my pick for everyday use. The title gets the full width, and the repeated transcript preview stays folded away.'],
+ ['By context','Put each control beside what it changes.',
+  'The pencil edits the meeting. Copy sits on the transcript row, so its target is obvious. Open report anchors the bottom edge.',
+  'Choose this when people pause to check what they’re copying. The pencil needs a tooltip because it also edits notes and speakers.'],
+ ['Quick copy','Give the transcript the biggest button.',
+  'Read the excerpt, then use the full-width Copy transcript button. A brief checkmark confirms the action in place. Report and edit remain below.',
+  'Best for pasting into another app. A one-line transcript can still repeat the title, as it does here.'],
+ ['Action list','Explain each choice in a single line.',
+  'Each row is clickable from edge to edge. The short descriptions clarify what the report contains and what the editor can change.',
+  'Good for a first encounter. It takes more vertical room than the toolbar.'],
+ ['Compact menu','Keep two frequent actions and tuck away Edit.',
+  'Open report and Copy transcript stay visible. Try the three dots for Edit meeting and the transcript preview. The × dismisses the saved result.',
+  'This leaves the most room in a short window. Editing costs an extra click.'],
+ ['Equal choices','Give opening and copying the same weight.',
+  'The two large targets separate reading from copying. Their illustrations and captions distinguish the destinations even at a glance.',
+  'Use this if both actions matter equally. Larger targets cost space, especially in a narrow panel.'],
+ ['Right rail','Keep a dedicated column for commands.',
+  'On the left, read the meeting details. On the right, every action starts at the same edge. Done sits separately at the bottom.',
+  'Closest to the existing layout. The title wraps sooner, so the rail moves below the content at narrow widths.'],
+ ['Reader','Show exactly what was captured.',
+  'The two segments sit in the panel with Copy all above them. Open report leads to the full view. The segment breaks here are illustrative.',
+  'Best for checking a short recording. Long meetings would need a preview limit or a scrolling transcript.'],
+ ['Bottom bar','Keep controls in one predictable place.',
+  'The body lists the recording details once. A darker strip holds the actions in a fixed order, with Done separated on the right.',
+  'Useful when a longer recap or processing steps appear above. A pinned bar uses some of the available reading space.'],
+ ['Finish first','Make it clear that saving is complete.',
+  'The checkmark confirms where the meeting went. Done returns you to the idle screen. Report, copy and edit are still one click away below.',
+  'Use this if people usually leave after recording. It gives the report less visual emphasis.']
+]
+const title='Open Whisper System, Audio Smoke Test.'
+const heading=`<h3>${title}</h3>`
+const meta=`<div class="meta"><span>${ic('calendar')}Aug 30, 2026</span><i></i>10:17 PM<i></i><span>${ic('clock')}2 min</span></div>`
+const identity=`<div>${heading}${meta}</div>`
+const saved=`<span class="saved">${ic('saved')}Saved to Past Meetings</span>`
+const status=`<span class="status">${ic('cloud')}AI insights off</span>`
+const two='<span class="fine">2 segments</span>'
+const line=`<div class="byline">${two}<i class="dot"></i>${status}</div>`
+const controls={report:['out','Open report','Open the meeting report and transcript'],copy:['copy','Copy transcript','Copy the full transcript'],edit:['edit','Edit','Edit meeting title, notes and speakers'],done:['','Done','Dismiss this saved meeting'],close:['close','','Done · Dismiss this saved meeting'],more:['more','','More meeting actions'],preview:['lines','View transcript','Preview transcript']}
+function btn(key,cls='',text){
+ const [icon,label,tip]=controls[key]
+ const str=text??label
+ return `<button class="ctl ${key} ${cls}" data-act="${key}" title="${tip}" aria-label="${tip}" ${key==='more'?'aria-expanded="false"':''}>${icon?ic(icon):''}${str?`<span>${str}</span>`:''}</button>`
+}
+const edit=btn('edit','subtle'),pencil=btn('edit','icon',''),done=btn('done'),open=btn('report','primary'),copy=btn('copy')
+const fold=`<details><summary>${ic('lines')} Transcript ${two}${ic('down')}</summary><p class="preview">${title}</p></details>`
+const lead=(key,cls='')=>`<span class="leadicon ${cls}">${ic(key)}</span>`
+const desc=(name,sub)=>`<div><strong>${name}</strong><p class="fine">${sub}</p></div>`
+const savedRow=`<div class="between">${saved}${btn('done','small subtle')}</div>`
+function row(key,icon,name,sub,tone=''){
+ return `<button class="lineItem" data-act="${key}"><div class="flex">${lead(icon,tone)}${desc(name,sub)}</div>${ic(key==='report'?'out':'right')}</button>`
+}
+function tile(key,label,sub){
+ const report=key==='report'
+ return `<button class="tile" data-act="${key}">
+ <svg class="art" viewBox="0 0 54 50" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+ <g transform="rotate(-12 24 26)" opacity=".55"><rect x="7" y="6" width="29" height="38" rx="4" fill="currentColor" fill-opacity=".17"/></g>
+ <g transform="rotate(7 32 25)"><rect x="15" y="4" width="30" height="39" rx="4" fill="${report?'#273952':'#233f38'}"/>
+ ${report?'<path d="M22 13h9M22 19h16M22 25h13M22 31h10"/>':'<rect x="23" y="15" width="14" height="19" rx="2"/><path d="M27 11h12a2 2 0 0 1 2 2v16"/>'}</g></svg>
+ <b>${label}</b><span class="fine">${sub}</span>${ic(report?'out':'copy')}</button>`
+}
+const views=[
+ ()=>`${savedRow}${identity}
+ <div class="group">${open}${copy}${edit}</div>
+ <div class="rule">${fold}${status}</div>`,
+ ()=>`<div><div class="byline">${saved}</div><div class="between">${heading}${pencil}</div>${meta}</div>
+ <div class="between resource"><div class="flex">${lead('lines')}${desc('Transcript','2 segments')}</div>${btn('copy','small','Copy')}</div>
+ <div class="between foot">${status}<div class="group">${btn('done','subtle')}${open}</div></div>`,
+ ()=>`<div class="between">${saved}${status}</div>${identity}
+ <div class="paper"><div class="between"><span class="kicker">Transcript</span>${two}</div>
+ <p class="preview">${title}</p>${btn('copy','green')}</div>
+ <div class="group">${btn('report','subtle')}${edit}${done}</div>`,
+ ()=>`${identity}<div class="list">
+ ${row('report','doc','Open report','Read the report and transcript')}
+ ${row('copy','copy','Copy transcript','Copy both segments to the clipboard','mint')}
+ ${row('edit','edit','Edit meeting','Change the title, notes or speakers','grey')}</div>
+ <div class="between">${status}${done}</div>`,
+ ()=>`<div class="compact">${lead('wave','mint')}${identity}${btn('close','icon')}</div>
+ <div class="between">${line}</div>
+ <div class="group">${open}${copy}<div class="more">${btn('more','')}
+ <div class="pop" hidden>${btn('edit','subtle','Edit meeting')}${btn('preview','subtle')}</div></div></div>
+ <div class="preview rule" hidden>${title}</div>`,
+ ()=>`${savedRow}${identity}<div class="tiles">${tile('report','Open report','Read in full')}${tile('copy','Copy transcript','2 segments')}</div>
+ <div class="between foot">${status}${btn('edit','subtle small','Edit meeting')}</div>`,
+ ()=>`<div class="info"><div class="byline">${saved}</div>${identity}<div class="rule">${fold}${status}</div></div>
+ <div class="rail">${open}${btn('copy','subtle')}${btn('edit','subtle','Edit meeting')}<div class="end">${done}</div></div>`,
+ ()=>`<div><div class="between">${heading}${pencil}</div>${meta}</div>
+ <div class="reader"><div class="between"><div class="flex"><strong>Transcript</strong>${two}</div>${btn('copy','small','Copy all')}</div>
+ <div class="segment"><span>01</span>Open Whisper System,</div><div class="segment"><span>02</span>Audio Smoke Test.</div></div>
+ <div class="between foot">${status}<div class="group">${btn('report','subtle')}${done}</div></div>`,
+ ()=>`${saved}${heading}
+ <div class="facts rule">
+ <span class="flex">${ic('calendar')}Recorded</span><span>Aug 30, 2026 · 10:17 PM</span>
+ <span class="flex">${ic('clock')}Duration</span><span>2 min</span>
+ <span class="flex">${ic('lines')}Transcript</span><span>2 segments</span>
+ <span class="flex">${ic('cloud')}AI insights</span><span>Off</span></div>`,
+ ()=>`<div><span class="seal">${ic('check')}</span><div class="saved">Saved to Past Meetings</div>${identity}${line}</div>
+ ${btn('done','green')}
+ <div class="group rule">${btn('report','subtle')}${btn('copy','subtle')}${edit}</div>`
+]
+function pane(i){
+ return `<section class="pane s${i+1}" aria-label="${concepts[i][0]} mockup">
+ <div class="sheet">${views[i]()}</div>
+ ${i===8?`<div class="dock group">${btn('report','subtle')}${btn('copy','subtle')}${edit}${done}</div>`:''}
+ </section>`
+}
+
+
+const display=document.getElementById('display'), bar=document.getElementById('controls'), hint=document.getElementById('hint')
+let current=0,other=1,mode='grid'
+const num=i=>String(i+1).padStart(2,'0')
+const pick=i=>i===0?`<span class="pick">${ic('star')}My pick</span>`:''
+const label=i=>`<span class="num">${num(i)}</span><span>${concepts[i][0]}</span>`
+function notes(i){
+ const [name,short,walk,cost]=concepts[i]
+ return `<div class="notes"><h2>${name}${pick(i)}</h2><p>${walk}</p><p>${cost}</p></div>`
+}
+function column(i,k){
+ return `<article><select aria-label="Choose ${k?'second':'first'} mockup" data-side="${k}">${concepts.map(([name],j)=>`<option value="${j}" ${j===i?'selected':''}>${num(j)} · ${name}</option>`).join('')}</select>${pane(i)}${notes(i)}</article>`
+}
+function render(){
+ bar.innerHTML=`<div class="modes">${[['tour','Walkthrough'],['grid','All 10'],['pair','Compare']].map(([id,name])=>`<button data-mode="${id}" aria-pressed="${mode===id}">${ic(id)}${name}</button>`).join('')}</div>
+ ${mode==='tour'?`<div class="flex step"><span class="counter" aria-live="polite">${num(current)} / 10</span><button data-step="-1" aria-label="Previous design">${ic('left')}</button><button data-step="1" aria-label="Next design">${ic('right')}</button></div>`:mode==='grid'?'<span style="font-size:12px;color:var(--sub)">Select a design for the walkthrough</span>':''}`
+ if(mode==='tour'){
+  display.innerHTML=`<div class="tour"><nav aria-label="Designs">${concepts.map(([name],i)=>`<button data-index="${i}" title="${name}" aria-label="${num(i)} ${name}" aria-current="${i===current}">${label(i)}</button>`).join('')}</nav>
+  <article>${pane(current)}${notes(current)}</article></div>`
+ }else if(mode==='pair'){
+  display.innerHTML=`<div class="pair">${column(current,0)}${column(other,1)}</div>`
+ }else{
+  display.innerHTML=`<div class="overview">${concepts.map((c,i)=>`<article><div role="button" tabindex="0" class="thumb" aria-label="Explore ${c[0]}" data-index="${i}"><div class="mini" inert>${pane(i)}</div><h2>${label(i)}${pick(i)}</h2><p>${c[1]}</p></div></article>`).join('')}</div>`
+ }
+ hint.innerHTML=mode==='grid'?`${ic('pointer')}Choose a mockup to explore it.`:`${ic('pointer')}Try the controls. Actions are simulated and leave your meeting and clipboard untouched.`
+}
+function choose(index){
+ current=(index+10)%10
+ if(other===current)other=current===0?1:0
+ mode='tour'
+ render()
+}
+function demo(section,key){
+ const old=[...section.childNodes],original=section.className
+ const back=`<button class="ctl small" data-back>${ic('left')}Back to mockup</button>`
+ const text={
+  report:`<div class="between"><b>Meeting report</b>${back}</div>${identity}<div class="rule"><div class="between"><b>Transcript</b>${two}</div><p class="preview">${title}</p></div>${status}`,
+  edit:`<div class="between"><b>Edit meeting</b>${back}</div><div class="rule"><label class="fine">Meeting title<input value="${title}"></label></div><div class="fine">The meeting editor also includes notes and speakers. Changes in this preview are temporary.</div>`,
+  done:`<div class="seal">${ic('check')}</div><h3>Meeting dismissed</h3><p class="muted">The app returns to idle. Your recording stays in Past Meetings.</p>${back}`
+ }
+ section.className='pane demo'
+ section.innerHTML=`<div class="sheet">${text[key]}</div>`
+ const returnButton=section.querySelector('[data-back]')
+ returnButton.onclick=()=>{
+  section.className=original
+  section.replaceChildren(...old)
+  section.querySelector('[data-act="'+key+'"], [data-act="close"]')?.focus({preventScroll:true})
+ }
+ returnButton.focus({preventScroll:true})
+}
+function closeMenus(except){
+ document.querySelectorAll('.pop:not([hidden])').forEach(pop=>{
+  if(pop!==except){
+   pop.hidden=true
+   pop.previousElementSibling.setAttribute('aria-expanded','false')
+  }
+ })
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button,[data-index]')
+ const popup=b?.dataset.act==='more'?b.nextElementSibling:null
+ closeMenus(popup)
+ if(!b)return
+ const {step,index,mode:destination,act}=b.dataset
+ if(destination){
+  mode=destination
+  render()
+  bar.querySelector('[data-mode="'+mode+'"]').focus({preventScroll:true})
+ }else if(step){
+  choose(current+Number(step))
+  bar.querySelector('[data-step="'+step+'"]').focus({preventScroll:true})
+ }else if(index!=null){
+  const fromGrid=mode==='grid'
+  choose(Number(index))
+  display.querySelector('[aria-current=true]').focus({preventScroll:true})
+  if(fromGrid)bar.scrollIntoView({block:'nearest'})
+ }else if(act){
+  const panel=b.closest('.pane')
+  if(act==='more'){
+   popup.hidden=!popup.hidden
+   b.setAttribute('aria-expanded',String(!popup.hidden))
+  }else if(act==='preview'){
+   const p=panel.querySelector('.preview')
+   p.hidden=!p.hidden
+   b.querySelector('span').textContent=p.hidden?'View transcript':'Hide transcript'
+   panel.querySelector('[data-act=more]').focus()
+  }else if(act==='copy'){
+   if(b.classList.contains('copied'))return
+   const old=b.innerHTML
+   const w=b.getBoundingClientRect().width
+   b.style.minWidth=w+'px'
+   b.classList.add('copied')
+   b.setAttribute('aria-live','polite')
+   if(b.classList.contains('lineItem'))b.querySelector('strong').innerHTML=ic('check')+' Copied'
+   else if(b.classList.contains('tile'))b.querySelector('b').innerHTML=ic('check')+' Copied'
+   else b.innerHTML=ic('check')+'Copied'
+   setTimeout(()=>{b.innerHTML=old;b.classList.remove('copied');b.style.minWidth=''},1450)
+  }else demo(panel,act==='close'?'done':act)
+ }
+})
+document.addEventListener('change',e=>{
+ if(!e.target.matches('select[data-side]'))return
+ const side=Number(e.target.dataset.side),idx=Number(e.target.value)
+ if(side){if(idx===current)current=other;other=idx}
+ else{if(idx===other)other=current;current=idx}
+ render()
+ display.querySelector('[data-side="'+side+'"]').focus({preventScroll:true})
+})
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){
+  closeMenus()
+  document.querySelector('.demo [data-back]')?.click()
+ }
+ if(e.target.matches('select,input,textarea')||e.altKey||e.metaKey||e.ctrlKey)return
+ if(['Enter',' '].includes(e.key)&&e.target.matches('.thumb')){e.preventDefault();e.target.click()}
+ if(mode==='tour'&&['ArrowLeft','ArrowRight'].includes(e.key)){
+  e.preventDefault()
+  choose(current+(e.key==='ArrowLeft'?-1:1))
+  display.querySelector('[aria-current=true]').focus({preventScroll:true})
+ }
+})
+render()
+
+}
+</script>
+</body>
+</html>
