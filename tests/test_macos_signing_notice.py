@@ -64,6 +64,7 @@ def test_other_builds_skip_the_probe(profile, monkeypatch, platform, frozen):
     assert widget.findChild(notice.MacSigningNotice) is None
 
 
+@pytest.mark.usefixtures("isolated_app_theme")
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_upgrade_notice_fits_and_dismissal_is_independent(profile, monkeypatch, qapp, theme):
     monkeypatch.setattr(notice, "is_accessibility_trusted", lambda: False)

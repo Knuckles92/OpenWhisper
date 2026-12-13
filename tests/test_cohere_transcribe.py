@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from config import config
-from services.local_asr import catalog, custom, gguf_meta, transcribe_engine, worker
+from services.local_asr import cache, catalog, custom, gguf_meta, transcribe_engine, worker
 from services.local_asr.languages import (
     COHERE_LANGUAGES,
     LANGUAGE_LABELS,
@@ -199,6 +199,7 @@ def test_an_outdated_runtime_is_offered_again_as_the_models_required_runtime(mon
 
 def test_loading_on_an_outdated_runtime_says_to_update_it_and_starts_no_worker(monkeypatch):
     monkeypatch.setattr(LocalSpeechBackend, "_settings", staticmethod(lambda: {}))
+    monkeypatch.setattr(cache, "is_cached", lambda key: key == NANO)
     monkeypatch.setattr(components, "is_installed", lambda component: True)
     monkeypatch.setattr(components, "read_manifest", lambda component: {"version": "0.4.1-linux"})
     backend = LocalSpeechBackend(BACKEND, NANO)
@@ -212,10 +213,10 @@ def test_loading_on_an_outdated_runtime_says_to_update_it_and_starts_no_worker(m
     parakeet.reload_model()
     assert parakeet.last_error == "Download Parakeet Unified EN 0.6B in Downloads."
     backend._start_worker.assert_not_called()
+    parakeet._start_worker.assert_not_called()
 
 
 def test_a_host_offers_cohere_only_with_a_runtime_that_reads_it(monkeypatch):
-    from services.local_asr import cache
     from services.remote_asr import engines
     from services.speech import hf_access
 
@@ -238,6 +239,7 @@ def test_a_paired_computer_may_choose_any_of_the_hosts_cohere_languages(monkeypa
     from services.system import gpu_info
 
     monkeypatch.setattr(components, "is_installed", lambda component: True)
+    monkeypatch.setattr(components, "read_manifest", lambda component: {"version": "0.6.0-linux"})
     monkeypatch.setattr(gpu_info, "nvidia_gpu", lambda: None)
     engine = {"family": BACKEND, "model": NANO}
     settings_manager.save_setting(SettingsKey.LOCAL_ASR_LANGUAGE, "ru")

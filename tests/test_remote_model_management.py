@@ -292,6 +292,7 @@ def test_management_pane_runs_off_ui_thread_and_reflects_host_readiness(managed,
     from ui_qt.dialogs.remote_models import RemoteModelsPane
 
     managed.service.set_model_management(True)
+    managed.engine.available = False
     downloads.cached.update(("tiny", "parakeet-v3"))
     pane = RemoteModelsPane(managed.service, "devbox")
     pane.show()
