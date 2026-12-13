@@ -178,18 +178,23 @@ class CallDetectionWatcher:
             else:
                 self._end_tracker = None
 
+    def notify_meeting_ending(self) -> None:
+        """Retire the countdown as soon as capture starts shutting down."""
+        with self._lock:
+            if self._end_tracker is None:
+                return
+            self._end_tracker = None
+        # Expiry already cleared the deadline, but the card may still be visible.
+        if self._on_call_end_grace_cancelled is not None:
+            self._on_call_end_grace_cancelled("stopped")
+
     def notify_meeting_stopped(self) -> None:
         """Clear call-end tracking and shrink detector snooze after recording ends."""
+        self.notify_meeting_ending()
         now = self._clock()
-        cancelled = False
         with self._lock:
-            if self._end_tracker is not None and self._end_tracker.armed:
-                cancelled = True
-            self._end_tracker = None
             self._detector.recording_stopped(now)
             withdrawn = self._detector.take_withdrawn_offers()
-        if cancelled and self._on_call_end_grace_cancelled is not None:
-            self._on_call_end_grace_cancelled("stopped")
         self._emit_withdrawn(withdrawn)
 
     def mark_offer_answered(self, offer_id: int) -> None:
@@ -272,6 +277,8 @@ class CallDetectionWatcher:
 
         status = self._read_watched_status(adapter, tracker.app_id, auto_stop)
         with self._lock:
+            if tracker is not self._end_tracker:
+                return  # The meeting ended during the OS audio query.
             if status.present:
                 self._detector.keep_snooze_alive(now)
             event = tracker.observe(status, auto_stop_enabled=auto_stop, now=now)

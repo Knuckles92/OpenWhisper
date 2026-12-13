@@ -962,8 +962,8 @@ class SettingsDialog(QDialog):
         self._add_page(
             MEETING_CALLS,
             "Call detection",
-            "Detect calls, stop recording when a call ends, or set a reminder "
-            "for long meetings.",
+            "Choose how to start recording detected calls, whether to stop "
+            "automatically after calls, and when to show reminders for long meetings.",
             self._build_meeting_calls_page,
         )
         self._add_page(

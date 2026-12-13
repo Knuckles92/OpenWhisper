@@ -8,6 +8,7 @@ from PyQt6.QtCore import QObject, QSignalBlocker
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from meeting.call_detection.catalog import DEFAULT_CONFIGURABLE_PROVIDERS
+from meeting.call_detection.detector import AUTO_STOP_GRACE_S
 from services.settings import (
     MeetingCallDetectionPolicy,
     SettingsKey,
@@ -99,9 +100,10 @@ class MeetingCallsSection(QObject):
         )
 
         self.meeting_call_auto_stop_tile = SettingTile(
-            "Stop recording when the call ends",
-            "Starts a 30-second countdown once the call app stops using both the "
-            "microphone and audio playback. Muting keeps recording.",
+            "Stop recording automatically after calls",
+            f"A {AUTO_STOP_GRACE_S:g}-second countdown starts when the call app "
+            "releases the mic and stops playing audio. Choose Keep recording "
+            "or close the notification to cancel auto-stop.",
             design_icon("check-green.svg"),
         )
         self.meeting_call_auto_stop_check = self.meeting_call_auto_stop_tile.checkbox

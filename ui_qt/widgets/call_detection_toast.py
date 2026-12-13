@@ -11,7 +11,7 @@ Supports four modes:
    per-app Always record / Don't offer choices (auto-times out after 20 s).
 2. **Auto-started notice**: "Recording <App> call" brief confirmation with a
    Stop recording escape hatch.
-3. **Call-ended grace countdown**: "<App> call ended — Stopping in 30 s" with
+3. **Call-ended grace countdown**: "<App> call ended — Recording stops in 30 seconds" with
    Keep recording and Stop now actions.
 4. **Meeting check-in**: a reminder that stays up until answered or withdrawn.
 
@@ -191,13 +191,13 @@ class CallDetectionCard(QWidget):
         self._candidate = None
         self._offer_id: Optional[int] = None
         self._grace_remaining_s: int = 0
-        self._grace_app_label: str = ""
 
         self._dismiss_timer = QTimer(self)
         self._dismiss_timer.setSingleShot(True)
         self._dismiss_timer.timeout.connect(self._on_dismiss_timeout)
 
         self._countdown_timer = QTimer(self)
+        self._countdown_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._countdown_timer.setInterval(1000)
         self._countdown_timer.timeout.connect(self._on_countdown_tick)
 
@@ -438,23 +438,19 @@ class CallDetectionCard(QWidget):
         self._mode = "call_ended"
         self._candidate = None
         self._offer_id = None
-        self._grace_app_label = app_label
         self._grace_remaining_s = max(1, int(grace_s))
 
         self.title_label.setText(f"{app_label} call ended")
-        # Size for the longest line the countdown will show, so the card
-        # never re-wraps mid-countdown.
-        self._set_subtitle("Stopping Meeting Mode…")
-        self.subtitle_label.setText(f"Stopping in {self._grace_remaining_s} s")
+        self._set_subtitle(self._countdown_text())
         self._show_row(self._ended_row_widget)
         self._show_in_corner()
         self._countdown_timer.start()
         # The runtime owns the grace period, so hovering never pauses it.
         self.timeout_bar.run(self._grace_remaining_s * 1000)
 
-    def cancel_call_ended(self) -> None:
-        """Hide the call-ended countdown (e.g. call resumed or user stopped)."""
-        if self._mode == "call_ended":
+    def cancel_call_ended(self, reason: str = "") -> None:
+        """Dismiss the countdown and retire any recording notice on stop."""
+        if self._mode == "call_ended" or (reason == "stopped" and self._mode == "auto_started"):
             self._reset_and_hide()
 
     def present_check_in(self, seconds: int) -> None:
@@ -493,6 +489,9 @@ class CallDetectionCard(QWidget):
         self.timeout_bar.hold()
 
     def _show_row(self, row: Optional[QWidget]) -> None:
+        close_action = "Close and keep recording" if row is self._ended_row_widget else "Close"
+        self._close_btn.setAccessibleName(close_action)
+        self._close_btn.setToolTip(close_action)
         self.timeout_bar.setVisible(self._mode != "check_in")
         self.stop_now_btn.setText("End meeting" if self._mode == "check_in" else "Stop now")
         for widget in (self._offer_row_widget, self._ended_row_widget, self._auto_row_widget):
@@ -690,16 +689,21 @@ class CallDetectionCard(QWidget):
             return
         self._reset_and_hide()
 
+    def _countdown_text(self) -> str:
+        unit = "second" if self._grace_remaining_s == 1 else "seconds"
+        return f"Recording stops in {self._grace_remaining_s} {unit}"
+
     def _on_countdown_tick(self) -> None:
         if self._mode != "call_ended":
             self._countdown_timer.stop()
             return
         self._grace_remaining_s = max(0, self._grace_remaining_s - 1)
         if self._grace_remaining_s <= 0:
-            self.subtitle_label.setText("Stopping Meeting Mode…")
-            self._countdown_timer.stop()
+            # The watcher alone decides whether to stop. Never leave stale
+            # actions on screen while waiting for its next audio poll.
+            self._reset_and_hide()
             return
-        self.subtitle_label.setText(f"Stopping in {self._grace_remaining_s} s")
+        self.subtitle_label.setText(self._countdown_text())
 
     def _on_start_clicked(self) -> None:
         candidate, oid = self._candidate, self._offer_id
@@ -727,18 +731,22 @@ class CallDetectionCard(QWidget):
 
     def _on_keep_recording_clicked(self) -> None:
         mode = self._mode
+        if mode not in ("call_ended", "check_in"):
+            return
         self._reset_and_hide()
         if mode == "check_in":
             self.check_in_answered.emit(False)
-        elif mode == "call_ended":
+        else:
             self.keep_recording_requested.emit()
 
     def _on_stop_now_clicked(self) -> None:
         mode = self._mode
+        if mode not in ("call_ended", "auto_started", "check_in"):
+            return
         self._reset_and_hide()
         if mode == "check_in":
             self.check_in_answered.emit(True)
-        elif mode in ("call_ended", "auto_started"):
+        else:
             self.stop_now_requested.emit()
 
     def _on_close_clicked(self) -> None:

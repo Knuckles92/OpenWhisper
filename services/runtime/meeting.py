@@ -185,7 +185,7 @@ class MeetingRuntime(QObject):
     meeting_call_end_grace_started = pyqtSignal(str, int)
     meeting_call_end_grace_cancelled = pyqtSignal(str)
     _call_auto_start_requested = pyqtSignal(object)
-    _call_end_stop_requested = pyqtSignal(str)
+    _call_end_stop_requested = pyqtSignal(object)
 
     def __init__(
         self,
@@ -385,8 +385,8 @@ class MeetingRuntime(QObject):
                 on_call_end_grace_cancelled=lambda reason: (
                     self.meeting_call_end_grace_cancelled.emit(reason)
                 ),
-                on_call_end_stop_due=lambda label: (
-                    self._call_end_stop_requested.emit(label)
+                on_call_end_stop_due=lambda _label: (
+                    self._call_end_stop_requested.emit(watcher.end_tracker)
                 ),
             )
             with self._lock:
@@ -422,13 +422,15 @@ class MeetingRuntime(QObject):
         self.meeting_call_auto_started.emit(candidate)
         self.start_meeting()
 
-    def _on_call_end_stop_requested(self, app_label: str) -> None:
+    def _on_call_end_stop_requested(self, tracker: Any) -> None:
         """Stop Meeting Mode when the auto-stop grace countdown expires (Qt main thread)."""
-        if not self.is_active:
+        watcher = self._call_watcher
+        # A different meeting (even in the same app) or a Keep recording
+        # click can reach Qt before the queued stop request.
+        if watcher is None or tracker is None or tracker is not watcher.end_tracker:
             return
-        self.meeting_status_update.emit(
-            f"{app_label} call ended — stopping Meeting Mode..."
-        )
+        if tracker.user_kept or not resolve_meeting_call_auto_stop():
+            return
         self.end_meeting()
 
     def accept_call_offer(self, candidate: Any, offer_id: int) -> None:
@@ -1549,6 +1551,8 @@ class MeetingRuntime(QObject):
             logger.error(f"Failed to end meeting: {exc}", exc_info=True)
             self.meeting_error.emit(f"Could not end the meeting: {exc}")
             return
+        if self._call_watcher is not None:
+            self._call_watcher.notify_meeting_ending()
         self.meeting_status_update.emit(
             "Ending meeting — finishing transcription..."
         )
@@ -2859,6 +2863,9 @@ class MeetingRuntime(QObject):
             state_payload["capture"] = dict(payload["capture"])
         if status:
             state_payload["status"] = str(status)
+            if status == "ending" and self._call_watcher is not None:
+                # The dashboard can also stop capture directly.
+                self._call_watcher.notify_meeting_ending()
             # Pause/resume can come from the dashboard, which only
             # changes the engine status; mirror it onto the tab.
             if status in ("active", "paused"):

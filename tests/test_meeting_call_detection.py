@@ -695,7 +695,8 @@ class TestCallDetectionUIAndSettings:
             card.present_call_ended("Zoom", grace_s=30)
             assert card.mode == "call_ended"
             assert card.title_label.text() == "Zoom call ended"
-            assert card.subtitle_label.text() == "Stopping in 30 s"
+            assert card.subtitle_label.text() == "Recording stops in 30 seconds"
+            assert card._close_btn.accessibleName() == "Close and keep recording"
 
             card.keep_recording_btn.click()
             assert kept == [True]
@@ -704,6 +705,36 @@ class TestCallDetectionUIAndSettings:
             card.present_call_ended("Zoom", grace_s=30)
             card.stop_now_btn.click()
             assert stopped == [True]
+            assert card.mode == "idle"
+        finally:
+            card.close()
+
+    def test_countdown_expires_without_sending_actions_or_leaving_live_buttons(self):
+        from ui_qt.widgets.call_detection_toast import CallDetectionCard, EXIT_MS
+
+        card = CallDetectionCard()
+        actions = []
+        card.keep_recording_requested.connect(lambda: actions.append("keep"))
+        card.stop_now_requested.connect(lambda: actions.append("stop"))
+        try:
+            card.present_call_ended("Zoom", grace_s=2)
+            card._on_countdown_tick()
+            assert card.subtitle_label.text() == "Recording stops in 1 second"
+            card._on_countdown_tick()
+            assert card.mode == "idle"
+            assert not card._countdown_timer.isActive()
+            card.keep_recording_btn.click()
+            card.stop_now_btn.click()
+            card._exit.setCurrentTime(EXIT_MS)
+            assert not card.isVisible()
+            assert actions == []
+
+            card.present_call_ended("Zoom")
+            card._close_btn.click()
+            assert actions == ["keep"]
+            card.present_auto_started(TestCallDetector._zoom())
+            assert card._close_btn.accessibleName() == "Close"
+            card.cancel_call_ended("stopped")
             assert card.mode == "idle"
         finally:
             card.close()
@@ -1107,6 +1138,8 @@ class TestCallDetectionUIAndSettings:
 
                     assert combo.currentData() == MeetingCallDetectionPolicy.ASK
                     assert check.isChecked() is False
+                    assert f"{AUTO_STOP_GRACE_S:g}-second countdown" in check.accessibleDescription()
+                    assert "Keep recording" in check.accessibleDescription()
                     assert reminder.currentText() == "Off"
                     reminder.setCurrentIndex(reminder.findData(90))
                     assert manager.get(SettingsKey.MEETING_CHECK_IN_MINUTES) == 90
