@@ -33,7 +33,7 @@ class CleanupProfile:
 def profile_targets(values) -> tuple[str, ...]:
     if not isinstance(values, (list, tuple)):
         return ()
-    names = {}
+    names: dict[str, str] = {}
     for value in values:
         if isinstance(value, str) and value.strip():
             names.setdefault(value.strip().casefold(), value.strip())

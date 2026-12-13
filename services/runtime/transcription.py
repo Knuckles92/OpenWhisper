@@ -27,7 +27,12 @@ from services.cleanup.transcript_cleanup import (
     CleanupInfo,
     TranscriptCleanup,
 )
-from services.cleanup.cleanup_profiles import automatic_profile, find_cleanup_profile, load_cleanup_profiles
+from services.cleanup.cleanup_profiles import (
+    CleanupProfile,
+    automatic_profile,
+    find_cleanup_profile,
+    load_cleanup_profiles,
+)
 from services.speech.incremental_dictation import IncrementalDictation
 from services.speech.batch_upload import (
     BatchItemResult,
@@ -233,9 +238,9 @@ class TranscriptionRuntime:
         self._remote_recording: _RemoteRecording | None = None
         self._reservation_lock = threading.Lock()
         self._remote_retry_exhausted = False
-        self._recording_profile = None
+        self._recording_profile: CleanupProfile | None = None
         self._profile_settings: Optional[Dict[str, Any]] = None
-        self._auto_profiles = ()
+        self._auto_profiles: tuple[CleanupProfile, ...] = ()
         # The recording's DictationJob from its start until its stop claims
         # the slot; uploads never inherit one.
         self._job: Optional[dictation_pipeline.DictationJob] = None

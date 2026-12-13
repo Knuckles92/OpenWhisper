@@ -91,14 +91,15 @@ def bind_variables(plan: SnippetPlan, library: Sequence[Snippet], *, app_name=""
 
 def _render(snippet: Snippet, plan: SnippetPlan) -> tuple[str, str]:
     plain, html = plain_text(snippet), snippet_html(snippet)
-    if not plan.values:
+    values = plan.values
+    if not values:
         return plain, html
 
     def value(match, *, rich=False):
         name = unescape(match[1]) if rich else match[1]
         if name == "clipboard" and not snippet.allow_clipboard:
             return match[0]
-        replacement = plan.values.get(name)
+        replacement = values.get(name)
         if replacement is None:
             return match[0]
         return escape(replacement).replace("\n", "<br>") if rich else replacement
