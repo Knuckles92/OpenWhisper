@@ -1939,6 +1939,90 @@ class TestApplicationController:
         assert controller._pending_audio_path is None
         assert not controller.transcription_runtime.has_active_job
 
+    @pytest.mark.parametrize("recover", [True, False])
+    def test_quick_record_retries_before_reporting_a_single_outcome(self, recover):
+        controller = self._create_controller()
+        runtime = controller.transcription_runtime
+        self.settings.all_settings["auto_paste"] = True
+        attempts = [RuntimeError("interrupted")] * 3
+        attempts.append("recovered words" if recover else RuntimeError("still offline"))
+        decode = controller.current_backend.transcribe = Mock(side_effect=attempts)
+        failures, progress = [], []
+        controller.transcription_failed.connect(failures.append)
+        controller.transcription_retry_progress.connect(progress.append)
+
+        assert controller.start_recording()
+        controller.stop_recording()
+        worker, args = controller.executor.submissions[-1]
+        with patch.object(runtime._cancel_requested, "wait", return_value=False) as wait:
+            worker(*args)
+
+        assert [call.args for call in wait.call_args_list] == [(1,), (2,), (4,)]
+        assert progress == [f"Retrying transcription ({n}/3)..." for n in (1, 2, 3)]
+        assert [call.args for call in decode.call_args_list] == [(config.RECORDED_AUDIO_FILE,)] * 4
+        assert not controller.ui_controller.copied
+        assert not self.keyboard.sent
+        assert not runtime.has_active_job
+        entry, = self.history_manager.entries
+        assert entry["source_audio_path"] == config.RECORDED_AUDIO_FILE
+        if recover:
+            assert not failures
+            assert entry["text"] == "recovered words"
+            assert controller.ui_controller.statuses[-1] == "Transcript ready to copy"
+        else:
+            assert failures == ["still offline"]
+            assert entry["entry_kind"] == FAILED_RECORDING_KIND
+            assert "Retry transcription" in controller.ui_controller.statuses[-1]
+
+    def test_cancel_during_retry_wait_stops_the_recording_job(self):
+        controller = self._create_controller()
+        runtime = controller.transcription_runtime
+        decode = controller.current_backend.transcribe = Mock(side_effect=RuntimeError("offline"))
+        assert controller.start_recording()
+        controller.stop_recording()
+        worker, args = controller.executor.submissions[-1]
+        with patch.object(runtime._cancel_requested, "wait", side_effect=lambda delay: runtime.cancel()):
+            worker(*args)
+
+        decode.assert_called_once()
+        assert not runtime.has_active_job
+        assert not self.history_manager.entries
+        assert not controller.ui_controller.copied
+
+    @pytest.mark.parametrize("outcome", ["unauthorized", "missing", "busy", "cleanup", "upload"])
+    def test_only_retry_recoverable_recording_decode_errors(self, outcome, monkeypatch):
+        controller = self._create_controller()
+        runtime = controller.transcription_runtime
+        monkeypatch.setattr(sys.modules[type(runtime).__module__], "TRANSCRIPTION_RETRY_DELAYS_S", (0,) * 3)
+        progress = []
+        controller.transcription_retry_progress.connect(progress.append)
+        error = RuntimeError("unavailable")
+        if outcome == "unauthorized":
+            error.status_code = 401
+        if outcome == "missing":
+            error = FileNotFoundError("missing audio")
+        if outcome == "busy":
+            from services.remote_asr.client import RemoteRequestError
+            error.__cause__ = RemoteRequestError("still busy", code="busy")
+        decode = controller.current_backend.transcribe = Mock(side_effect=error)
+        if outcome == "cleanup":
+            decode.side_effect = None
+            decode.return_value = "decoded"
+            runtime._complete_live = Mock(side_effect=error)
+        if outcome == "upload":
+            audio = Path(self.temp_dir.name) / "upload.wav"
+            audio.write_bytes(b"RIFF")
+            controller.upload_audio_file(str(audio))
+        else:
+            assert controller.start_recording()
+            controller.stop_recording()
+        worker, args = controller.executor.submissions[-1]
+        worker(*args)
+
+        decode.assert_called_once()
+        assert not progress
+        assert not runtime.has_active_job
+
     @pytest.mark.parametrize("outcome", ["reconnected", "offline", "canceled", "timeout"])
     def test_recording_waits_briefly_for_the_remote_engine(self, outcome, monkeypatch):
         from transcriber.remote_backend import RemoteSpeechBackend
@@ -1993,10 +2077,11 @@ class TestApplicationController:
             else:
                 assert not self.history_manager.entries
 
-    @pytest.mark.parametrize("result", ["recovered words", None, ""])
-    def test_retry_from_history_reuses_the_failed_entry(self, result):
+    @pytest.mark.parametrize(("result", "attempts"), [("recovered words", 2), (None, 4), ("", 1)])
+    def test_retry_from_history_reuses_the_failed_entry(self, result, attempts, monkeypatch):
         controller = self._create_controller()
         runtime = controller.transcription_runtime
+        monkeypatch.setattr(sys.modules[type(runtime).__module__], "TRANSCRIPTION_RETRY_DELAYS_S", (0,) * 3)
         audio = Path(self.temp_dir.name) / "saved.wav"
         audio.write_bytes(b"RIFF")
         self.history_manager.failed_recording_for_path = Mock(return_value=types.SimpleNamespace(
@@ -2007,6 +2092,8 @@ class TestApplicationController:
         ))
         if result is None:
             controller.current_backend.transcribe = Mock(side_effect=RuntimeError("still offline"))
+        elif result:
+            controller.current_backend.transcribe = Mock(side_effect=[TimeoutError(), result])
         else:
             controller.current_backend.transcribe = Mock(return_value=result)
 
@@ -2018,19 +2105,23 @@ class TestApplicationController:
         assert not controller.ui_controller.copied
         assert not runtime.has_active_job
         complete = self.history_manager.complete_failed_recording
+        assert controller.current_backend.transcribe.call_count == attempts
         if result:
+            complete.assert_called_once()
             assert complete.call_args.args == ("failed-entry",)
             assert complete.call_args.kwargs["text"] == result
         else:
             complete.assert_not_called()
             assert "recording kept in History" in controller.ui_controller.statuses[-1]
 
-    def test_recording_retries_a_decode_the_remote_host_refused_before_starting(self):
+    @pytest.mark.parametrize("started", [False, True])
+    def test_recording_reconnects_after_a_remote_decode_failure(self, started, monkeypatch):
         from services.remote_asr.client import RemoteDecodeNotStarted
         from transcriber.remote_backend import RemoteSpeechBackend
 
         controller = self._create_controller()
         runtime = controller.transcription_runtime
+        monkeypatch.setattr(sys.modules[type(runtime).__module__], "TRANSCRIPTION_RETRY_DELAYS_S", (0,) * 3)
         backend = RemoteSpeechBackend()
         controller.current_backend = backend
         backend.link = Mock(return_value=types.SimpleNamespace(state="offline"))
@@ -2041,6 +2132,8 @@ class TestApplicationController:
             nonlocal available
             if backend.transcribe.call_count == 1:
                 available = False
+                if started:
+                    raise RuntimeError("Lost the connection during transcription")
                 raise RemoteDecodeNotStarted("loading")
             return "recovered words"
 

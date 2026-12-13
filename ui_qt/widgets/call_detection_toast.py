@@ -5,7 +5,7 @@ Sits in the corner of the screen without stealing keyboard focus (using
 design language of ``WalkthroughReadyCard``. Given a parent, it sits in that
 window's corner instead: a compositor-managed desktop (Wayland, Omarchy) places
 top-level windows itself, so a toast there cannot choose the screen corner.
-Supports three modes:
+Supports four modes:
 
 1. **Offer**: "<App> call detected" with Start Meeting Mode, Not now, and
    per-app Always record / Don't offer choices (auto-times out after 20 s).
@@ -13,8 +13,9 @@ Supports three modes:
    Stop recording escape hatch.
 3. **Call-ended grace countdown**: "<App> call ended — Recording stops in 30 seconds" with
    Keep recording and Stop now actions.
+4. **Meeting check-in**: a reminder that stays up until answered or withdrawn.
 
-Every mode is timed, so a thin bar along the bottom drains over the time the
+For timed modes a thin bar along the bottom drains over the time the
 card has left; hovering an offer or notice holds it full until the pointer
 leaves.
 """
@@ -49,6 +50,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from services.cleanup.format_utils import format_audio_duration
 from services.system.desktop_session import use_omarchy_ui
 from ui_qt.utils.icons import design_icon
 from ui_qt.utils.palette import current_palette, token_color
@@ -158,6 +160,7 @@ class CallDetectionCard(QWidget):
     offer_timed_out = pyqtSignal(int)                  # (offer_id)
     keep_recording_requested = pyqtSignal()
     stop_now_requested = pyqtSignal()
+    check_in_answered = pyqtSignal(bool)  # True requests the normal End confirmation.
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -184,7 +187,7 @@ class CallDetectionCard(QWidget):
                 macos.make_nonactivating(self)
                 macos.join_all_spaces(self)
 
-        self._mode: str = "idle"  # "idle" | "offer" | "auto_started" | "call_ended"
+        self._mode: str = "idle"
         self._candidate = None
         self._offer_id: Optional[int] = None
         self._grace_remaining_s: int = 0
@@ -320,7 +323,7 @@ class CallDetectionCard(QWidget):
         offer_row.addWidget(self.more_btn)
         col.addWidget(self._offer_row_widget)
 
-        # Action row for Call-Ended grace countdown mode
+        # Shared by the call-ended countdown and the recording check-in.
         self._ended_row_widget = QWidget()
         self._ended_row_widget.setObjectName("callDetectionActions")
         ended_row = QHBoxLayout(self._ended_row_widget)
@@ -450,6 +453,24 @@ class CallDetectionCard(QWidget):
         if self._mode == "call_ended" or (reason == "stopped" and self._mode == "auto_started"):
             self._reset_and_hide()
 
+    def present_check_in(self, seconds: int) -> None:
+        """Leave the reminder visible without starting a countdown."""
+        self._stop_timers()
+        self._mode = "check_in"
+        self.title_label.setText("Still in a meeting?")
+        self.update_check_in_time(seconds)
+        self._show_row(self._ended_row_widget)
+        self._show_in_corner()
+
+    def update_check_in_time(self, seconds: int) -> None:
+        text = f"Recording for {format_audio_duration(seconds)}"
+        if self.subtitle_label.text() != text:
+            self._set_subtitle(text)
+
+    def cancel_check_in(self) -> None:
+        if self._mode == "check_in":
+            self._reset_and_hide()
+
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
@@ -471,6 +492,8 @@ class CallDetectionCard(QWidget):
         close_action = "Close and keep recording" if row is self._ended_row_widget else "Close"
         self._close_btn.setAccessibleName(close_action)
         self._close_btn.setToolTip(close_action)
+        self.timeout_bar.setVisible(self._mode != "check_in")
+        self.stop_now_btn.setText("End meeting" if self._mode == "check_in" else "Stop now")
         for widget in (self._offer_row_widget, self._ended_row_widget, self._auto_row_widget):
             widget.setVisible(widget is row)
 
@@ -707,21 +730,29 @@ class CallDetectionCard(QWidget):
             self.dont_offer_requested.emit(candidate, oid)
 
     def _on_keep_recording_clicked(self) -> None:
-        if self._mode != "call_ended":
+        mode = self._mode
+        if mode not in ("call_ended", "check_in"):
             return
         self._reset_and_hide()
-        self.keep_recording_requested.emit()
+        if mode == "check_in":
+            self.check_in_answered.emit(False)
+        else:
+            self.keep_recording_requested.emit()
 
     def _on_stop_now_clicked(self) -> None:
-        if self._mode not in ("call_ended", "auto_started"):
+        mode = self._mode
+        if mode not in ("call_ended", "auto_started", "check_in"):
             return
         self._reset_and_hide()
-        self.stop_now_requested.emit()
+        if mode == "check_in":
+            self.check_in_answered.emit(True)
+        else:
+            self.stop_now_requested.emit()
 
     def _on_close_clicked(self) -> None:
         if self._mode == "offer":
             self._on_not_now_clicked()
-        elif self._mode == "call_ended":
+        elif self._mode in ("call_ended", "check_in"):
             self._on_keep_recording_clicked()
         else:
             self._reset_and_hide()

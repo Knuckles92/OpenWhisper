@@ -214,7 +214,9 @@ def test_legacy_host_explains_runtime_upgrade(managed, runtimes, monkeypatch):
     assert not runtimes.calls
 
 
-def test_legacy_catalog_cannot_override_the_hosts_cohere_readiness(managed, downloads, monkeypatch):
+def test_legacy_catalog_cannot_override_the_hosts_cohere_readiness(
+    managed, runtimes, downloads, monkeypatch
+):
     from ui_qt.dialogs.remote_models import RemoteModelsPane
 
     model = "cohere-transcribe-2.0"

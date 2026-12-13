@@ -144,6 +144,7 @@ class UIController(QObject):
     status_changed = pyqtSignal(str)
     audio_levels_updated = pyqtSignal(list)
     agent_data_changed = pyqtSignal(str, dict)
+    _check_in_setting_changed = pyqtSignal()
 
     def __init__(self):
         super().__init__()
@@ -287,6 +288,10 @@ class UIController(QObject):
         self.on_meeting_call_keep_recording: Optional[Callable] = None
         self.on_meeting_call_stop_now: Optional[Callable] = None
         self._call_detection_card = None
+        self._check_in_interval_s = 0
+        self._last_check_in_s = 0
+        self._stop_check_in_watch: Callable[[], None] | None = None
+        self._check_in_setting_changed.connect(self._load_check_in_interval)
         self.get_meeting_active: Optional[Callable] = None  # Provider: meeting running?
         self._meeting_active = False
         self._meeting_cloud_enabled = False
@@ -487,6 +492,7 @@ class UIController(QObject):
             lambda: self.on_meeting_resume and self.on_meeting_resume()
         )
         meeting_tab.end_requested.connect(self._on_meeting_end_requested)
+        meeting_tab.recording_elapsed.connect(self._on_meeting_elapsed)
         meeting_tab.open_dashboard_requested.connect(self._on_meeting_open_dashboard)
         meeting_tab.open_report_requested.connect(self._on_meeting_open_report)
         meeting_tab.edit_meeting_requested.connect(self._on_meeting_edit_requested)
@@ -2473,6 +2479,16 @@ class UIController(QObject):
         """
         if not isinstance(payload, dict):
             return
+        if payload.get("active") is False or payload.get("status") in {"starting", "ending"}:
+            self._stop_meeting_check_ins()
+        elif payload.get("active") and not self._meeting_active:
+            self._stop_check_in_watch = settings_manager.watch(
+                (SettingsKey.MEETING_CHECK_IN_MINUTES,),
+                lambda _keys: self._check_in_setting_changed.emit(),
+            )
+            self._load_check_in_interval()
+        if payload.get("paused") and self._call_detection_card is not None:
+            self._call_detection_card.cancel_check_in()
         if "cloud_enabled" in payload:
             self._meeting_cloud_enabled = bool(payload["cloud_enabled"])
         if payload.get("dashboard_available") is False:
@@ -2529,6 +2545,40 @@ class UIController(QObject):
             return
         self.set_status(status)
 
+    def _load_check_in_interval(self) -> None:
+        if self._stop_check_in_watch is None:
+            return
+        self._check_in_interval_s = SettingsKey.MEETING_CHECK_IN_MINUTES.read() * 60
+        if self._call_detection_card is not None:
+            self._call_detection_card.cancel_check_in()
+
+    def _stop_meeting_check_ins(self) -> None:
+        if self._stop_check_in_watch is not None:
+            self._stop_check_in_watch()
+            self._stop_check_in_watch = None
+        self._check_in_interval_s = self._last_check_in_s = 0
+        if self._call_detection_card is not None:
+            self._call_detection_card.cancel_check_in()
+
+    def _on_meeting_elapsed(self, seconds: int) -> None:
+        interval = self._check_in_interval_s
+        if not interval or seconds - self._last_check_in_s < interval:
+            return
+        card = self._ensure_call_detection_card()
+        # Never cover a call-ended countdown or repeat a pending notification.
+        if card.mode == "check_in":
+            card.update_check_in_time(seconds)
+        elif card.mode == "idle":
+            card.present_check_in(seconds)
+            self._announce_call_card(card.title_label.text(), card.subtitle_label.text())
+
+    def _on_check_in_answered(self, end: bool) -> None:
+        if not self._check_in_interval_s:
+            return
+        self._last_check_in_s = self.main_window.meeting_mode_tab.elapsed_seconds()
+        if end:
+            self._on_meeting_end_requested()
+
     def _ensure_call_detection_card(self):
         if self._call_detection_card is None:
             from ui_qt.utils.desktop import compositor_managed
@@ -2567,6 +2617,7 @@ class UIController(QObject):
                 lambda: self.on_meeting_call_stop_now
                 and self.on_meeting_call_stop_now()
             )
+            card.check_in_answered.connect(self._on_check_in_answered)
             self._call_detection_card = card
         return self._call_detection_card
 
@@ -3258,6 +3309,7 @@ class UIController(QObject):
 
     def cleanup(self):
         logger.info("Starting UI Controller cleanup...")
+        self._stop_meeting_check_ins()
 
         if self._walkthrough_paste is not None:
             self._walkthrough_paste.cancel()

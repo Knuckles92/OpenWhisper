@@ -299,6 +299,9 @@ def test_management_pane_runs_off_ui_thread_and_reflects_host_readiness(managed,
         assert _pump_until(lambda: not pane._busy)
         assert pane._valid
         pane.select_model("parakeet:parakeet-v3")
+        # FakeEngine reports CUDA, which can show a hardware warning instead.
+        pane.device_combo.setCurrentIndex(pane.device_combo.findData("cpu"))
+        assert pane.device_combo.currentData() == "cpu"
         assert not pane.select_button.isEnabled()  # downloaded, runtime absent
         assert "runtime" in pane.runtime_detail.text()
         pane.select_model("local_whisper:tiny")
