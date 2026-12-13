@@ -8,6 +8,7 @@ import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+from meeting.state.action_items import action_due_date, card_data_for_agent
 from meeting.state.review import REVIEW_CONSENT
 from meeting.state.schema import new_id, now_iso
 from services.settings import resolve_typesafe_enabled
@@ -38,7 +39,6 @@ UNSUPPORTED_SCORE = .2
 _INVERTED_SCORES = ("contradiction", "asr_uncertain")
 _REVIEWED_CARDS = ("action_items", "decisions", "risks")
 _COMMITMENT_CARDS = ("action_items", "decisions")
-_INSIGHT_FIELDS = ("text", "card", "data")
 _CONTEXT_FIELDS = ("id", "start_s", "text", "original_text", "speaker_participant_id", "speaker_source")
 _SHARED_INSTRUCTIONS = (
     "Read the transcript chronologically. Later explicit corrections supersede earlier speech. "
@@ -172,7 +172,7 @@ def evidence_context(item, segments):
 
 def _mentions_deadline(item):
     data = item.get("data", {})
-    return data.get("deadline") or data.get("due_date") or _DEADLINE_WORDS.search(item["text"])
+    return action_due_date(data) or _DEADLINE_WORDS.search(item["text"])
 
 
 def questions_for(item):
@@ -245,7 +245,8 @@ def assess(item, segments, participants, reviewer, sensitivity, *, consent):
     if missing:
         scores = {"support": 0.0}
     else:
-        insight = {k: item[k] for k in _INSIGHT_FIELDS}
+        insight = {"text": item["text"], "card": item["card"],
+                   "data": card_data_for_agent(item["card"], item["data"])}
         review_input = {"insight": insight, "transcript": context, "participants": people}
         scores = reviewer.evaluate(review_input, questions_for(item), consent=consent)
     threshold = THOROUGH_THRESHOLD if sensitivity == "thorough" else NORMAL_THRESHOLD

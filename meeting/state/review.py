@@ -5,6 +5,7 @@ import json
 from copy import deepcopy
 
 from meeting.interfaces import OpResult
+from meeting.state.action_items import action_due_date
 from meeting.state.schema import CardItem, new_id, now_iso
 
 #: Consent the meeting must record before a review may run.
@@ -228,7 +229,7 @@ def _edit_deadline(op, item, text, data):
     deadline = op.get("deadline", "")
     if not isinstance(deadline, str) or len(deadline) > _MAX_FIELD_CHARS:
         return "invalid_deadline"
-    current = str(data.get("deadline") or data.get("due_date") or "")
+    current = action_due_date(data) or ""
     if deadline.strip() != current and text == item.text:
         return "review_wording_required"
     data["deadline"] = deadline.strip() or None

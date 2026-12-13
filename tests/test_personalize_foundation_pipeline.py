@@ -287,7 +287,10 @@ def test_begin_job_asks_for_focus_only_when_app_context_is_on():
     assert service.requests == [(False, False), (False, True)]
     assert dictation.reads_caret and dictation.caret is None
     assert dictation.text_snapshot() is None
-    assert not off.reads_caret and dictation_pipeline.read_caret(off) is off
+    stopped = dictation_pipeline.read_caret(off)
+    assert not off.reads_caret and stopped.text_snapshot() is None
+    assert service.requests[-1] == (False, False)
+    assert dictation_pipeline.paste_destination(stopped) == OUTLOOK
     assert dictation.snapshot() == FocusSnapshot(OUTLOOK)
     assert command.selection_text() == "the selected words"
     assert off.focus is None and off.snapshot() is None

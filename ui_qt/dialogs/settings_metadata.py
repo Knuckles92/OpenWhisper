@@ -22,6 +22,8 @@ CONTROL_DESTINATIONS = {'mcp_page': 'mcp',
  'hf_policy_combo': 'downloads',
  'auto_paste_tile': 'general',
  'auto_paste_check': 'general',
+ 'lock_paste_destination_tile': 'general',
+ 'lock_paste_destination_check': 'general',
  'restore_clipboard_tile': 'general',
  'restore_clipboard_check': 'general',
  'copy_clipboard_tile': 'general',
@@ -213,6 +215,10 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_history_tile',
                              'Allow assistants to search saved dictations and meetings and read '
                              'transcripts and insights on this computer while OpenWhisper is running.')],
  'general': [('auto_paste_tile', 'Paste into the active window', ''),
+             ('lock_paste_destination_tile',
+              'Lock destination when I stop',
+              'Check the active window again before pasting. If it changed or '
+              'can’t be verified, paste manually. Turn off to follow focus.'),
              ('restore_clipboard_tile',
               'Restore the clipboard after pasting',
               'Puts back what you had copied once a paste lands, including Command Mode '
@@ -279,9 +285,9 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_history_tile',
                 'such as with headphones. On macOS, requires System Audio Recording permission.'),
                ('recording_retention_tile',
                 'Keep recordings',
-                'Keep a set number of recordings or cap the recordings folder size. The oldest '
-                'audio files are deleted automatically once the limit is passed; the newest '
-                'recording is always kept. Transcription history text is kept separately.')],
+                'Limit saved audio by count or folder size. Failed recordings use space first '
+                'until retried or discarded. The oldest other files expire automatically. History '
+                'keeps the text even when there’s no room for new audio.')],
  'cleanup': [('transcript_cleanup_tile',
               'Clean up transcripts with AI',
               'Runs the selected language model on each dictated transcript after transcription, '

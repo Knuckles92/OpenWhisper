@@ -123,7 +123,34 @@ Unavailable devices produce explicit partial results; device-specific reads
 without a stored fallback return a sanitized availability error. Live records
 carry `device_id`, and search resource URLs contain the routing parameters.
 
+### Corrections and deadlines
+
+For meeting segments, `text` preserves the stored words. Use `corrected_text`
+for the current reading, including approved edits to a single occurrence.
+`is_corrected` indicates whether the two strings differ. `state_seq` is the
+meeting snapshot revision used for that reading. Older paired clients may
+only supply `text`.
+
+A search for either spelling finds the same segment. Each segment appears
+once per query. The excerpt comes from `matched_field`, which is
+`corrected_text` when a changed passage matches in its corrected form and
+`text` otherwise. Fetch the segment again if the revision changes. Undoing
+a correction restores the previous reading and search results.
+
+Action items in `/insights` use `data.due_date`. The API preserves relative
+dates such as “Friday”. As in the report, a nonempty legacy `deadline` takes
+precedence over `due_date` before trimming. An empty string falls back to
+`due_date`. A whitespace-only value trims to no date. Clear both fields
+to remove the date from a record that contains both.
+
 ### Pagination and citations
+
+Local short references such as `R-001`, `U-001` and `M-001` have independent
+sequences in each database. Deleting a record or clearing history leaves
+its number reserved. Upgrading preserves existing unique numbers and assigns
+new numbers to missing and duplicate entries. It cannot recover the original
+meaning of references already reused before the upgrade. Store canonical IDs
+and device identity for links across computers or backup restores.
 
 List and search responses use:
 
@@ -159,6 +186,8 @@ Search returns at most 320 characters of context around each match:
   "timestamp": "2026-09-01T12:00:00+00:00",
   "excerpt": "We launch Friday.",
   "matched_field": "text",
+  "is_corrected": false,
+  "state_seq": 7,
   "start_s": 42.0,
   "end_s": 45.0,
   "origin_device_id": null,

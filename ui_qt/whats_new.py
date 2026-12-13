@@ -33,9 +33,8 @@ WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
     updated="2026-12-13",
     text=(
-        "In Personalize, assign cleanup profiles to apps and sites or add variables to snippets. "
-        "In Meeting Mode, set recording reminders and capture annotated screenshots you can "
-        "reopen by timestamp."
+        "Quick Record checks the destination window before pasting. In History, "
+        "open Needs retry to recover failed recordings individually or retry them all."
     ),
 )
 

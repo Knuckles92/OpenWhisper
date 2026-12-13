@@ -95,6 +95,19 @@ test('report annotations ignore stale citation assessments without changing save
   assert.equal(action.text, 'Draft the RFC');
 });
 
+test('action deadlines use export precedence and ignore cleared or malformed values', () => {
+  for (const [data, due] of [
+    [{deadline: ' Friday ', due_date: 'Monday'}, 'Friday'],
+    [{deadline: '', due_date: ' Monday '}, 'Monday'],
+    [{deadline: null}, ''],
+    [{deadline: '   ', due_date: 'Monday'}, ''],
+    [{due_date: 12}, ''],
+  ]) {
+    const action = item('action_items', 'Send report', {data});
+    assert.equal(liveItems([action])[0].text, due ? `Send report — Due: ${due}` : 'Send report');
+  }
+});
+
 test('full export remains disabled until the complete transcript is loaded', () => {
   for (const complete of [false, true]) {
     const document = dom(renderToStaticMarkup(React.createElement(ReportDownload, {

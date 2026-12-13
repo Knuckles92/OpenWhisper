@@ -31,6 +31,7 @@ from services.cleanup.cleanup_profiles import compose_profile_prompt
 from services.focus_context import FocusSnapshot
 from services.speech.recognition_context import RecognitionContext
 from services.settings import (
+    SettingsKey,
     compose_transcript_cleanup_prompt,
     resolve_app_context_enabled,
     resolve_app_context_read_text,
@@ -54,6 +55,12 @@ class JobMode:
     #: A spoken walkthrough with screenshots, built into a document that
     #: goes to the clipboard instead of the cursor (docs/walkthrough.md).
     WALKTHROUGH: Final[str] = "walkthrough"
+
+
+class PasteMode:
+    MANUAL: Final[str] = "manual"
+    FOLLOW: Final[str] = "follow"
+    LOCKED: Final[str] = "locked"
 
 
 #: entry_kind for transcripts that were not dictated live: uploads, batches
@@ -101,7 +108,7 @@ class DictationJob:
     #: A dictation the user started with "Read text near the cursor" on: the
     #: text is read as its recording stops (see read_caret), not at the start.
     reads_caret: bool = False
-    #: Future[FocusSnapshot] of that read: the caret the paste will land at.
+    #: Future[FocusSnapshot] at stop. Only reads_caret jobs may capture text.
     caret: Optional[Future] = None
     recognition: Optional[RecognitionContext] = None
     #: Future[str]: the selected text a command or transform rewrites, or a
@@ -127,6 +134,14 @@ class DictationJob:
     #: A plugin or a text filter leased over the live API changed the words
     #: (the user's own saved filters don't count).
     changed_by_program: bool = False
+    #: Snapshot at start. Enabling auto-paste mid-job must never send words
+    #: from a recording that did not capture a paste destination.
+    paste_mode: str = PasteMode.FOLLOW
+
+    @property
+    def check_destination(self) -> bool:
+        return (self.mode in (JobMode.COMMAND, JobMode.TRANSFORM)
+                or (self.mode == JobMode.DICTATION and self.paste_mode == PasteMode.LOCKED))
 
     @property
     def program_words(self) -> bool:
@@ -227,10 +242,17 @@ def begin_job(mode: str, settings: Mapping, *, selection=None, action_id: str = 
         focus, target, reads_caret = _focus_requests(
             mode, settings, source=source, route=route, include_selection=include_selection,
         )
+    paste_mode = PasteMode.FOLLOW
+    if mode == JobMode.DICTATION:
+        if not SettingsKey.AUTO_PASTE.read(settings):
+            paste_mode = PasteMode.MANUAL
+        elif SettingsKey.LOCK_PASTE_DESTINATION.read(settings):
+            paste_mode = PasteMode.LOCKED
     return DictationJob(
         mode=mode,
         focus=focus,
         reads_caret=reads_caret,
+        paste_mode=paste_mode,
         recognition=recognition_for(None, settings),
         selection=_as_future(selection),
         target=target,
@@ -270,7 +292,7 @@ def _focus_requests(mode: str, settings: Mapping, *, source: str, route: str,
 
 
 def read_caret(job: Optional[DictationJob]) -> Optional[DictationJob]:
-    """``job`` as its recording stops, now reading the text around the caret; never raises.
+    """Capture the destination and any requested caret text as recording stops.
 
     The paste lands where the caret is once the user has finished speaking,
     and they may have clicked elsewhere, switched apps or typed since they
@@ -278,13 +300,15 @@ def read_caret(job: Optional[DictationJob]) -> Optional[DictationJob]:
     while the recording is transcribed. The selection comes with it: the
     paste replaces it.
     """
-    if job is None or not job.reads_caret:
+    if job is None or not (job.reads_caret or job.paste_mode == PasteMode.LOCKED):
         return job
     try:
-        return replace(job, caret=focus_context.get_service().request(
-            include_text=True, include_selection=True))
+        service = focus_context.get_service()
+        capture = (service.request(include_text=True, include_selection=True)
+                   if job.reads_caret else service.request_target())
+        return replace(job, caret=capture)
     except Exception:
-        logger.warning("Text near the cursor could not be read", exc_info=True)
+        logger.warning("Stop-time focus capture unavailable", exc_info=True)
         return job
 
 
@@ -530,17 +554,28 @@ class PasteTarget:
 PASTE_CHECK_TIMEOUT_S: Final[float] = 0.5
 
 
-def paste_target(job: Optional[DictationJob]) -> str:
-    """Whether the app that had focus at the job's start still has it.
-
-    A PasteTarget value. Qt thread: never waits for the start's capture,
-    and waits at most PASTE_CHECK_TIMEOUT_S for the current app.
-    """
-    future = None
-    if job is not None:
+def paste_destination(job: Optional[DictationJob]) -> Optional[focus_context.AppIdentity]:
+    """The window at stop for locked dictations, at start for rewrites and actions."""
+    if job is None:
+        return None
+    locked = job.mode == JobMode.DICTATION and job.paste_mode == PasteMode.LOCKED
+    if locked:
+        future = job.caret
+    else:
         future = job.target if job.target is not None else job.focus
     value = _resolved(future, 0)
     expected = value.identity if isinstance(value, FocusSnapshot) else None
+    if locked and (not expected or not expected.app_id or not expected.window):
+        return None
+    return expected
+
+
+def paste_target(job: Optional[DictationJob]) -> str:
+    """Check the expected destination without waiting for its original capture.
+
+    The Qt thread waits at most PASTE_CHECK_TIMEOUT_S for the current app.
+    """
+    expected = paste_destination(job)
     if expected is None:
         return PasteTarget.UNKNOWN
     try:

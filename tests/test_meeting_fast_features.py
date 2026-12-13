@@ -143,6 +143,21 @@ def test_verifier_annotations_do_not_change_claim_status_or_revision(monkeypatch
     verifier.shutdown()
 
 
+def test_verifier_receives_the_same_deadline_as_the_report(monkeypatch):
+    monkeypatch.setattr("meeting.citation_verifier.resolve_typesafe_feature_enabled", lambda _: True)
+    target, pool = store(), ManualExecutor()
+    claims = []
+    judge = SimpleNamespace(model="test", choice=lambda state, *_: claims.append(state["claim"]))
+    verifier = CitationVerifier(target, Repo([row()]), judge, lambda: True, executor=pool)
+    target.apply("agent", "notes", [{
+        "op": "add_item", "card": "action_items", "text": "Ship the beta.",
+        "data": {"deadline": " Friday ", "due_date": "Monday"}, "evidence": ["sg_one"],
+    }])
+    pool.run()
+    assert claims[0]["data"] == {"due_date": "Friday"}
+    verifier.shutdown()
+
+
 def test_verifier_failure_and_missing_evidence_are_advisory(monkeypatch):
     monkeypatch.setattr("meeting.citation_verifier.resolve_typesafe_feature_enabled", lambda _: True)
     target, pool = store(), ManualExecutor()

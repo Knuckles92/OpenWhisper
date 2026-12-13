@@ -272,7 +272,8 @@ def test_recording_job_starts_before_the_preview_and_is_claimed_by_the_stop(h, m
     assert h.runtime._active_job is None
 
     h.runtime.stop_recording()
-    assert h.runtime._active_job is job
+    assert h.runtime._active_job.id == job.id
+    assert h.runtime._active_job.caret is not None
 
     h.runtime.on_transcription_complete("Hello.")
     assert h.runtime._job is None and h.runtime._active_job is None

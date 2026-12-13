@@ -118,7 +118,7 @@ def test_only_a_job_the_user_started_asks_for_the_selection(
     read_caret(job)  # the recording's stop, where a dictation reads
 
     assert job.reads_caret is (mode == JobMode.DICTATION and asks)
-    assert service.asked == ([False, True] if job.reads_caret else [asks])
+    assert service.asked == ([False, asks] if mode == JobMode.DICTATION else [asks])
 
 
 # -- end to end: the capture service, the reader and the agent's prompt -----------------

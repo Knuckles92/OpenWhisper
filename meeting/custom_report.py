@@ -33,6 +33,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from meeting.context_folder import context_folder_enabled
 from meeting.recall import past_recall_enabled
+from meeting.state.action_items import action_due_date
 from meeting.state.custom_reports import (
     MAX_MESSAGE_CHARS,
     MAX_REPORT_CHARS,
@@ -401,9 +402,8 @@ def _digest_item(item: Dict[str, Any], card: str,
         owner = participants.get(data.get("owner_participant_id")) or {}
         if owner.get("display_name"):
             extras.append(f"owner: {owner['display_name']}")
-        deadline = data.get("deadline") or data.get("due_date")
-        if isinstance(deadline, str) and deadline.strip():
-            extras.append(f"due: {deadline.strip()}")
+        if deadline := action_due_date(data):
+            extras.append(f"due: {deadline}")
     if card == "risks" and isinstance(data.get("severity"), str):
         extras.append(f"severity: {data['severity']}")
     heading = data.get("heading")

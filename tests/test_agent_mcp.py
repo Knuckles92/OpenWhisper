@@ -58,6 +58,22 @@ def mcp_database(tmp_path):
                         {
                             "rolling_summary": "Launch Friday",
                             "rolling_summary_evidence": ["sg_a"],
+                            "cards": {
+                                "action_items": [{
+                                    "id": "it_a",
+                                    "text": "Send launch checklist",
+                                    "data": {"deadline": "Friday", "due_date": "Monday"},
+                                }],
+                                "user_notes": [{
+                                    "id": "note_a",
+                                    "author_type": "user",
+                                    "data": {
+                                        "kind": "term_correction",
+                                        "selected_text": "Launch a",
+                                        "replacement": "Launch Alpha",
+                                    },
+                                }],
+                            },
                         }
                     ),
                 ),
@@ -359,6 +375,9 @@ def test_official_client_discovery_retrieval_and_validation(running_server, mode
                     },
                 )
                 assert next_page.structured_content["items"] != page["items"]
+                corrected = await client.call_tool("search_history", {"q": "Alpha"})
+                hit, = corrected.structured_content["items"]
+                assert hit["id"] == "sg_a" and hit["matched_field"] == "corrected_text"
                 local = await client.call_tool("list_transcriptions", {})
                 assert [item["id"] for item in local.structured_content["items"]] == [
                     "h_local"
@@ -389,6 +408,14 @@ def test_official_client_discovery_retrieval_and_validation(running_server, mode
                     result = await client.call_tool(name, args)
                     assert not result.is_error, result
                     assert "private-marker" not in result.model_dump_json()
+                    if name == "get_meeting_segment":
+                        segment = result.structured_content
+                        assert segment["text"] == "Launch a"
+                        assert segment["corrected_text"] == "Launch Alpha"
+                        assert segment["is_corrected"] and segment["state_seq"] == 1
+                    if name == "get_meeting_insights":
+                        data = result.structured_content["cards"][0]["data"]
+                        assert data["due_date"] == "Friday" and "deadline" not in data
                 for name, args in [
                     ("search_history", {"q": " "}),
                     ("search_history", {"q": "launch", "limit": 101}),

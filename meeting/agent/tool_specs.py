@@ -85,7 +85,8 @@ _PATCH_STATE_TOOL = {
                                     "timeline items, REQUIRED: "
                                     "{\"start_s\": <meeting seconds from the "
                                     "segment t=…s stamp>}. Also used for "
-                                    "action_items.owner_participant_id and "
+                                    "action_items.owner_participant_id, "
+                                    "action_items.due_date and "
                                     "risks.severity."
                                 ),
                             },

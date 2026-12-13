@@ -92,6 +92,15 @@ the port, turn MCP off, expand **Advanced connection**, edit **Local port**, the
 enable it and update your agent's URL. A port conflict appears as an error instead
 of an incorrect Running status.
 
+## Meeting evidence
+
+`search_history` matches both the stored and corrected transcript. Read
+`matched_field` to identify the wording in an excerpt. For citations, use
+`get_meeting_segment` to retrieve both versions and the snapshot revision.
+Use the canonical record ID for saved links. Action dates are available in
+`data.due_date` in saved insights, dashboard state and meeting intelligence
+context. See [Corrections and deadlines](agent-api.md#corrections-and-deadlines).
+
 ## Available tools
 
 | Tool | Purpose |

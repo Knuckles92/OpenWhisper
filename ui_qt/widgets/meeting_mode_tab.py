@@ -48,6 +48,7 @@ from PyQt6.QtWidgets import (
 
 from meeting.platform import meeting_mode_supported, meeting_setup_available, meeting_unsupported_os_name
 from meeting.content import fallback_meeting_title, meeting_insights_pill
+from meeting.state.action_items import action_due_date
 from meeting.time_utils import (
     UNKNOWN_DATE,
     format_meeting_duration,
@@ -3011,6 +3012,8 @@ class MeetingModeTab(QWidget):
                 if not owner:
                     owner_id = str(data.get("owner_participant_id") or "")
                     owner = participants.get(owner_id, "")
+                if due := action_due_date(data):
+                    text += f" — Due: {due}"
                 ai_lines.append(f"- **{owner}**: {text}" if owner else f"- {text}")
             sections.append("### Action Items\n\n" + "\n".join(ai_lines))
 

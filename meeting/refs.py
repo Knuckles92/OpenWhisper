@@ -59,8 +59,10 @@ def is_latest_alias(value: object) -> bool:
     return isinstance(value, str) and value.strip().casefold() in _LATEST_ALIASES
 
 
-def assign_meeting_numbers(rows: Sequence[Mapping[str, Any]]) -> dict[str, int]:
-    """Stable positive number for every local meeting in ``rows``.
+def assign_meeting_numbers(
+    rows: Sequence[Mapping[str, Any]], *, reserved_through: int = 0,
+) -> dict[str, int]:
+    """Assign legacy numbers during migration, skipping previously issued ranges.
 
     Rows with a saved positive ``meeting_number`` keep it; unnumbered legacy or
     fixture rows receive deterministic chronological numbers (oldest first,
@@ -89,7 +91,7 @@ def assign_meeting_numbers(rows: Sequence[Mapping[str, Any]]) -> dict[str, int]:
             used.add(num)
         else:
             unnumbered.append(mid)
-    candidate = 1
+    candidate = reserved_through + 1
     for mid in unnumbered:
         while candidate in used:
             candidate += 1
@@ -97,23 +99,6 @@ def assign_meeting_numbers(rows: Sequence[Mapping[str, Any]]) -> dict[str, int]:
         used.add(candidate)
         candidate += 1
     return assigned
-
-
-def load_local_meeting_numbers(conn: Any, table: Any) -> dict[str, int]:
-    """Load effective ``meeting_id -> number`` for all local meetings via SQLAlchemy Core."""
-    rows = (
-        conn.execute(
-            select(
-                table.c.id,
-                table.c.started_at,
-                table.c.meeting_number,
-                table.c.origin_device_id,
-            ).where(table.c.origin_device_id.is_(None))
-        )
-        .mappings()
-        .all()
-    )
-    return assign_meeting_numbers(rows)
 
 
 def resolve_meeting_id_in_conn(
@@ -182,15 +167,7 @@ def resolve_meeting_id_in_conn(
         )
         .limit(1)
     ).first()
-    if direct is not None:
-        return str(direct[0])
-
-    # Fallback for unnumbered legacy/fixture rows.
-    numbers = load_local_meeting_numbers(conn, table)
-    for mid, num in numbers.items():
-        if num == wanted:
-            return mid
-    return None
+    return str(direct[0]) if direct is not None else None
 
 
 def meeting_display_title_fallback(

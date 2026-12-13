@@ -9,6 +9,7 @@ import { api, ApiError } from '../api';
 import { titleError } from '../titles';
 import { topicChapters } from '../chapters';
 import { initials, speakerColor } from '../people';
+import { itemDeadline } from '../report';
 import type { CardItem, ExportFormat, MeetingRow, MeetingStateDoc, Participant, SearchRow } from '../types';
 import type { Segment } from '../types';
 import ConfirmDialog from './ConfirmDialog';
@@ -743,7 +744,7 @@ export default function HistoryPane({
                 <ul>
                   {actions.slice(0, 4).map((item) => {
                     const owner = personName(item.data?.owner_participant_id);
-                    const due = String(item.data?.deadline || item.data?.due_date || '');
+                    const due = itemDeadline(item);
                     return (
                       <li key={item.id} className="shelf-action">
                         <span><InlineMarkdown text={item.text} /></span>
@@ -857,7 +858,14 @@ export default function HistoryPane({
                   <button key={i} type="button" className="search-hit" onClick={() => selectSearchResult(row)}>
                     <strong>{String(row.title || 'Untitled meeting')}</strong>
                     <span>{pulseTime(Number(row.start_s) || 0)} · {String(row.started_at || '').slice(0, 10)}</span>
+                    {row.is_corrected === true && (
+                      <span>{row.matched_field === 'text' && row.semantic_score == null
+                        ? 'Matched original wording' : 'Corrected transcript'}</span>
+                    )}
                     <p>{String(row.snippet || row.text || '')}</p>
+                    {row.is_corrected === true && row.matched_field === 'text' && row.semantic_score == null && (
+                      <p>Corrected to “{String(row.text)}”</p>
+                    )}
                   </button>
                 ))}
               </div>

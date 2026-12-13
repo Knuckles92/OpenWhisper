@@ -120,6 +120,23 @@ def occurrence_rules(state: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     return grouped
 
 
+Rules = tuple[dict[str, str], dict[str, list[dict[str, Any]]]]
+
+
+def rules_from_state(state: dict | None) -> Rules:
+    """Malformed or missing notes must not hide otherwise readable transcripts."""
+    cards = (state or {}).get("cards")
+    notes = cards.get("user_notes") if isinstance(cards, dict) else None
+    if not isinstance(notes, list):
+        return {}, {}
+    valid = [
+        item for item in notes
+        if isinstance(item, dict) and isinstance(item.get("data"), dict)
+    ]
+    snapshot = {"cards": {"user_notes": valid}}
+    return term_rules(snapshot), occurrence_rules(snapshot)
+
+
 def correct_segment_text(text: str, segment_id: str, rules: Dict[str, str],
                          scoped: Dict[str, List[Dict[str, Any]]]) -> str:
     """Apply meeting-wide terms, then stable edits in this cited segment.
@@ -153,6 +170,15 @@ def correct_segment_text(text: str, segment_id: str, rules: Dict[str, str],
     for (start, end), replacement in sorted(edits.items(), reverse=True):
         result = result[:start] + replacement + result[end:]
     return result
+
+
+def segment_for_snapshot(segment: dict, rules: Rules) -> dict:
+    """Project either a raw or a repository row exactly once for this snapshot."""
+    raw = segment.get("original_text")
+    if not isinstance(raw, str):
+        raw = str(segment.get("text") or "")
+    text = correct_segment_text(raw, str(segment.get("id") or ""), *rules)
+    return {**segment, "text": text}
 
 
 def repository_term_rules(repository: Any, meeting_id: str) -> Callable[[], Dict[str, str]]:

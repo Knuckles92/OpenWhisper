@@ -12,19 +12,19 @@ from sqlalchemy.orm import scoped_session, sessionmaker
 from config import config
 from services.storage.history_refs import (
     AUTO_NUMBERED_PREFIXES,
-    VALID_PREFIXES,
-    load_local_transcription_numbers,
+    assign_transcription_numbers,
     parse_transcription_ref,
     transcription_ref_prefix,
 )
 from services.storage.models import (
-    FAILED_RECORDING_KIND, HISTORY_CONTEXT_COLUMNS, Base, RecordAnnotation, SchemaVersion,
+    FAILED_RECORDING_KIND, HISTORY_CONTEXT_COLUMNS, LOCAL_HISTORY_REF_INDEX,
+    LOCAL_MEETING_REF_INDEX, LOCAL_RETRY_INDEX, Base, RecordAnnotation, ReferenceCounter, SchemaVersion,
     TranscriptionHistory, history_context,
 )
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 
 def _table_exists(conn, table: str) -> bool:
@@ -299,6 +299,63 @@ def _migrate_to_v23(conn) -> None:
     logger.info("Migration v22->v23: Host stats table added via create_all")
 
 
+def _migrate_to_v24(conn) -> None:
+    """Preserve local references and repair duplicates before enforcing uniqueness."""
+    from meeting.refs import assign_meeting_numbers
+
+    ReferenceCounter.__table__.create(conn, checkfirst=True)
+    # A downgrade or retry must never lower an existing high-water mark.
+    last = dict(conn.execute(text("SELECT prefix, last_number FROM reference_counters")).all())
+    columns = _table_columns(conn, "transcription_history")
+    if columns:
+        if "retry_kept" not in columns:
+            conn.execute(text("ALTER TABLE transcription_history ADD COLUMN retry_kept INTEGER"))
+        LOCAL_RETRY_INDEX.create(conn, checkfirst=True)
+        rows = conn.execute(text(
+            "SELECT id, timestamp, source_name, entry_kind, ref_prefix, record_number "
+            "FROM transcription_history WHERE origin_device_id IS NULL"
+        )).mappings().all()
+        for row in rows:
+            prefix = str(row["ref_prefix"] or "").strip().upper()
+            if prefix in AUTO_NUMBERED_PREFIXES and type(row["record_number"]) is int:
+                last[prefix] = max(last.get(prefix, 0), row["record_number"])
+        assigned = assign_transcription_numbers(rows, reserved_through=last)
+        for row in rows:
+            pair = assigned.get(row["id"])
+            if pair is None or pair == (row["ref_prefix"], row["record_number"]):
+                continue
+            prefix, number = pair
+            conn.execute(text(
+                "UPDATE transcription_history SET ref_prefix=:prefix, record_number=:n WHERE id=:id"
+            ), {"prefix": prefix, "n": number, "id": row["id"]})
+            last[prefix] = max(last.get(prefix, 0), number)
+        LOCAL_HISTORY_REF_INDEX.create(conn, checkfirst=True)
+
+    if _table_exists(conn, "meeting_sessions"):
+        rows = conn.execute(text(
+            "SELECT id, started_at, meeting_number FROM meeting_sessions WHERE origin_device_id IS NULL"
+        )).mappings().all()
+        for row in rows:
+            if type(row["meeting_number"]) is int:
+                last["M"] = max(last.get("M", 0), row["meeting_number"])
+        numbers = assign_meeting_numbers(rows, reserved_through=last.get("M", 0))
+        for row in rows:
+            number = numbers.get(row["id"])
+            if number is None or number == row["meeting_number"]:
+                continue
+            conn.execute(text(
+                "UPDATE meeting_sessions SET meeting_number=:n WHERE id=:id"
+            ), {"n": number, "id": row["id"]})
+            last["M"] = max(last.get("M", 0), number)
+        LOCAL_MEETING_REF_INDEX.create(conn, checkfirst=True)
+
+    for prefix, number in last.items():
+        conn.execute(text(
+            "INSERT INTO reference_counters(prefix, last_number) VALUES (:prefix, :n) "
+            "ON CONFLICT(prefix) DO UPDATE SET last_number = MAX(last_number, excluded.last_number)"
+        ), {"prefix": prefix, "n": number})
+
+
 # (schema version a step brings the database to, step). A step runs when the
 # database is older than its version; steps run in this order. v16 needed none.
 _MIGRATIONS = (
@@ -319,6 +376,7 @@ _MIGRATIONS = (
     (21, _migrate_to_v21),
     (22, _migrate_to_v22),
     (23, _migrate_to_v23),
+    (24, _migrate_to_v24),
 )
 
 
@@ -491,7 +549,12 @@ class DatabaseManager:
                 return
             current_version = row[0]
             if current_version < SCHEMA_VERSION:
-                self._run_migrations(conn, current_version)
+                # Serialize schema changes and counter seeding with record writes.
+                # Another instance may have completed the migration while we waited.
+                conn.exec_driver_sql("BEGIN IMMEDIATE")
+                current_version = conn.execute(text("SELECT version FROM schema_version LIMIT 1")).scalar()
+                if current_version is not None and current_version < SCHEMA_VERSION:
+                    self._run_migrations(conn, current_version)
 
             conn.commit()
 
@@ -563,56 +626,20 @@ class DatabaseManager:
     ) -> Tuple[Optional[str], Optional[int]]:
         """Insert an entry; ``context`` sets any of HISTORY_CONTEXT_COLUMNS."""
         ctx = history_context(context)
-        normalized_prefix = (
-            ref_prefix.strip().upper()
-            if isinstance(ref_prefix, str) and ref_prefix.strip().upper() in VALID_PREFIXES
-            else None
-        )
-        assigned_prefix = normalized_prefix or transcription_ref_prefix(
-            source_name, ctx.get("entry_kind")
-        )
-        assigned_number = (
-            record_number if type(record_number) is int and record_number >= 1 else None
-        )
         with self.get_session() as session:
-            if assigned_prefix in AUTO_NUMBERED_PREFIXES and assigned_number is None:
-                max_num = session.query(func.max(TranscriptionHistory.record_number)).filter(
-                    TranscriptionHistory.origin_device_id.is_(None),
-                    TranscriptionHistory.ref_prefix == assigned_prefix,
-                ).scalar() or 0
-                has_unnumbered = session.query(TranscriptionHistory.id).filter(
-                    TranscriptionHistory.origin_device_id.is_(None),
-                    TranscriptionHistory.record_number.is_(None),
-                    or_(
-                        TranscriptionHistory.entry_kind.is_(None),
-                        TranscriptionHistory.entry_kind != "walkthrough",
-                    ),
-                ).first() is not None
-                if has_unnumbered:
-                    assigned_map = load_local_transcription_numbers(
-                        session.connection(), TranscriptionHistory.__table__
-                    )
-                    fallback_max = max(
-                        (num for pref, num in assigned_map.values() if pref == assigned_prefix),
-                        default=0,
-                    )
-                    max_num = max(int(max_num), int(fallback_max))
-                assigned_number = int(max_num) + 1
-            elif assigned_prefix not in AUTO_NUMBERED_PREFIXES and assigned_number is None:
-                assigned_prefix = None
-
-            session.add(TranscriptionHistory(
+            entry = TranscriptionHistory(
                 id=entry_id, text=text, raw_text=raw_text,
                 timestamp=timestamp, model=model,
                 audio_file=audio_file, transcription_time=transcription_time,
                 audio_duration=audio_duration, file_size=file_size,
                 cleanup_provider=cleanup_provider, cleanup_model=cleanup_model,
                 source_name=source_name,
-                ref_prefix=assigned_prefix,
-                record_number=assigned_number,
+                ref_prefix=ref_prefix,
+                record_number=record_number if type(record_number) is int and record_number >= 1 else None,
                 **ctx,
-            ))
-        return assigned_prefix, assigned_number
+            )
+            session.add(entry)
+        return entry.ref_prefix, entry.record_number
 
     @staticmethod
     def _origin_filter(q, origin):
@@ -736,12 +763,31 @@ class DatabaseManager:
                 audio_file=audio_file, origin_device_id=None, entry_kind=FAILED_RECORDING_KIND,
             ).first()
 
+    def failed_recordings(self) -> List[TranscriptionHistory]:
+        with self.get_session() as session:
+            return session.query(TranscriptionHistory).filter_by(
+                origin_device_id=None, entry_kind=FAILED_RECORDING_KIND, retry_kept=None,
+            ).order_by(TranscriptionHistory.timestamp.desc(), TranscriptionHistory.id).all()
+
+    def protected_recording_files(self) -> List[str]:
+        """Include kept failures even though they are outside the retry queue."""
+        with self.get_session() as session:
+            return [name for (name,) in session.query(TranscriptionHistory.audio_file).filter_by(
+                origin_device_id=None, entry_kind=FAILED_RECORDING_KIND,
+            ).filter(TranscriptionHistory.audio_file.isnot(None))]
+
+    def keep_failed_recording(self, entry_id: str) -> bool:
+        with self.get_session() as session:
+            return bool(session.query(TranscriptionHistory).filter_by(
+                id=entry_id, origin_device_id=None, entry_kind=FAILED_RECORDING_KIND,
+            ).update({"retry_kept": 1}))
+
     def complete_failed_recording(self, entry_id: str, fields: dict) -> Optional[TranscriptionHistory]:
         """Replace a failed result only while its local row still exists."""
         with self.get_session() as session:
             rows = session.query(TranscriptionHistory).filter_by(
                 id=entry_id, origin_device_id=None, entry_kind=FAILED_RECORDING_KIND,
-            ).update(fields)
+            ).update({**fields, "retry_kept": None})
             return session.get(TranscriptionHistory, entry_id) if rows else None
 
     def delete_history_entry(self, entry_id: str) -> bool:

@@ -2,7 +2,9 @@
 
 from typing import Generic, Literal, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
+
+from meeting.state.action_items import card_data_for_agent
 
 T = TypeVar("T")
 
@@ -74,7 +76,12 @@ class Segment(BaseModel):
     start_s: float
     end_s: float
     channel: str
-    text: str
+    text: str = Field(description="Stored segment text before reversible corrections.")
+    corrected_text: str | None = Field(
+        default=None, description="Text with active meeting-wide and occurrence corrections applied."
+    )
+    is_corrected: bool = False
+    state_seq: int | None = Field(default=None, description="Meeting snapshot revision.")
     speaker_participant_id: str | None = None
     speaker_source: str
 
@@ -91,7 +98,7 @@ class InsightData(BaseModel):
     heading: str | None = None
     start_s: float | None = None
     owner_participant_id: str | None = None
-    due_date: str | None = None
+    due_date: str | None = Field(default=None, description="Action deadline as recorded, including relative dates.")
     severity: str | None = None
 
 
@@ -103,6 +110,13 @@ class Insight(BaseModel):
     pinned: bool = False
     data: InsightData = Field(default_factory=InsightData)
     evidence: list[str] = Field(default_factory=list)
+
+    @field_validator("data", mode="before")
+    @classmethod
+    def normalize_action_data(cls, value: object, info: ValidationInfo) -> object:
+        if isinstance(value, dict):
+            return card_data_for_agent(info.data.get("card", ""), value)
+        return value
 
 
 class Question(BaseModel):
@@ -146,7 +160,9 @@ class SearchHit(BaseModel):
     title: str
     timestamp: str
     excerpt: str
-    matched_field: Literal["text", "raw_text", "source_name", "title", "ref"]
+    matched_field: Literal["text", "corrected_text", "raw_text", "source_name", "title", "ref"]
+    is_corrected: bool | None = None
+    state_seq: int | None = None
     start_s: float | None = None
     end_s: float | None = None
     origin_device_id: str | None = None

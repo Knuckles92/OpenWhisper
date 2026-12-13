@@ -376,7 +376,7 @@ def test_v22_database_migrates_to_v23_with_host_stats_table(tmp_path):
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 ).fetchall()
             }
-        assert version == SCHEMA_VERSION == 23
+        assert version == SCHEMA_VERSION == 24
         assert "host_stats" in tables
     finally:
         manager.close()

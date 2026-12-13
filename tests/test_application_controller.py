@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from config import config
+from services.storage.history_manager import RetryStorageFull
 from services.storage.models import FAILED_RECORDING_KIND
 
 
@@ -530,6 +531,9 @@ class DummyUIController:
     def set_batch_progress(self, position, total, source_name):
         self.batch_progress_events.append((position, total, source_name))
 
+    def set_retry_progress(self, position, total):
+        self.retry_progress = (position, total)
+
     def set_batch_item_finished(self, position, success, transcript=""):
         self.batch_item_events.append((position, success))
         self.batch_item_transcripts.append(transcript)
@@ -887,6 +891,7 @@ def _install_module_stubs(settings_manager, history_manager, keyboard, db_state)
 
     history_module = types.ModuleType("services.storage.history_manager")
     history_module.history_manager = history_manager
+    history_module.RetryStorageFull = RetryStorageFull
 
     streaming_module = types.ModuleType("services.speech.streaming_transcriber")
     streaming_module.StreamingTranscriber = FakeStreamingTranscriber
@@ -1939,6 +1944,56 @@ class TestApplicationController:
         assert controller._pending_audio_path is None
         assert not controller.transcription_runtime.has_active_job
 
+    @pytest.mark.parametrize("choice", ["save", "discard", "cancel", "write_error"])
+    def test_full_retry_storage_waits_for_a_choice_before_releasing_audio(self, choice):
+        controller = self._create_controller()
+        runtime = controller.transcription_runtime
+        source = Path(config.RECORDED_AUDIO_FILE)
+        source.write_bytes(b"RIFF")
+        controller._pending_audio_path = str(source)
+        controller._pending_source_name = "Quick Record"
+        controller.recorder.acknowledge_recording = acknowledge = Mock()
+        self.history_manager.add_entry = Mock(side_effect=RetryStorageFull)
+        self.history_manager.save_retry_copy = export = Mock()
+        if choice == "write_error":
+            export.side_effect = OSError("No space left")
+        target = {"cancel": None, "discard": ""}.get(choice, str(source.with_name("export.wav")))
+        controller.ui_controller.choose_retry_destination = Mock(return_value=target)
+        assert runtime._claim_job()
+        controller._on_transcription_error("backend unavailable")
+
+        controller.ui_controller.choose_retry_destination.assert_called_once()
+        acknowledge.assert_not_called()
+        if choice != "cancel":
+            assert runtime.has_active_job
+            worker, args = controller.persistence_executor.submissions.pop()
+            worker(*args)
+        assert not runtime.has_active_job
+        if choice in ("save", "write_error"):
+            export.assert_called_once_with(str(source), target)
+        else:
+            export.assert_not_called()
+        if choice in ("cancel", "write_error"):
+            acknowledge.assert_not_called()
+            assert "Restart OpenWhisper" in controller.ui_controller.statuses[-1]
+        else:
+            acknowledge.assert_called_once_with()
+        assert source.exists() == (choice != "discard")
+
+    def test_success_at_retry_limit_acknowledges_journal_and_explains_text_only_save(self):
+        controller = self._create_controller()
+        source = Path(config.RECORDED_AUDIO_FILE)
+        source.write_bytes(b"RIFF")
+        controller._pending_audio_path = str(source)
+        controller.recorder.acknowledge_recording = acknowledge = Mock()
+        self.history_manager.add_entry = Mock(return_value=types.SimpleNamespace(
+            audio_file=None, audio_retention_limited=True,
+        ))
+        assert controller.transcription_runtime._claim_job()
+        controller._on_transcription_complete("saved text", None)
+        assert "Transcript saved without audio" in controller.ui_controller.statuses[-1]
+        acknowledge.assert_called_once_with()
+
     @pytest.mark.parametrize("recover", [True, False])
     def test_quick_record_retries_before_reporting_a_single_outcome(self, recover):
         controller = self._create_controller()
@@ -2113,6 +2168,81 @@ class TestApplicationController:
         else:
             complete.assert_not_called()
             assert "recording kept in History" in controller.ui_controller.statuses[-1]
+
+    def _queued_recordings(self, *names):
+        entries = {}
+        for name in names:
+            wav = Path(self.temp_dir.name) / f"{name}.wav"
+            wav.write_bytes(b"RIFF")
+            entries[name] = types.SimpleNamespace(
+                id=name, entry_kind=FAILED_RECORDING_KIND, audio_file=str(wav), retry_kept=None,
+                source_name="Quick Record", audio_duration=2.0, origin_device_id=None,
+            )
+        self.history_manager.get_entry_by_id = entries.get
+        self.history_manager.get_recording_path = lambda path: path
+        self.history_manager.complete_failed_recording = Mock(
+            side_effect=lambda entry_id, **fields: entries[entry_id],
+        )
+        return entries
+
+    def test_retry_all_runs_serially_and_keeps_failures_without_pasting(self):
+        controller = self._create_controller()
+        runtime = controller.transcription_runtime
+        ui = controller.ui_controller
+        entries = self._queued_recordings("bad", "good", "silent", "kept", "last")
+        controller.current_backend.transcribe = Mock(
+            side_effect=[ValueError("bad clip"), "first recovery", "", "last recovery"],
+        )
+        ui.on_retry_recordings((*entries, "deleted", "last"))
+        assert runtime.has_active_job
+        assert ui.retry_progress == (1, 6)
+        entries["kept"].retry_kept = 1
+        for position in range(1, 7):
+            assert runtime.has_active_job
+            assert len(controller.executor.submissions) == position
+            worker, args = controller.executor.submissions[-1]
+            worker(*args)
+        assert not runtime.has_active_job
+        assert ui.retry_progress == (0, 0)
+        calls = self.history_manager.complete_failed_recording.call_args_list
+        assert [(call.args[0], call.kwargs["text"]) for call in calls] == [
+            ("good", "first recovery"), ("last", "last recovery"),
+        ]
+        assert not self.history_manager.entries
+        assert not ui.copied
+        assert "recovered 2 of 6" in ui.statuses[-1]
+
+    def test_cancel_retry_all_during_save_leaves_remaining_clips_untouched(self):
+        controller = self._create_controller()
+        runtime = controller.transcription_runtime
+        entries = self._queued_recordings("first", "second")
+        controller.persistence_executor.submit = Mock()
+        controller.ui_controller.on_retry_recordings(tuple(entries))
+        worker, args = controller.executor.submissions[-1]
+        worker(*args)
+        assert runtime.has_active_job and runtime.cancelable
+        controller.ui_controller.on_cancel_retries()
+        persist, fields = controller.persistence_executor.submit.call_args.args
+        persist(fields)
+        assert not runtime.has_active_job
+        assert len(controller.executor.submissions) == 1
+        assert self.history_manager.complete_failed_recording.call_args.args == ("first",)
+        assert "Retry canceled" in controller.ui_controller.statuses[-1]
+
+    def test_retry_all_stops_on_storage_error_to_leave_unsaved_words_visible(self):
+        controller = self._create_controller()
+        entries = self._queued_recordings("first", "second")
+        self.history_manager.complete_failed_recording.side_effect = OSError("disk full")
+        controller.current_backend.transcribe = Mock(return_value="recovered words")
+        ui = controller.ui_controller
+        ui.on_retry_recordings(tuple(entries))
+        worker, args = controller.executor.submissions[-1]
+        worker(*args)
+        assert len(controller.executor.submissions) == 1
+        assert not controller.transcription_runtime.has_active_job
+        assert ui.retry_progress == (0, 0)
+        assert "disk full" in ui.statuses[-1]
+        assert "Copy the transcript" in ui.statuses[-1]
 
     @pytest.mark.parametrize("started", [False, True])
     def test_recording_reconnects_after_a_remote_decode_failure(self, started, monkeypatch):

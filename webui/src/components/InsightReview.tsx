@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { CardItem, MeetingStateDoc, Op, ReviewQuestion } from '../types';
-import { clock } from '../report';
+import { clock, itemDeadline } from '../report';
 
 export function ReviewCorrections({ state }: {state: MeetingStateDoc}) {
   const answers = (state.insight_review?.questions ?? []).filter(q => q.correction && !q.superseded);
@@ -22,7 +22,7 @@ function ReviewRow({q, item, onSend, onEvidenceClick}: {
   const [text, setText] = useState(item?.text ?? '');
   const [owner, setOwner] = useState(q.owners.some(p => p.id === item?.data.owner_participant_id) ? String(item?.data.owner_participant_id) : '');
   const [ownerName, setOwnerName] = useState('');
-  const [deadline, setDeadline] = useState(String(item?.data.deadline ?? item?.data.due_date ?? ''));
+  const [deadline, setDeadline] = useState(itemDeadline(item));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const stale = q.superseded || !item || item.revision !== q.revision || (item.status === 'removed' && !q.correction);

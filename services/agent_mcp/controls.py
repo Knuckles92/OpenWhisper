@@ -11,9 +11,9 @@ from typing import Any
 from sqlalchemy import create_engine, delete, func, insert, select, update
 from sqlalchemy.pool import NullPool
 
+from meeting.persist.corrections import transcript_previews
 from meeting.refs import (
     format_meeting_ref,
-    load_local_meeting_numbers,
     meeting_display_title_fallback,
     meeting_preview_snippet,
     resolve_meeting_id_in_conn,
@@ -24,10 +24,9 @@ from services.storage import annotations as record_annotations
 from services.automation import permissions
 from services.storage.history_refs import (
     format_transcription_ref,
-    load_local_transcription_numbers,
     resolve_transcription_id_in_conn,
 )
-from services.storage.models import MeetingSegment, MeetingSession, RecordAnnotation, TranscriptionHistory
+from services.storage.models import MeetingSession, RecordAnnotation, TranscriptionHistory
 from services.storage.titles import normalize_title
 from services.settings import (
     SETTING_DEFAULTS,
@@ -666,7 +665,7 @@ class AgentControls:
                 if kind == "meeting":
                     columns.extend([table.c.status, table.c.state_json, table.c.meeting_number])
                 else:
-                    columns.extend([table.c.ref_prefix, table.c.record_number, table.c.entry_kind])
+                    columns.extend([table.c.ref_prefix, table.c.record_number])
                 row = (
                     conn.execute(
                         select(*columns).where(
@@ -680,24 +679,9 @@ class AgentControls:
                     raise ControlError("not_found: Local record not found.")
                 previous = row["title"]
                 if kind == "meeting":
-                    raw_num = row["meeting_number"]
-                    num = (
-                        raw_num
-                        if type(raw_num) is int and raw_num >= 1
-                        else load_local_meeting_numbers(conn, table).get(canonical_id)
-                    )
-                    record_ref = format_meeting_ref(num) or None
+                    record_ref = format_meeting_ref(row["meeting_number"]) or None
                 else:
-                    raw_prefix = row["ref_prefix"]
-                    raw_num = row["record_number"]
-                    if isinstance(raw_prefix, str) and type(raw_num) is int and raw_num >= 1:
-                        prefix, num = raw_prefix, raw_num
-                    elif row["entry_kind"] != "walkthrough":
-                        pair = load_local_transcription_numbers(conn, table).get(canonical_id)
-                        prefix, num = pair if pair is not None else (None, None)
-                    else:
-                        prefix, num = None, None
-                    record_ref = format_transcription_ref(prefix, num) or None
+                    record_ref = format_transcription_ref(row["ref_prefix"], row["record_number"]) or None
                 if kind == "meeting" and row["status"] not in {"ended", "failed"}:
                     raise ControlError(
                         "record_busy: Finish the meeting before changing its history title."
@@ -1335,7 +1319,6 @@ class AgentControls:
 
         H = TranscriptionHistory.__table__
         M = MeetingSession.__table__
-        S = MeetingSegment.__table__
         A = RecordAnnotation.__table__
 
         def _clip(text: str | None) -> tuple[str, bool]:
@@ -1382,28 +1365,13 @@ class AgentControls:
                         )
                     fetch_limit = limit * 4 if only_unannotated else limit
                     history_rows = list(conn.execute(stmt.limit(fetch_limit)).mappings().all())
-                    needs_t_fallback = any(
-                        r["origin_device_id"] is None
-                        and r["record_number"] is None
-                        and r["entry_kind"] != "walkthrough"
-                        for r in history_rows
-                    )
-                    t_fallback = (
-                        load_local_transcription_numbers(conn, H) if needs_t_fallback else {}
-                    )
                     for row in history_rows:
                         ann = ann_map.get(("transcription", row["id"]))
                         if only_unannotated and ann is not None:
                             continue
                         if row["origin_device_id"] is None:
-                            raw_prefix = row["ref_prefix"]
-                            raw_num = row["record_number"]
-                            if isinstance(raw_prefix, str) and type(raw_num) is int and raw_num >= 1:
-                                prefix, num = raw_prefix, raw_num
-                            else:
-                                pair = t_fallback.get(row["id"])
-                                prefix, num = pair if pair is not None else (None, None)
-                            ref = format_transcription_ref(prefix, num) or None
+                            num = row["record_number"]
+                            ref = format_transcription_ref(row["ref_prefix"], num) or None
                         else:
                             num = None
                             ref = None
@@ -1440,6 +1408,7 @@ class AgentControls:
                         M.c.ended_at,
                         M.c.paused_total_s,
                         M.c.state_json,
+                        M.c.state_seq,
                         M.c.origin_device_id,
                         M.c.origin_device_name,
                     ).order_by(func.coalesce(func.julianday(M.c.started_at), 0.0).desc(), M.c.id.asc())
@@ -1455,66 +1424,16 @@ class AgentControls:
                         )
                     fetch_limit = limit * 4 if only_unannotated else limit
                     meeting_rows = list(conn.execute(stmt.limit(fetch_limit)).mappings().all())
-                    meeting_ids = [r["id"] for r in meeting_rows]
-                    needs_fallback_numbers = any(
-                        r["origin_device_id"] is None and r["meeting_number"] is None
-                        for r in meeting_rows
-                    )
-                    fallback_numbers = (
-                        load_local_meeting_numbers(conn, M)
-                        if needs_fallback_numbers
-                        else {}
-                    )
-                    seg_counts: dict[str, int] = {}
-                    transcript_snippets: dict[str, list[str]] = {}
-                    if meeting_ids:
-                        for mid, cnt in conn.execute(
-                            select(S.c.meeting_id, func.count(S.c.id))
-                            .where(
-                                S.c.meeting_id.in_(meeting_ids),
-                                func.trim(S.c.text) != "",
-                            )
-                            .group_by(S.c.meeting_id)
-                        ).all():
-                            seg_counts[mid] = int(cnt)
-                        ranked = (
-                            select(
-                                S.c.meeting_id.label("meeting_id"),
-                                S.c.text.label("text"),
-                                func.row_number()
-                                .over(
-                                    partition_by=S.c.meeting_id,
-                                    order_by=(S.c.start_s.asc(), S.c.id.asc()),
-                                )
-                                .label("rn"),
-                            )
-                            .where(
-                                S.c.meeting_id.in_(meeting_ids),
-                                func.trim(S.c.text) != "",
-                            )
-                            .subquery()
-                        )
-                        for mid, text_val in conn.execute(
-                            select(ranked.c.meeting_id, ranked.c.text)
-                            .where(ranked.c.rn <= 4)
-                            .order_by(ranked.c.meeting_id.asc(), ranked.c.rn.asc())
-                        ).all():
-                            cleaned = str(text_val or "").strip()
-                            if cleaned:
-                                transcript_snippets.setdefault(mid, []).append(cleaned)
+                    states = {r["id"]: parse_state_json(r["state_json"]) for r in meeting_rows}
+                    seg_counts, previews = transcript_previews(conn, states)
                     for row in meeting_rows:
                         ann = ann_map.get(("meeting", row["id"]))
                         if only_unannotated and ann is not None:
                             continue
-                        parsed = parse_state_json(row["state_json"])
+                        parsed = states[row["id"]]
                         rolling = str(parsed.get("rolling_summary") or "") if parsed else ""
                         if row["origin_device_id"] is None:
-                            raw_num = row["meeting_number"]
-                            num = (
-                                raw_num
-                                if type(raw_num) is int and raw_num >= 1
-                                else fallback_numbers.get(row["id"])
-                            )
+                            num = row["meeting_number"]
                             ref = format_meeting_ref(num) or None
                         else:
                             num = None
@@ -1526,7 +1445,7 @@ class AgentControls:
                                 "paused_total_s": row["paused_total_s"],
                             }
                         )
-                        transcript_preview = " ".join(transcript_snippets.get(row["id"], ()))
+                        transcript_preview = previews.get(row["id"], "")
                         item = {
                             "record_kind": "meeting",
                             "record_id": row["id"],
@@ -1539,6 +1458,7 @@ class AgentControls:
                             "display_title": meeting_display_title_fallback(row, parsed),
                             "status": row["status"],
                             "segment_count": seg_counts.get(row["id"], 0),
+                            "state_seq": row["state_seq"],
                             "preview": meeting_preview_snippet(parsed, transcript_preview),
                             "origin_device_id": row["origin_device_id"],
                             "origin_device_name": row["origin_device_name"],

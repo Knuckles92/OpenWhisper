@@ -363,7 +363,8 @@ class DictationRecords:
         origin = device.get("id") if device else None
         values = _row_from_json(
             TranscriptionHistory, record.get("entry"), "entry",
-            drop=("audio_file", "origin_device_id", "origin_device_name"),
+            drop=("audio_file", "origin_device_id", "origin_device_name",
+                  "ref_prefix", "record_number", "retry_kept"),
             ignore_unknown=True,
         )
         values.update(_entry_ext_values(TranscriptionHistory, record.get("entry_ext")))
@@ -432,7 +433,7 @@ class DictationRecords:
         if not os.path.isdir(folder):
             return
         manager = HistoryManager(folder, max_recordings=max_count, max_bytes=max_bytes)
-        for recording in manager.recordings_over_limit(max_count, max_bytes):
+        for recording in manager.recordings_over_limit(max_count, max_bytes, protect_local_retries=False):
             try:
                 os.remove(recording.file_path)
             except OSError:
@@ -518,7 +519,7 @@ _PLAIN_CHILDREN = ("participants", "state_items", "questions")
 _CHILDREN = ("chunks", "segments", *_PLAIN_CHILDREN, "events")
 #: Session columns that belong to whichever computer holds the meeting.
 _LOCAL_SESSION_COLUMNS = ("host_token", "guest_token", "app_pid", "app_heartbeat_at",
-                          "origin_device_id", "origin_device_name", "spool_dir")
+                          "origin_device_id", "origin_device_name", "spool_dir", "meeting_number")
 
 
 def _meeting_models() -> dict:

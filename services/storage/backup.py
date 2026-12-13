@@ -620,6 +620,9 @@ def _load_legacy_entries(legacy: Path) -> list[Any]:
 
 
 def _insert_legacy_entries(conn: sqlite3.Connection, entries: list[Any]) -> None:
+    from services.storage.history_refs import allocate_reference
+
+    number_entries = _table(conn, "reference_counters")
     allowed = ("id", "text", "raw_text", "timestamp", "model", "audio_file",
                "transcription_time", "audio_duration", "file_size")
     columns = _columns(conn, "transcription_history")
@@ -631,6 +634,8 @@ def _insert_legacy_entries(conn: sqlite3.Connection, entries: list[Any]) -> None
         values = {key: entry.get(key) for key in allowed if key in columns}
         for key in ("text", "timestamp", "model"):
             values[key] = values.get(key) or ""
+        if number_entries:
+            values.update(ref_prefix="R", record_number=allocate_reference(conn.execute, "R"))
         placeholders = ",".join("?" for _ in values)
         conn.execute(
             f"INSERT OR REPLACE INTO transcription_history ({','.join(values)}) VALUES ({placeholders})",

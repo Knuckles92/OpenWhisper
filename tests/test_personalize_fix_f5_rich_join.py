@@ -30,8 +30,10 @@ def _caret(before, after=""):
 
 def _deliver(harness, raw, before, after=""):
     harness.settings.values[SettingsKey.DICTATION_SNIPPETS] = [CALENDAR, SIGNATURE]
-    focus_context.set_service(FakeService(FocusSnapshot(OUTLOOK, _caret(before, after))))
-    job = dictation_pipeline.begin_job(JobMode.DICTATION, {})
+    focus_context.set_service(FakeService(FocusSnapshot(OUTLOOK, _caret(before, after)), current=OUTLOOK))
+    job = dictation_pipeline.read_caret(dictation_pipeline.begin_job(
+        JobMode.DICTATION, {SettingsKey.APP_CONTEXT_READ_TEXT: True}, source="hotkey",
+    ))
     assert harness.runtime._claim_job(job)
     transcript, raw_text, info = harness.runtime._maybe_cleanup_transcript(raw)
     harness.runtime.on_transcription_complete(transcript, raw_text, info)

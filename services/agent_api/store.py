@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import sqlite3
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from urllib.parse import quote
 
@@ -18,9 +19,14 @@ from pydantic import ValidationError
 from sqlalchemy import and_, case, create_engine, func, literal, or_, select, union_all
 from sqlalchemy.pool import NullPool
 
+from meeting.corrections import correct_segment_text, rules_from_state
+from meeting.persist.corrections import (
+    corrected_segment_sql,
+    load_correction_rules,
+    transcript_previews,
+)
 from meeting.refs import (
     format_meeting_ref,
-    load_local_meeting_numbers,
     meeting_display_title_fallback,
     meeting_preview_snippet,
     parse_meeting_ref,
@@ -43,7 +49,6 @@ from services.agent_api.models import (
 )
 from services.storage.history_refs import (
     format_transcription_ref,
-    load_local_transcription_numbers,
     parse_transcription_ref,
     resolve_transcription_id_in_conn,
 )
@@ -199,12 +204,13 @@ class HistoryStore:
         with self.engine.connect() as conn:
             conn.execute(select(H.c.id).limit(1))
 
-    def _one(self, statement):
+    @contextmanager
+    def _snapshot(self):
+        # SQLite's legacy transaction mode does not begin a snapshot on SELECT.
+        # Read correction rules, revision and source text in the same snapshot.
         with self.engine.connect() as conn:
-            row = conn.execute(statement).mappings().first()
-        if row is None:
-            raise NotFound("Record not found.")
-        return dict(row)
+            conn.exec_driver_sql("BEGIN")
+            yield conn
 
     def _page(
         self,
@@ -219,6 +225,7 @@ class HistoryStore:
         transform=None,
         enrich_rows=None,
         compatible_scopes=(),
+        connection=None,
     ):
         if not 1 <= limit <= 100:
             raise InvalidQuery("limit must be between 1 and 100.")
@@ -237,7 +244,7 @@ class HistoryStore:
                 for name, desc in zip(keys, descending, strict=True)
             )
         ).limit(limit + 1)
-        with self.engine.connect() as conn:
+        with self._snapshot() if connection is None else nullcontext(connection) as conn:
             rows = [dict(r) for r in conn.execute(statement).mappings()]
             next_cursor = None
             if len(rows) > limit:
@@ -256,26 +263,11 @@ class HistoryStore:
     def _enrich_transcription_rows(self, conn, rows: list[dict]) -> list[dict]:
         if not rows:
             return rows
-        needs_fallback = any(
-            r.get("origin_device_id") is None
-            and r.get("record_number") is None
-            and r.get("entry_kind") != "walkthrough"
-            for r in rows
-        )
-        fallback_numbers = (
-            load_local_transcription_numbers(conn, H) if needs_fallback else {}
-        )
         enriched: list[dict] = []
         for row in rows:
             item = dict(row)
             if item.get("origin_device_id") is None:
-                raw_prefix = item.get("ref_prefix")
-                raw_num = item.get("record_number")
-                if isinstance(raw_prefix, str) and type(raw_num) is int and raw_num >= 1:
-                    prefix, num = raw_prefix, raw_num
-                else:
-                    pair = fallback_numbers.get(item["id"])
-                    prefix, num = pair if pair is not None else (None, None)
+                prefix, num = item.get("ref_prefix"), item.get("record_number")
                 item["number"] = num
                 item["ref"] = format_transcription_ref(prefix, num) or None
             else:
@@ -344,26 +336,10 @@ class HistoryStore:
             enriched = self._enrich_transcription_rows(conn, [dict(row)])[0]
         return Transcription.model_validate(enriched)
 
-    def _resolve_meeting_id(self, meeting_id: str, *, include_remote: bool = False) -> str:
-        with self.engine.connect() as conn:
-            canonical = resolve_meeting_id_in_conn(
-                conn, M, meeting_id, include_remote=include_remote
-            )
-        if canonical is None:
-            raise NotFound("Record not found.")
-        return canonical
-
     def _enrich_meeting_rows(self, conn, rows: list[dict]) -> list[dict]:
         if not rows:
             return rows
         meeting_ids = [r["id"] for r in rows]
-        needs_fallback_numbers = any(
-            r.get("origin_device_id") is None and r.get("meeting_number") is None
-            for r in rows
-        )
-        fallback_numbers = (
-            load_local_meeting_numbers(conn, M) if needs_fallback_numbers else {}
-        )
         meta_rows = {
             r["id"]: r
             for r in conn.execute(
@@ -374,54 +350,17 @@ class HistoryStore:
             .mappings()
             .all()
         }
-        seg_counts = {
-            mid: int(cnt)
-            for mid, cnt in conn.execute(
-                select(S.c.meeting_id, func.count(S.c.id))
-                .where(
-                    S.c.meeting_id.in_(meeting_ids),
-                    func.trim(S.c.text) != "",
-                )
-                .group_by(S.c.meeting_id)
-            ).all()
-        }
-        ranked = (
-            select(
-                S.c.meeting_id.label("meeting_id"),
-                S.c.text.label("text"),
-                func.row_number()
-                .over(
-                    partition_by=S.c.meeting_id,
-                    order_by=(S.c.start_s.asc(), S.c.id.asc()),
-                )
-                .label("rn"),
-            )
-            .where(S.c.meeting_id.in_(meeting_ids), func.trim(S.c.text) != "")
-            .subquery()
-        )
-        transcript_snippets: dict[str, list[str]] = {}
-        for mid, text_val in conn.execute(
-            select(ranked.c.meeting_id, ranked.c.text)
-            .where(ranked.c.rn <= 4)
-            .order_by(ranked.c.meeting_id.asc(), ranked.c.rn.asc())
-        ).all():
-            cleaned = str(text_val or "").strip()
-            if cleaned:
-                transcript_snippets.setdefault(mid, []).append(cleaned)
+        states = {mid: parse_state_json(meta["state_json"]) for mid, meta in meta_rows.items()}
+        seg_counts, previews = transcript_previews(conn, states)
 
         enriched: list[dict] = []
         for row in rows:
             item = dict(row)
             mid = item["id"]
             meta = meta_rows.get(mid) or {}
-            state = parse_state_json(meta.get("state_json"))
+            state = states.get(mid)
             if item.get("origin_device_id") is None:
-                raw_num = item.get("meeting_number")
-                num = (
-                    raw_num
-                    if type(raw_num) is int and raw_num >= 1
-                    else fallback_numbers.get(mid)
-                )
+                num = item.get("meeting_number")
                 item["number"] = num
                 item["ref"] = format_meeting_ref(num) or None
             else:
@@ -437,8 +376,7 @@ class HistoryStore:
             )
             item["duration_s"] = round(float(dur), 1) if dur is not None else None
             item["segment_count"] = seg_counts.get(mid, 0)
-            transcript_preview = " ".join(transcript_snippets.get(mid, ()))
-            item["preview"] = meeting_preview_snippet(state, transcript_preview)
+            item["preview"] = meeting_preview_snippet(state, previews.get(mid, ""))
             enriched.append(item)
         return enriched
 
@@ -479,7 +417,7 @@ class HistoryStore:
         )
 
     def meeting(self, meeting_id, *, include_remote=False):
-        with self.engine.connect() as conn:
+        with self._snapshot() as conn:
             canonical = resolve_meeting_id_in_conn(
                 conn, M, meeting_id, include_remote=include_remote
             )
@@ -500,6 +438,27 @@ class HistoryStore:
             enriched = self._enrich_meeting_rows(conn, [dict(row)])[0]
         return Meeting.model_validate(enriched)
 
+    def _segment_query(self, conn, meeting_id, include_remote):
+        canonical = resolve_meeting_id_in_conn(conn, M, meeting_id, include_remote=include_remote)
+        if canonical is None:
+            raise NotFound("Record not found.")
+        state, seq = conn.execute(
+            select(M.c.state_json, M.c.state_seq).where(M.c.id == canonical)
+        ).one()
+        rules = rules_from_state(parse_state_json(state))
+
+        def enrich(row):
+            corrected = correct_segment_text(row["text"], row["id"], *rules)
+            return dict(
+                row,
+                corrected_text=corrected,
+                is_corrected=corrected != row["text"],
+                state_seq=seq,
+            )
+
+        statement = select(*_columns(S, Segment)).where(S.c.meeting_id == canonical)
+        return canonical, statement, enrich
+
     def segments(
         self,
         meeting_id,
@@ -510,39 +469,33 @@ class HistoryStore:
         cursor=None,
         include_remote=False,
     ):
-        canonical_id = self._resolve_meeting_id(meeting_id, include_remote=include_remote)
-        statement = select(*_columns(S, Segment)).where(S.c.meeting_id == canonical_id)
-        if start_s is not None:
-            statement = statement.where(S.c.start_s >= start_s)
-        if end_s is not None:
-            statement = statement.where(S.c.start_s < end_s)
-        return self._page(
-            statement,
-            Segment,
-            # Visibility is checked on the parent above, not on segment rows.
-            # Preserve the local-only fingerprint used by existing clients so
-            # the same cursor also works on this meeting's stored remote copy.
-            scope=["segments", canonical_id, start_s, end_s, False],
-            compatible_scopes=(["segments", canonical_id, start_s, end_s, True],),
-            keys=["start_s", "id"],
-            descending=[False, False],
-            limit=limit,
-            cursor=cursor,
-        )
+        with self._snapshot() as conn:
+            canonical, statement, enrich = self._segment_query(conn, meeting_id, include_remote)
+            if start_s is not None:
+                statement = statement.where(S.c.start_s >= start_s)
+            if end_s is not None:
+                statement = statement.where(S.c.start_s < end_s)
+            return self._page(
+                statement,
+                Segment,
+                # Parent visibility is already checked. Keep both legacy cursor scopes.
+                scope=["segments", canonical, start_s, end_s, False],
+                compatible_scopes=(["segments", canonical, start_s, end_s, True],),
+                keys=["start_s", "id"],
+                descending=[False, False],
+                limit=limit,
+                cursor=cursor,
+                transform=enrich,
+                connection=conn,
+            )
 
     def segment(self, meeting_id, segment_id, *, include_remote=False):
-        canonical_id = self._resolve_meeting_id(meeting_id, include_remote=include_remote)
-        return Segment.model_validate(
-            self._one(
-                select(*_columns(S, Segment))
-                .select_from(S.join(M))
-                .where(
-                    S.c.meeting_id == canonical_id,
-                    S.c.id == segment_id,
-                    *_filters(M, M.c.started_at, include_remote),
-                )
-            )
-        )
+        with self._snapshot() as conn:
+            _, statement, enrich = self._segment_query(conn, meeting_id, include_remote)
+            row = conn.execute(statement.where(S.c.id == segment_id)).mappings().first()
+            if row is None:
+                raise NotFound("Record not found.")
+            return Segment.model_validate(enrich(row))
 
     def insights(self, meeting_id, *, include_remote=False):
         with self.engine.connect() as conn:
@@ -571,13 +524,7 @@ class HistoryStore:
             row = dict(row)
             ref = None
             if row["origin_device_id"] is None:
-                raw_num = row["meeting_number"]
-                num = (
-                    raw_num
-                    if type(raw_num) is int and raw_num >= 1
-                    else load_local_meeting_numbers(conn, M).get(canonical_id)
-                )
-                ref = format_meeting_ref(num) or None
+                ref = format_meeting_ref(row["meeting_number"]) or None
         base = dict(
             meeting_id=canonical_id,
             ref=ref,
@@ -622,20 +569,20 @@ class HistoryStore:
             raise InvalidQuery("q must contain between 1 and 500 characters.")
         if kind not in {"all", "transcription", "meeting"}:
             raise InvalidQuery("Unknown search kind.")
+        with self._snapshot() as conn:
+            rules = {}
+            if kind in {"all", "meeting"}:
+                rules = load_correction_rules(conn, *_filters(M, M.c.started_at, **filters))
+            with corrected_segment_sql(conn, rules) as changed:
+                return self._search(conn, changed, q, kind, limit, cursor, filters)
+
+    def _search(self, conn, changed, q, kind, limit, cursor, filters):
         matched_tid = None
         matched_mid = None
-        want_t_ref = kind in {"all", "transcription"} and parse_transcription_ref(q) is not None
-        want_m_ref = kind in {"all", "meeting"} and parse_meeting_ref(q) is not None
-        if want_t_ref or want_m_ref:
-            with self.engine.connect() as conn:
-                if want_t_ref:
-                    matched_tid = resolve_transcription_id_in_conn(
-                        conn, H, q, include_remote=False
-                    )
-                if want_m_ref:
-                    matched_mid = resolve_meeting_id_in_conn(
-                        conn, M, q, include_remote=False
-                    )
+        if kind in {"all", "transcription"} and parse_transcription_ref(q) is not None:
+            matched_tid = resolve_transcription_id_in_conn(conn, H, q, include_remote=False)
+        if kind in {"all", "meeting"} and parse_meeting_ref(q) is not None:
+            matched_mid = resolve_meeting_id_in_conn(conn, M, q, include_remote=False)
         statements = []
         if kind in {"all", "transcription"}:
             t_where = [
@@ -669,6 +616,8 @@ class HistoryStore:
                     H.c.timestamp,
                     content.label("excerpt"),
                     field.label("matched_field"),
+                    literal(None).label("is_corrected"),
+                    literal(None).label("state_seq"),
                     literal(None).label("start_s"),
                     literal(None).label("end_s"),
                     H.c.origin_device_id,
@@ -699,12 +648,15 @@ class HistoryStore:
                     M.c.started_at.label("timestamp"),
                     m_excerpt.label("excerpt"),
                     m_field.label("matched_field"),
+                    literal(None).label("is_corrected"),
+                    literal(None).label("state_seq"),
                     literal(None).label("start_s"),
                     literal(None).label("end_s"),
                     M.c.origin_device_id,
                     _time(M.c.started_at).label("sort_time"),
                 ).where(or_(*m_where), *_filters(M, M.c.started_at, **filters))
             )
+            corrected_match = _match(changed, q)
             statements.append(
                 select(
                     literal("segment").label("kind"),
@@ -712,15 +664,25 @@ class HistoryStore:
                     S.c.meeting_id,
                     M.c.title,
                     M.c.started_at.label("timestamp"),
-                    _excerpt(S.c.text, q).label("excerpt"),
-                    literal("text").label("matched_field"),
+                    case(
+                        (corrected_match, _excerpt(changed, q)),
+                        else_=_excerpt(S.c.text, q),
+                    ).label("excerpt"),
+                    case(
+                        (corrected_match, literal("corrected_text")), else_=literal("text")
+                    ).label("matched_field"),
+                    changed.is_not(None).label("is_corrected"),
+                    M.c.state_seq,
                     S.c.start_s,
                     S.c.end_s,
                     M.c.origin_device_id,
                     _time(M.c.started_at).label("sort_time"),
                 )
                 .select_from(S.join(M))
-                .where(_match(S.c.text, q), *_filters(M, M.c.started_at, **filters))
+                .where(
+                    or_(_match(S.c.text, q), corrected_match),
+                    *_filters(M, M.c.started_at, **filters),
+                )
             )
 
         def enrich_search_rows(conn, rows: list[dict]) -> list[dict]:
@@ -745,7 +707,6 @@ class HistoryStore:
                             H.c.id,
                             H.c.ref_prefix,
                             H.c.record_number,
-                            H.c.entry_kind,
                             H.c.origin_device_id,
                         ).where(H.c.id.in_(t_ids))
                     ).mappings()
@@ -762,20 +723,9 @@ class HistoryStore:
                         )
                     ).mappings()
                 ]
-                needs_m_fallback = any(
-                    r.get("origin_device_id") is None and r.get("meeting_number") is None
-                    for r in m_rows
-                )
-                m_fallback = load_local_meeting_numbers(conn, M) if needs_m_fallback else {}
                 for mr in m_rows:
                     if mr.get("origin_device_id") is None:
-                        raw_num = mr.get("meeting_number")
-                        num = (
-                            raw_num
-                            if type(raw_num) is int and raw_num >= 1
-                            else m_fallback.get(mr["id"])
-                        )
-                        m_refs[mr["id"]] = format_meeting_ref(num) or None
+                        m_refs[mr["id"]] = format_meeting_ref(mr.get("meeting_number")) or None
             for row in rows:
                 if row.get("origin_device_id") is not None:
                     row["ref"] = None
@@ -807,5 +757,6 @@ class HistoryStore:
             limit=limit,
             cursor=cursor,
             enrich_rows=enrich_search_rows,
+            connection=conn,
             transform=with_resource,
         )

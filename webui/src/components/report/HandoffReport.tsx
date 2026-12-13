@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { initials, speakerColor } from '../../people';
+import { itemDeadline } from '../../report';
 import type { MeetingInfo, MeetingStateDoc, Segment } from '../../types';
 import { ItemFlags } from './EditorialReport';
 import {
   actionGroups,
-  itemDeadline,
   keptItems,
   mailtoHref,
   openQuestions,

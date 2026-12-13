@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from meeting.state.action_items import action_due_date
 from meeting.state.patches import (
     MAX_EVIDENCE_REFS,
     MAX_OPEN_QUESTIONS,
@@ -138,7 +139,8 @@ CARDS
   the meeting around the dialogue. Keep such decisions even when you
   also add related action items.
 - action_items: concrete follow-ups. Put the owner's participant id in
-  data.owner_participant_id when the transcript supports one. Leave empty
+  data.owner_participant_id when the transcript supports one. Record an
+  agreed deadline in data.due_date using the speakers' words. Leave empty
   unless someone clearly commits to doing something. Phrases like
   "I'll check with Tim", "review his mail", "follow up after this meeting",
   or "let's sync offline" are action items — capture them here with any
@@ -301,6 +303,7 @@ the transcript/notes actually state — count them before writing them."""),
 Make decisions and action items complete and precisely worded, cross-referencing
 commitments captured in the meeting notes and transcript; give every action item
 an owner (data.owner_participant_id) when the transcript or notes support one.
+Keep the latest agreed deadline in data.due_date and clear canceled dates.
 A decision requires explicit agreement language someone actually spoke
 ("we'll go with X", "let's skip Y", "agreed", "sounds good", "I'll send it") —
 a discussed option, a stated preference, an evaluation plan, or something
@@ -584,18 +587,20 @@ def _render_item(item: Dict[str, Any], card: Optional[str] = None) -> str:
     if item.get("author_type") == "system" and item.get("author_id") == "voice_command":
         flags.append("author_type=system author_id=voice_command protected")
     data = item.get("data") or {}
+    card_name = card or item.get("card") or ""
     extras = []
     if data.get("heading"):
         extras.append(f"heading={data['heading']}")
     if data.get("owner_participant_id"):
         extras.append(f"owner={data['owner_participant_id']}")
+    if card_name == "action_items" and (due := action_due_date(data)):
+        extras.append(f"due_date={due}")
     if data.get("start_s") is not None:
         extras.append(f"start_s={data['start_s']}")
     if data.get("severity"):
         extras.append(f"severity={data['severity']}")
     extra_txt = f" ({', '.join(extras)})" if extras else ""
     text = (item.get("text") or "").replace("\n", " ").strip()
-    card_name = card or item.get("card") or ""
     max_len = (
         _MAX_NOTE_TEXT_CHARS
         if card_name in ("live_notes", "user_notes") or data.get("heading")

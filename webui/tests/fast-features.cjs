@@ -101,6 +101,17 @@ test('history meaning search exposes keyword fallback and ignores stale response
     await act(async () => resolve({results:[],mode:'keyword',message:'Semantic ranking unavailable. Showing keyword results.'}));
     assert.match(container.textContent, /Showing keyword results/);
     assert.equal(search.disabled, false);
+    await type('Myra');
+    await act(async () => search.click());
+    await act(async () => resolve({results:[
+      {title:'Review', snippet:'[Myra] owns launch', text:'Maya owns launch', matched_field:'text', is_corrected:true},
+      {title:'Planning', snippet:'[Myra] and Maya', matched_field:'corrected_text', is_corrected:true},
+    ],mode:'keyword',message:''}));
+    const [original, corrected] = container.querySelectorAll('.search-hit');
+    assert.match(original.textContent, /Matched original wording/);
+    assert.match(original.textContent, /Corrected to “Maya owns launch”/);
+    assert.match(corrected.textContent, /Corrected transcript/);
+    assert.doesNotMatch(corrected.textContent, /Corrected to/);
   } finally {api.meetings=originalMeetings; api.searchHistory=originalSearch;}
 });
 

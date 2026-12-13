@@ -1,5 +1,29 @@
 # Recording and transcription reliability
 
+## Recover a failed dictation
+
+Open **History → Needs retry** to find failed Quick Record clips saved on
+this computer, including after a restart. Clear the History search box to
+see the queue. Check the selected speech engine and cleanup settings before
+retrying, especially if they send audio or text to a provider.
+
+- **Retry transcription** processes one clip. **Retry all** processes the
+  available clips across all pages, one at a time. Cancel to stop the batch.
+  Recovered text replaces the failed entry in place, keeping its date and
+  reference. It stays in History for you to copy. Failed clips remain queued.
+- **Keep** moves a clip into the regular History list. Its audio stays protected
+  and you can still retry it individually.
+- **Discard** asks for confirmation before deleting the failed entry and its
+  audio. Clearing all History also ends retry protection.
+
+Pending and kept audio takes priority within the recording count and size
+limits. When protected clips fill the available space, new successful
+dictations can be saved as text only. If a failed recording won't fit,
+you can save its WAV outside the Recordings folder or explicitly discard it.
+Cancel keeps a recovery copy for restart. Move the recovered WAV out of
+Recordings before recording again. A recording whose audio was already
+deleted cannot be reconstructed from the History entry.
+
 ## Recording failures
 
 Quick Record refuses to report a successful transcription when capture lost

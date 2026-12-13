@@ -1470,8 +1470,8 @@ class SettingsDialog(QDialog):
 
     def _build_general_page(self, layout: QVBoxLayout) -> None:
         auto_paste_description = (
-            "Types a dictated transcript into whichever window has focus, "
-            "pasting it through the clipboard. Upload File results stay in "
+            "Pastes a dictated transcript through the clipboard. "
+            "Upload File results stay in "
             "the window with their own Copy buttons."
         )
         if self._native_wayland:
@@ -1488,6 +1488,14 @@ class SettingsDialog(QDialog):
             design_icon("bolt-green.svg"),
         )
         self.auto_paste_check = self.auto_paste_tile.checkbox
+
+        self.lock_paste_destination_tile = SettingTile(
+            "Lock destination when I stop",
+            "Check the active window again before pasting. If it changed or "
+            "can’t be verified, paste manually. Turn off to follow focus.",
+            design_icon("key-blue.svg"),
+        )
+        self.lock_paste_destination_check = self.lock_paste_destination_tile.checkbox
 
         self.restore_clipboard_tile = SettingTile(
             "Restore the clipboard after pasting",
@@ -1563,7 +1571,8 @@ class SettingsDialog(QDialog):
         self._tile_group(
             layout,
             "Output",
-            [self.auto_paste_tile, self.restore_clipboard_tile, self.copy_clipboard_tile],
+            [self.auto_paste_tile, self.lock_paste_destination_tile,
+             self.restore_clipboard_tile, self.copy_clipboard_tile],
         )
         if sys.platform == "darwin":
             permission_row = QHBoxLayout()
@@ -1594,6 +1603,11 @@ class SettingsDialog(QDialog):
             self.auto_paste_check,
             SettingsKey.AUTO_PASTE,
             SettingsKey.AUTO_PASTE.read,
+        )
+        self._bindings.checkbox(
+            self.lock_paste_destination_check,
+            SettingsKey.LOCK_PASTE_DESTINATION,
+            SettingsKey.LOCK_PASTE_DESTINATION.read,
         )
         self._bindings.checkbox(
             self.restore_clipboard_check,
@@ -2093,10 +2107,10 @@ class SettingsDialog(QDialog):
         )
         self.recording_retention_tile = FieldTile(
             "Keep recordings",
-            "Keep a set number of recordings or cap the recordings folder "
-            "size. The oldest audio files are deleted automatically once the "
-            "limit is passed; the newest recording is always kept. "
-            "Transcription history text is kept separately.",
+            "Limit saved audio by count or folder size. Failed recordings use "
+            "space first until retried or discarded. The oldest other files "
+            "expire automatically. History keeps the text even when there’s "
+            "no room for new audio.",
             self.recording_retention_combo,
             design_icon("file-music-blue.svg"),
         )
@@ -3829,6 +3843,12 @@ class SettingsDialog(QDialog):
         if max_recordings is None and max_bytes is None:
             return True
         try:
+            if history_manager.retry_storage_exceeds(max_recordings, max_bytes):
+                self.message_label.setText(
+                    "Failed recordings need more space. Retry or discard them in History "
+                    "before lowering this limit."
+                )
+                return False
             removed = history_manager.recordings_over_limit(
                 max_recordings, max_bytes
             )

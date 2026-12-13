@@ -30,6 +30,8 @@ logger = logging.getLogger(__name__)
 INSTRUCTIONS = (
     "Search OpenWhisper history narrowly, then retrieve original transcripts and "
     "meeting segments as evidence. Cite record/segment IDs and timestamps. "
+    "Prefer corrected_text for meeting wording where available. The text field preserves "
+    "the original wording. Check state_seq before reusing a corrected citation. "
     "Use next_cursor with the same filters for more results. Remote records are "
     "excluded unless include_remote is true. Use include_clients to query online paired "
     "clients that allow history sharing, and report unavailable clients. Pass returned "
@@ -657,8 +659,9 @@ def _register_status_and_search_tools(mcp, hints, controls, get):
     ) -> dict[str, object]:
         """Literal search of dictations, meeting titles, and speech. Dates need timezones.
 
-        Returns bounded excerpts and citation IDs, newest first. Search does not
-        match generated insights; retrieve those with get_meeting_insights.
+        Returns bounded excerpts and citation IDs, newest first. For speech,
+        matched_field identifies text (original) or corrected_text. If both match,
+        corrected wording takes priority. For insights use get_meeting_insights.
         """
         return await get(
             "/v1/search",
@@ -771,8 +774,9 @@ def _register_meeting_tools(mcp, hints, get):
         """Read transcript segments in speaking order; time bounds are seconds from meeting start.
 
         meeting_id accepts a canonical m_... id, local ref ('M-001', '#001', '1'), 'latest', or 'active'.
-        start_s is inclusive and end_s is exclusive. Use nearby segments to
-        establish context and get_meeting_segment to resolve evidence IDs.
+        start_s is inclusive and end_s is exclusive. Each segment includes original
+        text, corrected_text, is_corrected and the meeting revision state_seq.
+        Use get_meeting_segment to resolve evidence IDs.
         """
         return await get(
             f"/v1/meetings/{quote(meeting_id, safe='')}/segments",
@@ -791,7 +795,7 @@ def _register_meeting_tools(mcp, hints, get):
         include_remote: bool = False,
         device_id: RecordId | None = None,
     ) -> dict[str, object]:
-        """Resolve an evidence segment ID to its original text, speaker, and timestamps.
+        """Read original text, corrected_text, is_corrected, state_seq, speaker and timestamps.
 
         meeting_id accepts a canonical m_... id, local ref ('M-001', '#001', '1'), 'latest', or 'active'.
         """
@@ -808,6 +812,7 @@ def _register_meeting_tools(mcp, hints, get):
         """Read saved summary, notes, decisions, actions, questions, reports, and evidence IDs.
 
         meeting_id accepts a canonical m_... id, local ref ('M-001', '#001', '1'), 'latest', or 'active'.
+        Action deadlines appear in data.due_date, including relative dates as spoken.
         A missing snapshot is explicit. Proposed insights are not confirmed facts.
         """
         return await get(

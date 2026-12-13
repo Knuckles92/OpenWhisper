@@ -527,6 +527,8 @@ class ApplicationController(QObject):
             self.update_recording_trigger_mode
         )
         self.ui_controller.on_retranscribe = self.retranscribe_audio
+        self.ui_controller.on_retry_recordings = self.retry_recordings
+        self.ui_controller.on_cancel_retries = self.transcription_runtime.cancel
         self.ui_controller.on_recover_walkthrough = self.transcription_runtime.recover_walkthrough
         self.ui_controller.prepare_walkthrough_resume = self.walkthrough_runtime.prepare_resume
         self.ui_controller.on_resume_walkthrough = self.walkthrough_runtime.resume
@@ -1443,6 +1445,10 @@ class ApplicationController(QObject):
     def retranscribe_audio(self, audio_path: str) -> None:
         if not self._refuse_dictation_during_meeting():
             self.transcription_runtime.retranscribe_audio(audio_path)
+
+    def retry_recordings(self, entry_ids: tuple[str, ...]) -> None:
+        if not self._refuse_dictation_during_meeting():
+            self.transcription_runtime.retry_recordings(entry_ids)
 
     def upload_audio_file(
         self, audio_path: str, duration_seconds: Optional[float] = None

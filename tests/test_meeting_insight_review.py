@@ -453,13 +453,14 @@ def test_deadline_can_be_explicitly_cleared_without_becoming_a_fact():
     state = MeetingState.from_dict(store.snapshot())
     item = state.find_item("it0")
     item.text = "Send paper links by Friday."
-    item.data = {"owner_participant_id": "p1", "deadline": "Friday"}
+    item.data = {"owner_participant_id": "p1", "deadline": "Friday", "due_date": "Monday"}
     store.replace_document(state)
     q = prepare(store, repo, Reviewer({"support": .99, "acceptance": .99, "owner": .99, "deadline": .3}))[0]
     assert q["field"] == "deadline"
     assert answer(store, q, answer="edit", text="Send paper links; no deadline was agreed.", deadline="").ok
     snapshot = store.snapshot()
     assert snapshot["cards"]["action_items"][0]["data"]["deadline"] is None
+    assert "due_date" not in snapshot["cards"]["action_items"][0]["data"]
     assert "Deadline: None agreed" in snapshot["insight_review"]["questions"][0]["correction"]
 
 

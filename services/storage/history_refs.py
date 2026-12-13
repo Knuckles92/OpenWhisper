@@ -119,8 +119,10 @@ def entry_ref(entry: Any) -> str:
 
 def assign_transcription_numbers(
     rows: Sequence[Mapping[str, Any]],
+    *,
+    reserved_through: Mapping[str, int] | None = None,
 ) -> dict[str, tuple[str, int]]:
-    """Stable ``(prefix, number)`` for every local row in ``rows``.
+    """Assign legacy numbers during migration, skipping previously issued ranges.
 
     Rows with a saved valid ``ref_prefix`` and positive ``record_number`` keep
     them. Unnumbered legacy or fixture local rows receive deterministic
@@ -164,7 +166,10 @@ def assign_transcription_numbers(
         if derived in AUTO_NUMBERED_PREFIXES:
             unnumbered.append((rid, derived))
 
-    next_candidate: dict[str, int] = {prefix: 1 for prefix in AUTO_NUMBERED_PREFIXES}
+    next_candidate = {
+        prefix: (reserved_through or {}).get(prefix, 0) + 1
+        for prefix in AUTO_NUMBERED_PREFIXES
+    }
     for rid, prefix in unnumbered:
         candidate = next_candidate[prefix]
         while candidate in used[prefix]:
@@ -176,27 +181,26 @@ def assign_transcription_numbers(
     return assigned
 
 
-def load_local_transcription_numbers(
-    conn: Any,
-    table: Any,
-) -> dict[str, tuple[str, int]]:
-    """Load effective ``id -> (prefix, number)`` for all local rows via SQLAlchemy Core."""
-    rows = (
-        conn.execute(
-            select(
-                table.c.id,
-                table.c.timestamp,
-                table.c.source_name,
-                table.c.entry_kind,
-                table.c.ref_prefix,
-                table.c.record_number,
-                table.c.origin_device_id,
-            ).where(table.c.origin_device_id.is_(None))
-        )
-        .mappings()
-        .all()
+def allocate_reference(execute, prefix: str, requested: int | None = None) -> int:
+    """Reserve a number in the same SQLite write transaction as its record.
+
+    The first statement takes the writer lock. Even concurrent app instances
+    cannot see the same number, and rollback undoes the reservation. This
+    also works on SQLite versions without RETURNING.
+    """
+    if requested is not None and (type(requested) is not int or requested < 1):
+        raise ValueError("Expected a positive reference number")
+    result = execute(
+        "INSERT INTO reference_counters(prefix, last_number) VALUES (:prefix, COALESCE(:n, 1)) "
+        "ON CONFLICT(prefix) DO UPDATE SET last_number = COALESCE(:n, last_number + 1) "
+        "WHERE :n IS NULL OR last_number < :n",
+        {"prefix": prefix, "n": requested},
     )
-    return assign_transcription_numbers(rows)
+    if not result.rowcount:
+        raise ValueError(f"{prefix}-{requested:03d} has already been reserved")
+    return execute(
+        "SELECT last_number FROM reference_counters WHERE prefix = ?", (prefix,)
+    ).fetchone()[0]
 
 
 def resolve_transcription_id_in_conn(
@@ -250,12 +254,4 @@ def resolve_transcription_id_in_conn(
         )
         .limit(1)
     ).first()
-    if direct is not None:
-        return str(direct[0])
-
-    # Fallback for unnumbered legacy/fixture rows.
-    numbers = load_local_transcription_numbers(conn, table)
-    for rid, pair in numbers.items():
-        if pair == (prefix, wanted):
-            return rid
-    return None
+    return str(direct[0]) if direct is not None else None
