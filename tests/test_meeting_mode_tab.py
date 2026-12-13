@@ -962,12 +962,73 @@ class TestMeetingModeTabState(unittest.TestCase):
                 self.assertFalse(self.tab.finalization_card.isHidden())
                 self.assertTrue(self.tab.finalization_progress.isHidden())
                 self.assertIn(message, self.tab.finalization_message.text())
-                self.assertEqual(
-                    self.tab.finalization_active_box.isHidden(),
-                    status == "completed",
-                )
+                self.assertTrue(self.tab.finalization_active_box.isHidden())
+                self.assertEqual(self.tab.insights_off_label.isHidden(), status != "disabled")
+                self.assertEqual(self.tab.finalization_title.isHidden(), status == "disabled")
                 self.assertFalse(self.tab.finalization_done_button.isHidden())
                 self.assertTrue(self.tab.finalization_keep_later_button.isHidden())
+
+    def test_result_rows_use_the_full_width_and_keep_actions_in_order(self):
+        title = "Open Whisper System, Audio Smoke Test."
+        self._show_result({
+            "status": "disabled",
+            "message": "Cloud intelligence is off for this meeting.",
+            "content_summary": {
+                "transcript_preview": title,
+                "transcript_segments": 2,
+                "speaker_rerun_offered": False,
+            },
+        }, meeting_id="smoke-test", display_title=title)
+        self.tab.resize(930, 580)
+        self.tab.show()
+        self.app.processEvents()
+        report = self.tab.finalization_report_button
+        copy = self.tab.finalization_copy_button
+        edit = self.tab.finalization_edit_button
+        self.assertTrue(self.tab.finalization_recap_box.isHidden())
+        self.assertTrue(self.tab.finalization_active_box.isHidden())
+        self.assertTrue(self.tab.insights_off_label.isVisible())
+        self.assertIn("2 segments", copy.accessibleDescription())
+        self.assertLess(report.geometry().bottom(), copy.y())
+        self.assertLess(copy.geometry().bottom(), edit.y())
+        self.assertEqual(
+            self.tab.finalization_done_button.geometry().right(),
+            self.tab.finalization_footer.width() - 1,
+        )
+        for row in (report, copy, edit):
+            self.assertEqual(row.width(), self.tab.identity_box.width())
+            self.assertTrue(row.accessibleName())
+            self.assertTrue(row.accessibleDescription())
+            self.assertEqual(row.focusPolicy(), Qt.FocusPolicy.StrongFocus)
+
+        copied = []
+        self.tab.copy_transcript_requested.connect(copied.append)
+        QTest.mouseClick(copy, Qt.MouseButton.LeftButton, pos=QPoint(copy.width() - 5, 10))
+        QTest.keyClick(copy, Qt.Key.Key_Space)
+        self.assertEqual(copied, ["smoke-test", "smoke-test"])
+        self.tab.show_transcript_copy_status(True)
+        self.assertEqual(copy.accessibleName(), "Copied!")
+        self._show_result({"status": "completed"}, meeting_id="another")
+        self.assertEqual(copy.accessibleName(), "Copy transcript")
+        self.assertNotIn("2 segments", copy.accessibleDescription())
+        self.assertTrue(self.tab.insights_off_label.isHidden())
+        self.assertTrue(self.tab.finalization_title.isVisible())
+
+    def test_result_rows_omit_unavailable_actions_and_keep_specific_notices(self):
+        self._show_result({"status": "running"}, meeting_id="recorded")
+        self.assertTrue(self.tab.finalization_report_button.isHidden())
+        self.assertTrue(self.tab.finalization_copy_button.isHidden())
+        self.assertTrue(self.tab.finalization_edit_button.isHidden())
+        self._show_result({
+            "status": "disabled",
+            "message": "Audio saved without a transcript.",
+            "content_summary": {"has_transcript": False},
+        })
+        self.assertFalse(self.tab.finalization_active_box.isHidden())
+        self.assertTrue(self.tab.finalization_copy_button.isHidden())
+        self.assertFalse(self.tab.finalization_edit_button.isHidden())
+        self.assertFalse(self.tab.finalization_report_button.isHidden())
+        self.assertNotIn("transcript", self.tab.finalization_report_button.accessibleDescription())
 
     def test_empty_meeting_stays_visible_and_disables_speaker_rerun(self):
         """A zero-content result cannot look successful or rerun speakers."""

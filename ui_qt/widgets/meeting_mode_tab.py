@@ -293,6 +293,64 @@ class _LayoutButton(QPushButton):
         return layout.minimumSize() if layout is not None else super().minimumSizeHint()
 
 
+class _ResultAction(_LayoutButton):
+    """One full-width, keyboard-focusable action on a saved meeting."""
+
+    def __init__(
+        self, name: str, title: str, detail: str, icon: str, accent: str = "muted",
+        *, external: bool = False,
+    ):
+        super().__init__()
+        self.setObjectName(name)
+        self.setProperty("meetingResultRow", True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(5, 12, 5, 12)
+        row.setSpacing(12)
+
+        badge = QLabel(self)
+        badge.setObjectName("meetingTileIconBadge")
+        badge.setProperty("accent", accent)
+        badge.setFixedSize(36, 36)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setPixmap(design_icon(icon).pixmap(19, 19))
+        row.addWidget(badge)
+
+        labels = QVBoxLayout()
+        labels.setSpacing(2)
+        self.title = QLabel(self)
+        self.title.setObjectName("meetingResultRowTitle")
+        self.detail = WrappedLabel("", self)
+        self.detail.setObjectName("meetingResultRowDetail")
+        self.detail.setTextFormat(Qt.TextFormat.PlainText)
+        self.set_title(title)
+        self.set_detail(detail)
+        labels.addWidget(self.title)
+        labels.addWidget(self.detail)
+        row.addLayout(labels, 1)
+
+        mark = QLabel("›", self)
+        mark.setObjectName("meetingResultRowMark")
+        mark.setFixedWidth(16)
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if external:
+            mark.setPixmap(design_icon("external-link-gray.svg").pixmap(16, 16))
+        row.addWidget(mark)
+        for label in self.findChildren(QLabel):
+            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def set_title(self, title: str) -> None:
+        self.title.setText(title)
+        self.setAccessibleName(title)
+
+    def set_detail(self, detail: str) -> None:
+        self.detail.setText(detail)
+        self.setAccessibleDescription(detail)
+        self.setToolTip(detail)
+
+
 class _CardLink(_LayoutButton):
     """The action beside a note-taker card's name: a short text link.
 
@@ -800,9 +858,18 @@ class _FinalizationView:
     step_details: str
     steps: List[Dict[str, Any]]
     content: Dict[str, Any]
+    stats: Dict[str, Any]
     meeting_failed: bool
     empty_meeting: bool
     can_skip: bool = False
+
+    def count(self, *keys: str) -> int:
+        for source in (self.content, self.stats):
+            for key in keys:
+                value = source.get(key)
+                if isinstance(value, (int, float)) and value > 0:
+                    return int(value)
+        return 0
 
     @classmethod
     def read(cls, finalization: Dict[str, Any]) -> "_FinalizationView":
@@ -821,6 +888,7 @@ class _FinalizationView:
             step_details=step_details,
             steps=steps,
             content=content,
+            stats=finalization.get("summary_stats") or {},
             meeting_failed=str(content.get("meeting_status") or "") == "failed",
             empty_meeting=bool(content.get("is_empty", False)),
             can_skip=bool(finalization.get("can_skip", False)) and status == "running",
@@ -2159,68 +2227,57 @@ class MeetingModeTab(QWidget):
         self.identity_title.setTextFormat(Qt.TextFormat.PlainText)
         identity_layout.addWidget(self.identity_title)
 
-        details_row = QHBoxLayout()
-        details_row.setSpacing(12)
         self.identity_meta = WrappedLabel("")
         self.identity_meta.setObjectName("meetingFinalizationIdentityMeta")
         apply_scaled_font(self.identity_meta, 11)
-        details_row.addWidget(self.identity_meta, 1, Qt.AlignmentFlag.AlignTop)
+        identity_layout.addWidget(self.identity_meta)
+        self.finalization_card.layout.addWidget(self.identity_box)
 
         record_actions = QVBoxLayout()
-        record_actions.setSpacing(6)
-        record_actions.setAlignment(Qt.AlignmentFlag.AlignTop)
-        self.finalization_edit_button = self._link_button(
-            "Edit meeting…",
-            "meetingFinalizationEditButton",
-            "Edit the title, notes, and speakers for this saved meeting",
+        record_actions.setSpacing(0)
+        self.finalization_report_button = _ResultAction(
+            "meetingFinalizationReportButton", "Open report",
+            "Read the report and transcript", "file-text-blue.svg", "blue",
+            external=True,
+        )
+        self.finalization_report_button.clicked.connect(self.open_report_requested)
+        record_actions.addWidget(self.finalization_report_button)
+        self.finalization_copy_button = _ResultAction(
+            "meetingFinalizationCopyButton", "Copy transcript",
+            "Copy the full transcript to the clipboard", "copy-green.svg", "green",
+        )
+        self.finalization_copy_button.clicked.connect(self._copy_finalization_transcript)
+        self.finalization_copy_button.hide()
+        record_actions.addWidget(self.finalization_copy_button)
+        self._transcript_copy_timer = QTimer(self)
+        self._transcript_copy_timer.setSingleShot(True)
+        self._transcript_copy_timer.timeout.connect(
+            lambda: self.finalization_copy_button.set_title("Copy transcript")
+        )
+        self.finalization_edit_button = _ResultAction(
+            "meetingFinalizationEditButton", "Edit meeting",
+            "Change the title, notes or speakers", "pencil-gray.svg",
         )
         self.finalization_edit_button.clicked.connect(
             lambda: self.edit_meeting_requested.emit(self._meeting_id)
         )
-        record_actions.addWidget(
-            self.finalization_edit_button, 0, Qt.AlignmentFlag.AlignRight
-        )
-        self.finalization_report_button = self._link_button(
-            "Open report",
-            "meetingFinalizationReportButton",
-            "Open the final report in the web dashboard",
-        )
-        self.finalization_report_button.clicked.connect(self.open_report_requested)
-        record_actions.addWidget(
-            self.finalization_report_button, 0, Qt.AlignmentFlag.AlignRight
-        )
-        self.finalization_copy_button = self._link_button(
-            "Copy transcript", "meetingFinalizationCopyButton",
-            "Copy this meeting's transcript to the clipboard",
-        )
-        self.finalization_copy_button.clicked.connect(self._copy_finalization_transcript)
-        self.finalization_copy_button.hide()
-        record_actions.addWidget(self.finalization_copy_button, 0, Qt.AlignmentFlag.AlignRight)
-        self._transcript_copy_timer = QTimer(self)
-        self._transcript_copy_timer.setSingleShot(True)
-        self._transcript_copy_timer.timeout.connect(
-            lambda: self.finalization_copy_button.setText("Copy transcript")
-        )
-        self.finalization_retry_speakers_button = self._link_button(
-            "Re-run speakers",
-            "meetingFinalizationRetrySpeakersButton",
+        record_actions.addWidget(self.finalization_edit_button)
+        self.finalization_retry_speakers_button = _ResultAction(
+            "meetingFinalizationRetrySpeakersButton", "Re-run speakers",
+            "Re-run speaker identification", "users-blue.svg", "blue",
         )
         self.finalization_retry_speakers_button.clicked.connect(
             self.retry_speakers_requested.emit
         )
         self.finalization_retry_speakers_button.hide()
-        record_actions.addWidget(
-            self.finalization_retry_speakers_button, 0, Qt.AlignmentFlag.AlignRight
-        )
-        details_row.addLayout(record_actions)
-        identity_layout.addLayout(details_row)
-        self.finalization_card.layout.addWidget(self.identity_box)
+        record_actions.addWidget(self.finalization_retry_speakers_button)
+        self.finalization_card.layout.addLayout(record_actions)
 
         identity_divider = QFrame()
         identity_divider.setObjectName("meetingFinalizationDivider")
         identity_divider.setFrameShape(QFrame.Shape.HLine)
         identity_divider.setFixedHeight(1)
-        self.finalization_card.layout.addWidget(identity_divider)
+        record_actions.addWidget(identity_divider)
 
         # Header row with title and step badge
         fin_header_layout = QHBoxLayout()
@@ -2322,14 +2379,16 @@ class MeetingModeTab(QWidget):
         footer_layout.setContentsMargins(0, 0, 0, 0)
         footer_layout.setSpacing(6)
 
-        footer_divider = QFrame()
-        footer_divider.setObjectName("meetingFinalizationDivider")
-        footer_divider.setFrameShape(QFrame.Shape.HLine)
-        footer_divider.setFixedHeight(1)
-        footer_layout.addWidget(footer_divider)
-
         actions_layout = QHBoxLayout()
-        actions_layout.setSpacing(16)
+        actions_layout.setSpacing(7)
+        self.insights_off_icon = QLabel()
+        self.insights_off_icon.setObjectName("meetingResultOffIcon")
+        self.insights_off_icon.setPixmap(design_icon("cloud-off-gray.svg").pixmap(15, 15))
+        self.insights_off_label = QLabel("AI insights off")
+        self.insights_off_label.setObjectName("meetingResultOffLabel")
+        actions_layout.addWidget(self.insights_off_icon)
+        actions_layout.addWidget(self.insights_off_label)
+        actions_layout.addStretch()
 
         self.finalization_background_button = self._decision_button(
             "Continue in the background",
@@ -2363,7 +2422,6 @@ class MeetingModeTab(QWidget):
             self.defer_insights_requested.emit
         )
         actions_layout.addWidget(self.finalization_done_button)
-        actions_layout.addStretch()
         footer_layout.addLayout(actions_layout)
 
         self.finalization_keep_hint = WrappedLabel("")
@@ -2634,8 +2692,10 @@ class MeetingModeTab(QWidget):
             self._has_dashboard = bool(payload["dashboard_available"])
 
         if "meeting_id" in payload:
-            meeting_id = payload.get("meeting_id")
-            self._meeting_id = str(meeting_id) if meeting_id else None
+            if incoming_mid != self._meeting_id and self._transcript_copy_timer.isActive():
+                self._transcript_copy_timer.stop()
+                self.finalization_copy_button.set_title("Copy transcript")
+            self._meeting_id = incoming_mid
 
         self._apply_identity(payload)
 
@@ -3071,7 +3131,7 @@ class MeetingModeTab(QWidget):
             self.copy_transcript_requested.emit(self._meeting_id)
 
     def show_transcript_copy_status(self, copied: bool) -> None:
-        self.finalization_copy_button.setText("Copied!" if copied else "Couldn't copy")
+        self.finalization_copy_button.set_title("Copied!" if copied else "Couldn't copy")
         self._transcript_copy_timer.start(1800)
 
     def set_dashboard_available(self, available: bool) -> None:
@@ -3289,7 +3349,7 @@ class MeetingModeTab(QWidget):
             self._render_identity()
             self._render_finalization(finalization)
 
-        self.finalization_report_button.setVisible(show_finalization)
+        self.finalization_report_button.setVisible(show_finalization and not running_finalization)
         self.finalization_footer.setVisible(
             show_finalization and any(
                 not button.isHidden()
@@ -3421,15 +3481,16 @@ class MeetingModeTab(QWidget):
             content.get("speaker_rerun_reason") or ""
         )
         self._update_report_button(view)
-        self.finalization_edit_button.setVisible(bool(self._meeting_id))
+        self.finalization_edit_button.setVisible(bool(self._meeting_id) and view.status != "running")
         self.finalization_edit_button.setEnabled(view.status != "running")
-        self.finalization_edit_button.setToolTip(
-            "Wait for finalization to finish" if view.status == "running"
-            else "Edit the title, notes, and speakers for this saved meeting"
-        )
         self.finalization_copy_button.setVisible(
             bool(self._meeting_id) and not view.empty_meeting
             and content.get("has_transcript", True) and view.status != "running"
+        )
+        segments = view.count("transcript_segments", "segments")
+        self.finalization_copy_button.set_detail(
+            f"Copy {_plural(segments, 'segment')} to the clipboard"
+            if segments else "Copy the full transcript to the clipboard"
         )
         if view.empty_meeting:
             view.message = (
@@ -3444,6 +3505,13 @@ class MeetingModeTab(QWidget):
             if str(step.get("status") or "") == "failed"
         ]
         needs_retry = bool(failed_steps) or view.status in {"failed", "unavailable"}
+        compact_off = (
+            view.status == "disabled" and not needs_retry
+            and not view.empty_meeting and not view.meeting_failed
+        )
+        self.insights_off_icon.setVisible(compact_off)
+        self.insights_off_label.setVisible(compact_off)
+        self.finalization_title.setVisible(not compact_off)
         title, shown_message = _finalization_heading(
             view.status, view.message, bool(failed_steps), view.empty_meeting, view.meeting_failed
         )
@@ -3458,7 +3526,7 @@ class MeetingModeTab(QWidget):
             if view.empty_meeting
             else "This meeting, transcript, and audio stay in Past Meetings."
         )
-        self.finalization_retry_speakers_button.setToolTip(
+        self.finalization_retry_speakers_button.set_detail(
             self._speaker_rerun_tip()
         )
 
@@ -3483,14 +3551,12 @@ class MeetingModeTab(QWidget):
                 self._show_retry_finalization(view, has_speaker_step)
             else:
                 tone = "info"
-                self._show_off_finalization()
+                self._show_off_finalization(view, compact_off)
 
-        self._render_finalization_recap(view, finalization)
+        self._render_finalization_recap(view)
         self._apply_finalization_tone(tone)
 
-    def _render_finalization_recap(
-        self, view: _FinalizationView, finalization: Dict[str, Any]
-    ) -> None:
+    def _render_finalization_recap(self, view: _FinalizationView) -> None:
         """Show a compact inline summary/transcript preview on finished result cards."""
         if view.status not in {"completed", "disabled"} or view.empty_meeting:
             self.finalization_recap_box.hide()
@@ -3499,40 +3565,28 @@ class MeetingModeTab(QWidget):
         preview = str(content.get("summary_preview") or "").strip()
         if not preview:
             preview = str(content.get("transcript_preview") or "").strip()
-        if not preview:
+        preview = " ".join(preview.split())
+        if not preview or preview == " ".join(self.identity_title.text().split()):
             self.finalization_recap_box.hide()
             return
-        preview = " ".join(preview.split())
         if len(preview) > 280:
             preview = preview[:277].rstrip() + "…"
         self.finalization_recap_text.setText(preview)
 
-        stats = finalization.get("summary_stats")
-        if not isinstance(stats, dict):
-            stats = {}
-
-        def _count(*keys: str) -> int:
-            for src in (content, stats):
-                for k in keys:
-                    val = src.get(k)
-                    if isinstance(val, (int, float)) and val > 0:
-                        return int(val)
-            return 0
-
         meta_parts: List[str] = []
-        segments = _count("transcript_segments", "segments")
+        segments = view.count("transcript_segments", "segments")
         if segments:
             meta_parts.append(_plural(segments, "segment"))
-        action_items = _count("action_items")
+        action_items = view.count("action_items")
         if action_items:
             meta_parts.append(_plural(action_items, "action item"))
-        decisions = _count("decisions")
+        decisions = view.count("decisions")
         if decisions:
             meta_parts.append(_plural(decisions, "decision"))
-        key_points = _count("key_points")
+        key_points = view.count("key_points")
         if key_points:
             meta_parts.append(_plural(key_points, "key point"))
-        notes = _count("user_notes", "notes")
+        notes = view.count("user_notes", "notes")
         if notes:
             meta_parts.append(_plural(notes, "note"))
 
@@ -3544,14 +3598,17 @@ class MeetingModeTab(QWidget):
     def _update_report_button(self, view: _FinalizationView) -> None:
         no_report = view.empty_meeting or view.meeting_failed or view.status == "running"
         self.finalization_report_button.setEnabled(not no_report)
+        has_transcript = view.content.get("has_transcript", True)
         if view.empty_meeting or view.meeting_failed:
             report_tip = "No report for this meeting"
         elif view.status == "running":
             report_tip = "The final report is still being prepared"
         elif not self._has_dashboard and not self.web_ui_enabled:
-            report_tip = "Read the meeting report and transcript"
+            report_tip = "Read the meeting report" + (" and transcript" if has_transcript else "")
         else:
             report_tip = "Open the final report in the web dashboard"
+        detail = "Read the report and transcript" if has_transcript else "Read the meeting report"
+        self.finalization_report_button.set_detail(report_tip if no_report else detail)
         self.finalization_report_button.setToolTip(report_tip)
 
     def _on_skip_finalization_clicked(self) -> None:
@@ -3609,8 +3666,11 @@ class MeetingModeTab(QWidget):
         self._show_step_details(view)
         self._show_steps(view.steps, view.current_step)
 
-    def _show_off_finalization(self) -> None:
-        self.finalization_active_box.show()
+    def _show_off_finalization(self, view: _FinalizationView, compact_off: bool) -> None:
+        # Keep specific notices, but don't repeat the footer's AI status.
+        self.finalization_active_box.setVisible(not compact_off or view.message not in {
+            "", _FINALIZATION_DEFAULTS["disabled"], "Cloud intelligence is off for this meeting.",
+        })
         self.finalization_detail.hide()
         self.finalization_steps_widget.hide()
         self.finalization_retry_button.hide()

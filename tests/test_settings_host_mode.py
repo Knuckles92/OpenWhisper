@@ -148,6 +148,9 @@ def host_env(tmp_path, monkeypatch):
     meet_kind = MeetingRecords(str(meetings_dir), repository=repo)
     wt_kind = WalkthroughRecords(str(captures_dir))
 
+    # Parallel workers may already own the default port. Let the OS assign
+    # one at bind time and use the actual port reported by host_state().
+    monkeypatch.setattr(remote_settings, "host_port", lambda: 0)
     service = RemoteEngineService(
         lambda: None,
         identity_dir=str(root / "identity"),
