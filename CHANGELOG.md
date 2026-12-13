@@ -7,6 +7,8 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.13] - 2026-12-12
+
 ### Added
 
 - **Transcribe dictation and files with Gemini Transcribe 1, Gemini 4 or GPT-6.3 Astra.** Choose **Cloud API** and select Google Gemini or OpenAI. Gemini Transcribe 1 uses verbatim mode. The picker marks Gemini 4 and Astra as **multimodal**. OpenWhisper sends recordings to your chosen provider after you stop recording.
