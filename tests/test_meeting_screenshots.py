@@ -60,6 +60,7 @@ def test_snap_to_reader_roundtrip(app, tmp_path):
     assert gallery.image.pixelColor(0, 0).name() == "#0000ff"
     reader = TranscriptViewerDialog()
     reader.set_meeting_document({"meeting_id": "m_1", "spool_dir": str(tmp_path)})
+    assert not reader.nav_bar.isHidden()  # even without sections, pages or raw text
     assert not reader.screenshots_btn.isHidden()
     assert "3" in reader.screenshots_btn.text()
     reader.set_meeting_document({"meeting_id": "m_2"})
@@ -81,3 +82,46 @@ def test_no_capture_if_meeting_changed_paused_or_deleted(tmp_path):
     with pytest.raises(OSError):
         save_screenshot(str(tmp_path / "missing"), 10, _image())
     assert not (tmp_path / "missing").exists()
+
+
+def test_live_runtime_enables_capture_and_cancels_on_end(app):
+    from meeting.clock import MeetingClock
+
+    ui = UIController()
+    try:
+        runtime = MeetingRuntime(SimpleNamespace(meeting_active=False))
+        runtime.meeting_state_changed.connect(ui.on_meeting_state_changed)
+        tab = ui.main_window.meeting_mode_tab
+        ui.on_meeting_state_changed({"active": False, "meeting_id": "old", "display_title": "Old"})
+        ui.on_meeting_state_changed({"active": False, "status": "starting"})
+        engine = SimpleNamespace(meeting_id="new", clock=MeetingClock())
+        runtime._announce_started(engine, {}, cloud=False, demo=False)
+        assert "display_title" not in tab._identity
+        assert tab.live_snap_button.isEnabled()
+        requested = []
+        tab.live_snap_requested.connect(lambda mid, seconds: requested.append(mid))
+        tab.live_snap_button.click()
+        assert requested == ["new"]
+        snap = ui._meeting_snap = Mock()
+        ui.on_meeting_state_changed({"active": True, "status": "ending"})
+        snap.drop.assert_called_once_with()
+        assert not tab.live_snap_button.isEnabled()
+    finally:
+        ui._meeting_snap = None
+        ui.cleanup()
+
+
+def test_save_screenshot_adds_png_suffix_before_overwrite_check(app, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog
+
+    save_screenshot(str(tmp_path), 7, _image())
+    gallery = MeetingScreenshots(str(tmp_path))
+
+    def accept(dialog):
+        dialog.selectFile(str(tmp_path / "review"))
+        return True
+
+    monkeypatch.setattr(QFileDialog, "exec", accept)
+    gallery.save_button.click()
+    assert QImage(str(tmp_path / "review.png")) == gallery.image
+    gallery.close()

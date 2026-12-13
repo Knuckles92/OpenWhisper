@@ -2690,6 +2690,9 @@ class MeetingModeTab(QWidget):
         elif incoming_mid is not None and bool(payload.get("active", self._active)):
             self._live_meeting_id = incoming_mid
 
+        if incoming_status == "ending" or payload.get("active") is False:
+            self._live_meeting_id = None
+
         if "capture" in payload:
             self._apply_capture_status(payload.get("capture"))
 

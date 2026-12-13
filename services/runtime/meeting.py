@@ -1371,6 +1371,7 @@ class MeetingRuntime(QObject):
         effective_web_ui = has_dashboard if web_ui is None else bool(web_ui)
         self.meeting_state_changed.emit(
             {"active": True, "paused": False, "status": "active",
+             "meeting_id": getattr(engine, "meeting_id", None),
              "cloud_enabled": cloud, "web_ui_enabled": effective_web_ui,
              "dashboard_available": has_dashboard, **_clock_fields(engine)}
         )
@@ -1918,7 +1919,7 @@ class MeetingRuntime(QObject):
 
     def live_screenshot_folder(self, meeting_id: str) -> str:
         """Resolve the actual recording directory again after the annotation overlay closes."""
-        if not meeting_id or not self.is_active or self._engine.meeting_id != meeting_id:
+        if not meeting_id or not self.is_active or not _engine_runs(self._engine, meeting_id):
             return ""
         meeting = self._repository().get_meeting(meeting_id) or {}
         if meeting.get("origin_device_id") or meeting.get("status") != "active":

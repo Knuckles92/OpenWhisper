@@ -444,7 +444,9 @@ class TranscriptViewerDialog(QDialog):
         self.page_tabs.hide()
         nav.addWidget(self.page_tabs, stretch=1)
         self.screenshots_btn = QPushButton("Screenshots", nav_bar)
-        self.screenshots_btn.setObjectName("transcriptViewerFooterBtn")
+        self.screenshots_btn.setObjectName("transcriptViewerToolButton")
+        self.screenshots_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.screenshots_btn.setFixedHeight(26)
         self.screenshots_btn.clicked.connect(self._show_screenshots)
         self.screenshots_btn.hide()
         nav.addWidget(self.screenshots_btn)
@@ -1047,6 +1049,7 @@ class TranscriptViewerDialog(QDialog):
             not self.page_tabs.isHidden()
             or not self.version_toggle.isHidden()
             or not self.sections_btn.isHidden()
+            or not self.screenshots_btn.isHidden()
         )
         self.nav_bar.setVisible(show_nav)
 

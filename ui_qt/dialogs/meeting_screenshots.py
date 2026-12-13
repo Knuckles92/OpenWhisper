@@ -103,6 +103,11 @@ class MeetingScreenshots(QDialog):
     def _save_as(self) -> None:
         seconds, _ = self.shots[self.times.currentRow()]
         name = "meeting-" + timestamp(seconds).replace(":", "-") + ".png"
-        dest, _ = QFileDialog.getSaveFileName(self, "Save screenshot", name, "PNG (*.png)")
-        if dest and not self.image.save(dest, "PNG"):
+        # Apply the suffix before the dialog's overwrite check.
+        dialog = QFileDialog(self, "Save screenshot", "", "PNG (*.png)")
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setDefaultSuffix("png")
+        dialog.selectFile(name)
+        if dialog.exec() and not self.image.save(dialog.selectedFiles()[0], "PNG"):
             QMessageBox.warning(self, "Save screenshot", "Could not write that file.")
+        dialog.deleteLater()

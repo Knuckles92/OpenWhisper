@@ -2529,7 +2529,10 @@ class UIController(QObject):
         """
         if not isinstance(payload, dict):
             return
-        if payload.get("active") is False or payload.get("status") in {"starting", "ending"}:
+        stopping = payload.get("active") is False or payload.get("status") in {"starting", "ending"}
+        if (stopping or payload.get("paused")) and self._meeting_snap is not None:
+            self._meeting_snap.drop()
+        if stopping:
             self._stop_meeting_check_ins()
         elif payload.get("active") and not self._meeting_active:
             self._stop_check_in_watch = settings_manager.watch(
