@@ -1,0 +1,108 @@
+"""Desktop-only screenshot capture and viewer for a meeting recording."""
+
+from pathlib import Path
+
+from PyQt6.QtCore import QIODevice, QSaveFile, Qt
+from PyQt6.QtGui import QImage, QImageReader, QPixmap
+from PyQt6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QMessageBox,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+)
+
+from meeting.persist.screenshots import list_screenshots, screenshot_name, timestamp
+
+
+def save_screenshot(folder: str, seconds: int, image: QImage) -> None:
+    """Never recreate a deleted spool or expose a partially written PNG."""
+    if not folder or image.isNull():
+        raise ValueError("Missing recording folder or empty screenshot")
+    file = QSaveFile(str(Path(folder) / screenshot_name(seconds)))
+    if not file.open(QIODevice.OpenModeFlag.WriteOnly):
+        raise OSError(file.errorString())
+    if not image.save(file, "PNG"):
+        file.cancelWriting()
+        raise OSError("PNG encoding failed")
+    if not file.commit():
+        raise OSError(file.errorString())
+
+
+class MeetingScreenshots(QDialog):
+    """Load only the selected screenshot, even for a long meeting."""
+
+    def __init__(self, folder: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Meeting screenshots")
+        self.resize(900, 560)
+        self.shots = list_screenshots(folder)
+        self.image = QImage()
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Screenshots by recording time"))
+        body = QHBoxLayout()
+        layout.addLayout(body, 1)
+        self.times = QListWidget()
+        self.times.setAccessibleName("Screenshot time")
+        self.times.setMaximumWidth(155)
+        body.addWidget(self.times)
+        self.preview = QLabel("No screenshots yet")
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        body.addWidget(self.preview, 1)
+        buttons = QHBoxLayout()
+        layout.addLayout(buttons)
+        self.copy_button = QPushButton("Copy image")
+        self.copy_button.clicked.connect(lambda: QApplication.clipboard().setImage(self.image))
+        buttons.addWidget(self.copy_button)
+        self.save_button = QPushButton("Save as…")
+        self.save_button.clicked.connect(self._save_as)
+        buttons.addWidget(self.save_button)
+        buttons.addStretch()
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        buttons.addWidget(close)
+        for seconds, _ in self.shots:
+            self.times.addItem(timestamp(seconds))
+        self.times.currentRowChanged.connect(self._load)
+        self.copy_button.setEnabled(False)
+        self.save_button.setEnabled(False)
+        self.times.setCurrentRow(len(self.shots) - 1)
+
+    def _load(self, row: int) -> None:
+        if not 0 <= row < len(self.shots):
+            return
+        seconds, path = self.shots[row]
+        self.preview.setAccessibleName(f"Screenshot at {timestamp(seconds)}")
+        reader = QImageReader(str(path), b"png")
+        reader.setAutoDetectImageFormat(False)
+        self.image = reader.read()
+        self.copy_button.setEnabled(not self.image.isNull())
+        self.save_button.setEnabled(not self.image.isNull())
+        if self.image.isNull():
+            self.preview.setText("This screenshot could not be opened.")
+        else:
+            self._fit()
+
+    def _fit(self) -> None:
+        if not self.image.isNull():
+            self.preview.setPixmap(QPixmap.fromImage(self.image).scaled(
+                self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            ))
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit()
+
+    def _save_as(self) -> None:
+        seconds, _ = self.shots[self.times.currentRow()]
+        name = "meeting-" + timestamp(seconds).replace(":", "-") + ".png"
+        dest, _ = QFileDialog.getSaveFileName(self, "Save screenshot", name, "PNG (*.png)")
+        if dest and not self.image.save(dest, "PNG"):
+            QMessageBox.warning(self, "Save screenshot", "Could not write that file.")

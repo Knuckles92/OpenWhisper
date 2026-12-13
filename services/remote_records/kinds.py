@@ -684,6 +684,8 @@ class MeetingRecords:
         rows = self.repository.export_meeting_rows(record_id)
         if rows is None:
             raise LookupError("That meeting isn't here anymore.")
+        from meeting.persist.screenshots import is_screenshot
+
         spool = self._spool(meeting)
         referenced = {os.path.basename(str(chunk.get("file_path") or "")) for chunk in rows["chunks"]}
         files: Dict[str, str] = {}
@@ -693,7 +695,8 @@ class MeetingRecords:
                 if (not os.path.isfile(path) or entry in _SKIP_NAMES
                         or entry.endswith(_SKIP_SUFFIXES)):
                     continue
-                if entry not in referenced and not entry.endswith(("_session.wav", "_session.json")):
+                if (entry not in referenced and not entry.endswith(("_session.wav", "_session.json"))
+                        and not (is_screenshot(entry) and not os.path.islink(path))):
                     continue
                 try:
                     files[safe_name(f"audio/{entry}")] = path

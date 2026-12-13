@@ -7,12 +7,14 @@ from PyQt6.QtGui import QFont, QFontMetrics
 from PyQt6.QtWidgets import (
     QApplication,
     QBoxLayout,
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QSizePolicy,
@@ -26,6 +28,7 @@ from PyQt6.QtWidgets import (
 from config import config
 from services.cleanup.snippets import (
     MAX_TRIGGER_CHARS,
+    VARIABLES,
     Snippet,
     delete_snippet,
     find_duplicate,
@@ -237,8 +240,24 @@ class SnippetsPanel(QWidget):
         self.text_edit.setTabChangesFocus(True)
         self.text_edit.setMinimumHeight(round(120 * current_ui_font_scale()))
         self.text_edit.textChanged.connect(self._update_hints)
-        column.addWidget(_field_label("Text to insert", self.text_edit))
+        heading = QHBoxLayout()
+        heading.addWidget(_field_label("Text to insert", self.text_edit), 1)
+        self.variable_button = neutral_button(Button("Insert variable"))
+        fit_compact_button(self.variable_button)
+        self.variable_menu = QMenu(self.variable_button)
+        self.variable_menu.aboutToShow.connect(self._populate_variables)
+        self.variable_button.setMenu(self.variable_menu)
+        heading.addWidget(self.variable_button)
+        column.addLayout(heading)
         column.addWidget(self.text_edit, 1)
+        self.clipboard_check = QCheckBox("Allow clipboard text in this snippet")
+        self.clipboard_hint = WrappedLabel(
+            "For personal dictation only. Inserted text can appear in history, "
+            "connected tools and backups. Only use this with text you intend to share."
+        )
+        self.clipboard_hint.setObjectName("infoLabel")
+        column.addWidget(self.clipboard_check)
+        column.addWidget(self.clipboard_hint)
         column.addSpacing(4)
 
         format_row = QWidget()
@@ -323,12 +342,33 @@ class SnippetsPanel(QWidget):
             logger.warning("Could not load settings for the snippet library", exc_info=True)
             return {}
 
+    def _populate_variables(self) -> None:
+        menu = self.variable_menu
+        menu.clear()
+        for name, label in VARIABLES.items():
+            action = menu.addAction(label + "   {{" + name + "}}")
+            action.triggered.connect(lambda checked=False, key=name: self._insert_variable(key))
+        saved = [s for s in self._snippets if s.id != self._snippet_id
+                 and "{{" not in s.text and not any(c in s.trigger for c in "{}")]
+        if saved:
+            submenu = menu.addMenu("Saved snippet")
+            for snippet in saved:
+                action = submenu.addAction(snippet.trigger.replace("&", "&&"))
+                action.triggered.connect(
+                    lambda checked=False, key=snippet.trigger: self._insert_variable("snippet:" + key)
+                )
+
+    def _insert_variable(self, key: str) -> None:
+        self.text_edit.insertPlainText("{{" + key + "}}")
+        self.text_edit.setFocus()
+
     def _draft(self) -> Snippet:
         return Snippet(
             self._snippet_id,
             self.trigger_edit.text().strip(),
             self.text_edit.toPlainText().strip("\r\n"),
             self.format_switch.isChecked(),
+            self.clipboard_check.isChecked() and "{{clipboard}}" in self.text_edit.toPlainText(),
         )
 
     def has_unsaved_changes(self) -> bool:
@@ -421,6 +461,7 @@ class SnippetsPanel(QWidget):
             self.trigger_edit.setText(snippet.trigger)
             self.text_edit.setPlainText(snippet.text)
             self.format_switch.setChecked(snippet.formatted)
+            self.clipboard_check.setChecked(snippet.allow_clipboard)
         finally:
             for widget in (self.trigger_edit, self.text_edit, self.format_switch):
                 widget.blockSignals(False)
@@ -435,6 +476,11 @@ class SnippetsPanel(QWidget):
 
     def _update_hints(self, *_args) -> None:
         draft = self._draft()
+        has_clipboard = "{{clipboard}}" in draft.text
+        self.clipboard_check.setVisible(has_clipboard)
+        self.clipboard_hint.setVisible(has_clipboard)
+        if not has_clipboard:
+            self.clipboard_check.setChecked(False)
         note = trigger_note(draft.trigger, self._snippets, exclude_id=draft.id)
         duplicate = find_duplicate(draft.trigger, self._snippets, exclude_id=draft.id) is not None
         self.trigger_note.setText(note)
@@ -444,6 +490,8 @@ class SnippetsPanel(QWidget):
             preview = "Say the trigger on its own or inside a sentence."
         elif not draft.text.strip():
             preview = f"Say “{draft.trigger}” → add the text it inserts."
+        elif "{{" in draft.text:
+            preview = f"Say “{draft.trigger}” to fill in variables when you dictate."
         else:
             count = len(plain_text(draft))
             noun = "character" if count == 1 else "characters"

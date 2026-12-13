@@ -271,6 +271,8 @@ class UIController(QObject):
         self.on_meeting_toggle_web_ui: Optional[Callable] = None
         self.on_meeting_live_title: Optional[Callable] = None
         self.on_meeting_live_note: Optional[Callable] = None
+        self.on_meeting_screenshot_folder: Callable[[str], str] | None = None
+        self._meeting_snap = None
         self.on_meeting_copy_live_transcript: Optional[Callable] = None
         self.on_meeting_read_document: Optional[Callable] = None
         self.on_meeting_open_past_web: Optional[Callable] = None
@@ -530,6 +532,8 @@ class UIController(QObject):
             meeting_tab.live_title_changed.connect(self._on_meeting_live_title_changed)
         if hasattr(meeting_tab, "live_note_submitted"):
             meeting_tab.live_note_submitted.connect(self._on_meeting_live_note_submitted)
+        if hasattr(meeting_tab, "live_snap_requested"):
+            meeting_tab.live_snap_requested.connect(self._on_meeting_snap)
         if hasattr(meeting_tab, "copy_live_transcript_requested"):
             meeting_tab.copy_live_transcript_requested.connect(
                 self._on_meeting_copy_live_transcript
@@ -995,6 +999,9 @@ class UIController(QObject):
         """
         return self._temporary_clipboard.write_text(text, html=html)
 
+    def snippet_clipboard_text(self) -> str:
+        return self._temporary_clipboard.snippet_text()
+
     def prefetch_clipboard_snapshot(self) -> None:
         """Snapshot the user's clipboard now, off the paste path. Any thread."""
         self._temporary_clipboard.request_prefetch()
@@ -1103,6 +1110,7 @@ class UIController(QObject):
             drawing.close()
 
     def start_snap(self, *, hint: str = "", take: str = "region", front: bool = False,
+                   hide_main: bool = False,
                    click_at: tuple[int, int] | None = None, screen=None):
         """Freeze the screen under the pointer for a screenshot; a SnapSession.
 
@@ -1115,6 +1123,8 @@ class UIController(QObject):
 
         floating = (self.overlay,) if self.overlay.isWindow() else ()
         keep_out = floating
+        if hide_main:
+            keep_out += (self.main_window,)
         if self._walkthrough_panel is not None and self._walkthrough_panel.isVisible():
             self._walkthrough_panel.end_capture_animation()
             keep_out += (self._walkthrough_panel,)
@@ -2272,6 +2282,46 @@ class UIController(QObject):
     def _on_meeting_live_title_changed(self, title: str) -> None:
         if self.on_meeting_live_title:
             self.on_meeting_live_title(title)
+
+    def _on_meeting_snap(self, meeting_id: str, seconds: int) -> None:
+        from meeting.persist.screenshots import timestamp
+        from ui_qt.dialogs.meeting_screenshots import save_screenshot
+
+        if self._meeting_snap is not None or not self.on_meeting_screenshot_folder:
+            return
+        supported, reason = self.snap_support()
+        if not supported:
+            QMessageBox.information(self.main_window, "Meeting screenshot", reason)
+            self.request_snap_access()
+            return
+
+        def finish():
+            self._meeting_snap = None
+
+        def failed(message):
+            finish()
+            QMessageBox.warning(self.main_window, "Meeting screenshot", message)
+
+        def keep(image):
+            finish()
+            try:
+                folder = self.on_meeting_screenshot_folder(meeting_id)
+                if not folder:
+                    failed("The meeting is no longer recording. The screenshot was discarded.")
+                    return
+                save_screenshot(folder, seconds, image)
+            except Exception:
+                logger.exception("Could not save a meeting screenshot")
+                failed("Could not save the screenshot. Check the meeting recording folder.")
+                return
+            self._update_screen("meeting", "show_meeting_screenshot", meeting_id, folder, seconds)
+
+        snap = self._meeting_snap = self.start_snap(
+            hint=f"Meeting · {timestamp(seconds)} · Save with recording", hide_main=True,
+        )
+        snap.kept.connect(keep)
+        snap.dropped.connect(finish)
+        snap.failed.connect(failed)
 
     def _on_meeting_live_note_submitted(self, text: str) -> None:
         if self.on_meeting_live_note:

@@ -1,4 +1,4 @@
-# On-demand cleanup profiles
+# Cleanup profiles
 
 Profiles turn dictated speech into a reusable output format. **Support ticket**
 and **Email** are included as editable starters.
@@ -16,12 +16,33 @@ and **Email** are included as editable starters.
    stop. **Settings → Hotkeys** lists every profile too: set or clear its shortcut
    there, or use **Open Profiles** for the editor.
 
+## Automatic profiles
+
+In **Settings → Personalize → Profiles**, choose a profile and use **Add…**
+under **Use automatically in apps or sites**. You can also type comma-separated
+app names or executable names, such as `Outlook, notepad.exe`. For websites,
+use a recognized site name such as `Gmail` from the picker. OpenWhisper uses
+the existing window-title recognition, so a browser tab has to identify the
+site. Save the profile. Clear its list and save again to stop automatic use.
+
+Turn on **AI cleanup**. Under **Personalize → Styles**, enable
+**Know which app I'm dictating into**. The standard
+recording shortcut uses the app in focus when recording starts. A recognized
+site takes priority over the browser. An explicitly selected profile or
+dedicated shortcut takes priority over both. To move a name between profiles,
+remove it from the first list before adding it to the other.
+
+Automatic selection changes the output instructions. It keeps your speech
+model, language and cleanup provider. Unmatched apps use standard dictation.
+
+## Shortcuts and model choice
+
 Profile shortcuts always toggle recording. The standard record shortcut and tray
-action use standard dictation, including its existing toggle or push-and-hold mode.
+action keep their existing toggle or push-and-hold mode.
 When a recording is already running, pressing a profile shortcut stops that
 recording and keeps the format chosen at its start.
 
-Profiles always run AI cleanup, even when cleanup is off for standard dictation.
+Manually selected profiles run AI cleanup even when it is off for standard dictation.
 They share the cleanup model configured in **Settings → AI cleanup**.
 Choose **Claude Code**, **Codex**, or **OpenCode** there to use an installed,
 signed-in coding agent instead of an API or local endpoint. Each agent has its

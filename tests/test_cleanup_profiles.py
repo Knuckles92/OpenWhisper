@@ -142,6 +142,20 @@ def test_editor_save_duplicate_and_delete_update_library():
     assert changed.call_count == 3
 
 
+def test_editor_automatic_targets_round_trip_and_conflicts():
+    panel = CleanupProfilesPanel()
+    panel.targets_edit.setText("Jira, jira, notepad.exe")
+    panel._add_target(panel.target_picker.findText("Gmail"))
+    assert panel.save_profile()
+    profiles = load_cleanup_profiles(settings_manager.load_all_settings())
+    assert profiles[0].targets == ("Jira", "notepad.exe", "Gmail")
+    panel.duplicate_profile()
+    assert panel.targets_edit.text() == ""
+    panel.targets_edit.setText("GMAIL")
+    assert not panel.save_profile()
+    assert "already uses" in panel.message.text()
+
+
 def test_editor_reports_conflict_and_keeps_draft():
     panel = CleanupProfilesPanel()
     panel.name_edit.setText("Ticket")

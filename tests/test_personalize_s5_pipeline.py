@@ -34,6 +34,51 @@ def _capitalize_and_punctuate(text: str) -> str:
     return text[:1].upper() + text[1:].rstrip(".") + "."
 
 
+def test_dynamic_snippet_values_once_and_only_after_cleanup():
+    from unittest.mock import Mock
+
+    snippet = Snippet("v", "my details", "**{{clipboard}}** {{snippet:my calendar link}}",
+                      formatted=True, allow_clipboard=True)
+    settings = _settings()
+    settings[SettingsKey.DICTATION_SNIPPETS].append(snippet.to_dict())
+    read = Mock(return_value="<tag> {{time}}")
+    prepared = prepare_text("see my details", DictationJob(source="hotkey"), settings,
+                            read_clipboard=read)
+    assert prepared.cleanup_input == "see [[S1]]"
+    result = finish_text(_capitalize_and_punctuate(prepared.cleanup_input), prepared)
+    assert result.text == f"See <tag> {{{{time}}}} {CAL.text}."
+    assert "<b>&lt;tag&gt; {{time}}</b>" in result.html
+    assert result.raw_text == f"see <tag> {{{{time}}}} {CAL.text}"
+    assert finish_text("oops", prepared).text == result.raw_text
+    read.assert_called_once_with()
+
+
+@pytest.mark.parametrize("job,allowed,words", [
+    (DictationJob(source="hotkey"), False, "debug this"),
+    (DictationJob(source="hotkey"), True, "some other words"),
+    (DictationJob(source="mcp"), True, "debug this"),
+    (DictationJob(source="ui", changed_by_program=True), True, "debug this"),
+    (DictationJob(source="ui", mode=JobMode.ACTION), True, "debug this"),
+])
+def test_clipboard_requires_opted_in_matched_user_dictation(job, allowed, words):
+    snippet = Snippet("debug", "debug this", "{{clipboard}}", allow_clipboard=allowed)
+    settings = {SettingsKey.DICTATION_SNIPPETS: [snippet.to_dict()]}
+    prepared = prepare_text(words, job, settings, read_clipboard=lambda: pytest.fail("clipboard read"))
+    assert finish_text(prepared.cleanup_input, prepared).text in (words, "{{clipboard}}")
+
+
+def test_dynamic_clock_and_app_variables_use_one_local_instant():
+    from datetime import datetime
+
+    from services.cleanup import snippets
+
+    snippet = Snippet("log", "daily log", "{{date}} {{time}} {{tomorrow}} {{app_name}} {{unknown}}")
+    plan = snippets.plan_expansion("daily log", [snippet])
+    bound = snippets.bind_variables(plan, [snippet], now=datetime(2026, 12, 31, 23, 59),
+                                    app_name="Gmail")
+    assert snippets.expand(plan.text, bound)[0] == "2026-12-31 23:59 2027-01-01 Gmail {{unknown}}"
+
+
 def test_a_whole_snippet_skips_cleanup_and_pastes_its_exact_text():
     prepared = prepare_text("My calendar link.", DictationJob(), _settings())
 

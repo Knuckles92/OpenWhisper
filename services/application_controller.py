@@ -612,6 +612,9 @@ class ApplicationController(QObject):
         self.ui_controller.on_meeting_live_note = getattr(
             self.meeting_runtime, "add_live_note", None
         )
+        self.ui_controller.on_meeting_screenshot_folder = getattr(
+            self.meeting_runtime, "live_screenshot_folder", None
+        )
         self.ui_controller.on_meeting_copy_live_transcript = getattr(
             self.meeting_runtime, "copy_live_or_past_transcript", None
         )

@@ -407,6 +407,24 @@ def _meeting(sync, meeting_id="m_0123456789ab", status="ended"):
     return repository
 
 
+def test_saved_screenshots_move_with_recording_but_unrelated_images_do_not(host, client):
+    from pathlib import Path
+
+    from meeting.persist.screenshots import list_screenshots, screenshot_name
+
+    client.set_location("host")
+    repository = _meeting(client)
+    mid = "m_0123456789ab"
+    spool = Path(repository.get_meeting(mid)["spool_dir"])
+    (spool / screenshot_name(71)).write_bytes(b"image")
+    (spool / "other.png").write_bytes(b"unrelated")
+    client.record_saved("meeting", mid)
+    client.run_once()
+    stored = host.repository.get_meeting(mid)["spool_dir"]
+    assert [t for t, _ in list_screenshots(stored)] == [71]
+    assert not (Path(stored) / "other.png").exists()
+
+
 def test_a_finished_meeting_moves_with_its_audio_and_rows(host, client):
     client.set_location("host")
     repository = _meeting(client)

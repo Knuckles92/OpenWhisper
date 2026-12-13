@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import difflib
 import re
-from dataclasses import asdict, dataclass
-from html import escape
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timedelta
+from html import escape, unescape
 from typing import Any, Mapping, Sequence
 from uuid import uuid4
 
@@ -25,6 +26,13 @@ MIN_TRIGGER_CHARS = 2
 MAX_TRIGGER_CHARS = 60
 MAX_TEXT_CHARS = 10_000
 
+VARIABLES = {
+    "date": "Today's date", "time": "Current time", "datetime": "Date and time",
+    "weekday": "Day of the week", "tomorrow": "Tomorrow's date",
+    "app_name": "Focused app or site", "clipboard": "Clipboard text",
+}
+_VARIABLE = re.compile(r"\{\{(\w+|snippet:[^{}\r\n]+)\}\}")
+
 
 @dataclass(frozen=True)
 class Snippet:
@@ -33,9 +41,13 @@ class Snippet:
     text: str
     #: Render light Markdown to HTML and paste it as rich text.
     formatted: bool = False
+    allow_clipboard: bool = False
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        result = asdict(self)
+        if not self.allow_clipboard:
+            result.pop("allow_clipboard")
+        return result
 
 
 @dataclass(frozen=True)
@@ -45,6 +57,61 @@ class SnippetPlan:
     #: Set when the whole utterance was one trigger.
     whole: Snippet | None = None
     placeholders: tuple[tuple[str, Snippet], ...] = ()
+    # Computed once for both the raw and cleaned versions. Never part of the prompt.
+    values: Mapping[str, str] | None = None
+
+
+def bind_variables(plan: SnippetPlan, library: Sequence[Snippet], *, app_name="",
+                   read_clipboard=None, now: datetime | None = None) -> SnippetPlan:
+    """Resolve only matched snippets. Insertions are plain data and never recurse."""
+    matches = [plan.whole] if plan.whole else [s for _, s in plan.placeholders]
+    if not any("{{" in s.text for s in matches):
+        return plan
+    stamp = now or datetime.now()
+    values = {
+        "date": stamp.date().isoformat(), "time": stamp.strftime("%H:%M"),
+        "datetime": stamp.strftime("%Y-%m-%d %H:%M"), "weekday": stamp.strftime("%A"),
+        "tomorrow": (stamp.date() + timedelta(days=1)).isoformat(),
+    }
+    if app_name:
+        values["app_name"] = app_name
+    if read_clipboard and any(s.allow_clipboard and "{{clipboard}}" in s.text for s in matches):
+        copied = read_clipboard()
+        if isinstance(copied, str) and 0 < len(copied) <= MAX_TEXT_CHARS:
+            values["clipboard"] = copied
+    references = {m[1] for s in matches for m in _VARIABLE.finditer(s.text)
+                  if m[1].startswith("snippet:")}
+    if references:
+        for snippet in library:
+            key = "snippet:" + snippet.trigger
+            if key in references and "{{" not in snippet.text:
+                values[key] = plain_text(snippet)
+    return replace(plan, values=values)
+
+
+def _render(snippet: Snippet, plan: SnippetPlan) -> tuple[str, str]:
+    plain, html = plain_text(snippet), snippet_html(snippet)
+    if not plan.values:
+        return plain, html
+
+    def value(match, *, rich=False):
+        name = unescape(match[1]) if rich else match[1]
+        if name == "clipboard" and not snippet.allow_clipboard:
+            return match[0]
+        replacement = plan.values.get(name)
+        if replacement is None:
+            return match[0]
+        return escape(replacement).replace("\n", "<br>") if rich else replacement
+
+    # Render Markdown first. Never let clipboard data create links or markup.
+    plain = _VARIABLE.sub(value, plain)
+    if html:
+        # Keep tags (including URL attributes) untouched.
+        parts = re.split(r"(<[^>]*>)", html)
+        for index in range(0, len(parts), 2):
+            parts[index] = _VARIABLE.sub(lambda m: value(m, rich=True), parts[index])
+        html = "".join(parts)
+    return plain, html
 
 
 # A word keeps apostrophes and dots between its letters ("don't",
@@ -103,7 +170,8 @@ def load_snippets(settings: Mapping) -> list[Snippet]:
             continue
         ids.add(snippet_id)
         triggers.add(key)
-        snippets.append(Snippet(snippet_id, trigger, text, item.get("formatted") is True))
+        snippets.append(Snippet(snippet_id, trigger, text, item.get("formatted") is True,
+                                item.get("allow_clipboard") is True))
     return snippets
 
 
@@ -188,7 +256,7 @@ def validate_snippet(snippet: Snippet, settings: Mapping) -> None:
 def save_snippet(settings: dict, snippet: Snippet) -> None:
     """Add or replace ``snippet``; mutate inside SettingsManager.mutate_settings."""
     validate_snippet(snippet, settings)
-    snippet = Snippet(snippet.id, snippet.trigger.strip(), snippet.text, bool(snippet.formatted))
+    snippet = replace(snippet, trigger=snippet.trigger.strip(), formatted=bool(snippet.formatted))
     snippets = load_snippets(settings)
     index = next((i for i, s in enumerate(snippets) if s.id == snippet.id), len(snippets))
     snippets[index:index + 1] = [snippet]
@@ -303,7 +371,7 @@ def expand(text: str, plan: SnippetPlan) -> tuple[str, str, bool]:
     """
     if plan.whole is not None:
         snippet = plan.whole
-        return plain_text(snippet), snippet_html(snippet), True
+        return (*_render(snippet, plan), True)
     if not plan.placeholders:
         return text, "", True
     by_number = {}
@@ -322,9 +390,10 @@ def expand(text: str, plan: SnippetPlan) -> tuple[str, str, bool]:
     for match in _PLACEHOLDER.finditer(text):
         snippet = by_number[int(match.group(1))]
         before = text[cursor:match.start()]
-        plain_parts += [before, plain_text(snippet)]
+        plain, html = _render(snippet, plan)
+        plain_parts += [before, plain]
         if rich:
-            html_parts += [_escape_lines(before), snippet_html(snippet) or _escape_lines(snippet.text)]
+            html_parts += [_escape_lines(before), html or _escape_lines(plain)]
         cursor = match.end()
     rest = text[cursor:]
     plain_parts.append(rest)

@@ -1916,6 +1916,15 @@ class MeetingRuntime(QObject):
             logger.error(f"Failed to set live meeting title: {exc}", exc_info=True)
             return False
 
+    def live_screenshot_folder(self, meeting_id: str) -> str:
+        """Resolve the actual recording directory again after the annotation overlay closes."""
+        if not meeting_id or not self.is_active or self._engine.meeting_id != meeting_id:
+            return ""
+        meeting = self._repository().get_meeting(meeting_id) or {}
+        if meeting.get("origin_device_id") or meeting.get("status") != "active":
+            return ""
+        return str(meeting.get("spool_dir") or "")
+
     def add_live_note(self, text: str) -> bool:
         """Add a timestamped user note to the active meeting."""
         engine = self._engine

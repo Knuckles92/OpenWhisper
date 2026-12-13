@@ -1,9 +1,10 @@
-"""Named, on-demand output formats, independent of standard dictation."""
+"""Named output formats selected explicitly or by the focused app."""
 
 from dataclasses import asdict, dataclass
 from typing import Any, Mapping
 
 from config import config
+from services.focus_context import catalog
 from services.input.hotkey_manager import format_hotkey, parse_hotkey
 from services.settings import (
     SettingsKey,
@@ -18,9 +19,42 @@ class CleanupProfile:
     instructions: str
     hotkey: str = ""
     use_learned_rules: bool = True
+    targets: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        result = asdict(self)
+        if self.targets:
+            result["targets"] = list(self.targets)
+        else:
+            result.pop("targets")
+        return result
+
+
+def profile_targets(values) -> tuple[str, ...]:
+    if not isinstance(values, (list, tuple)):
+        return ()
+    names = {}
+    for value in values:
+        if isinstance(value, str) and value.strip():
+            names.setdefault(value.strip().casefold(), value.strip())
+    return tuple(names.values())
+
+
+def automatic_profile(profiles, identity) -> CleanupProfile | None:
+    """Site matches beat browser matches. Never infer a destination in our own UI."""
+    if not identity or identity.is_self:
+        return None
+    site = catalog.site_key(identity)
+    apps = catalog.app_keys(identity)
+    fallback = None
+    for profile in profiles:
+        for target in profile.targets:
+            key = target.casefold()
+            if site and key == site:
+                return profile
+            if fallback is None and key in apps:
+                fallback = profile
+    return fallback
 
 
 STARTER_PROFILES = (
@@ -70,6 +104,7 @@ def load_cleanup_profiles(settings: Mapping[str, Any]) -> list[CleanupProfile]:
                 instructions,
                 normalize_hotkey(hotkey) if isinstance(hotkey, str) else "",
                 item.get("use_learned_rules", True) is not False,
+                profile_targets(item.get("targets")),
             )
         )
     return profiles
@@ -140,6 +175,12 @@ def validate_profile(profile: CleanupProfile, settings: dict) -> None:
         for p in load_cleanup_profiles(settings)
     ):
         raise ValueError("A profile with that name already exists.")
+    targets = {name.casefold() for name in profile.targets}
+    for other in load_cleanup_profiles(settings):
+        if other.id != profile.id:
+            for target in other.targets:
+                if target.casefold() in targets:
+                    raise ValueError(f"{target} already uses {other.name}. Remove it there first.")
     conflict = profile_hotkey_conflict(profile.hotkey, settings, exclude_id=profile.id)
     if conflict:
         raise ValueError(
