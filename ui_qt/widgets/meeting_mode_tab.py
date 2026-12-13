@@ -914,6 +914,7 @@ class MeetingModeTab(QWidget):
     pause_requested = pyqtSignal()
     resume_requested = pyqtSignal()
     end_requested = pyqtSignal()
+    recording_elapsed = pyqtSignal(int)  # Active recording seconds, excluding pauses.
     open_dashboard_requested = pyqtSignal()
     open_report_requested = pyqtSignal()
     edit_meeting_requested = pyqtSignal(str)
@@ -3765,12 +3766,16 @@ class MeetingModeTab(QWidget):
             action.setToolTip(self._speaker_rerun_tip())
         row_layout.addWidget(action)
 
-    def _refresh_elapsed(self) -> None:
-        """Update the elapsed label from the local pause-aware timer."""
+    def elapsed_seconds(self) -> int:
+        """Return the same pause-aware recording time shown on the session card."""
         elapsed = self._elapsed_base_s
         if self._running_since is not None:
             elapsed += time.monotonic() - self._running_since
-        total = int(max(0, elapsed))
+        return int(max(0, elapsed))
+
+    def _refresh_elapsed(self) -> None:
+        """Update the elapsed label from the local pause-aware timer."""
+        total = self.elapsed_seconds()
         hours, remainder = divmod(total, 3600)
         minutes, seconds = divmod(remainder, 60)
         if hours:
@@ -3781,6 +3786,8 @@ class MeetingModeTab(QWidget):
         self.elapsed_label.setAccessibleName(
             f"Meeting elapsed time: {elapsed_text}"
         )
+        if self._active and not self._paused:
+            self.recording_elapsed.emit(total)
 
     @property
     def web_ui_enabled(self) -> bool:

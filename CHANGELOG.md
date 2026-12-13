@@ -9,6 +9,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Added
 
+- **Get a reminder during long meetings.** Choose an interval in **Settings → Meeting Mode → Call detection → Meeting check-in**. The reminder counts only recording time and lets you keep recording or end the meeting. It's off by default.
 - **Transcribe dictation and files with Gemini Transcribe 1, Gemini 4 or GPT-6.3 Astra.** Choose **Cloud API** and select Google Gemini or OpenAI. Gemini Transcribe 1 uses verbatim mode. The picker marks Gemini 4 and Astra as **multimodal**. OpenWhisper sends recordings to your chosen provider after you stop recording.
 - **Optional speech segment timestamps in dictation text filters.** Before-cleanup hooks can receive segment text and start/end times from a full local faster-whisper decode, allowing pause-based formatting without AI cleanup. Timings are omitted when unavailable or after the text changes.
 - **Plugins (beta)** let you change dictated text or respond to events. In **Settings → Automate → Plugins (beta)**, paste a public GitHub URL or drop a Python file. Review the code before enabling it with your account's permissions. Check recent runs or disable all plugins to troubleshoot. The [plugin guide](docs/plugins.md) includes a [line break example](examples/plugins/separate_dictations.py) for [#199](https://github.com/Knuckles92/OpenWhisper/issues/199).

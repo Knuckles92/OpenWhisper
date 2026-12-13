@@ -970,6 +970,11 @@ class TestCallDetectionUIAndSettings:
             card.present_offer(zoom, offer_id=1)
             assert card.subtitle_label.maximumWidth() < SUBTITLE_MAX_WIDTH
             assert card.sizeHint().width() <= host.width()
+            card.withdraw_offer(1)
+            card.present_check_in(5400)
+            assert card.sizeHint().width() <= host.width()
+            assert card.keep_recording_btn.isVisibleTo(card)
+            assert card.stop_now_btn.isVisibleTo(card)
         finally:
             card.close()
             host.close()
@@ -1007,6 +1012,7 @@ class TestCallDetectionUIAndSettings:
             on_meeting_call_offer_timeout=Mock(),
             on_meeting_call_keep_recording=Mock(),
             on_meeting_call_stop_now=Mock(),
+            _on_check_in_answered=Mock(),
         )
         ui._ensure_call_detection_card = lambda: (
             UIController._ensure_call_detection_card(ui)
@@ -1090,12 +1096,20 @@ class TestCallDetectionUIAndSettings:
             with patch.object(module, "settings_manager", manager):
                 dialog = module.SettingsDialog()
                 try:
+                    assert any(
+                        entry.title == "Meeting check-in" and entry.destination == MEETING_CALLS
+                        for entry in dialog._search_index()
+                    )
                     dialog.ensure_page(MEETING_CALLS)
                     combo = dialog.meeting_call_policy_combo
                     check = dialog.meeting_call_auto_stop_check
+                    reminder = dialog.meeting_check_in_combo
 
                     assert combo.currentData() == MeetingCallDetectionPolicy.ASK
                     assert check.isChecked() is False
+                    assert reminder.currentText() == "Off"
+                    reminder.setCurrentIndex(reminder.findData(90))
+                    assert manager.get(SettingsKey.MEETING_CHECK_IN_MINUTES) == 90
 
                     # Change default policy & enable auto-stop
                     combo.setCurrentIndex(combo.findData(MeetingCallDetectionPolicy.ALWAYS_RECORD))
@@ -1117,12 +1131,124 @@ class TestCallDetectionUIAndSettings:
                     dialog2.ensure_page(MEETING_CALLS)
                     assert dialog2.meeting_call_policy_combo.currentData() == MeetingCallDetectionPolicy.ALWAYS_RECORD
                     assert dialog2.meeting_call_auto_stop_check.isChecked() is True
+                    assert dialog2.meeting_check_in_combo.currentData() == 90
                     assert (
                         dialog2.meeting_calls._app_combos["us.zoom.xos"].currentData()
                         == MeetingCallDetectionPolicy.DONT_OFFER
                     )
                 finally:
                     dialog2.close()
+
+    @pytest.mark.parametrize("mode", ["classic", "omarchy"])
+    def test_meeting_check_in_follows_recording_time_and_repeats_after_answer(self, mode, monkeypatch):
+        from unittest.mock import Mock
+
+        from PyQt6.QtWidgets import QMessageBox
+
+        from services.settings import SettingsKey, settings_manager
+        from ui_qt.ui_controller import UIController
+
+        monkeypatch.setenv("OPENWHISPER_UI", mode)
+        ui = UIController()
+        ui.on_meeting_end = Mock()
+        ui.on_meeting_call_keep_recording = Mock()
+        ui.tray_manager.show_message = Mock()
+        try:
+            with patch("ui_qt.widgets.meeting_mode_tab.time") as clock:
+                clock.monotonic.return_value = 0
+                ui.on_meeting_state_changed({
+                    "active": True, "status": "active", "elapsed_s": 0, "elapsed_at": 0,
+                })
+                tab = ui.main_window.meeting_mode_tab
+                tick = tab._elapsed_timer.timeout.emit
+                clock.monotonic.return_value = 7200
+                tick()
+                assert ui._call_detection_card is None  # Off by default.
+
+                settings_manager.save_setting(SettingsKey.MEETING_CHECK_IN_MINUTES, 90)
+                tick()
+                card = ui._call_detection_card
+                assert card.mode == "check_in"
+                assert card.timeout_bar.isHidden()
+                assert not card._dismiss_timer.isActive()
+                assert not card._countdown_timer.isActive()
+                assert card.stop_now_btn.text() == "End meeting"
+                clock.monotonic.return_value = 7500
+                tick()
+                assert card.subtitle_label.text() == "Recording for 2h 5m"
+                assert ui.tray_manager.show_message.call_count == int(card.embedded)
+                ui.on_meeting_end.assert_not_called()
+                card.keep_recording_btn.click()
+                assert card.mode == "idle"
+                ui.on_meeting_call_keep_recording.assert_not_called()
+
+                ui.on_meeting_state_changed({
+                    "paused": True, "status": "paused", "elapsed_s": 7500, "elapsed_at": 7500,
+                })
+                clock.monotonic.return_value += 7200
+                tick()
+                assert card.mode == "idle"
+                ui.on_meeting_state_changed({
+                    "paused": False, "status": "active", "elapsed_s": 7500, "elapsed_at": 14700,
+                })
+                clock.monotonic.return_value += 5399
+                tick()
+                assert card.mode == "idle"
+                clock.monotonic.return_value += 1
+                tick()
+                assert card.mode == "check_in"
+
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+                    card.stop_now_btn.click()
+                ui.on_meeting_end.assert_called_once_with()
+                assert card.mode == "idle"
+        finally:
+            ui.cleanup()
+
+    def test_check_in_respects_call_countdown_and_clears_on_disable_pause_and_end(self):
+        from services.settings import SettingsKey, settings_manager
+        from ui_qt.ui_controller import UIController
+
+        key = SettingsKey.MEETING_CHECK_IN_MINUTES
+        settings_manager.save_setting(key, 60)
+        ui = UIController()
+        try:
+            ui.on_meeting_state_changed({"active": True, "status": "active", "elapsed_s": 3600})
+            tick = ui.main_window.meeting_mode_tab._elapsed_timer.timeout.emit
+            tick()
+            card = ui._call_detection_card
+            assert card.mode == "check_in"
+            ui.on_meeting_call_end_grace_started("Zoom", 30)
+            tick()
+            assert card.mode == "call_ended"
+            assert not card.timeout_bar.isHidden()
+            assert card.stop_now_btn.text() == "Stop now"
+            ui.on_meeting_call_end_grace_cancelled("resumed")
+            tick()
+            assert card.mode == "check_in"
+            settings_manager.save_setting(key, 0)
+            tick()
+            assert card.mode == "idle"
+            settings_manager.save_setting(key, 60)
+            tick()
+            assert card.mode == "check_in"
+            ui.on_meeting_state_changed({"paused": True, "status": "paused"})
+            assert card.mode == "idle"
+            ui.on_meeting_state_changed({"paused": False, "status": "active"})
+            tick()
+            card._close_btn.click()
+            tick()
+            assert card.mode == "idle"
+
+            ui.on_meeting_state_changed({"active": False, "status": "ended"})
+            ui.on_meeting_state_changed({"active": True, "status": "active", "elapsed_s": 3600})
+            tick()
+            assert card.mode == "check_in"
+            ui.on_meeting_state_changed({"active": True, "status": "ending"})
+            tick()
+            assert card.mode == "idle"
+        finally:
+            ui.cleanup()
 
     def test_settings_call_app_rows_have_their_group_to_themselves(self):
         from PyQt6.QtWidgets import QGridLayout

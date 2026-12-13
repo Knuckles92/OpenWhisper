@@ -791,6 +791,9 @@ class SettingsKey:
     #: or ``""`` / ``"default"`` to inherit the global default.
     MEETING_CALL_DETECTION_APPS: Final = DictSetting("meeting_call_detection_apps")
     MEETING_CALL_AUTO_STOP: Final = BoolSetting("meeting_call_auto_stop", False)
+    MEETING_CHECK_IN_MINUTES: Final = IntChoiceSetting(
+        "meeting_check_in_minutes", 0, (*range(0, 241, 30), *range(300, 721, 60)), strict=True,
+    )
     MCP_ENABLED: Final = BoolSetting("mcp_enabled", False, in_table=False)
     MCP_PORT: Final = IntSetting(
         "mcp_port", MCP_DEFAULT_PORT, strict=True, valid=(1, 65535), in_table=False,
