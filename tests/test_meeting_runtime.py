@@ -90,6 +90,54 @@ def _record_launch(rt, monkeypatch):
     return launched
 
 
+@pytest.mark.parametrize("action", ["expire", "keep", "replace", "dashboard", "manual"])
+def test_call_end_countdown_tracks_only_its_recording(runtime, monkeypatch, action):
+    from meeting.call_detection import CallDetectionWatcher
+    from meeting.call_detection.adapters import NullAudioActivityAdapter
+    from ui_qt.widgets.call_detection_toast import CallDetectionCard
+
+    rt, _ = runtime
+    rt._engine = MagicMock()
+    rt._engine.is_active.return_value = True
+    monkeypatch.setitem(_RUNTIME_GLOBALS, "resolve_meeting_call_auto_stop", lambda: True)
+    monkeypatch.setattr(CallDetectionWatcher, "start", lambda self: None)
+    rt._start_call_watcher()
+    watcher = rt._call_watcher
+    watcher._adapter = NullAudioActivityAdapter()
+    card = CallDetectionCard()
+    rt.meeting_call_end_grace_started.connect(card.present_call_ended)
+    rt.meeting_call_end_grace_cancelled.connect(card.cancel_call_ended)
+    card.keep_recording_requested.connect(rt.keep_recording_after_call_end)
+    # Hold the watcher request until after any concurrent Qt action.
+    requests = []
+    rt._call_end_stop_requested.connect(requests.append)
+    try:
+        watcher.notify_meeting_started(app_id="zoom", app_label="Zoom", started_automatically=True)
+        watcher.step(now=0)
+        watcher.step(now=3)
+        assert card.mode == "call_ended"
+        if action == "dashboard":
+            rt._on_status_event({"status": "ending"})
+        elif action == "manual":
+            rt.end_meeting()
+        else:
+            watcher.step(now=33)
+            assert len(requests) == 1
+            if action == "keep":
+                card._close_btn.click()
+            elif action == "replace":
+                watcher.notify_meeting_stopped()
+                watcher.notify_meeting_started(app_id="zoom", app_label="Zoom")
+            rt._on_call_end_stop_requested(requests[0])
+        # Simulate a long transcription drain before the final ended signal.
+        for now in (34, 38, 69):
+            watcher.step(now=now)
+            assert card.mode == "idle"
+        assert rt._engine.end.call_count == int(action in {"expire", "manual"})
+    finally:
+        card.close()
+
+
 def test_off_backend_skips_speaker_model_download(runtime, monkeypatch):
     rt, _controller = runtime
     monkeypatch.setattr(

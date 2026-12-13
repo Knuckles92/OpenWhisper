@@ -6675,7 +6675,7 @@ QLabel#callDetectionTitle {
 }
 
 QLabel#callDetectionSubtitle {
-    color: @text-secondary;
+    color: @text-soft;
     font-size: 12px;
 }
 
@@ -6694,7 +6694,7 @@ QToolButton#callDetectionPrimaryBtn:hover {
 }
 
 QToolButton#callDetectionSecondaryBtn {
-    color: @text-secondary;
+    color: @text-soft;
     background-color: transparent;
     border: 1px solid @border;
     border-radius: 7px;

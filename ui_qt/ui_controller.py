@@ -2599,15 +2599,18 @@ class UIController(QObject):
 
     def on_meeting_call_end_grace_started(self, app_label: str, grace_s: int) -> None:
         """Show the call-ended auto-stop grace countdown card."""
-        self.set_meeting_status(f"{app_label} call ended — stopping in {grace_s} s")
+        self.set_meeting_status(f"{app_label} call ended — auto-stop countdown started")
         self._ensure_call_detection_card().present_call_ended(app_label, grace_s)
         self._announce_call_card(
-            f"{app_label} call ended", f"Stopping Meeting Mode in {grace_s} s"
+            f"{app_label} call ended",
+            f"Recording stops in {grace_s} seconds. Choose Keep recording in OpenWhisper to continue.",
         )
 
-    def on_meeting_call_end_grace_cancelled(self, _reason: str) -> None:
+    def on_meeting_call_end_grace_cancelled(self, reason: str) -> None:
         if self._call_detection_card is not None:
-            self._call_detection_card.cancel_call_ended()
+            self._call_detection_card.cancel_call_ended(reason)
+        if reason in {"user_kept", "resumed", "disabled"}:
+            self.set_meeting_status("Auto-stop canceled — meeting continues")
 
     def on_meeting_error(self, message: str) -> None:
         """Surface a meeting error in status and a modal warning.
