@@ -962,8 +962,8 @@ class SettingsDialog(QDialog):
         self._add_page(
             MEETING_CALLS,
             "Call detection",
-            "Detect when a call app or browser tab starts using your microphone, "
-            "and optionally stop Meeting Mode when the call ends.",
+            "Detect calls, stop recording when a call ends, or set a reminder "
+            "for long meetings.",
             self._build_meeting_calls_page,
         )
         self._add_page(

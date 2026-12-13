@@ -23,6 +23,8 @@ CONTROLS = (
     "meeting_call_policy_combo",
     "meeting_call_auto_stop_tile",
     "meeting_call_auto_stop_check",
+    "meeting_check_in_tile",
+    "meeting_check_in_combo",
     "meeting_call_apps_container",
 )
 
@@ -115,6 +117,25 @@ class MeetingCallsSection(QObject):
             "Automatic call detection",
             [self.meeting_call_policy_tile, self.meeting_call_auto_stop_tile],
         )
+
+        interval = SettingsKey.MEETING_CHECK_IN_MINUTES
+        self.meeting_check_in_combo = ElidingComboBox()
+        self.meeting_check_in_combo.setObjectName("meetingCheckInCombo")
+        for minutes in interval.choices:
+            label = {0: "Off", 30: "30 minutes", 60: "1 hour"}.get(
+                minutes, f"{minutes / 60:g} hours"
+            )
+            self.meeting_check_in_combo.addItem(label, minutes)
+        self._bindings.combo(self.meeting_check_in_combo, interval, interval.read)
+        self.meeting_check_in_tile = FieldTile(
+            "Meeting check-in",
+            "Get a reminder to keep recording or end the meeting. "
+            "Pauses don’t count. Recording continues if you don’t respond.",
+            self.meeting_check_in_combo,
+            icon=design_icon("bell-amber.svg"),
+            compact=True,
+        )
+        tile_group(layout, "All meetings", [self.meeting_check_in_tile])
 
         self.meeting_call_apps_container = QWidget()
         self._apps_layout = QVBoxLayout(self.meeting_call_apps_container)
