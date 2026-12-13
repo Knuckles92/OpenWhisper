@@ -31,11 +31,11 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-12",
+    updated="2026-12-13",
     text=(
-        "Try a plugin to change dictated text or respond to events like a meeting ending. "
-        "In Automate → Plugins (beta), paste a GitHub URL or drop a Python plugin file, "
-        "then review its code before you enable it."
+        "In Personalize, assign cleanup profiles to apps and sites or add variables to snippets. "
+        "In Meeting Mode, set recording reminders and capture annotated screenshots you can "
+        "reopen by timestamp."
     ),
 )
 

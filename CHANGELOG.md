@@ -7,17 +7,24 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.14] - 2026-12-13
+
 ### Added
 
 - **Choose cleanup profiles by app or website.** Assign apps and sites under **Settings → Personalize → Profiles**. With AI cleanup and app awareness enabled, a site takes priority over its browser. Selecting a profile in Quick Record overrides both.
 - **Insert variables in snippets.** Add dates, times, the focused app or site, and text from other saved snippets. Clipboard text requires permission for each snippet.
 - **Save annotated screenshots with meetings.** Capture a region during recording and reopen it by timestamp from **Past Meetings → Read meeting**. Images stay local and are excluded from guest dashboards and AI notes.
+- **Get a reminder during long meetings.** Choose an interval in **Settings → Meeting Mode → Call detection → Meeting check-in**. The reminder counts only recording time and lets you keep recording or end the meeting. It's off by default.
+
+### Changed
+
+- **Saved meetings now show each available action on its own row.** Use the keyboard or click anywhere on a row to open the report, copy the transcript, edit the meeting or rerun speaker identification.
+- **The call-end notification shows how long you have before recording stops.** Choose **Keep recording** or close the notification to cancel the 30-second countdown. The notification disappears as soon as you stop recording.
 
 ## [2.9.13] - 2026-12-12
 
 ### Added
 
-- **Get a reminder during long meetings.** Choose an interval in **Settings → Meeting Mode → Call detection → Meeting check-in**. The reminder counts only recording time and lets you keep recording or end the meeting. It's off by default.
 - **Transcribe dictation and files with Gemini Transcribe 1, Gemini 4 or GPT-6.3 Astra.** Choose **Cloud API** and select Google Gemini or OpenAI. Gemini Transcribe 1 uses verbatim mode. The picker marks Gemini 4 and Astra as **multimodal**. OpenWhisper sends recordings to your chosen provider after you stop recording.
 - **Optional speech segment timestamps in dictation text filters.** Before-cleanup hooks can receive segment text and start/end times from a full local faster-whisper decode, allowing pause-based formatting without AI cleanup. Timings are omitted when unavailable or after the text changes.
 - **Plugins (beta)** let you change dictated text or respond to events. In **Settings → Automate → Plugins (beta)**, paste a public GitHub URL or drop a Python file. Review the code before enabling it with your account's permissions. Check recent runs or disable all plugins to troubleshoot. The [plugin guide](docs/plugins.md) includes a [line break example](examples/plugins/separate_dictations.py) for [#199](https://github.com/Knuckles92/OpenWhisper/issues/199).
