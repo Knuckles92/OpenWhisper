@@ -1,7 +1,7 @@
 """Bounded retrieval using read-only connections, with no app startup or writes.
 
-The HTTP layer and future MCP adapters can share this store. Search v1 uses
-literal substring matching, independent of optional FTS indexes or cloud models.
+The HTTP layer and future MCP adapters can share this store. Search uses
+literal substring matching, with optional index prefilters and no cloud calls.
 """
 
 from __future__ import annotations
@@ -48,6 +48,11 @@ from services.storage.history_refs import (
     resolve_transcription_id_in_conn,
 )
 from services.storage.models import MeetingSegment, MeetingSession, TranscriptionHistory
+from services.storage.search_indexes import (
+    TRANSCRIPTION_SEARCH_FIELDS,
+    candidate_filter,
+    search_time,
+)
 
 H = TranscriptionHistory.__table__
 M = MeetingSession.__table__
@@ -81,13 +86,20 @@ def _columns(table, model):
     return [table.c[name] for name in model.model_fields if name in table.c]
 
 
-def _time(column):
-    # SQLite normalizes offsets; legacy naive timestamps are interpreted as UTC.
-    return func.coalesce(func.julianday(column), 0.0)
-
-
 def _match(column, query):
     return column.icontains(query, autoescape=True)
+
+
+def _transcription_match(conn, query):
+    match = and_(
+        candidate_filter(conn, H, query),
+        or_(*(_match(H.c[field], query) for field in TRANSCRIPTION_SEARCH_FIELDS)),
+    )
+    if parse_transcription_ref(query) is not None:
+        matched_id = resolve_transcription_id_in_conn(conn, H, query, include_remote=False)
+        if matched_id is not None:
+            return or_(match, H.c.id == matched_id)
+    return match
 
 
 def _excerpt(column, query):
@@ -104,9 +116,9 @@ def _filters(table, timestamp, include_remote=False, since=None, before=None, or
     if origin_device_id is not None:
         clauses.append(table.c.origin_device_id == origin_device_id)
     if since is not None:
-        clauses.append(_time(timestamp) >= func.julianday(since))
+        clauses.append(search_time(timestamp) >= func.julianday(since))
     if before is not None:
-        clauses.append(_time(timestamp) < func.julianday(before))
+        clauses.append(search_time(timestamp) < func.julianday(before))
     return clauses
 
 
@@ -147,14 +159,14 @@ def _cursor_keys(cursor, valid_fingerprints, key_count):
     return values
 
 
-def _after(query, keys, descending, values):
+def _after(columns, keys, descending, values):
     """Rows that sort after ``values`` in the order ``keys`` and ``descending`` give."""
     terms = []
     for i, (name, desc) in enumerate(zip(keys, descending, strict=True)):
-        column = query.c[name]
+        column = columns[name]
         comparison = column < values[i] if desc else column > values[i]
         terms.append(
-            and_(*(query.c[keys[j]] == values[j] for j in range(i)), comparison)
+            and_(*(columns[keys[j]] == values[j] for j in range(i)), comparison)
         )
     return or_(*terms)
 
@@ -226,14 +238,20 @@ class HistoryStore:
         valid_fingerprints = {fingerprint} | {
             _fingerprint(previous) for previous in compatible_scopes
         }
-        query = statement.subquery()
-        statement = select(query)
+        # SQLite can merge ordered UNION ALL branches and stop at the page
+        # limit. Wrapping the union in a subquery first materializes every hit.
+        parts = statement if isinstance(statement, list) else [statement]
         if cursor:
             values = _cursor_keys(cursor, valid_fingerprints, len(keys))
-            statement = statement.where(_after(query, keys, descending, values))
+            parts = [
+                part.where(_after(part.selected_columns, keys, descending, values))
+                for part in parts
+            ]
+        statement = union_all(*parts) if len(parts) > 1 else parts[0]
+        columns = statement.selected_columns
         statement = statement.order_by(
             *(
-                query.c[name].desc() if desc else query.c[name].asc()
+                columns[name].desc() if desc else columns[name].asc()
                 for name, desc in zip(keys, descending, strict=True)
             )
         ).limit(limit + 1)
@@ -290,22 +308,12 @@ class HistoryStore:
             H.c.ref_prefix,
             H.c.record_number,
             func.substr(H.c.text, 1, 320).label("preview"),
-            _time(H.c.timestamp).label("sort_time"),
+            search_time(H.c.timestamp).label("sort_time"),
         )
         statement = statement.where(*_filters(H, H.c.timestamp, **filters))
         if q:
-            clauses = [
-                _match(H.c[field], q)
-                for field in ("text", "raw_text", "source_name", "title")
-            ]
-            if parse_transcription_ref(q) is not None:
-                with self.engine.connect() as conn:
-                    matched_id = resolve_transcription_id_in_conn(
-                        conn, H, q, include_remote=False
-                    )
-                if matched_id is not None:
-                    clauses.append(H.c.id == matched_id)
-            statement = statement.where(or_(*clauses))
+            with self.engine.connect() as conn:
+                statement = statement.where(_transcription_match(conn, q))
         return self._page(
             statement,
             TranscriptionSummary,
@@ -446,7 +454,7 @@ class HistoryStore:
         statement = select(
             *_columns(M, Meeting),
             M.c.meeting_number,
-            _time(M.c.started_at).label("sort_time"),
+            search_time(M.c.started_at).label("sort_time"),
         )
         statement = statement.where(*_filters(M, M.c.started_at, **filters))
         if q:
@@ -622,28 +630,18 @@ class HistoryStore:
             raise InvalidQuery("q must contain between 1 and 500 characters.")
         if kind not in {"all", "transcription", "meeting"}:
             raise InvalidQuery("Unknown search kind.")
-        matched_tid = None
         matched_mid = None
-        want_t_ref = kind in {"all", "transcription"} and parse_transcription_ref(q) is not None
-        want_m_ref = kind in {"all", "meeting"} and parse_meeting_ref(q) is not None
-        if want_t_ref or want_m_ref:
-            with self.engine.connect() as conn:
-                if want_t_ref:
-                    matched_tid = resolve_transcription_id_in_conn(
-                        conn, H, q, include_remote=False
-                    )
-                if want_m_ref:
+        with self.engine.connect() as conn:
+            if kind in {"all", "transcription"}:
+                t_where = _transcription_match(conn, q)
+            if kind in {"all", "meeting"}:
+                segment_candidates = candidate_filter(conn, S, q)
+                if parse_meeting_ref(q) is not None:
                     matched_mid = resolve_meeting_id_in_conn(
                         conn, M, q, include_remote=False
                     )
         statements = []
         if kind in {"all", "transcription"}:
-            t_where = [
-                _match(H.c[name], q)
-                for name in ("text", "raw_text", "source_name", "title")
-            ]
-            if matched_tid is not None:
-                t_where.append(H.c.id == matched_tid)
             field = case(
                 (_match(H.c.text, q), literal("text")),
                 (_match(H.c.raw_text, q), literal("raw_text")),
@@ -672,9 +670,9 @@ class HistoryStore:
                     literal(None).label("start_s"),
                     literal(None).label("end_s"),
                     H.c.origin_device_id,
-                    _time(H.c.timestamp).label("sort_time"),
+                    search_time(H.c.timestamp).label("sort_time"),
                 ).where(
-                    or_(*t_where),
+                    t_where,
                     *_filters(H, H.c.timestamp, **filters),
                 )
             )
@@ -702,7 +700,7 @@ class HistoryStore:
                     literal(None).label("start_s"),
                     literal(None).label("end_s"),
                     M.c.origin_device_id,
-                    _time(M.c.started_at).label("sort_time"),
+                    search_time(M.c.started_at).label("sort_time"),
                 ).where(or_(*m_where), *_filters(M, M.c.started_at, **filters))
             )
             statements.append(
@@ -717,10 +715,14 @@ class HistoryStore:
                     S.c.start_s,
                     S.c.end_s,
                     M.c.origin_device_id,
-                    _time(M.c.started_at).label("sort_time"),
+                    search_time(M.c.started_at).label("sort_time"),
                 )
                 .select_from(S.join(M))
-                .where(_match(S.c.text, q), *_filters(M, M.c.started_at, **filters))
+                .where(
+                    segment_candidates,
+                    _match(S.c.text, q),
+                    *_filters(M, M.c.started_at, **filters),
+                )
             )
 
         def enrich_search_rows(conn, rows: list[dict]) -> list[dict]:
@@ -799,7 +801,7 @@ class HistoryStore:
             return row
 
         return self._page(
-            union_all(*statements),
+            statements,
             SearchHit,
             scope=["search", q, kind, filters],
             keys=["sort_time", "kind", "id"],

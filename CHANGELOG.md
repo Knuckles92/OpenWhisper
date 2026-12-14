@@ -11,6 +11,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 - **Past Meetings opens faster for large archives.** OpenWhisper now looks up the first nonblank line of each meeting without sorting the entire transcript.
 - **Large upload queues stay more responsive.** When a file starts or finishes, OpenWhisper refreshes just that row.
+- **Agents can search long histories faster.** Partial words and punctuation still match literally. Building the local search indexes takes extra disk space and can slow the first launch after updating.
 
 ## [2.9.14] - 2026-12-13
 
