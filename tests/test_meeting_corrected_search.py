@@ -141,3 +141,19 @@ def test_external_context_and_citation_verifier_project_raw_evidence_exactly_onc
         assert_evidence("Maya owns release.")
     finally:
         verifier.shutdown()
+
+
+def test_corrected_index_spans_multiple_batches_with_stable_rowids(repo):
+    mid = make_meeting(repo)
+    repo.add_segments([
+        make_segment(mid, f"sg_{index:04d}", start=index, end=index+1,
+                     text="Myra owns launch" if index in (0, 256, 519) else "Unchanged")
+        for index in range(520)
+    ])
+    store = _store(repo, mid)
+    seq = _correct(store)
+    hits = repo.search_transcripts("Maya")
+    assert [hit["segment_id"] for hit in hits] == ["sg_0000", "sg_0256", "sg_0519"]
+    assert all(hit["matched_field"] == "corrected_text" for hit in hits)
+    assert store.undo(seq, "host")[0].ok
+    assert not repo.search_transcripts("Maya")
