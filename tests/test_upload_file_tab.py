@@ -35,6 +35,7 @@ from ui_qt.widgets.upload_file_tab import (
     DropZoneWidget,
     FileInfoCard,
     UploadFileTab,
+    UploadQueueRow,
     _audio_paths_from_mime,
 )
 from ui_qt.widgets.transcription_tab_base import TranscriptionTabBase
@@ -753,11 +754,14 @@ class TestUploadFileTab:
         with patch("ui_qt.widgets.upload_file_tab._run_in_thread"):
             tab._on_files_selected(paths, 0)
 
+        queue = tab.file_info_card.queue
         token = tab._preview_token
         tab._on_preview_ready(token, paths[1], _preview(file_name="b.wav", duration_seconds=120.0))
-        tab._on_preview_ready(token, paths[0], _preview(file_name="a.wav", duration_seconds=60.0))
+        first_ready = queue.row_for(paths[1])
+        with patch.object(first_ready, "set_preview", wraps=first_ready.set_preview) as refresh:
+            tab._on_preview_ready(token, paths[0], _preview(file_name="a.wav", duration_seconds=60.0))
+            refresh.assert_not_called()
 
-        queue = tab.file_info_card.queue
         assert queue.row_for(paths[0]).duration_chip.text() == "1m 0s"
         assert queue.row_for(paths[1]).duration_chip.text() == "2m 0s"
         assert [row.name_label.text() for row in queue.rows()] == ["a.wav", "b.wav"]
@@ -1013,6 +1017,34 @@ class TestUploadFileTab:
 
         tab.set_batch_item_finished(2, False)
         assert queue.rows()[1].state == "failed"
+
+    def test_batch_events_only_visit_the_changed_row_after_reorder(self, tmp_path, monkeypatch):
+        tab, paths = self._tab_with_files(tmp_path, names=("a.wav", "b.wav", "c.wav"))
+        queue = tab.file_info_card.queue
+        queue.row_for(paths[0]).down_btn.click()
+        tab._on_transcribe()
+        visits = []
+        set_state = UploadQueueRow.set_state
+
+        def track(row, state):
+            visits.append((row.path, state))
+            set_state(row, state)
+
+        monkeypatch.setattr(UploadQueueRow, "set_state", track)
+        tab.set_batch_progress(1, 3, "b.wav")
+        tab.set_batch_item_finished(1, True, "  Finished B  ")
+        tab.set_batch_progress(2, 3, "a.wav")
+        tab.set_batch_item_finished(2, False, "Ignore failed output")
+        tab.set_batch_progress(3, 3, "c.wav")
+        tab.show_job_error("Error: Transcription canceled")
+        tab.set_batch_item_finished(3, True, "Ignore late result")
+
+        assert visits == [
+            (paths[1], "active"), (paths[1], "done"),
+            (paths[0], "active"), (paths[0], "failed"),
+            (paths[2], "active"), (paths[2], "stopped"),
+        ]
+        assert [row.transcript for row in queue.rows()] == ["Finished B", "", ""]
 
     def test_finished_files_get_their_own_copy_button(self, tmp_path):
         tab, paths = self._tab_with_files(tmp_path)

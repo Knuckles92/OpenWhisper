@@ -642,19 +642,26 @@ class UploadQueueWidget(QWidget):
         keys = [item.key for item in items]
         if keys != self._order:
             self._rebuild(items)
-        for index, item in enumerate(items):
-            row = self._rows[item.key]
-            if item.error:
-                row.set_error(item.error)
-            elif item.preview is None:
-                row.set_loading()
-            else:
-                row.set_preview(item.preview)
-                row.set_state(item.state)
-            row.set_transcript(item.transcript)
-            row.set_position(index, len(items))
         count = len(items)
+        for index, item in enumerate(items):
+            self.render_item(item)
+            self._rows[keys[index]].set_position(index, count)
         self.title_label.setText(f"{count} file{'s' if count != 1 else ''}")
+
+    def render_item(self, item: QueueItem, *, progress_only: bool = False) -> None:
+        """Refresh one file without walking the queue or changing its order."""
+        row = self._rows.get(item.key)
+        if row is None:
+            return
+        if item.error:
+            row.set_error(item.error)
+        elif item.preview is None:
+            row.set_loading()
+        else:
+            if not progress_only:
+                row.set_preview(item.preview)
+            row.set_state(item.state)
+        row.set_transcript(item.transcript)
 
     def set_note(self, text: str, warn: bool = False) -> None:
         self.note_label.setText(f"·  {text}" if text else "")
@@ -1135,8 +1142,9 @@ class FileUploadMixin:
             return
         index = position - 1
         if 0 <= index < len(self._items):
-            self._items[index].state = "active"
-            self.file_info_card.queue.render(self._items)
+            item = self._items[index]
+            item.state = "active"
+            self.file_info_card.queue.render_item(item, progress_only=True)
         self.file_info_card.progress.set_batch_position(position, total, source_name)
 
     def set_batch_item_finished(
@@ -1150,7 +1158,7 @@ class FileUploadMixin:
             item = self._items[index]
             item.state = "done" if success else "failed"
             item.transcript = (transcript or "").strip() if success else ""
-            self.file_info_card.queue.render(self._items)
+            self.file_info_card.queue.render_item(item, progress_only=True)
 
     # Queue management
 
@@ -1250,7 +1258,11 @@ class FileUploadMixin:
             item.preview = None
             item.error = message
             item.state = "failed"
-        self._render()
+        if len(self._items) == 1:
+            self._render()
+        else:
+            self.file_info_card.queue.render_item(item)
+            self._refresh_ready()
         # The engine may have changed while this file was being read.
         self._refresh_chunk_estimates()
 
@@ -1497,13 +1509,10 @@ class FileUploadMixin:
         else:
             outcome = "failed"
         self._stop_requested = False
-        changed = False
         for item in self._items:
             if item.state == "active":
                 item.state = outcome
-                changed = True
-        if changed:
-            self.file_info_card.queue.render(self._items)
+                self.file_info_card.queue.render_item(item, progress_only=True)
 
     def _finish_upload_transcript(self, text: str) -> None:
         stripped = (text or "").strip()
