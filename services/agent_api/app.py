@@ -263,7 +263,7 @@ def _register_meeting_routes(app: FastAPI, store: FederatedHistory) -> None:
         start_s: Annotated[float | None, Query(ge=0, allow_inf_nan=False)] = None,
         end_s: Annotated[float | None, Query(ge=0, allow_inf_nan=False)] = None,
     ):
-        """Segments in time order, with optional inclusive start/exclusive end."""
+        """Original and corrected speech in time order, with inclusive start and exclusive end."""
         if start_s is not None and end_s is not None and start_s >= end_s:
             raise InvalidQuery("start_s must be less than end_s.")
         return store.segments(
@@ -282,6 +282,7 @@ def _register_meeting_routes(app: FastAPI, store: FederatedHistory) -> None:
         operation_id="get_meeting_segment",
     )
     def segment(meeting_id: str, segment_id: str, include_remote: bool = False, device_id: str | None = None):
+        """Read original text, corrected_text and the meeting revision used to apply corrections."""
         return store.segment(meeting_id, segment_id, include_remote=include_remote, device_id=device_id)
 
     @app.get(
@@ -305,5 +306,9 @@ def _register_search_routes(app: FastAPI, store: FederatedHistory) -> None:
         limit: Limit = 20,
         cursor: Cursor = None,
     ):
-        """Literal search over dictations, meeting titles and transcript segments."""
+        """Literal search of dictations, meeting titles and both original and corrected speech.
+
+        Each segment appears once. If both versions match and the wording differs,
+        matched_field is corrected_text and the excerpt uses that text.
+        """
         return store.search(q, kind=kind, limit=limit, cursor=cursor, **filters)

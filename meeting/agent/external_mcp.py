@@ -30,8 +30,10 @@ from meeting.agent.tool_policy import (
     ToolScope,
     apply_patch_ops,
 )
+from meeting.corrections import rules_from_state, segment_for_snapshot
 from meeting.interfaces import AgentResult, OpResult
 from meeting.reinsight import StoreToolHost
+from meeting.state.action_items import card_data_for_agent
 from meeting.state.patches import (
     MAX_EVIDENCE_REFS,
     MAX_OPEN_QUESTIONS,
@@ -237,34 +239,6 @@ def apply_external_agent_ops(
     return apply_patch_ops(host, _normalize_external_ops(ops, repository, meeting_id), scope)
 
 
-def _corrected_segments(snapshot: Dict[str, Any], raw_segments: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Apply human scoped/term corrections for agent reading without mutating rows."""
-    if not raw_segments:
-        return []
-    try:
-        from meeting.corrections import (
-            correct_segment_text,
-            occurrence_rules,
-            term_rules,
-        )
-
-        rules = term_rules(snapshot)
-        scoped = occurrence_rules(snapshot)
-        if not rules and not scoped:
-            return [dict(seg) for seg in raw_segments if isinstance(seg, dict)]
-        projected = []
-        for seg in raw_segments:
-            if not isinstance(seg, dict):
-                continue
-            row = dict(seg)
-            sid = str(row.get("id") or "")
-            row["text"] = correct_segment_text(str(row.get("text") or ""), sid, rules, scoped)
-            projected.append(row)
-        return projected
-    except Exception:
-        return [dict(seg) for seg in raw_segments if isinstance(seg, dict)]
-
-
 def _compact_dashboard(snapshot: Dict[str, Any]) -> Dict[str, Any]:
     """Build a structured, token-efficient dashboard view for external agents."""
     raw_cards = snapshot.get("cards") or {}
@@ -293,7 +267,7 @@ def _compact_dashboard(snapshot: Dict[str, Any]) -> Dict[str, Any]:
                 "evidence": list(item.get("evidence") or []),
             }
             if item.get("data"):
-                entry["data"] = dict(item["data"])
+                entry["data"] = card_data_for_agent(key, item["data"])
             if item.get("citation_check"):
                 entry["citation_check"] = dict(item["citation_check"])
             active_items.append(entry)
@@ -376,7 +350,8 @@ def build_intelligence_context(
     external_status: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Assemble one bounded, single-round-trip context bundle for an external agent."""
-    segments = _corrected_segments(snapshot, raw_segments)
+    rules = rules_from_state(snapshot)
+    segments = [seg for seg in raw_segments if isinstance(seg, dict)]
     segments.sort(key=lambda seg: (float(seg.get("start_s") or 0.0), str(seg.get("id") or "")))
     participants = snapshot.get("participants") or {}
 
@@ -413,14 +388,17 @@ def build_intelligence_context(
         else (since_segment_id if not cursor_reset else (str(segments[-1].get("id") or "") if segments else None))
     )
 
+    def compact(rows):
+        return [_compact_segment(segment_for_snapshot(seg, rules), participants) for seg in rows]
+
     return {
         "meeting_id": snapshot.get("meeting_id"),
         "elapsed_s": round(float(elapsed_s or 0.0), 1),
         "dashboard": _compact_dashboard(snapshot),
         "transcript": {
             "total_segments": len(segments),
-            "new_segments": [_compact_segment(seg, participants) for seg in page],
-            "recent_context": [_compact_segment(seg, participants) for seg in prior],
+            "new_segments": compact(page),
+            "recent_context": compact(prior),
             "has_more": has_more,
             "last_segment_id": last_segment_id,
             "cursor_reset": cursor_reset,

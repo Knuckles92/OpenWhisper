@@ -482,6 +482,24 @@ def test_meeting_status_and_dashboard_state_expose_live_and_job_progress(tmp_pat
     assert old_dash["jobs"]["finalization"]["status"] == "failed"
 
 
+def test_live_action_deadlines_use_one_field_without_rewriting_the_snapshot(tmp_path):
+    controller, _db, _repo, engine, _bg_engine = _make_controller(tmp_path)
+    data = {"owner_participant_id": "p_me", "deadline": "Friday", "due_date": "Monday"}
+    added = app_control_ext.manage_meeting_card_item(
+        controller, action="add", card="action_items", text="Send checklist", data=data
+    )
+    expected = {"owner_participant_id": "p_me", "due_date": "Friday"}
+    assert added["item"]["data"] == expected
+    dashboard = app_control_ext.get_meeting_dashboard_state(controller)
+    assert dashboard["state"]["cards"]["action_items"][0]["data"] == expected
+    assert engine.store.snapshot()["cards"]["action_items"][0]["data"] == data
+
+    updated = app_control_ext.manage_meeting_card_item(
+        controller, action="update", item_id=added["item_id"], data={"deadline": None}
+    )
+    assert updated["item"]["data"] == {"due_date": None}
+
+
 def test_live_meeting_interactive_edits_and_undo(tmp_path, monkeypatch):
     controller, _db, repo, live_engine, _bg_engine = _make_controller(tmp_path)
     mem = InMemorySettings()

@@ -1,15 +1,10 @@
 import { sortedCardItems } from '../../state';
-import { clock, deriveSignalStandfirst, itemTime, ownerId } from '../../report';
+import { clock, deriveSignalStandfirst, itemDeadline, itemTime, ownerId } from '../../report';
 import type { CardItem, MeetingStateDoc, Question, Segment } from '../../types';
 
 /** Items that still count: not removed by a person or the agent. */
 export function keptItems(items: CardItem[] | undefined): CardItem[] {
   return sortedCardItems((items ?? []).filter((item) => item.status !== 'removed'));
-}
-
-export function itemDeadline(item: CardItem): string {
-  const raw = item.data.deadline || item.data.due_date;
-  return typeof raw === 'string' ? raw.trim() : '';
 }
 
 /** Who owns an item: the linked participant, else a free-text owner, else nobody. */

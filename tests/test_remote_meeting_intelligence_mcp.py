@@ -90,6 +90,7 @@ class _FakeClientAppControl:
             "meeting_id": self.meeting_id,
             "state": {
                 "title": "Remote Sync",
+                "cards": {"action_items": [{"data": {"deadline": "Friday"}}]},
                 "live_highlights": [{"id": "pulse_1_decision", "segment_id": "sg_1"}],
             },
         }
@@ -111,7 +112,7 @@ class _FakeClientAppControl:
             "dashboard": {
                 "title": "Remote Sync",
                 "live_highlights": [],
-                "cards": {"decisions": []},
+                "cards": {"decisions": [], "action_items": [{"data": {"deadline": "Friday"}}]},
             },
             "transcript": {
                 "new_segments": [
@@ -346,6 +347,7 @@ def test_remote_meeting_discovery_context_and_intelligence_writes(paired_meeting
                 ).structured_content
                 assert dash["meeting_id"] == "m_e45801528f5d"
                 assert dash["state"]["title"] == "Remote Sync"
+                assert dash["state"]["cards"]["action_items"][0]["data"] == {"due_date": "Friday"}
 
                 ctx = (
                     await mcp.call_tool(
@@ -355,6 +357,7 @@ def test_remote_meeting_discovery_context_and_intelligence_writes(paired_meeting
                 assert ctx["meeting_id"] == "m_e45801528f5d"
                 assert ctx["device_id"] == env.device_id
                 assert ctx["transcript"]["new_segments"][0]["id"] == "sg_1"
+                assert ctx["dashboard"]["cards"]["action_items"][0]["data"] == {"due_date": "Friday"}
 
                 # 5. Host permission off -> remote patch_meeting_state blocked
                 denied_host = await mcp.call_tool(

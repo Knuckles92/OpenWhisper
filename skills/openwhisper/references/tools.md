@@ -26,6 +26,16 @@ text, or returns raw audio files.
 | `list_annotations` | Browse annotated records filtered by `record_kind`, `tag`, `external_system`, or `q` |
 | `list_tags` | List all tags currently used on saved records with counts |
 
+For saved links, keep canonical IDs and the source device. Within a database,
+deleted local R, U and M references remain reserved. If a lookup fails, report
+the missing record. Do not substitute a newer one.
+
+For meeting evidence, search matches either wording. Check `matched_field`
+and resolve the segment. Use `corrected_text` when available, preserve `text`
+for the original wording and check `is_corrected` and `state_seq` before
+reusing a quote. Action items use `data.due_date` for agreed deadlines.
+Preserve relative wording and leave missing dates unset.
+
 ### Multi-Computer Parameters
 - `include_remote=true`: include copies stored on this host for paired computers.
 - `include_clients=true`: also query online paired clients that opted into history sharing.

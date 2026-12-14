@@ -24,6 +24,7 @@ from meeting.export.transcript_txt import (
     transcript_lines,
 )
 from meeting.highlights import PULSE_LABELS
+from meeting.state.action_items import action_due_date
 from meeting.time_utils import as_local_time, meeting_duration_s, parse_meeting_time
 
 logger = logging.getLogger(__name__)
@@ -288,9 +289,8 @@ def _action_item_lines(items: List[Dict[str, Any]],
     for item in items:
         text = item["text"].strip()
         data = item.get("data") or {}
-        deadline = data.get("deadline") or data.get("due_date")
-        if isinstance(deadline, str) and deadline.strip():
-            text += f" — Due: {deadline.strip()}"
+        if deadline := action_due_date(data):
+            text += f" — Due: {deadline}"
         owner_id = data.get("owner_participant_id")
         # item["data"] contents come straight from the model and are only
         # validated to be a dict, so an unhashable value here would abort the

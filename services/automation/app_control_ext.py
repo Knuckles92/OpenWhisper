@@ -19,6 +19,7 @@ from meeting.refs import (
     meeting_display_title_fallback,
     parse_meeting_ref,
 )
+from meeting.state.action_items import card_data_for_agent, dashboard_for_agent
 from services.automation.control import BUSY, NOT_FOUND, REFUSED, UNAVAILABLE, ControlError
 from services.settings import SettingsKey, settings_manager
 
@@ -586,7 +587,7 @@ def get_meeting_dashboard_state(
                 "is_live": bool(runtime.is_active),
                 "finalizing": bool(runtime.is_finalizing),
                 "elapsed_s": elapsed_s,
-                "state": snap,
+                "state": dashboard_for_agent(snap),
                 "jobs": {
                     "scheduler": _scheduler_job_status(engine),
                     "external_agent": _external_agent_status(engine),
@@ -611,7 +612,7 @@ def get_meeting_dashboard_state(
                 "is_live": False,
                 "finalizing": True,
                 "elapsed_s": 0.0,
-                "state": snap,
+                "state": dashboard_for_agent(snap),
                 "jobs": {
                     "scheduler": None,
                     "external_agent": _external_agent_status(bg_engine),
@@ -646,7 +647,7 @@ def get_meeting_dashboard_state(
         "is_live": False,
         "finalizing": False,
         "elapsed_s": 0.0,
-        "state": snap,
+        "state": dashboard_for_agent(snap),
         "jobs": {
             "scheduler": None,
             "finalization": _finalization_payload(fin),
@@ -771,13 +772,16 @@ def manage_meeting_card_item(
         )
 
     res = _apply_live_op(engine, op)
+    item = (res.effect or {}).get("item") if isinstance(res.effect, Mapping) else None
+    if item and isinstance(item.get("data"), dict):
+        item = {**item, "data": card_data_for_agent(item.get("card", ""), item["data"])}
     return {
         "ok": True,
         "meeting_id": str(getattr(engine, "meeting_id", "") or ""),
         "action": act,
         "seq": res.seq,
         "item_id": res.target_id,
-        "item": (res.effect or {}).get("item") if isinstance(res.effect, Mapping) else None,
+        "item": item,
     }
 
 

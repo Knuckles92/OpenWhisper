@@ -12,18 +12,21 @@ import logging
 import os
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from sqlalchemy import case, func, or_, select, text as sql_text
+from sqlalchemy import case, func, or_, text as sql_text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import object_session
 from meeting.corrections import (StaleCorrectionSelection, correct_segment_text,
-                                 correct_text, occurrence_rules, segment_fingerprint,
+                                 correct_text, rules_from_state, segment_fingerprint,
                                  term_rules)
 
 from meeting.interfaces import OpResult, SavedMeetingChanged, SavedMeetingRevision, TranscriptSegment
+from meeting.persist.corrections import (
+    corrected_segment_sql, load_correction_rules, transcript_previews,
+)
+from meeting.persist.search import display_hit, full_text_hits
 from meeting.refs import (
     format_meeting_ref,
-    load_local_meeting_numbers,
     parse_meeting_ref,
     resolve_meeting_id_in_conn,
 )
@@ -112,7 +115,7 @@ def _segment_to_dict(row: MeetingSegment) -> Dict[str, Any]:
         if row.meeting_id not in cache:
             meeting = session.get(MeetingSession, row.meeting_id)
             state = (parse_state_json(meeting.state_json) or {}) if meeting else {}
-            cache[row.meeting_id] = (term_rules(state), occurrence_rules(state))
+            cache[row.meeting_id] = rules_from_state(state)
         rules, scoped = cache[row.meeting_id]
     return {
         "id": row.id, "meeting_id": row.meeting_id, "chunk_id": row.chunk_id,
@@ -289,7 +292,7 @@ def _remap_card_evidence(
             item["citation_check"] = {}
 
 
-def _search_filter(session: Any, sessions: Any, needle: str) -> Any:
+def _search_filter(session: Any, sessions: Any, needle: str, corrected: Any) -> Any:
     """Match ``needle`` literally against meeting metadata, state and transcript."""
     escaped = (
         needle.replace("\\", "\\\\")
@@ -299,14 +302,29 @@ def _search_filter(session: Any, sessions: Any, needle: str) -> Any:
     pattern = f"%{escaped}%"
     transcript_matches = session.query(
         MeetingSegment.meeting_id
-    ).filter(
-        MeetingSegment.text.ilike(pattern, escape="\\")
-    ).distinct()
+    ).filter(or_(
+        MeetingSegment.text.ilike(pattern, escape="\\"),
+        corrected.ilike(pattern, escape="\\"),
+    )).distinct()
+    # Undo leaves a tombstone in the snapshot. Search visible notes separately
+    # so an old replacement or a suspended occurrence cannot resurrect a hit.
+    state = MeetingSession.state_json
+    valid = case((func.json_valid(state), state), else_="{}")
+    notes = func.json_each(valid, "$.cards.user_notes").table_valued("value", "type")
+    note = case((notes.c.type == "object", notes.c.value), else_="{}")
+    note_match = session.query(notes.c.value).filter(
+        func.coalesce(func.json_extract(note, "$.status"), "") != "removed",
+        func.coalesce(func.json_extract(note, "$.data.kind"), "").not_in(
+            ("term_correction", "occurrence_correction")
+        ),
+        note.ilike(pattern, escape="\\"),
+    ).correlate(MeetingSession).exists()
     clauses = [
         MeetingSession.title.ilike(pattern, escape="\\"),
         MeetingSession.started_at.ilike(pattern, escape="\\"),
         MeetingSession.status.ilike(pattern, escape="\\"),
-        MeetingSession.state_json.ilike(pattern, escape="\\"),
+        func.json_remove(valid, "$.cards.user_notes").ilike(pattern, escape="\\"),
+        note_match,
         MeetingSession.id.in_(transcript_matches),
     ]
     ref_num = parse_meeting_ref(needle)
@@ -328,15 +346,19 @@ def _origin_filter(sessions: Any, origin: Any) -> Any:
 
 
 def _content_aggregates(
-    session: Any, meeting_ids: List[str],
+    session: Any, meetings: Sequence[MeetingSession],
 ) -> Tuple[Dict[str, Tuple[int, bool]], Dict[str, int], Dict[str, str]]:
     """Per meeting: (audio chunk count, has loopback), transcript count, first line."""
+    states = {
+        row.id: parse_state_json(row.state_json) if "_correction" in (row.state_json or "") else None
+        for row in meetings
+    }
     audio_rows = session.query(
         MeetingAudioChunk.meeting_id,
         func.count(MeetingAudioChunk.id),
         func.max(case((MeetingAudioChunk.channel == "loopback", 1), else_=0)),
     ).filter(
-        MeetingAudioChunk.meeting_id.in_(meeting_ids),
+        MeetingAudioChunk.meeting_id.in_(list(states)),
         MeetingAudioChunk.duration_s > 0.0,
     ).group_by(MeetingAudioChunk.meeting_id).all()
     audio_by_meeting = {
@@ -344,33 +366,7 @@ def _content_aggregates(
         for meeting_id, count, has_loopback in audio_rows
     }
 
-    transcript_rows = session.query(
-        MeetingSegment.meeting_id,
-        func.count(MeetingSegment.id),
-    ).filter(
-        MeetingSegment.meeting_id.in_(meeting_ids),
-        func.trim(MeetingSegment.text) != "",
-    ).group_by(MeetingSegment.meeting_id).all()
-    transcript_count = {
-        meeting_id: int(count or 0)
-        for meeting_id, count in transcript_rows
-    }
-
-    # One statement for the page. SQLite can stop at the earliest nonblank
-    # timestamp per meeting via idx_msegments_time, breaking ties by segment ID.
-    first_line = select(MeetingSegment.text).where(
-        MeetingSegment.meeting_id == MeetingSession.id,
-        func.trim(MeetingSegment.text) != "",
-    ).order_by(
-        MeetingSegment.start_s, MeetingSegment.id,
-    ).limit(1).scalar_subquery()
-    preview_by_meeting = {
-        meeting_id: text
-        for meeting_id, text in session.query(
-            MeetingSession.id, first_line
-        ).filter(MeetingSession.id.in_(meeting_ids)).all()
-        if text is not None
-    }
+    transcript_count, preview_by_meeting = transcript_previews(session.connection(), states, lines=1)
     return audio_by_meeting, transcript_count, preview_by_meeting
 
 
@@ -678,17 +674,11 @@ class SqlMeetingRepository:
 
     def create_meeting(self, **fields) -> None:
         with self._db.get_session() as session:
-            if fields.get("origin_device_id") is None and fields.get("meeting_number") is None:
-                max_num = session.query(func.max(MeetingSession.meeting_number)).filter(
-                    MeetingSession.origin_device_id.is_(None)
-                ).scalar() or 0
-                local_count = session.query(func.count(MeetingSession.id)).filter(
-                    MeetingSession.origin_device_id.is_(None)
-                ).scalar() or 0
-                fields = {**fields, "meeting_number": max(int(max_num), int(local_count)) + 1}
             session.add(MeetingSession(**fields))
 
     def update_meeting(self, meeting_id: str, **fields) -> None:
+        if "meeting_number" in fields:
+            raise ValueError("A meeting reference cannot be changed")
         with self._db.get_session() as session:
             row = session.get(MeetingSession, meeting_id)
             if row is None:
@@ -730,14 +720,7 @@ class SqlMeetingRepository:
             row = session.get(MeetingSession, meeting_id)
             if not row:
                 return None
-            result = _session_to_dict(row)
-            if row.origin_device_id is None and row.meeting_number is None:
-                num = load_local_meeting_numbers(
-                    session.connection(), MeetingSession.__table__
-                ).get(row.id)
-                result["meeting_number"] = num
-                result["ref"] = format_meeting_ref(num)
-            return result
+            return _session_to_dict(row)
 
     def resolve_meeting_id(
         self, ref: str, *, include_remote: bool = False
@@ -777,7 +760,7 @@ class SqlMeetingRepository:
         The Qt history sidebar previously loaded every full session snapshot,
         then issued separate chunk and segment queries for every row. This
         query keeps the page bounded and derives all card capabilities in
-        three aggregate reads. ``origin`` limits it to one paired computer's
+        batched aggregate reads. ``origin`` limits it to one paired computer's
         meetings stored here, or with None to this computer's own.
         ``started_from``/``started_before`` bound the stored ``started_at``
         string, as the History calendar does for one month.
@@ -785,6 +768,11 @@ class SqlMeetingRepository:
         page_limit = max(1, min(int(limit), 501))
         needle = str(query or "").strip()
         with self._db.get_session() as session:
+            # Use the same SQLite snapshot for correction rules, matching
+            # segments and previews, even if a user undoes a correction.
+            conn = session.connection()
+            if not conn.connection.driver_connection.in_transaction:
+                conn.exec_driver_sql("BEGIN")
             sessions = session.query(MeetingSession)
             if not include_running:
                 sessions = sessions.filter(
@@ -807,29 +795,22 @@ class SqlMeetingRepository:
             if started_before:
                 sessions = sessions.filter(MeetingSession.started_at < started_before)
             sessions = _origin_filter(sessions, origin)
-            if needle:
-                sessions = _search_filter(session, sessions, needle)
-            rows = sessions.order_by(
+            sessions = sessions.order_by(
                 MeetingSession.started_at.desc(),
                 MeetingSession.id.desc(),
-            ).limit(page_limit).all()
-            meeting_ids = [row.id for row in rows]
-            if not meeting_ids:
+            )
+            if needle:
+                filters = (sessions.whereclause,) if sessions.whereclause is not None else ()
+                rules = load_correction_rules(conn, *filters)
+                with corrected_segment_sql(conn, rules) as corrected:
+                    rows = _search_filter(session, sessions, needle, corrected).limit(page_limit).all()
+            else:
+                rows = sessions.limit(page_limit).all()
+            if not rows:
                 return []
 
             audio_by_meeting, transcript_count, preview_by_meeting = (
-                _content_aggregates(session, meeting_ids)
-            )
-            needs_fallback_numbers = any(
-                row.origin_device_id is None and row.meeting_number is None
-                for row in rows
-            )
-            fallback_numbers = (
-                load_local_meeting_numbers(
-                    session.connection(), MeetingSession.__table__
-                )
-                if needs_fallback_numbers
-                else {}
+                _content_aggregates(session, rows)
             )
             result: List[Dict[str, Any]] = []
             for row in rows:
@@ -837,12 +818,8 @@ class SqlMeetingRepository:
                     row.id, (0, False)
                 )
                 segment_count = transcript_count.get(row.id, 0)
-                preview = preview_by_meeting.get(row.id, "").strip()
+                preview = preview_by_meeting.get(row.id, "")
                 meeting = _session_to_dict(row)
-                if row.origin_device_id is None and meeting.get("meeting_number") is None:
-                    num = fallback_numbers.get(row.id)
-                    meeting["meeting_number"] = num
-                    meeting["ref"] = format_meeting_ref(num)
                 meeting["content_summary"] = _content_summary(
                     audio_count, has_loopback, segment_count, preview,
                 )
@@ -970,11 +947,12 @@ class SqlMeetingRepository:
                 session.query(model).filter(
                     model.meeting_id == meeting_id
                 ).delete(synchronize_session=False)
-            old = session.get(MeetingSession, meeting_id)
-            if old is not None:
-                session.delete(old)
-            session.flush()
-            session.add(MeetingSession(**session_values))
+            session.query(MeetingAgentDeliveryCursor).filter_by(meeting_id=meeting_id).delete()
+            # The reference belongs to this database, even when refreshing
+            # the entire meeting from a paired host.
+            fields = dict(session_values)
+            fields.pop("meeting_number", None)
+            session.merge(MeetingSession(**fields))
             session.flush()
             chunk_ids: Dict[int, int] = {}
             for values in rows.get("chunks", ()):
@@ -1708,18 +1686,15 @@ class SqlMeetingRepository:
         params = {"exclude": exclude_meeting_id or "", "limit": limit, "any": int(not shared_only)}
         rows = []
         with self._db.engine.connect() as conn:
+            conn.exec_driver_sql("BEGIN")
+            filters = [MeetingSession.id != params["exclude"]]
+            if shared_only:
+                filters.append(MeetingSession.cloud_enabled.is_(True))
+            rules = load_correction_rules(conn, *filters)
             if terms:
                 params["q"] = " OR ".join('"' + t + '"' for t in terms)
                 try:
-                    rows = list(conn.execute(sql_text("""
-                        SELECT ms.id AS segment_id, ms.meeting_id, ms.start_s, ms.end_s,
-                               ms.text, s.title, s.started_at
-                        FROM meeting_segments_fts
-                        JOIN meeting_segments ms ON ms.rowid = meeting_segments_fts.rowid
-                        JOIN meeting_sessions s ON s.id = ms.meeting_id
-                        WHERE meeting_segments_fts MATCH :q AND (:any = 1 OR s.cloud_enabled = 1) AND s.id != :exclude
-                        ORDER BY bm25(meeting_segments_fts), s.started_at DESC LIMIT :limit
-                    """), params).mappings())
+                    rows = full_text_hits(conn, rules, params, ranked=True)
                 except SQLAlchemyError:
                     logger.debug(
                         "Search index unavailable for semantic candidates; using recent passages",
@@ -1728,7 +1703,7 @@ class SqlMeetingRepository:
             recent = conn.execute(sql_text("""
                 WITH passages AS (
                     SELECT ms.id AS segment_id, ms.meeting_id, ms.start_s, ms.end_s,
-                           ms.text, s.title, s.started_at,
+                           ms.text, s.title, s.started_at, s.state_seq,
                            row_number() OVER (PARTITION BY ms.meeting_id, CAST(ms.start_s / 60 AS INTEGER)
                                               ORDER BY length(ms.text) DESC, ms.id) AS minute_row
                     FROM meeting_segments ms JOIN meeting_sessions s ON s.id = ms.meeting_id
@@ -1737,15 +1712,16 @@ class SqlMeetingRepository:
                     SELECT *, row_number() OVER (PARTITION BY meeting_id ORDER BY start_s DESC) AS meeting_row
                     FROM passages WHERE minute_row = 1
                 )
-                SELECT segment_id, meeting_id, start_s, end_s, text, title, started_at
+                SELECT segment_id, meeting_id, start_s, end_s, text, title, started_at, state_seq
                 FROM diverse ORDER BY meeting_row, started_at DESC LIMIT :limit
             """), params).mappings().all()
         # Reserve half the budget for passages that may have no lexical overlap.
-        chosen = {r["segment_id"]: dict(r) for r in rows[:limit // 2]}
-        for row in [*recent, *rows[limit // 2:]]:
+        recent_hits = [display_hit(r, rules) for r in recent]
+        chosen = {r["segment_id"]: r for r in rows[:limit // 2]}
+        for row in [*recent_hits, *rows[limit // 2:]]:
             if len(chosen) >= limit:
                 break
-            chosen.setdefault(row["segment_id"], dict(row))
+            chosen.setdefault(row["segment_id"], row)
         return list(chosen.values())
 
     def search_transcripts(self, query: str, *,
@@ -1774,26 +1750,12 @@ class SqlMeetingRepository:
             '"{}"'.format(term.replace('"', '""')) for term in query.split()
         )
         exclude = (exclude_meeting_id or "").strip()
-        exclude_clause = "AND s.id != :exclude" if exclude else ""
-        stmt = sql_text(f"""
-            SELECT ms.id AS segment_id, ms.meeting_id, ms.start_s, ms.end_s,
-                   ms.text, s.title, s.started_at,
-                   snippet(meeting_segments_fts, 0, '[', ']', ' … ', 12) AS snippet
-            FROM meeting_segments_fts
-            JOIN meeting_segments ms ON ms.rowid = meeting_segments_fts.rowid
-            JOIN meeting_sessions s ON s.id = ms.meeting_id
-            WHERE meeting_segments_fts MATCH :q
-            {exclude_clause}
-            ORDER BY s.started_at DESC, ms.start_s
-            LIMIT :limit
-        """)
-        params: Dict[str, Any] = {"q": match_expr, "limit": row_limit}
-        if exclude:
-            params["exclude"] = exclude
+        params = {"q": match_expr, "limit": row_limit, "exclude": exclude, "any": 1}
         try:
             with self._db.engine.connect() as conn:
-                rows = conn.execute(stmt, params).mappings().all()
-                return [dict(r) for r in rows]
+                conn.exec_driver_sql("BEGIN")
+                rules = load_correction_rules(conn, MeetingSession.id != exclude)
+                return full_text_hits(conn, rules, params)
         except Exception:
             logger.exception("Meeting transcript search failed")
             return []

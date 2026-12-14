@@ -209,9 +209,10 @@ def _format_hits(
         meeting_id = str(row.get("meeting_id") or "").strip()
         if not meeting_id or meeting_id == current_meeting_id:
             continue
-        snippet = _clip(
-            row.get("snippet") or row.get("text") or "", MAX_SNIPPET_CHARS,
-        )
+        # A match on the original spelling can have a superseded FTS snippet.
+        original_match = row.get("is_corrected") and row.get("matched_field") == "text"
+        passage = row.get("text") if original_match else row.get("snippet") or row.get("text")
+        snippet = _clip(passage or "", MAX_SNIPPET_CHARS)
         if not snippet:
             continue
         per_meeting[meeting_id] = per_meeting.get(meeting_id, 0) + 1

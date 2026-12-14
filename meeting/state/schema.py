@@ -20,7 +20,8 @@ from typing import Any, Dict, List, Optional
 from meeting.time_utils import utc_now_iso as now_iso
 
 #: Cards rendered on the dashboard. ``timeline`` items use ``data.start_s``;
-#: ``action_items`` use ``data.owner_participant_id``; ``risks`` may carry
+#: ``action_items`` use ``data.owner_participant_id`` and ``data.due_date``
+#: (``data.deadline`` takes precedence when set); ``risks`` may carry
 #: ``data.severity``. ``live_notes`` blocks are the AI note taker's record:
 #: ``data.heading`` carries the short section label and ``data.start_s`` the
 #: meeting-clock stamp of the passage the note covers.

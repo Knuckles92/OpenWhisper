@@ -3,6 +3,7 @@ import { topicChapters } from '../../chapters';
 import {
   clock,
   formatMeetingWhen,
+  itemDeadline,
   meetingDuration,
   speakerName,
   splitSummary,
@@ -12,7 +13,6 @@ import { citationLabel } from '../CitationBadge';
 import { PULSE_LABELS } from '../HighlightPulseStrip';
 import {
   answeredQuestions,
-  itemDeadline,
   itemOwnerName,
   keptItems,
   openQuestions,

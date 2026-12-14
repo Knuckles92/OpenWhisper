@@ -463,6 +463,7 @@ def test_legacy_history_is_imported_into_snapshot_without_raw_json(
             rows = session.execute(sql_text(
                 "SELECT id,text,audio_file FROM transcription_history")).fetchall()
             assert rows == [("legacy-id", "from JSON", "old.wav")]
+        assert db.get_history_entry_by_id("legacy-id").ref == "R-001"
     finally:
         db.close()
 

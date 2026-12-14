@@ -1839,7 +1839,8 @@ class TestMeetingModeLightweightQtWorkspace(unittest.TestCase):
                     {"id": "it_1", "text": "Double-check backup retention", "data": {"start_s": 75}},
                 ],
                 "action_items": [
-                    {"id": "it_2", "text": "Benchmark WAL writes", "data": {"owner_participant_id": "p1"}},
+                    {"id": "it_2", "text": "Benchmark WAL writes",
+                     "data": {"owner_participant_id": "p1", "deadline": "Friday", "due_date": "Monday"}},
                 ],
                 "decisions": [
                     {"id": "it_3", "text": "Keep local-first storage"},
@@ -1859,7 +1860,8 @@ class TestMeetingModeLightweightQtWorkspace(unittest.TestCase):
         self.assertIn("Storage migration", insights_text)
         self.assertIn("SQLite WAL mode", insights_text)
         self.assertIn("[01:15] Double-check backup retention", insights_text)
-        self.assertIn("Sam: Benchmark WAL writes", insights_text)
+        self.assertIn("Sam: Benchmark WAL writes — Due: Friday", insights_text)
+        self.assertNotIn("Monday", insights_text)
         self.assertIn("Keep local-first storage", insights_text)
         self.assertIn("Zero downtime rollout required", insights_text)
         self.assertIn("Rollout: Migration runs on startup", insights_text)

@@ -144,6 +144,22 @@ def test_declined_shrink_keeps_files_and_restores_the_count(open_settings):
     assert _remaining(env.folder) == 12
 
 
+@pytest.mark.parametrize("mode", ["classic", "omarchy"])
+def test_shrink_below_protected_usage_explains_how_to_free_space(open_settings, monkeypatch, mode):
+    monkeypatch.setenv("OPENWHISPER_UI", mode)
+    env = open_settings({MODE: BY_COUNT, COUNT: 20}, recordings=3)
+    with patch("services.storage.history_manager.db") as database:
+        database.protected_recording_files.return_value = os.listdir(env.folder)
+        _type(env.dialog.max_recordings_spinbox, "2")
+        QTest.keyClick(env.dialog.max_recordings_spinbox, Qt.Key.Key_Return)
+    env.apply.assert_not_called()
+    env.question.assert_not_called()
+    assert "Retry or discard" in env.dialog.message_label.text()
+    assert env.dialog.max_recordings_spinbox.value() == 20
+    assert env.store.get(COUNT) == 20
+    assert _remaining(env.folder) == 3
+
+
 def test_chevron_burst_settles_into_one_prompt(open_settings):
     env = open_settings({MODE: BY_COUNT, COUNT: 20}, recordings=20)
     env.question.return_value = YES

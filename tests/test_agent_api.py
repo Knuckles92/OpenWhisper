@@ -355,6 +355,44 @@ def test_insights_preserve_evidence_and_omit_removed_items(client):
     assert not client.get("/v1/meetings/m_empty/insights").json()["snapshot_available"]
 
 
+@pytest.mark.parametrize(("fields", "expected"), [
+    ({"deadline": "Friday"}, "Friday"),
+    ({"due_date": " next week "}, "next week"),
+    ({"deadline": " Friday ", "due_date": "Monday"}, "Friday"),
+    ({"deadline": "", "due_date": "Monday"}, "Monday"),
+    ({"deadline": "  ", "due_date": "Monday"}, None),
+    ({"deadline": None}, None),
+    ({"due_date": ["Monday"]}, None),
+])
+def test_action_due_dates_match_export_and_agent_context(client, database, fields, expected):
+    from meeting.agent.external_mcp import build_intelligence_context
+    from meeting.agent.prompts import render_state_compact
+    from meeting.export.markdown import export_markdown
+
+    with database[0].get_session() as session:
+        row = session.get(MeetingSession, "m_a")
+        state = json.loads(row.state_json)
+        state["cards"]["action_items"][0]["data"].update(fields)
+        row.state_json = json.dumps(state)
+
+    data = client.get("/v1/meetings/m_a/insights").json()["cards"][0]["data"]
+    assert data["due_date"] == expected
+    assert "deadline" not in data and "private_path" not in data
+    assert data["owner_participant_id"] == "p_a"
+    context = build_intelligence_context(state, [])
+    action = context["dashboard"]["cards"]["action_items"][0]
+    assert action["data"]["due_date"] == expected
+    assert "deadline" not in action["data"]
+    markdown = export_markdown({"id": "m_a"}, state, [])
+    prompt = render_state_compact(state)
+    if expected:
+        assert f"Due: {expected}" in markdown
+        assert f"due_date={expected}" in prompt
+    else:
+        assert "Due:" not in markdown
+        assert "due_date=" not in prompt
+
+
 def test_corrupt_snapshot_does_not_hide_transcript(client, database):
     with database[0].get_session() as session:
         session.get(MeetingSession, "m_a").state_json = "not json"

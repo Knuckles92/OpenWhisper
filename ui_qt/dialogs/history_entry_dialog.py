@@ -599,8 +599,9 @@ class HistoryEntryDialog(QDialog):
         reply = QMessageBox.question(
             self,
             "Delete Entry",
-            "Delete this transcription from history?\n\n"
-            "The saved recording file (if any) will be kept.",
+            ("Delete this entry from History? The audio will lose retry protection "
+             "and may be removed by storage limits.") if self._failed_recording else
+            "Delete this transcription from history?\n\nThe saved recording file (if any) will be kept.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

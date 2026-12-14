@@ -24,6 +24,30 @@ logger = logging.getLogger(__name__)
 # Sentinel so callers can pass ``max_recordings=None`` for keep-all.
 _UNSET = object()
 
+# A settings change or another recording must not rotate a newly copied WAV
+# before its failed History row has committed.
+_RECORDINGS_LOCK = threading.RLock()
+
+
+class RetryStorageFull(Exception):
+    """The new recording would displace a protected retry copy."""
+
+
+def _copy_new_wav(source_path: str, dest_path: str) -> None:
+    dest_fd = os.open(dest_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(dest_fd, "wb") as destination, open(source_path, "rb") as source:
+            shutil.copyfileobj(source, destination, length=1024 * 1024)
+            destination.flush()
+            os.fsync(destination.fileno())
+    except Exception:
+        try:
+            os.remove(dest_path)
+        except FileNotFoundError:
+            pass
+        raise
+
+
 #: The two versions of an entry AI cleanup changed (see entry_version).
 ORIGINAL_VERSION = "original"
 AI_VERSION = "ai"
@@ -169,13 +193,14 @@ class HistoryManager:
         max_bytes: Optional[int] = None,
     ) -> None:
         """Apply retention limits immediately; None disables that limit."""
-        self.max_recordings = max_recordings
-        self.max_bytes = max_bytes
-        logger.info(
-            "Recording retention updated (max: %s)",
-            _describe_retention(max_recordings, max_bytes),
-        )
-        self._rotate_recordings()
+        with _RECORDINGS_LOCK:
+            self.max_recordings = max_recordings
+            self.max_bytes = max_bytes
+            logger.info(
+                "Recording retention updated (max: %s)",
+                _describe_retention(max_recordings, max_bytes),
+            )
+            self._rotate_recordings()
 
     def add_entry(
         self,
@@ -208,15 +233,9 @@ class HistoryManager:
         if raw_text is not None and raw_text != text:
             # Kept beside raw_text so choosing the original never loses the AI's version.
             context.setdefault("cleaned_text", text)
-        saved_audio_path = None
-
-        if source_audio_path and os.path.exists(source_audio_path):
-            saved_audio_path = self._save_recording(source_audio_path)
-
         entry = HistoryEntry.create(
             text=text,
             model=model,
-            audio_file=saved_audio_path,
             transcription_time=transcription_time,
             audio_duration=audio_duration,
             file_size=file_size,
@@ -229,25 +248,37 @@ class HistoryManager:
             **context,
         )
 
-        assigned = db.add_history_entry(
-            entry_id=entry.id,
-            text=entry.text,
-            timestamp=entry.timestamp,
-            model=entry.model,
-            audio_file=entry.audio_file,
-            transcription_time=entry.transcription_time,
-            audio_duration=entry.audio_duration,
-            file_size=entry.file_size,
-            raw_text=entry.raw_text,
-            cleanup_provider=entry.cleanup_provider,
-            cleanup_model=entry.cleanup_model,
-            source_name=entry.source_name,
-            ref_prefix=ref_prefix,
-            record_number=record_number,
-            **context,
-        )
-        if isinstance(assigned, tuple) and len(assigned) == 2:
-            entry.ref_prefix, entry.record_number = assigned
+        with _RECORDINGS_LOCK:
+            if source_audio_path and os.path.exists(source_audio_path):
+                try:
+                    entry.audio_file = self._save_recording(
+                        source_audio_path, for_retry=entry.entry_kind == FAILED_RECORDING_KIND,
+                    )
+                except RetryStorageFull:
+                    if entry.entry_kind == FAILED_RECORDING_KIND:
+                        raise
+                    # Let the recorder distinguish a policy decision from a
+                    # failed write. Only the latter needs journal recovery.
+                    entry.audio_retention_limited = True
+            assigned = db.add_history_entry(
+                entry_id=entry.id,
+                text=entry.text,
+                timestamp=entry.timestamp,
+                model=entry.model,
+                audio_file=entry.audio_file,
+                transcription_time=entry.transcription_time,
+                audio_duration=entry.audio_duration,
+                file_size=entry.file_size,
+                raw_text=entry.raw_text,
+                cleanup_provider=entry.cleanup_provider,
+                cleanup_model=entry.cleanup_model,
+                source_name=entry.source_name,
+                ref_prefix=ref_prefix,
+                record_number=record_number,
+                **context,
+            )
+            if isinstance(assigned, tuple) and len(assigned) == 2:
+                entry.ref_prefix, entry.record_number = assigned
 
         logger.info(f"Added history entry: {entry.id[:8]}...")
         if entry.entry_kind == FAILED_RECORDING_KIND:
@@ -262,12 +293,34 @@ class HistoryManager:
         _record_sync().record_saved("dictation", entry.id)
         return entry
 
+    def retry_queue(self) -> List[HistoryEntry]:
+        """Pending local failures, independent of History search and pagination."""
+        return db.failed_recordings()
+
+    def keep_failed_recording(self, entry_id: str) -> bool:
+        """Exclude from bulk retries while keeping manual retry and protection."""
+        return db.keep_failed_recording(entry_id)
+
+    def discard_failed_recording(self, entry_id: str) -> bool:
+        """Discard only a still-failed local entry after user confirmation."""
+        with _RECORDINGS_LOCK:
+            entry = db.get_history_entry_by_id(entry_id)
+            if not entry or not is_local_entry(entry) or entry.entry_kind != FAILED_RECORDING_KIND:
+                return False
+            if entry.audio_file and not self._delete_recording_file(entry.audio_file):
+                return False
+            return db.delete_history_entry(entry.id)
+
     def failed_recording_for_path(self, audio_path: str) -> Optional[HistoryEntry]:
         filename = os.path.basename(audio_path)
         path = self.get_recording_path(filename)
-        if path and os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(audio_path)):
-            return db.get_failed_recording(filename)
-        return None
+        absolute = os.path.abspath(audio_path)
+        if path and os.path.normcase(os.path.abspath(path)) == os.path.normcase(absolute):
+            failed = db.get_failed_recording(filename)
+            if failed:
+                return failed
+        # Switching folders without moving old recordings makes their paths absolute.
+        return db.get_failed_recording(absolute)
 
     def complete_failed_recording(
         self, entry_id: str, *, text: str, model: str, transcription_time: Optional[float],
@@ -280,53 +333,65 @@ class HistoryManager:
             raw_text=raw_text, cleanup_provider=cleanup_provider, cleanup_model=cleanup_model,
             cleaned_text=text if raw_text is not None and raw_text != text else None,
         )
-        entry = db.complete_failed_recording(entry_id, fields)
+        fields.setdefault("entry_kind", "dictation")
+        with _RECORDINGS_LOCK:
+            entry = db.complete_failed_recording(entry_id, fields)
         if entry is None:
             raise RuntimeError("The failed recording entry is no longer in History")
         _record_sync().record_saved("dictation", entry.id)
         return entry
 
-    def _save_recording(self, source_path: str) -> Optional[str]:
+    def save_retry_copy(self, source_path: str, dest_path: str) -> None:
+        """Export a failed recording outside the managed folder without overwriting a file."""
+        from services.storage.storage_paths import is_same_or_inside
+
+        if is_same_or_inside(os.path.realpath(dest_path), os.path.realpath(self.recordings_folder)):
+            raise ValueError("Choose a location outside the Recordings folder.")
+        _copy_new_wav(source_path, dest_path)
+
+    def _save_recording(self, source_path: str, *, for_retry: bool = False) -> Optional[str]:
         try:
             folder = self.recordings_folder
             os.makedirs(folder, exist_ok=True)
+            reserved = self._retry_filenames()
+            if self.max_recordings is not None or self.max_bytes is not None:
+                protected = self._protected_recordings(reserved)
+                # A single oversize successful recording can still use the
+                # newest-file exception. A protected failure cannot rotate out,
+                # so ask where to save it even when the queue is empty.
+                if (for_retry or protected) and (
+                    (self.max_recordings is not None and len(protected) >= self.max_recordings)
+                    or (self.max_bytes is not None
+                        and sum(protected.values()) + os.path.getsize(source_path) > self.max_bytes)
+                ):
+                    raise RetryStorageFull
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             stem = f"recording_{timestamp}"
             suffix = 1
             while True:
                 filename = f"{stem}.wav" if suffix == 1 else f"{stem}-{suffix}.wav"
+                # A missing WAV may still be named by a failed row. Reusing
+                # it would make Retry transcribe an unrelated recording.
+                if os.path.normcase(filename) in reserved:
+                    suffix += 1
+                    continue
                 dest_path = os.path.join(folder, filename)
                 try:
-                    dest_fd = os.open(
-                        dest_path,
-                        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                        0o600,
-                    )
+                    _copy_new_wav(source_path, dest_path)
                 except FileExistsError:
                     suffix += 1
                     continue
                 break
 
-            try:
-                with os.fdopen(dest_fd, "wb") as destination, open(
-                    source_path, "rb"
-                ) as source:
-                    shutil.copyfileobj(source, destination, length=1024 * 1024)
-                    destination.flush()
-                    os.fsync(destination.fileno())
-            except Exception:
-                try:
-                    os.remove(dest_path)
-                except FileNotFoundError:
-                    pass
-                raise
             self._invalidate_recordings_usage()
             logger.info(f"Saved recording: {filename}")
 
-            self._rotate_recordings()
+            self._rotate_recordings(newest=filename)
 
             return filename
 
+        except RetryStorageFull:
+            raise
         except Exception as e:
             logger.error(f"Failed to save recording: {e}", exc_info=True)
             return None
@@ -335,15 +400,47 @@ class HistoryManager:
         """Retain standalone audio, such as a failed quick transcription."""
         if not source_path or not os.path.isfile(source_path):
             return None
-        return self._save_recording(source_path)
+        with _RECORDINGS_LOCK:
+            try:
+                return self._save_recording(source_path)
+            except RetryStorageFull:
+                return None
 
-    def _rotate_recordings(self) -> None:
-        """Remove the oldest recordings beyond the count or folder-size limit."""
+    def _retry_filenames(self) -> set[str]:
+        """Current folder only. A user may have left older WAVs in another folder."""
+        folder = os.path.normcase(os.path.abspath(self.recordings_folder))
+        reserved = set()
+        for name in db.protected_recording_files():
+            path = os.path.abspath(os.path.join(folder, name))
+            if os.path.normcase(os.path.dirname(path)) == folder:
+                reserved.add(os.path.normcase(os.path.basename(path)))
+        return reserved
+
+    def _protected_recordings(self, reserved: set[str]) -> dict[str, int]:
+        protected = {}
+        for name in reserved:
+            try:
+                protected[name] = os.path.getsize(os.path.join(self.recordings_folder, name))
+            except FileNotFoundError:
+                continue
+        return protected
+
+    def retry_storage_exceeds(
+        self, max_recordings: Optional[int], max_bytes: Optional[int],
+    ) -> bool:
+        protected = self._protected_recordings(self._retry_filenames())
+        return (
+            (max_recordings is not None and len(protected) > max_recordings)
+            or (max_bytes is not None and sum(protected.values()) > max_bytes)
+        )
+
+    def _rotate_recordings(self, *, newest: Optional[str] = None) -> None:
+        """Remove unprotected recordings beyond the count or folder-size limit."""
         if self.max_recordings is None and self.max_bytes is None:
             return
 
         try:
-            expired = self.recordings_over_limit(self.max_recordings, self.max_bytes)
+            expired = self.recordings_over_limit(self.max_recordings, self.max_bytes, newest=newest)
             for rec in expired:
                 try:
                     os.remove(rec.file_path)
@@ -362,22 +459,33 @@ class HistoryManager:
         self,
         max_recordings: Optional[int] = None,
         max_bytes: Optional[int] = None,
+        *,
+        newest: Optional[str] = None,
+        protect_local_retries: bool = True,
     ) -> List[RecordingInfo]:
         """Return the recordings these limits would delete, newest first.
 
         Rotation deletes exactly this list, so callers can preview a change
-        before applying it. The newest recording is always kept, even when it
-        alone exceeds the size cap, so the entry just saved keeps its audio.
+        before applying it. Failed dictations reserve space first. With no
+        failures the newest recording alone may still exceed the size cap.
         """
-        recordings = self.get_recordings()
+        protected = self._protected_recordings(self._retry_filenames()) if protect_local_retries else {}
+        recordings = [
+            rec for rec in self.get_recordings()
+            if os.path.normcase(rec.filename) not in protected
+        ]
+        if newest:
+            # Same-second names and files restored from backups can sort
+            # ahead of the WAV whose row is about to be written.
+            recordings.sort(key=lambda rec: rec.filename != newest)
         keep = len(recordings)
         if max_recordings is not None:
-            keep = min(keep, max_recordings)
+            keep = min(keep, max(0, max_recordings - len(protected)))
         if max_bytes is not None:
-            total = 0
+            total = sum(protected.values())
             for index, rec in enumerate(recordings[:keep]):
                 total += rec.size_bytes
-                if index > 0 and total > max_bytes:
+                if (index > 0 or protected) and total > max_bytes:
                     keep = index
                     break
         return recordings[keep:]

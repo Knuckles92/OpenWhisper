@@ -7,6 +7,16 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Added
+
+- **Recover failed recordings in History.** **Needs retry** lets you retry one or all available clips, keep a recording for later or discard it. Failed clips get priority within storage limits, and a successful retry updates the original entry.
+
+### Fixed
+
+- **Deleted local references stay reserved.** New recordings, uploads and meetings no longer take an earlier entry’s number. The upgrade cannot recover references already reused by older versions.
+- **Search and agents see approved transcript corrections.** Find either spelling, check the original evidence and undo edits to a term or a single occurrence.
+- **Meeting action items keep their deadlines.** The desktop, dashboard, reports and agent tools now agree on dates saved as either `deadline` or `due_date`.
+
 ### Changed
 
 - **Past Meetings opens faster for large archives.** OpenWhisper now looks up the first nonblank line of each meeting without sorting the entire transcript.

@@ -4,7 +4,7 @@ import { CAPTURE_TAGS, CARD_LABELS, capturedFeedEntries, selectSpotlightItems, s
 import { EvidenceRow } from './EvidenceChip';
 import CitationBadge from './CitationBadge';
 import { useEvidenceLookup } from '../evidence';
-import { clock } from '../report';
+import { clock, itemDeadline } from '../report';
 import { initials, speakerColor } from '../people';
 import { QuestionRow } from './QuestionInbox';
 import { InlineMarkdown } from './report/MarkdownView';
@@ -76,8 +76,7 @@ function ActionMeta({ item }: { item: CardItem }) {
   const owner = ownerId ? participants.find((person) => person.id === ownerId) : undefined;
   const ownerName = owner?.display_name
     || (typeof item.data.owner === 'string' ? item.data.owner.trim() : '');
-  const rawDue = item.data.deadline || item.data.due_date;
-  const due = typeof rawDue === 'string' ? rawDue.trim() : '';
+  const due = itemDeadline(item);
   if (!ownerName && !due) {
     return <div className="ledger-meta"><span className="ledger-owner unassigned">Unassigned</span></div>;
   }
@@ -153,8 +152,8 @@ function PrintedItemDetails({ item }: { item: CardItem }) {
   if (item.card === 'action_items') {
     const owner = participants.find(person => person.id === item.data.owner_participant_id);
     details.push(`Owner: ${owner?.display_name || 'Unassigned'}`);
-    const deadline = item.data.deadline || item.data.due_date;
-    if (typeof deadline === 'string' && deadline.trim()) details.push(`Due: ${deadline.trim()}`);
+    const deadline = itemDeadline(item);
+    if (deadline) details.push(`Due: ${deadline}`);
   }
   if (item.card === 'risks' && typeof item.data.severity === 'string' && item.data.severity.trim()) {
     details.push(`Severity: ${item.data.severity}`);

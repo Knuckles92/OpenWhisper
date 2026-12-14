@@ -5,13 +5,16 @@ from typing import Optional
 
 from sqlalchemy import (
     Boolean, Float, ForeignKey, Index, Integer, LargeBinary, String, Text,
-    UniqueConstraint,
+    UniqueConstraint, event,
 )
 from sqlalchemy.orm import (
     DeclarativeBase, Mapped, mapped_column,
 )
 
 from services.cleanup.format_utils import format_timestamp
+from services.storage.history_refs import (
+    AUTO_NUMBERED_PREFIXES, VALID_PREFIXES, allocate_reference, transcription_ref_prefix,
+)
 
 
 class Base(DeclarativeBase):
@@ -22,6 +25,15 @@ class SchemaVersion(Base):
     __tablename__ = 'schema_version'
 
     version: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+
+class ReferenceCounter(Base):
+    """Local references survive deletion of any or all of their records."""
+    __tablename__ = "reference_counters"
+
+    prefix: Mapped[str] = mapped_column(String, primary_key=True)
+    last_number: Mapped[int] = mapped_column(Integer, nullable=False)
+
 
 #: Optional per-entry columns a caller may set when saving a history entry.
 #: A new one is added here and as a column below (plus its migration);
@@ -84,6 +96,8 @@ class TranscriptionHistory(Base):
     cleanup_level: Mapped[Optional[str]] = mapped_column(String, nullable=True)
     # NULL on legacy rows, whose kind follows from source_name.
     entry_kind: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # Local-only. Kept failures remain protected but aren't retried in bulk.
+    retry_kept: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     # The AI output, kept beside raw_text so "Undo AI edit" never loses it.
     cleaned_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     language: Mapped[Optional[str]] = mapped_column(String, nullable=True)
@@ -160,6 +174,39 @@ class TranscriptionHistory(Base):
         if len(body) <= max_len:
             return body
         return body[:max_len].rsplit(' ', 1)[0] + "..."
+
+
+LOCAL_RETRY_INDEX = Index(
+    "idx_history_retries", TranscriptionHistory.entry_kind,
+    sqlite_where=(
+        TranscriptionHistory.origin_device_id.is_(None)
+        & (TranscriptionHistory.entry_kind == FAILED_RECORDING_KIND)
+    ),
+)
+
+
+LOCAL_HISTORY_REF_INDEX = Index(
+    "uq_local_history_ref", TranscriptionHistory.ref_prefix, TranscriptionHistory.record_number,
+    unique=True,
+    sqlite_where=(
+        TranscriptionHistory.origin_device_id.is_(None)
+        & TranscriptionHistory.ref_prefix.in_(AUTO_NUMBERED_PREFIXES)
+    ),
+)
+
+
+@event.listens_for(TranscriptionHistory, "before_insert")
+def _number_transcription(mapper, conn, row: TranscriptionHistory) -> None:
+    if row.origin_device_id is not None:
+        row.ref_prefix = row.record_number = None
+        return
+    prefix = (row.ref_prefix or "").strip().upper()
+    if prefix not in VALID_PREFIXES:
+        prefix = transcription_ref_prefix(row.source_name, row.entry_kind)
+    if prefix in AUTO_NUMBERED_PREFIXES:
+        row.record_number = allocate_reference(conn.exec_driver_sql, prefix, row.record_number)
+    # Walkthrough numbers come from the captures library.
+    row.ref_prefix = prefix if row.record_number is not None else None
 
 
 class DictationStat(Base):
@@ -282,6 +329,20 @@ class MeetingSession(Base):
         Index('idx_msessions_started', 'started_at'),
         Index('idx_msessions_number', 'meeting_number'),
     )
+
+
+LOCAL_MEETING_REF_INDEX = Index(
+    "uq_local_meeting_ref", MeetingSession.meeting_number,
+    unique=True, sqlite_where=MeetingSession.origin_device_id.is_(None),
+)
+
+
+@event.listens_for(MeetingSession, "before_insert")
+def _number_meeting(mapper, conn, row: MeetingSession) -> None:
+    if row.origin_device_id is None:
+        row.meeting_number = allocate_reference(conn.exec_driver_sql, "M", row.meeting_number)
+    else:
+        row.meeting_number = None
 
 
 class MeetingAudioChunk(Base):

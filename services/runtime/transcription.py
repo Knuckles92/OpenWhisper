@@ -20,7 +20,7 @@ from services.automation.events import publish as publish_event
 from services.speech.dictation_pipeline import JobMode
 from services.input.hotkey_manager import is_accessibility_trusted, send_paste
 from services.runtime.command import CommandRefused
-from services.storage.history_manager import history_manager
+from services.storage.history_manager import RetryStorageFull, history_manager
 from services.storage.models import FAILED_RECORDING_KIND
 from services.cleanup.transcript_cleanup import (
     CANCELED_REASON,
@@ -205,6 +205,17 @@ class _RemoteRecording:
         return self.recording_id is not None
 
 
+@dataclasses.dataclass
+class _RetryBatch:
+    entry_ids: tuple[str, ...]
+    position: int = 0
+    saved: int = 0
+
+    @property
+    def pending(self) -> bool:
+        return self.position < len(self.entry_ids)
+
+
 class TranscriptionRuntime:
     """Owns recording flow and transcription job orchestration."""
 
@@ -244,6 +255,7 @@ class TranscriptionRuntime:
         # Copy buttons. Set per job after the slot is claimed.
         self._deliver_to_clipboard = True
         self._retry_entry_id: Optional[str] = None
+        self._retry_batch: Optional[_RetryBatch] = None
         self._remote_recording: _RemoteRecording | None = None
         self._reservation_lock = threading.Lock()
         self._remote_retry_exhausted = False
@@ -317,7 +329,7 @@ class TranscriptionRuntime:
         still working on its result (not one only being saved), that no
         Cancel has reached yet."""
         with self._job_lock:
-            working = (self._job_active and not self._saving
+            working = (self._job_active and (not self._saving or self._has_pending_retries())
                        and not self._cancel_requested.is_set())
         recorder = self.controller.recorder
         return working or (bool(recorder.is_recording) and recorder.capture_canceled is not True)
@@ -566,11 +578,26 @@ class TranscriptionRuntime:
             self._formatting_profile = None
             self._shaping_notice = ""
             self._saving = False
-            self._job_active = False
+            # Retry all owns the slot through each save. Never launch the next
+            # decode until this recording's result is durable or has failed.
+            batch = self._retry_batch
+            canceled = self._cancel_requested.is_set()
+            self._job_active = self._has_pending_retries() and not canceled
+            if not self._job_active:
+                self._retry_batch = None
             self._deliver_to_clipboard = True
             self._retry_entry_id = None
             self._retranscription = False
             self._remote_retry_exhausted = False
+        if batch is not None:
+            if batch.pending and not canceled:
+                self._submit_next_retry(batch)
+            else:
+                label = "Retry canceled" if canceled else "Retry complete"
+                self.controller.ui_controller.set_retry_progress(0, 0)
+                self.controller.status_update.emit(
+                    f"{label} — recovered {batch.saved} of {len(batch.entry_ids)} in History"
+                )
 
     def _report_busy(self, action: str) -> str:
         message = ("OpenWhisper is preparing an update. Try again shortly."
@@ -1302,7 +1329,7 @@ class TranscriptionRuntime:
         with self._job_lock:
             # Under the lock _settle reads it with: a job either sees this
             # cancel before it delivers, or was already settled.
-            working = self._job_active and not self._saving
+            working = self._job_active and (not self._saving or self._has_pending_retries())
             repeat = working and self._cancel_requested.is_set()
             if working:
                 # A stop's post-roll, the worker, filters, routing and
@@ -1365,6 +1392,62 @@ class TranscriptionRuntime:
         self.controller.overlay_state_update.emit(cancel_state)
         self.controller.status_update.emit("Transcription canceled")
         logger.info("Transcription canceled")
+
+    def _has_pending_retries(self) -> bool:
+        return self._retry_batch is not None and self._retry_batch.pending
+
+    def retry_recordings(self, entry_ids: tuple[str, ...]) -> None:
+        """Retry the selected History rows serially, without clipboard delivery."""
+        if not entry_ids:
+            return
+        if self.controller.is_meeting_active():
+            self.controller.status_update.emit("End Meeting Mode before retrying recordings")
+            return
+        if not self._claim_job(require_idle_recorder=True):
+            self._report_busy("retrying recordings")
+            return
+        self._forget_recording()
+        self._clear_pending_audio_metadata()
+        self._retry_batch = _RetryBatch(tuple(dict.fromkeys(entry_ids)))
+        self._submit_next_retry(self._retry_batch)
+
+    def _submit_next_retry(self, batch: _RetryBatch) -> None:
+        entry_id = batch.entry_ids[batch.position]
+        batch.position += 1
+        self._deliver_to_clipboard = False
+        self._retranscription = True
+        self.controller.ui_controller.set_retry_progress(batch.position, len(batch.entry_ids))
+        self.controller.overlay_state_update.emit(OverlayState.PROCESSING)
+        self.controller.status_update.emit(
+            f"Retrying recording {batch.position} of {len(batch.entry_ids)}…"
+        )
+        try:
+            self.controller.executor.submit(self._run_retry, entry_id)
+        except Exception as exc:
+            self._retry_batch = None
+            self.controller.ui_controller.set_retry_progress(0, 0)
+            self.on_transcription_error(_start_failure_message(exc))
+
+    def _run_retry(self, entry_id: str) -> None:
+        # A queued row may have been kept, discarded, or already resolved.
+        # A stale path must never fall through to ordinary re-transcription.
+        try:
+            self._raise_if_canceled()
+            failed = history_manager.get_entry_by_id(entry_id)
+            if (failed is None or failed.entry_kind != FAILED_RECORDING_KIND
+                    or failed.origin_device_id is not None or failed.retry_kept):
+                raise ValueError("Recording is no longer in Needs retry")
+            path = history_manager.get_recording_path(failed.audio_file or "")
+            if not path or not os.path.isfile(path):
+                raise FileNotFoundError("Saved recording is unavailable")
+            self._state.file_size = os.path.getsize(path)
+            self._state.audio_duration = failed.audio_duration
+            self._state.source_name = failed.source_name
+            self._retry_entry_id = failed.id
+        except Exception as exc:
+            self.controller.transcription_failed.emit(str(exc))
+            return
+        self._run_transcription_job(path)
 
     def retranscribe_audio(self, audio_path: str) -> None:
         """Re-transcribe a saved recording."""
@@ -2959,6 +3042,8 @@ class TranscriptionRuntime:
                     for key in ('source_audio_path', 'audio_duration', 'file_size', 'source_name'):
                         saved.pop(key, None)
                     entry = history_manager.complete_failed_recording(retry_entry_id, **saved)
+                    if self._retry_batch is not None:
+                        self._retry_batch.saved += 1
                 else:
                     entry = history_manager.add_entry(**saved)
                 record_id = getattr(entry, 'id', None)
@@ -2977,7 +3062,11 @@ class TranscriptionRuntime:
                     logger.warning("Could not record dictation stats", exc_info=True)
                 source = fields.get('source_audio_path')
                 if source and os.path.isfile(source):
-                    if not getattr(entry, 'audio_file', None):
+                    limited = getattr(entry, 'audio_retention_limited', False) is True
+                    if limited:
+                        error = ("Transcript saved without audio. Retry or discard failed recordings "
+                                 "in History to free space.")
+                    if not limited and not getattr(entry, 'audio_file', None):
                         error = 'Transcript saved, but audio could not be retained; recovery copy kept'
                     elif os.path.abspath(source) == os.path.abspath(config.RECORDED_AUDIO_FILE):
                         acknowledge = getattr(self.controller.recorder, 'acknowledge_recording', None)
@@ -2990,7 +3079,23 @@ class TranscriptionRuntime:
 
     def on_history_persisted(self, outcome: dict) -> None:
         """Qt slot for persistence completion; failures must not look like success."""
+        if path := outcome.get("retry_storage_full"):
+            try:
+                destination = self.controller.ui_controller.choose_retry_destination()
+                if destination is not None:
+                    # Keep the recording slot until the worker has finished
+                    # reading the one shared Quick Record WAV.
+                    self.controller.persistence_executor.submit(
+                        self._resolve_retry_storage, path, destination,
+                    )
+                    return
+            except Exception:
+                logger.exception("Could not handle full retry storage")
         try:
+            if outcome.get("error") and self._retry_batch is not None:
+                # Leave the unsaved transcript on screen for manual copying.
+                self._retry_batch = None
+                self.controller.ui_controller.set_retry_progress(0, 0)
             if outcome.get('refresh'):
                 self.controller.ui_controller.refresh_history()
             if outcome.get('error'):
@@ -3369,11 +3474,35 @@ class TranscriptionRuntime:
             else:
                 status += " — audio could not be retained in History; recovery copy kept"
                 notice = status
+        except RetryStorageFull:
+            self.controller.history_persisted.emit(dict(
+                retry_storage_full=path,
+                error="Recovery copy kept. Restart OpenWhisper and move the recovered WAV out of Recordings.",
+            ))
+            return
         except Exception:
             logger.exception("Failed to save failed recording in History")
             status += " — History could not be saved; recovery copy kept"
             notice = status
         self.controller.history_persisted.emit(dict(error=status, refresh=True, notice=notice))
+
+    def _resolve_retry_storage(self, path: str, destination: str) -> None:
+        try:
+            if destination:
+                history_manager.save_retry_copy(path, destination)
+                status = "Recording saved outside History. Use Upload File to transcribe it."
+            else:
+                if os.path.abspath(path) != os.path.abspath(config.RECORDED_AUDIO_FILE):
+                    raise ValueError("This file isn't the temporary dictation recording.")
+                os.remove(path)
+                status = "New recording discarded. Earlier retries are still in History."
+            if os.path.abspath(path) == os.path.abspath(config.RECORDED_AUDIO_FILE):
+                self.controller.recorder.acknowledge_recording()
+        except Exception as exc:
+            logger.exception("Could not resolve full retry storage")
+            status = (f"Recording kept for recovery. {exc} Restart OpenWhisper and move "
+                      "the recovered WAV out of Recordings.")
+        self.controller.history_persisted.emit(dict(error=status))
 
     def _preserve_failed_audio(self, path: str, status: str) -> None:
         try:

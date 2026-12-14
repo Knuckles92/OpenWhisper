@@ -212,9 +212,12 @@ def _history_cleanup_settings() -> dict:
         return {}
 
 
-def _read_local_history(query: str, limit: int):
+def _read_local_history(query: str, limit: int, retry_page: int = 0):
     """This computer's entries, newest first, with preloaded annotations & audio paths."""
     entries = []
+    retries = []
+    retry_rows = []
+    retry_ids = ()
     error = ""
     annotations_by_id: dict = {}
     audio_paths: dict = {}
@@ -223,15 +226,27 @@ def _read_local_history(query: str, limit: int):
         if query:
             entries = history_manager.search_history(query, limit=limit)
         else:
-            entries = history_manager.get_history(limit=limit)
-        shown = _unique_entries(entries[:HistorySidebar.MAX_HISTORY_ITEMS])
+            retries = history_manager.retry_queue()
+            pending = {entry.id for entry in retries}
+            entries = [
+                entry for entry in history_manager.get_history(limit=limit + len(pending))
+                if entry.id not in pending
+            ][:limit]
+            for entry in retries:
+                audio_paths[entry.id] = history_manager.get_recording_path(entry.audio_file or "")
+            retry_ids = tuple(entry.id for entry in retries if audio_paths[entry.id])
+            size = HistorySidebar.RETRY_PAGE_SIZE
+            retry_page = min(retry_page, max(0, (len(retries) - 1) // size))
+        start = retry_page * HistorySidebar.RETRY_PAGE_SIZE
+        retry_rows = retries[start:start + HistorySidebar.RETRY_PAGE_SIZE]
+        shown = _unique_entries([*retry_rows, *entries[:HistorySidebar.MAX_HISTORY_ITEMS]])
         local_ids = [entry.id for entry in shown if is_local_entry(entry)]
         if local_ids:
             annotations_by_id = record_annotations.annotation_summaries_for_kind(
                 "transcription", local_ids
             )
         for entry in shown:
-            if entry.audio_file and not getattr(entry, "stored_on", None):
+            if entry.id not in audio_paths and entry.audio_file and not getattr(entry, "stored_on", None):
                 audio_paths[entry.id] = history_manager.get_recording_path(entry.audio_file)
         settings = _history_cleanup_settings()
     except Exception as exc:
@@ -239,6 +254,10 @@ def _read_local_history(query: str, limit: int):
         error = str(exc)
     return {
         "entries": entries,
+        "retry_rows": retry_rows,
+        "retry_count": len(retries),
+        "retry_page": retry_page,
+        "retry_ids": retry_ids,
         "annotations": annotations_by_id,
         "audio_paths": audio_paths,
         "settings": settings,
@@ -395,6 +414,8 @@ class HistoryItemWidget(QFrame):
     copy_raw_requested = pyqtSignal(str)
     delete_requested = pyqtSignal(str)
     retranscribe_requested = pyqtSignal(str)
+    keep_requested = pyqtSignal(str)
+    discard_requested = pyqtSignal(str)
     #: ``(entry_id, version)``: show the original or the AI's version.
     version_requested = pyqtSignal(str, str)
     #: Open the Agent Notes dialog for this entry.
@@ -533,6 +554,32 @@ class HistoryItemWidget(QFrame):
 
         if self._has_audio:
             self._add_audio_footer(layout)
+        if self._failed_recording and is_local_entry(self.entry):
+            self._add_recovery_actions(layout)
+
+    def _add_recovery_actions(self, layout: QVBoxLayout) -> None:
+        actions = QHBoxLayout()
+        if getattr(self.entry, "retry_kept", False):
+            actions.addWidget(QLabel("Kept in History"))
+        else:
+            self.keep_button = QPushButton("Keep")
+            self.keep_button.setObjectName("historyPlayBtn")
+            self.keep_button.setToolTip("Remove from Needs retry and keep in History for manual retry")
+            self.keep_button.clicked.connect(self._request_keep)
+            actions.addWidget(self.keep_button)
+        actions.addStretch()
+        self.discard_button = QPushButton("Discard")
+        self.discard_button.setObjectName("historyPlayBtn")
+        self.discard_button.setToolTip("Delete this History entry and its saved audio")
+        self.discard_button.clicked.connect(self._request_discard)
+        actions.addWidget(self.discard_button)
+        layout.addLayout(actions)
+
+    def _request_keep(self) -> None:
+        self.keep_requested.emit(self.entry.id)
+
+    def _request_discard(self) -> None:
+        self.discard_requested.emit(self.entry.id)
 
     def _make_chips(self, kind_text: str) -> list:
         chips = []
@@ -756,6 +803,8 @@ class HistorySidebar(QWidget):
     entry_copied = pyqtSignal(str)
     entry_deleted = pyqtSignal(str)
     retranscribe_requested = pyqtSignal(str)
+    retry_all_requested = pyqtSignal(object)
+    cancel_retries_requested = pyqtSignal()
     past_meeting_selected = pyqtSignal(str)
     past_meeting_read_requested = pyqtSignal(str)
     past_meeting_web_requested = pyqtSignal(str)
@@ -778,6 +827,7 @@ class HistorySidebar(QWidget):
     EXPANDED_WIDTH = config.MAIN_WINDOW_HISTORY_SIDEBAR_WIDTH
     # Cap rendered history widgets; search still filters the full history.
     MAX_HISTORY_ITEMS = 100
+    RETRY_PAGE_SIZE = 3
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -790,6 +840,10 @@ class HistorySidebar(QWidget):
         self._selected_walkthrough = None
         self._history_load_generation = 0
         self._history_cards = {}
+        self._retry_cards = {}
+        self._retry_page = 0
+        self._retry_ids = ()
+        self._retrying = False
         self._history_cancel = threading.Event()
         self._history_closed = threading.Event()
         self.destroyed.connect(self._history_closed.set)
@@ -884,6 +938,8 @@ class HistorySidebar(QWidget):
         scroll_layout.setSpacing(12)
         scroll_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
+        self._setup_retry_group(scroll_layout)
+
         # The panel title already says History; this line only counts the
         # cards, and hides while there are none.
         self.history_header = QLabel("")
@@ -910,6 +966,63 @@ class HistorySidebar(QWidget):
         self.animation.setDuration(SECTION_COLLAPSE_DURATION_MS)
         self.animation.setEasingCurve(SECTION_COLLAPSE_EASING)
         self.animation.finished.connect(self._on_animation_finished)
+
+    def _setup_retry_group(self, layout: QVBoxLayout) -> None:
+        self.retry_group = QWidget()
+        self.retry_group.hide()
+        section = QVBoxLayout(self.retry_group)
+        section.setContentsMargins(0, 0, 0, 0)
+        section.setSpacing(10)
+        header = QHBoxLayout()
+        self.retry_header = QLabel()
+        self.retry_header.setObjectName("sectionHeader")
+        header.addWidget(self.retry_header, 1)
+        self.retry_all_button = QPushButton()
+        self.retry_all_button.setObjectName("retranscribeBtn")
+        self.retry_all_button.clicked.connect(self._retry_all)
+        header.addWidget(self.retry_all_button)
+        section.addLayout(header)
+        self.retry_list_layout = QVBoxLayout()
+        self.retry_list_layout.setSpacing(10)
+        section.addLayout(self.retry_list_layout)
+        pages = QHBoxLayout()
+        self.previous_retries = QPushButton("Previous")
+        self.next_retries = QPushButton("Next")
+        self.previous_retries.clicked.connect(self._previous_retry_page)
+        self.next_retries.clicked.connect(self._next_retry_page)
+        for button in (self.previous_retries, self.next_retries):
+            button.setObjectName("historyPlayBtn")
+            pages.addWidget(button)
+        section.addLayout(pages)
+        layout.addWidget(self.retry_group)
+        self.set_retry_progress(0, 0)
+
+    def _change_retry_page(self, delta: int) -> None:
+        self._retry_page = max(0, self._retry_page + delta)
+        self.refresh()
+        self.scroll_area.verticalScrollBar().setValue(0)
+
+    def _next_retry_page(self) -> None:
+        self._change_retry_page(1)
+
+    def _previous_retry_page(self) -> None:
+        self._change_retry_page(-1)
+
+    def _retry_all(self) -> None:
+        if self._retrying:
+            self.cancel_retries_requested.emit()
+        elif self._retry_ids:
+            history_playback.stop_all()
+            self.retry_all_requested.emit(self._retry_ids)
+
+    def set_retry_progress(self, position: int, total: int) -> None:
+        self._retrying = bool(total)
+        self.retry_all_button.setEnabled(self._retrying or bool(self._retry_ids))
+        self.retry_all_button.setText(f"Cancel {position}/{total}" if total else "Retry all")
+        self.retry_all_button.setToolTip(
+            "Stop retrying and keep the remaining recordings" if total else
+            "Retry all available recordings on every page with the current speech engine and cleanup settings"
+        )
 
     def _setup_meetings_ui(self):
         self.meetings_content_widget = PastMeetingsPanel(self)
@@ -1314,12 +1427,13 @@ class HistorySidebar(QWidget):
             )
 
         limit = self.MAX_HISTORY_ITEMS + 1
+        retry_page = self._retry_page
         # Bound here: the worker must not reach back into the sidebar.
         start_remote_listing = self._start_remote_listing
         merge_wait_s = self.REMOTE_MERGE_WAIT_S
 
         def load() -> None:
-            payload, error = _read_local_history(query, limit)
+            payload, error = _read_local_history(query, limit, retry_page)
             if canceled.is_set() or closed.is_set():
                 return
             if error:
@@ -1338,10 +1452,7 @@ class HistorySidebar(QWidget):
                     if canceled.is_set() or closed.is_set():
                         return
             if not (canceled.is_set() or closed.is_set()):
-                combined_payload = merged()
-                combined_payload["annotations"] = payload["annotations"]
-                combined_payload["audio_paths"] = payload["audio_paths"]
-                combined_payload["settings"] = payload["settings"]
+                combined_payload = {**payload, **merged()}
                 loaded.emit(generation, query, combined_payload, "")
 
         threading.Thread(
@@ -1415,6 +1526,7 @@ class HistorySidebar(QWidget):
             self._show_history_message("History could not be loaded")
             return
 
+        payload = entries if isinstance(entries, dict) else {}
         entries, notice, annotations_by_id, audio_paths, settings = _unpack_history(entries)
         self._remote_entries = {
             entry.id: entry for entry in entries if getattr(entry, "stored_on", None)
@@ -1425,7 +1537,8 @@ class HistorySidebar(QWidget):
         has_more = len(entries) > self.MAX_HISTORY_ITEMS
         shown = _unique_entries(entries[:self.MAX_HISTORY_ITEMS])
 
-        if not shown:
+        retries = payload.get("retry_rows", [])
+        if not shown and not retries:
             self._show_history_message("No matching entries" if query else "No history yet")
             if notice:
                 self._add_remote_notice(notice)
@@ -1433,22 +1546,39 @@ class HistorySidebar(QWidget):
 
         if settings is None:
             settings = _history_cleanup_settings()
+
+        def make_card(entry):
+            return self._create_card(
+                entry, settings, annotation=annotations_by_id.get(entry.id),
+                audio_path=audio_paths.get(entry.id, _UNSET),
+            )
+
+        def fingerprint(entry):
+            return _card_fingerprint(
+                entry, settings, annotation=annotations_by_id.get(entry.id),
+                audio_path=audio_paths.get(entry.id, _UNSET),
+            )
+
+        self._retry_cards = reconcile_cards(
+            self.retry_list_layout, retries, self._retry_cards, make_card, fingerprint
+        )
+        self._retry_ids = payload.get("retry_ids", ())
+        self._retry_page = payload.get("retry_page", 0)
+        count = payload.get("retry_count", 0)
+        start = self._retry_page * self.RETRY_PAGE_SIZE
+        end = start + len(retries)
+        pages = count > self.RETRY_PAGE_SIZE
+        self.retry_header.setText(
+            f"Needs retry ({start + 1}–{end} of {count})" if pages else f"Needs retry ({count})"
+        )
+        self.previous_retries.setVisible(pages)
+        self.previous_retries.setEnabled(start > 0)
+        self.next_retries.setVisible(pages)
+        self.next_retries.setEnabled(end < count)
+        self.retry_all_button.setEnabled(self._retrying or bool(self._retry_ids))
+        self.retry_group.setVisible(bool(retries))
         self._history_cards = reconcile_cards(
-            self.history_list_layout,
-            shown,
-            self._history_cards,
-            lambda entry: self._create_card(
-                entry,
-                settings,
-                annotation=annotations_by_id.get(entry.id),
-                audio_path=audio_paths.get(entry.id, _UNSET),
-            ),
-            lambda entry: _card_fingerprint(
-                entry,
-                settings,
-                annotation=annotations_by_id.get(entry.id),
-                audio_path=audio_paths.get(entry.id, _UNSET),
-            ),
+            self.history_list_layout, shown, self._history_cards, make_card, fingerprint
         )
         # Counted from the cards on screen, after they are built: set first,
         # a card that failed to build left the new count over the old list.
@@ -1470,6 +1600,10 @@ class HistorySidebar(QWidget):
 
     def _show_history_message(self, message: str) -> None:
         """Replace the list with one line, such as why it is empty."""
+        self._clear_layout(self.retry_list_layout)
+        self._retry_cards = {}
+        self._retry_ids = ()
+        self.retry_group.hide()
         self._clear_layout(self.history_list_layout)
         self._history_cards = {}
         self.history_header.setText("")
@@ -1482,7 +1616,7 @@ class HistorySidebar(QWidget):
         item = HistoryItemWidget(
             entry, settings=settings, annotation=annotation, audio_path=audio_path
         )
-        replaced = self._history_cards.get(entry.id)
+        replaced = self._history_cards.get(entry.id) or self._retry_cards.get(entry.id)
         old_playback = replaced[1].playback if replaced is not None else None
         if item.playback is not None and old_playback is not None:
             item.playback.take_over(old_playback)
@@ -1491,6 +1625,8 @@ class HistorySidebar(QWidget):
         item.copy_raw_requested.connect(self._on_copy_raw_requested)
         item.delete_requested.connect(self._on_delete_requested)
         item.retranscribe_requested.connect(self.retranscribe_requested.emit)
+        item.keep_requested.connect(self._keep_recording)
+        item.discard_requested.connect(self._discard_recording)
         item.version_requested.connect(self._on_version_requested)
         item.notes_requested.connect(self._on_notes_requested)
         return item
@@ -1575,11 +1711,44 @@ class HistorySidebar(QWidget):
         if history_manager.use_version(entry_id, version) is not None:
             self.refresh()
 
+    def _keep_recording(self, entry_id: str) -> None:
+        try:
+            if not history_manager.keep_failed_recording(entry_id):
+                QMessageBox.warning(self, "Keep recording", "This recording is no longer queued.")
+        except Exception as exc:
+            QMessageBox.warning(self, "Keep recording", format_action_error("Could not keep recording", exc))
+        self.refresh()
+
+    def _discard_recording(self, entry_id: str) -> None:
+        reply = QMessageBox.warning(
+            self,
+            "Discard recording",
+            "Permanently delete this History entry and its saved audio? "
+            "This may be the only copy. You won't be able to retry it.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        history_playback.stop_all()
+        try:
+            if history_manager.discard_failed_recording(entry_id):
+                self.entry_deleted.emit(entry_id)
+            else:
+                QMessageBox.warning(self, "Discard recording", "This recording could not be discarded.")
+        except Exception as exc:
+            QMessageBox.warning(self, "Discard recording", format_action_error("Could not discard recording", exc))
+        self.refresh()
+
     def _on_delete_requested(self, entry_id: str):
         delete_audio_file = False
         should_confirm = self._delete_confirmation_wanted()
 
         remote = self._remote_entries.get(entry_id)
+        card = self._retry_cards.get(entry_id) or self._history_cards.get(entry_id)
+        if card and card[1]._failed_recording and is_local_entry(card[1].entry):
+            self._discard_recording(entry_id)
+            return
         also_on = self._also_on.get(entry_id)
         if should_confirm is not False:
             delete_audio_file = self._confirm_delete(entry_id, remote, also_on)
@@ -1755,7 +1924,8 @@ class HistorySidebar(QWidget):
         reply = QMessageBox.question(
             self,
             "Clear History",
-            "Delete all history entries?\n\nSaved recordings will be kept."
+            "Delete all history entries?\n\nSaved recordings will be kept. "
+            "Failed recordings will lose retry protection and may be removed by storage limits."
             + self._host_clear_note(),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -1774,7 +1944,8 @@ class HistorySidebar(QWidget):
             self,
             "Clear History and Recordings",
             "Delete all history entries AND permanently delete all saved "
-            "recordings from disk?\n\nThis cannot be undone."
+            "recordings from disk, including kept recordings and those waiting for retry?"
+            "\n\nThis cannot be undone."
             + self._host_clear_note(),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,

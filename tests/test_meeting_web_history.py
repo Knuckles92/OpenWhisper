@@ -50,7 +50,7 @@ def test_history_uses_bounded_aggregate_reads_and_stable_keyset_ties(history_cli
     assert response.status_code == 200
     first = response.json()
     assert [row["id"] for row in first["meetings"]] == ["m_9", "m_8", "m_7"]
-    assert len(statements) == 5  # auth, bounded sessions, audio, counts, first preview
+    assert len(statements) == 4  # auth, bounded sessions, audio, combined counts and preview
     assert first["meetings"][0]["content_summary"]["transcript_segments"] == 30
     assert all("state_json" not in row and "host_token" not in row and "guest_token" not in row for row in first["meetings"])
     ids = [row["id"] for row in first["meetings"]]

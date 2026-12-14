@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from meeting.state.action_items import dashboard_for_agent
 from services.automation import permissions
 from services.automation.control import ControlError as LiveControlError
 from services.automation.control import require_app_control
@@ -101,6 +102,10 @@ def _remote_meeting_query(client_history, device_id: str, operation: str, params
     except ClientUnavailable as exc:
         raise LiveControlError(exc.code, str(exc)) from None
     out = dict(result) if isinstance(result, dict) else {}
+    # Older clients return their stored action fields verbatim.
+    for key in ("state", "dashboard"):
+        if isinstance(out.get(key), dict):
+            out[key] = dashboard_for_agent(out[key])
     out["device_id"] = device_id
     name_fn = getattr(client_history, "device_name", None)
     name = name_fn(device_id) if callable(name_fn) else ""
@@ -366,6 +371,7 @@ def _register_meeting_control_tools(mcp, hints, live_call, *, client_history=Non
     ) -> dict[str, object]:
         """Add, update, remove, pin, unpin, or confirm a card item on the active meeting dashboard; needs Control Meeting Mode.
 
+        Use data.due_date for action deadlines. The alias data.deadline is accepted.
         Returns the resulting item and its seq (usable with undo_live_meeting_action).
         """
         return await live_call(

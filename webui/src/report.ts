@@ -86,14 +86,18 @@ export function enabledReportViews(state: MeetingStateDoc): ReportViewId[] {
   return [...configured, ...DERIVED_REPORT_VIEWS];
 }
 
+/** Match the Markdown exporter when a saved card contains both spellings. */
+export function itemDeadline(item?: CardItem): string {
+  const raw = item?.data?.deadline || item?.data?.due_date;
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
 export function liveItems(items: CardItem[] | undefined): CardItem[] {
   return (items ?? []).filter((item) => item.status !== 'removed').map(item => {
     const label = item.review?.state === 'unsupported' ? 'Needs verification' : item.review?.state === 'provisional' ? 'Provisional' : '';
     let text = label ? `${label}: ${item.text}` : item.text;
-    const deadline = item.data.deadline || item.data.due_date;
-    if (item.card === 'action_items' && typeof deadline === 'string' && deadline.trim()) {
-      text += ` — Due: ${deadline.trim()}`;
-    }
+    const deadline = itemDeadline(item);
+    if (item.card === 'action_items' && deadline) text += ` — Due: ${deadline}`;
     const citation = citationLabel(item);
     if (citation) text += ` (Advisory: ${citation})`;
     return text === item.text ? item : {...item, text};

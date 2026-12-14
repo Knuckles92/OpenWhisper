@@ -185,6 +185,8 @@ class UIController(QObject):
         self.on_profile_hotkey_capture: Optional[Callable] = None
         self.on_recording_trigger_mode_changed: Optional[Callable] = None
         self.on_retranscribe: Optional[Callable] = None
+        self.on_retry_recordings: Optional[Callable] = None
+        self.on_cancel_retries: Optional[Callable] = None
         self.on_upload_audio: Optional[Callable] = None
         self.on_upload_audio_files: Optional[Callable] = None
         self.on_upload_cancel: Optional[Callable] = None
@@ -375,6 +377,8 @@ class UIController(QObject):
         )
         self.main_window.update_notice_requested.connect(self.show_found_update)
         self.main_window.retranscribe_requested.connect(self._on_retranscribe_requested)
+        self.main_window.history_sidebar.retry_all_requested.connect(self._on_retry_all)
+        self.main_window.history_sidebar.cancel_retries_requested.connect(self._on_cancel_retries)
         self.main_window.upload_file_requested.connect(self._on_upload_file_transcribe)
         self.main_window.upload_files_requested.connect(self._on_upload_files_transcribe)
         self.main_window.upload_cancel_requested.connect(self._on_upload_cancel)
@@ -767,6 +771,31 @@ class UIController(QObject):
     def show_transcription_error(self, message: str) -> None:
         """End a failed or canceled job without a transcript. Any thread."""
         self.transcription_error_received.emit(message)
+
+    def choose_retry_destination(self) -> Optional[str]:
+        """Return a new export path, an empty string for Discard, or None for recovery."""
+        from PyQt6.QtWidgets import QFileDialog
+
+        button = QMessageBox.warning(
+            self.main_window,
+            "No room for another failed recording",
+            "This recording won't fit within your recording limits. Save it "
+            "outside the Recordings folder, or discard this recording permanently.\n\n"
+            "Cancel keeps a recovery copy. After restarting OpenWhisper, move it out "
+            "of Recordings before recording again.",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save,
+        )
+        if button == QMessageBox.StandardButton.Discard:
+            return ""
+        if button == QMessageBox.StandardButton.Save:
+            filename, _ = QFileDialog.getSaveFileName(
+                self.main_window, "Save to a new file outside Recordings", "dictation.wav",
+                "WAV recording (*.wav)",
+            )
+            return filename or None
+        return None
 
     def set_device_info(self, device_info: str, ready: Optional[bool] = None):
         self.main_window.set_device_info(device_info, ready)
@@ -3354,6 +3383,17 @@ class UIController(QObject):
 
     def _on_retranscribe_requested(self, audio_path: str):
         self._request_retranscription(audio_path)
+
+    def _on_retry_all(self, entry_ids: tuple[str, ...]) -> None:
+        if self.on_retry_recordings:
+            self.on_retry_recordings(entry_ids)
+
+    def _on_cancel_retries(self) -> None:
+        if self.on_cancel_retries:
+            self.on_cancel_retries()
+
+    def set_retry_progress(self, position: int, total: int) -> None:
+        self.main_window.history_sidebar.set_retry_progress(position, total)
 
     def _request_retranscription(self, audio_path: str):
         logger.info("Re-transcribe requested: %s", audio_path)

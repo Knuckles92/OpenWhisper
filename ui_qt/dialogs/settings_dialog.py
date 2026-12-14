@@ -2093,10 +2093,10 @@ class SettingsDialog(QDialog):
         )
         self.recording_retention_tile = FieldTile(
             "Keep recordings",
-            "Keep a set number of recordings or cap the recordings folder "
-            "size. The oldest audio files are deleted automatically once the "
-            "limit is passed; the newest recording is always kept. "
-            "Transcription history text is kept separately.",
+            "Limit saved audio by count or folder size. Failed recordings use "
+            "space first until retried or discarded. The oldest other files "
+            "expire automatically. History keeps the text even when there’s "
+            "no room for new audio.",
             self.recording_retention_combo,
             design_icon("file-music-blue.svg"),
         )
@@ -3829,6 +3829,12 @@ class SettingsDialog(QDialog):
         if max_recordings is None and max_bytes is None:
             return True
         try:
+            if history_manager.retry_storage_exceeds(max_recordings, max_bytes):
+                self.message_label.setText(
+                    "Failed recordings need more space. Retry or discard them in History "
+                    "before lowering this limit."
+                )
+                return False
             removed = history_manager.recordings_over_limit(
                 max_recordings, max_bytes
             )
