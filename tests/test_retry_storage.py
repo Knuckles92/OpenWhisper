@@ -64,6 +64,21 @@ def test_failure_survives_twenty_successes_and_database_reopen(manager, db, monk
         reopened.close()
 
 
+def test_repeated_rotation_in_one_second_keeps_the_latest_successes(manager, monkeypatch):
+    clock = Mock(wraps=datetime)
+    clock.now.return_value = datetime(2026, 12, 1)
+    monkeypatch.setattr(storage, "datetime", clock)
+    manager.set_retention(max_recordings=3)
+    failed = _save(manager)
+    successes = [_save(manager, failed=False, data=bytes([n])) for n in range(5)]
+
+    assert [rec.filename for rec in manager.get_recordings()] == [
+        successes[-1].audio_file, successes[-2].audio_file, failed.audio_file,
+    ]
+    for entry in successes[:-2]:
+        assert manager.get_entry_by_id(entry.id).audio_file is None
+
+
 def test_keep_survives_new_manager_and_discard_removes_only_the_requested_copy(manager):
     manager.set_retention(max_bytes=15)
     kept = _save(manager)
