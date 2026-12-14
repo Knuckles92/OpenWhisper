@@ -21,6 +21,7 @@ from services.storage.models import (
     LOCAL_MEETING_REF_INDEX, LOCAL_RETRY_INDEX, Base, RecordAnnotation, ReferenceCounter, SchemaVersion,
     TranscriptionHistory, history_context,
 )
+from services.storage.search_indexes import ensure_search_indexes
 
 logger = logging.getLogger(__name__)
 
@@ -436,6 +437,7 @@ class DatabaseManager:
         self._drop_removed_meeting_tables()
         self._ensure_meeting_fts()
         self._ensure_meeting_delivery()
+        ensure_search_indexes(self.engine)
 
         with self.get_session() as session:
             version_row = session.get(SchemaVersion, SCHEMA_VERSION)

@@ -158,9 +158,17 @@ def test_missing_database_is_not_created(controls, tmp_path):
     assert not missing.exists()
 
 
-def test_schema_14_migration_preserves_history(tmp_path):
+def test_schema_14_migration_preserves_history(tmp_path, monkeypatch):
+    from contextlib import closing
+
+    from services.agent_api.store import HistoryStore
+
     path = tmp_path / "old.db"
-    db = DatabaseManager(str(path))
+    # v14 predates title and the search triggers that reference it. Install
+    # those indexes only when reopening the fixture for its actual upgrade.
+    with monkeypatch.context() as patch:
+        patch.setattr("services.storage.database.ensure_search_indexes", lambda _: None)
+        db = DatabaseManager(str(path))
     with db.get_session() as session:
         session.add(
             TranscriptionHistory(
@@ -176,6 +184,8 @@ def test_schema_14_migration_preserves_history(tmp_path):
         with db.get_session() as session:
             row = session.get(TranscriptionHistory, "old")
             assert row.text == "Keep this" and row.title is None
+        with closing(HistoryStore(path)) as store:
+            assert [hit.id for hit in store.search("eep th").items] == ["old"]
         with db.engine.connect() as conn:
             assert (
                 conn.execute(text("SELECT version FROM schema_version")).scalar()

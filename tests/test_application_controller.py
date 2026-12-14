@@ -1722,6 +1722,31 @@ class TestApplicationController:
             assert entry["text"] == "saved text"
             backend.release_recording.assert_called_once_with("capture-1")
 
+    def test_remote_stop_to_paste_reaches_support_report(self, delayed_remote, tmp_path, monkeypatch):
+        from services.system import diagnostics
+
+        controller, reply, _ = delayed_remote
+        self.settings.all_settings["auto_paste"] = True
+        capture = diagnostics.MetricsCapture(tmp_path / diagnostics.METRICS_NAME)
+        monkeypatch.setattr(diagnostics, "_metrics", capture)
+        monkeypatch.setattr("services.system.gpu_info.nvidia_gpu", lambda: None)
+        try:
+            assert controller.start_recording()
+            controller.stop_recording()
+            assert "stop_to_paste_s" not in capture.samples
+            reply.set()
+            finish, args = controller.executor.submissions.pop()
+            finish(*args)
+            assert self.keyboard.sent == ["ctrl+v"]
+        finally:
+            assert capture.close(timeout=2)
+
+        metrics = diagnostics.collect_report(root=tmp_path)["recent_metrics"]
+        assert metrics["stop_to_paste_s"]["count"] == 1
+        assert metrics["stop_to_paste_s"]["p95"] >= metrics["stop_to_result_s"]["p95"]
+        assert metrics["result_to_paste_s"]["p50"] >= metrics["clipboard_stage_s"]["p50"]
+        assert "saved text" not in capture.path.read_text()
+
     def test_remote_timeout_notifies_while_recording_locally(self, delayed_remote):
         controller, reply, _ = delayed_remote
         backend = controller.current_backend

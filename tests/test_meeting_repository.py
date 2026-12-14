@@ -157,6 +157,28 @@ class TestMeetingLifecycle:
         assert meeting["title"] == "New title"
         assert json.loads(meeting["state_json"])["title"] == "New title"
 
+    def test_page_previews_skip_blanks_and_break_timestamp_ties_per_meeting(self, repo):
+        for mid in ("m_tied", "m_blank", "m_other", "m_empty"):
+            make_meeting(repo, mid)
+        repo.add_segments([
+            make_segment("m_tied", "sg_blank", start=0, text="   "),
+            make_segment("m_tied", "sg_z", start=1, text="Higher ID"),
+            make_segment("m_tied", "sg_b", start=1, text="  First line  "),
+            make_segment("m_tied", "sg_a", start=2, text="Later time"),
+            make_segment("m_blank", "sg_spaces", text=" "),
+            make_segment("m_other", "sg_other", text="Separate meeting"),
+        ])
+        summaries = {
+            row["id"]: row["content_summary"]
+            for row in repo.list_past_meeting_summaries(include_running=True)
+        }
+        assert summaries["m_tied"]["preview_text"] == "First line"
+        assert summaries["m_tied"]["transcript_segments"] == 3
+        assert summaries["m_other"]["preview_text"] == "Separate meeting"
+        for mid in ("m_blank", "m_empty"):
+            assert summaries[mid]["preview_text"] == ""
+            assert summaries[mid]["transcript_segments"] == 0
+
     def test_past_meeting_summary_page_is_bounded_searchable_and_aggregated(
         self, repo
     ):
