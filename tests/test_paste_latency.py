@@ -19,6 +19,7 @@ from PyQt6.QtCore import QEventLoop, QMimeData, QTimer
 from services.runtime import transcription
 from services.runtime.transcription import TranscriptionRuntime
 from services.settings import SettingsKey
+from services.system import diagnostics
 from tests.fakes.settings import InMemorySettings
 from ui_qt.clipboard import ClipboardSnapshot, TemporaryClipboard
 
@@ -229,6 +230,82 @@ def test_paste_status_stays_the_final_status(h):
 
     statuses = [e for e in h.events if isinstance(e, tuple) and e[0] == "status"]
     assert statuses == [("status", "Ready (Pasted)")]
+
+
+@pytest.fixture
+def stopped(monkeypatch):
+    h = _harness(monkeypatch)
+    h.controller.executor = Mock()  # finish on demand, as if Qt received the result
+    h.controller.recorder.get_recording_duration = lambda: 10.0
+    h.metrics = {}
+    monkeypatch.setattr(diagnostics, "record_metrics", h.metrics.update)
+    assert h.runtime.start_recording()
+    h.now = 100.0
+    clock = SimpleNamespace(monotonic=lambda: h.now, time=time.time)
+    monkeypatch.setattr(transcription, "time", clock)
+
+    def read_caret(job):
+        h.now += 0.25
+        return job
+
+    monkeypatch.setattr(transcription.dictation_pipeline, "read_caret", read_caret)
+    h.runtime.stop_recording()
+    h.now += 1.0
+    return h
+
+
+def test_stop_to_paste_includes_caret_and_clipboard_and_ends_at_dispatch(stopped):
+    h = stopped
+
+    def stage(text):
+        h.now += 0.125
+        return SimpleNamespace(written=True, lease=object(), restore_unavailable=False)
+
+    def send():
+        h.now += 0.0625
+
+    def restore(stage):
+        h.now += 2.0
+
+    h.ui.stage_transcript_for_paste = stage
+    h.paste.side_effect = send
+    h.ui.schedule_clipboard_restore = restore
+    h.runtime.on_transcription_complete("private transcript")
+
+    assert h.metrics == {
+        "stop_to_result_s": 1.0,
+        "stop_to_paste_s": 1.4375,
+        "result_to_paste_s": 0.1875,
+        "clipboard_stage_s": 0.125,
+    }
+    h.metrics.clear()
+    # A later re-transcription also pastes but has no Stop of its own.
+    assert h.runtime._claim_job()
+    h.runtime.on_transcription_complete("second transcript")
+    assert h.paste.call_count == 2
+    assert not h.metrics
+
+
+@pytest.mark.parametrize("outcome", ["copy", "blocked", "stage_failed", "send_failed",
+                                    "scratchpad", "empty", "filtered", "recovered"])
+def test_no_paste_sample_without_dispatch(stopped, outcome, monkeypatch):
+    h = stopped
+    if outcome == "copy":
+        h.settings.values[SettingsKey.AUTO_PASTE] = False
+    elif outcome == "blocked":
+        monkeypatch.setattr(transcription, "is_accessibility_trusted", lambda: False)
+    elif outcome == "stage_failed":
+        h.ui.stage_transcript_for_paste = lambda text: SimpleNamespace(written=False)
+    elif outcome == "send_failed":
+        h.paste.side_effect = RuntimeError("blocked")
+    elif outcome == "scratchpad":
+        h.ui.insert_into_scratchpad = lambda text: True
+    elif outcome == "filtered":
+        h.runtime._filter_canceled = True
+    elif outcome == "recovered":
+        h.runtime._deliver_to_clipboard = False
+    h.runtime.on_transcription_complete("" if outcome == "empty" else "private")
+    assert h.metrics == {"stop_to_result_s": 1.0}
 
 
 def test_history_failure_still_pastes(h, caplog):

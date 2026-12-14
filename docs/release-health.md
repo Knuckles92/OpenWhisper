@@ -188,3 +188,22 @@ Metric calls update bounded memory and wake a daemon writer; pending updates
 coalesce into one snapshot if storage is slow. Logging shutdown gives the final
 snapshot at most 100 ms to finish. Newest diagnostic samples may be lost on a
 forced exit or stalled disk, without holding the GUI or Quit open for them.
+
+### Quick Record latency
+
+Use `recent_metrics` in the support report to investigate slow dictation. The
+existing `stop_to_result_s` starts after the caret lookup and ends when the
+transcript arrives in the UI. Three additional timings cover successful
+automatic dictation pastes on local and remote engines.
+
+| Metric | Interval in seconds |
+| --- | --- |
+| `stop_to_paste_s` | Stop request through dispatch of the paste shortcut, including capture shutdown, transcription, cleanup and clipboard preparation |
+| `result_to_paste_s` | Transcript arriving in the UI through shortcut dispatch |
+| `clipboard_stage_s` | Preparing and writing the temporary clipboard contents within that interval |
+
+The target application controls when it inserts the text. OpenWhisper can
+observe shortcut dispatch only. Clipboard restoration and history persistence
+happen later. Copy-only results, failed or blocked pastes, command rewrites,
+manual pastes and file jobs contribute no samples to these three metrics.
+Compare the percentiles independently because the sample sets can differ.
