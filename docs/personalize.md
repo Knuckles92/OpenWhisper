@@ -85,6 +85,39 @@ On **Settings → Personalize → Styles** (the *Apps & styles* page):
   provider with the dictation and is never saved. Password fields, terminals,
   OpenWhisper's own windows and apps on **Never read from** are never read.
 
+## Remember paste destination on Windows
+
+By default, Quick Record pastes into the window with focus when transcription
+finishes. To keep working in another app, enable **Paste into the active
+window** and **Remember paste destination** in **Settings → App → General →
+Output**. This experimental option applies to dictations you start yourself.
+
+1. Place the cursor or select text in a Windows editor. Stop recording with
+   the hotkey while that field has focus.
+2. **To [app]** means OpenWhisper has captured a supported field. You can
+   switch apps. If you leave the field focused, normal clipboard paste still
+   works. If you switch, OpenWhisper inserts plain text into the original
+   field without changing focus or the clipboard. The editor can undo it.
+3. **Keep [app] focused** means the field needs a foreground paste. For
+   example, browser pages and Electron apps often use custom editors.
+   Switching away leaves the transcript for manual paste. OpenWhisper
+   cannot reliably tell every tab or field apart in the same browser window.
+
+The first version supports standard Windows Edit, RichEdit20W and
+RichEdit50W controls. It also tries the RichEditD2DPT field in newer
+versions of Notepad. It checks the window, process, field, selection and
+text again before inserting. A closed field, changed selection, edited text
+or two-minute timeout cancels direct insertion. Manual fallback respects
+**Copy to the clipboard**. If the editor does not confirm the change,
+inspect the original field before pasting again to avoid a duplicate.
+
+Enabling this option allows OpenWhisper to read eligible fields locally
+(up to 32,768 UTF-16 units) to compare their contents. It keeps a temporary
+fingerprint for that recording. This check does not send field text to a
+provider or save it in History. Password and read-only fields, terminals
+and apps under **Never read from** are excluded from the check. **Read text
+near the cursor** remains a separate option for AI cleanup.
+
 ## Cleanup levels
 
 **Settings → AI cleanup → Cleanup level** chooses how much cleanup changes:

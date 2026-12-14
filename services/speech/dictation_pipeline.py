@@ -29,6 +29,7 @@ from services.automation import catalog
 from services.speech.batch_upload import compose_batch_cleanup_prompt
 from services.cleanup.cleanup_profiles import compose_profile_prompt
 from services.focus_context import FocusSnapshot
+from services.focus_context.windows_destination import Destination
 from services.speech.recognition_context import RecognitionContext
 from services.settings import (
     compose_transcript_cleanup_prompt,
@@ -127,6 +128,7 @@ class DictationJob:
     #: A plugin or a text filter leased over the live API changed the words
     #: (the user's own saved filters don't count).
     changed_by_program: bool = False
+    destination: Destination | None = field(default=None, repr=False)
 
     @property
     def program_words(self) -> bool:

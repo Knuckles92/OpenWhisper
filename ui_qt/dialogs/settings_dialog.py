@@ -1469,11 +1469,18 @@ class SettingsDialog(QDialog):
         return caption, intro_label
 
     def _build_general_page(self, layout: QVBoxLayout) -> None:
+        from services.focus_context import windows_destination
+
         auto_paste_description = (
             "Types a dictated transcript into whichever window has focus, "
             "pasting it through the clipboard. Upload File results stay in "
             "the window with their own Copy buttons."
         )
+        if windows_destination.AVAILABLE:
+            auto_paste_description = (
+                "Paste dictation where you’re working when transcription finishes. "
+                "Turn on Remember paste destination to use the field selected at stop instead."
+            )
         if self._native_wayland:
             from services.system.hyprland import available
             auto_paste_description += (
@@ -1560,10 +1567,26 @@ class SettingsDialog(QDialog):
         self.update_beta_check = self.update_beta_tile.checkbox
         self.update_beta_check.setObjectName("updateBetaTrackCheck")
 
+        output = [self.auto_paste_tile, self.restore_clipboard_tile, self.copy_clipboard_tile]
+        if windows_destination.AVAILABLE:
+            self.remember_destination_tile = SettingTile(
+                "Remember paste destination",
+                "Insert in the original Windows text field even if you switch apps. "
+                "Checks field text locally. Unsupported fields need manual paste if you switch.",
+                design_icon("bolt-green.svg"),
+            )
+            self.remember_destination_check = self.remember_destination_tile.checkbox
+            output.append(self.remember_destination_tile)
+            self.auto_paste_check.toggled.connect(self.remember_destination_tile.setEnabled)
+            self._bindings.checkbox(
+                self.remember_destination_check,
+                SettingsKey.REMEMBER_PASTE_DESTINATION,
+                SettingsKey.REMEMBER_PASTE_DESTINATION.read,
+            )
         self._tile_group(
             layout,
             "Output",
-            [self.auto_paste_tile, self.restore_clipboard_tile, self.copy_clipboard_tile],
+            output,
         )
         if sys.platform == "darwin":
             permission_row = QHBoxLayout()
@@ -4621,6 +4644,8 @@ class SettingsDialog(QDialog):
         self._bindings.load(settings, start=self._initial_binding_start)
         self._load_cleanup_pages(settings)
         if self._page_is_loading(GENERAL):
+            if "remember_destination_tile" in self.__dict__:
+                self.remember_destination_tile.setEnabled(self.auto_paste_check.isChecked())
             self.update_check_check.setChecked(UpdateSettings.from_settings(settings).check_enabled)
             self.update_notify_tile.setEnabled(self.update_check_check.isChecked())
         if self._page_is_loading(RECORDING):

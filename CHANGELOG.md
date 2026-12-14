@@ -14,6 +14,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 - **Agents can search long histories faster.** Partial words and punctuation still match literally. Building the local search indexes takes extra disk space and can slow the first launch after updating.
 - **Support reports include dictation paste timing.** For successful automatic pastes, the report measures the time from Stop until OpenWhisper sends the paste shortcut, including clipboard preparation.
 
+### Added
+
+- **Remember the paste destination on Windows.** Turn on **Settings → App → General → Output → Remember paste destination** to insert dictation into a supported Windows text field after you switch apps. It is off by default. If the field changed or cannot accept a background edit, the transcript stays available for manual paste.
+
 ## [2.9.14] - 2026-12-13
 
 ### Added

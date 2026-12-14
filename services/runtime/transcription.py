@@ -14,6 +14,8 @@ from typing import Any, Dict, Optional
 from config import config
 from services.audio import audio_player
 from services.speech import dictation_pipeline, recognition_context
+from services.focus_context import windows_destination
+from services.focus_context.windows_destination import Delivery
 from services.actions.model import AGENT_NAMES, ActionKind
 from services.automation import catalog as event_catalog
 from services.automation.events import publish as publish_event
@@ -981,6 +983,22 @@ class TranscriptionRuntime:
         with self._capture_lock:
             self._stop_recording(requested_at)
 
+    def _remember_destination(self) -> None:
+        """Capture the field before preview teardown or post-roll can move focus."""
+        job = self._job
+        if (job is not None and job.mode == JobMode.DICTATION and event_catalog.user_started(job.source)):
+            try:
+                settings = settings_manager.load_settings((
+                    SettingsKey.AUTO_PASTE, SettingsKey.REMEMBER_PASTE_DESTINATION,
+                    SettingsKey.APP_CONTEXT_EXCLUDED_APPS,
+                ))
+                if (SettingsKey.AUTO_PASTE.read(settings)
+                        and SettingsKey.REMEMBER_PASTE_DESTINATION.read(settings)):
+                    self._job = dataclasses.replace(job, destination=windows_destination.capture(settings))
+            except Exception:
+                # Keep recording teardown running even when preferences are unavailable.
+                self._job = dataclasses.replace(job, destination=windows_destination.Destination())
+
     def _stop_recording(self, requested_at: float | None = None) -> None:
         if requested_at is None:
             requested_at = time.monotonic()
@@ -990,6 +1008,8 @@ class TranscriptionRuntime:
             # release) must not claim a job and transcribe what is left.
             logger.info("Stop ignored: this recording was canceled")
             return
+        if windows_destination.AVAILABLE:
+            self._remember_destination()
         with self._job_lock:
             walkthrough = self._walkthrough
         if walkthrough is not None:
@@ -1019,6 +1039,18 @@ class TranscriptionRuntime:
         # Where the paste will land: read now, while the recording is
         # transcribed, not when the user began speaking.
         self._job = dictation_pipeline.read_caret(self._job)
+        if self._job and self._job.destination is not None:
+            destination = self._job.destination
+            control = destination.control
+            if control is None or control.app.is_self:
+                label = "OpenWhisper" if control else "Manual paste"
+            elif destination.anchor is None:
+                label = f"Keep {control.app.name} focused"
+            else:
+                label = f"To {control.app.name}"
+            if self._recording_profile:
+                label += f" · {self._recording_profile.name}"
+            self.controller.recording_destination_changed.emit(label)
         # Keep stop_to_result_s comparable with previous reports. The new
         # stop_to_paste_s includes the stop handler and caret lookup, too.
         processing_at = time.monotonic()
@@ -2724,7 +2756,11 @@ class TranscriptionRuntime:
             self._deliver_walkthrough(ui, transcript)
             return
         status_suffix = f" — {notice}" if notice else ""
-        if self._insert_into_scratchpad(ui, transcript, status_suffix):
+        destination = job.destination if job is not None and job.mode == JobMode.DICTATION else None
+        if destination is None:
+            if self._insert_into_scratchpad(ui, transcript, status_suffix):
+                return
+        elif self._deliver_remembered(job, transcript, status_suffix):
             return
 
         # A command or transform exists to replace text, so it pastes even
@@ -2741,6 +2777,7 @@ class TranscriptionRuntime:
             status_suffix=status_suffix,
             html=dictation_pipeline.html_for_paste(self._delivery_html, transcript, job),
             force_paste=forced,
+            destination=destination,
         )
         if pasted:
             dictation_pipeline.after_paste(job, text, before_cleanup)
@@ -2760,6 +2797,39 @@ class TranscriptionRuntime:
             self._notify_forced_outcome(job, pasted)
         elif not pasted and self._delivery_status != "Ready" + status_suffix:
             self._notify(self._delivery_status)
+
+    def _deliver_remembered(self, job, transcript: str, suffix: str) -> bool:
+        """Return False only when the original field can still take a foreground paste."""
+        ui = self.controller.ui_controller
+        destination = job.destination
+        settings = settings_manager.load_all_settings()
+        outcome = Delivery.HELD
+        if (SettingsKey.AUTO_PASTE.read(settings)
+                and SettingsKey.REMEMBER_PASTE_DESTINATION.read(settings)):
+            outcome = windows_destination.deliver(
+                destination, dictation_pipeline.text_for_paste(transcript, job), settings,
+                allow_insert=not job.program_words,
+            )
+        if outcome == Delivery.FOREGROUND:
+            if not destination.control.app.is_self:
+                return False
+            if self._insert_into_scratchpad(ui, transcript, suffix):
+                return True
+            # Stopping with the Quick Record button must not type into its own controls.
+        ui.discard_clipboard_prefetch()
+        if outcome == Delivery.INSERTED:
+            status = f"Inserted in {destination.control.app.name}"
+        elif outcome == Delivery.UNCERTAIN:
+            status = "Check the original field before pasting again"
+        elif (SettingsKey.COPY_CLIPBOARD.read(settings)
+              and self._copy_transcript(transcript, self._delivery_html)):
+            status = "Copied for manual paste"
+        else:
+            status = "Copy the transcript from OpenWhisper"
+        self._delivery_status = status + suffix
+        ui.set_status(self._delivery_status)
+        self._notify(self._delivery_status, done=outcome == Delivery.INSERTED)
+        return True
 
     def _deliver_walkthrough(self, ui, transcript: str = "") -> None:
         """Copy a finished walkthrough, or write it up first; Qt thread.
@@ -3032,6 +3102,7 @@ class TranscriptionRuntime:
         *,
         html: str = "",
         force_paste: bool = False,
+        destination: windows_destination.Destination | None = None,
     ) -> bool:
         """Copy and optionally paste only after a successful clipboard write.
 
@@ -3042,6 +3113,7 @@ class TranscriptionRuntime:
                 paste itself succeeded.
             html: Rich-text alternative pasted with ``transcript``, or "".
             force_paste: Paste even with auto-paste turned off.
+            destination: Recheck the field after staging a foreground paste.
 
         Returns:
             True when the paste keystroke was sent.
@@ -3062,7 +3134,7 @@ class TranscriptionRuntime:
         if auto_paste and not paste_blocked:
             # Explicit pastes and rewrites can run independently of dictation.
             timing = None if force_paste else self._stop_timing
-            return self._paste_transcript(transcript, settings, html, _status, timing)
+            return self._paste_transcript(transcript, settings, html, _status, timing, destination)
 
         # Only a paste consumes the clipboard snapshot prefetched when the
         # recording started (auto-paste may have been turned off since).
@@ -3093,6 +3165,7 @@ class TranscriptionRuntime:
 
     def _paste_transcript(
         self, transcript: str, settings, html: str, report, timing: _StopTiming | None,
+        destination: windows_destination.Destination | None = None,
     ) -> bool:
         """Stage ``transcript`` on the clipboard and send the paste keystroke.
 
@@ -3115,6 +3188,15 @@ class TranscriptionRuntime:
             return False
 
         logger.info("Transcription copied to clipboard for auto-paste")
+        # Clipboard staging can wait on another process. A focus switch during
+        # that wait must not turn into a shortcut in the newly active app.
+        if destination is not None and windows_destination.deliver(
+            destination, transcript, settings, allow_insert=False,
+        ) != Delivery.FOREGROUND:
+            if stage.lease is not None:
+                ui.schedule_clipboard_restore(stage)
+            report("Destination changed during paste — copy from OpenWhisper")
+            return False
         try:
             send_paste()
         except Exception as exc:

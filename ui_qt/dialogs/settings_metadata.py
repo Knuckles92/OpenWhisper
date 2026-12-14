@@ -3,6 +3,8 @@
 Control routes are explicit so existing deep links can request a control and
 build its owning page. Search metadata mirrors the page's tile/field copy.
 """
+import sys
+
 CONTROL_DESTINATIONS = {'mcp_page': 'mcp',
  'mcp_view': 'mcp',
  'mcp_history_tile': 'mcp',
@@ -500,3 +502,12 @@ def merge_page_module(key: str, module) -> None:
     for name in getattr(module, "CONTROL_ATTRS", ()):
         CONTROL_DESTINATIONS[name] = key
     PAGE_SEARCH_FIELDS[key] = list(getattr(module, "SEARCH_FIELDS", ()))
+
+if sys.platform == "win32":
+    CONTROL_DESTINATIONS["remember_destination_tile"] = "general"
+    CONTROL_DESTINATIONS["remember_destination_check"] = "general"
+    PAGE_SEARCH_FIELDS["general"].insert(3, (
+        "remember_destination_tile", "Remember paste destination",
+        "Insert in the original Windows text field even if you switch apps. "
+        "Checks field text locally. Unsupported fields need manual paste if you switch.",
+    ))
