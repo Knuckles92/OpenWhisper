@@ -3,13 +3,17 @@
 import json
 import threading
 import time
+from contextlib import closing
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from services.remote_asr.client import (
-    RemoteConnection, RemoteHostBusy, RemoteRequestError, pair_with_host,
+    RemoteConnection,
+    RemoteHostBusy,
+    RemoteRequestError,
+    pair_with_host,
 )
 from services.remote_asr.engines import HostEngine
 from services.remote_asr.host import DeviceRegistry, SpeechHost
@@ -110,22 +114,17 @@ def test_connection_cap_is_retryable_and_releases_after_disconnect(tmp_path):
 
 
 def test_a_connection_that_never_says_hello_leaves_paired_slots_free(tmp_path):
-    from services.remote_asr.client import _open, _quiet_close
+    from services.remote_asr.client import _open
 
     host, engine, pairing = _host(tmp_path, connections=1, handshakes=2)
-    idle = paired = None
     try:
-        idle = _open("127.0.0.1", host.port, 5)
-        assert _wait_for(lambda: host._handshake_slots._value == 1)
+        with _open("127.0.0.1", host.port, 5):
+            assert _wait_for(lambda: host._handshake_slots._value == 1)
 
-        paired = _connection(host, pairing)
-        assert host._connection_slots._value == 0
-        assert _wait_for(lambda: host._handshake_slots._value == 1)
+            with closing(_connection(host, pairing)):
+                assert host._connection_slots._value == 0
+                assert _wait_for(lambda: host._handshake_slots._value == 1)
     finally:
-        if idle is not None:
-            _quiet_close(idle)
-        if paired is not None:
-            paired.close()
         engine.release.set()
         host.stop()
 
@@ -154,6 +153,7 @@ def test_paired_connections_return_their_handshake_slot(tmp_path):
 def test_connection_refusal_before_hello_preserves_retry_delay(monkeypatch):
     from websockets.exceptions import ConnectionClosedError
     from websockets.frames import Close
+
     from services.remote_asr import client, protocol
 
     closed = []
@@ -162,6 +162,10 @@ def test_connection_refusal_before_hello_preserves_retry_delay(monkeypatch):
     def closed_before_hello(_message):
         raise ConnectionClosedError(refusal, refusal, True)
 
+    def close():
+        closed.append(True)
+        raise OSError("Close must not hide the refusal")
+
     ws = SimpleNamespace(
         socket=object(),
         send=closed_before_hello,
@@ -169,10 +173,10 @@ def test_connection_refusal_before_hello_preserves_retry_delay(monkeypatch):
             "type": "error", "code": "busy", "message": "Host at capacity",
             "retry_after_ms": 2500,
         }),
-        close=lambda: closed.append(True),
+        close=close,
     )
     fingerprint = "AB" * 32
-    monkeypatch.setattr(client, "_open", lambda *_: ws)
+    monkeypatch.setattr("websockets.sync.client.connect", lambda *_a, **_kw: closing(ws))
     monkeypatch.setattr(client, "peer_fingerprint", lambda _: fingerprint)
     connection = RemoteConnection("127.0.0.1", 47821, "token", fingerprint)
     with pytest.raises(RemoteHostBusy, match="Host at capacity") as refused:

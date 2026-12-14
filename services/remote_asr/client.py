@@ -13,6 +13,7 @@ import secrets
 import socket
 import threading
 import time
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import Callable, Optional
 
@@ -130,26 +131,31 @@ def _uri(host: str, port: int) -> str:
     return f"wss://{protocol.format_address(host, port)}{protocol.PATH}"
 
 
+@contextmanager
 def _open(host: str, port: int, timeout: float):
     """Open the TLS WebSocket, translating failures into plain language."""
+    from inspect import signature
+
     from websockets.exceptions import InvalidHandshake, InvalidStatus
     from websockets.sync.client import connect
 
     where = protocol.format_address(host, port)
+    # RemoteConnection runs its own heartbeat. Before websockets 15 the
+    # threaded client had no keepalive and passed extra options to socket.
+    keepalive = {"ping_interval": None} if "ping_interval" in signature(connect).parameters else {}
+    stack = ExitStack()
     try:
-        return connect(
+        connection = connect(
             _uri(host, port),
             ssl=client_context(),
             open_timeout=timeout,
             close_timeout=2,
             max_size=protocol.MAX_REPLY_BYTES,
             compression=None,
-            # RemoteConnection keeps a paired connection alive itself (see
-            # _heartbeat); probes and pairing close within seconds.
-            ping_interval=None,
-            ping_timeout=None,
             logger=logging.getLogger("websockets.remote_engine"),
+            **keepalive,
         )
+        ws = stack.enter_context(connection)
     except InvalidStatus as exc:
         raise RemoteEngineError(
             f"{where} answered, but it isn't an OpenWhisper remote engine "
@@ -171,13 +177,22 @@ def _open(host: str, port: int, timeout: float):
             "engine, and allowed through its firewall."
         ) from exc
 
-
-def _quiet_close(ws) -> None:
-    """Close without letting a slow close handshake hide the real error."""
+    # Only translate failures during opening. A failed close mustn't hide
+    # an error from a request, or turn successful pairing into a failure.
     try:
-        ws.close()
-    except Exception:
-        logger.debug("Remote engine socket close raised", exc_info=True)
+        yield ws
+    finally:
+        try:
+            stack.close()
+        except Exception:
+            logger.debug("Remote engine socket close raised", exc_info=True)
+
+
+def _socket_state(ws):
+    try:
+        return ws.state
+    except AttributeError:  # websockets 13 exposes the state on the protocol only.
+        return ws.protocol.state
 
 
 def _host_seconds(reply: dict) -> Optional[float]:
@@ -209,13 +224,10 @@ def _read_json(ws, timeout: float) -> dict:
 def probe_host(host: str, port: int = protocol.DEFAULT_PORT, *,
                timeout: float = PROBE_TIMEOUT_S) -> ProbeResult:
     """Ask whether ``host`` is sharing an engine, without pairing or a token."""
-    ws = _open(host, port, timeout)
-    try:
+    with _open(host, port, timeout) as ws:
         fingerprint = peer_fingerprint(ws.socket)
         ws.send(json.dumps({"type": "probe", "protocol": protocol.PROTOCOL_VERSION}))
         reply = _read_json(ws, timeout)
-    finally:
-        _quiet_close(ws)
     if reply.get("type") != "probe":
         raise RemoteEngineError(f"{protocol.format_address(host, port)} didn't answer the probe.")
     host_info = reply.get("host") if isinstance(reply.get("host"), dict) else {}
@@ -296,8 +308,7 @@ def pair_with_host(
             raise RemoteEngineError("Enter the pairing code shown on the host.")
         request["code"] = code
     expected = (expected_fingerprint or "").strip().upper()
-    ws = _open(host, port, timeout)
-    try:
+    with _open(host, port, timeout) as ws:
         fingerprint = peer_fingerprint(ws.socket)
         if expected and not hmac.compare_digest(fingerprint.upper(), expected):
             raise RemoteEngineError(
@@ -307,8 +318,6 @@ def pair_with_host(
             )
         ws.send(json.dumps(request))
         reply = _read_json(ws, HANDSHAKE_TIMEOUT_S)
-    finally:
-        _quiet_close(ws)
     return _pairing_result(reply, fingerprint, host, "tailscale" if tailscale else "code")
 
 
@@ -333,8 +342,7 @@ def request_pairing(
     raises PairingCanceled.
     """
     canceled = canceled or threading.Event()
-    ws = _open(host, port, timeout)
-    try:
+    with _open(host, port, timeout) as ws:
         fingerprint = peer_fingerprint(ws.socket)
         ws.send(json.dumps({
             "type": "pair_request",
@@ -365,8 +373,6 @@ def request_pairing(
             )
         on_code(protocol.pairing_sas(host_nonce, client_nonce, fingerprint))
         reply = _await_decision(ws, canceled)
-    finally:
-        _quiet_close(ws)
     return _pairing_result(reply, fingerprint, host, "approval")
 
 
@@ -443,6 +449,7 @@ class RemoteConnection:
         self._closed = False
         self._stopped = threading.Event()
         self._ws = None
+        self._socket_context = None
         self._rtt: Optional[float] = None
         self._beats = 0
         self.ready: dict = {}
@@ -466,7 +473,7 @@ class RemoteConnection:
         from websockets.protocol import State
 
         ws = self._ws
-        return not self._closed and ws is not None and ws.state is State.OPEN
+        return not self._closed and ws is not None and _socket_state(ws) is State.OPEN
 
     @property
     def closed_for_engine_change(self) -> bool:
@@ -596,12 +603,13 @@ class RemoteConnection:
     def _connect_to(self, host: str, timeout: float) -> dict:
         from websockets.exceptions import ConnectionClosed
 
-        try:
-            ws = _open(host, self.port, timeout)
-        except RemoteEngineError as exc:
-            raise _WrongPlace(str(exc)) from exc
-        where = protocol.format_address(host, self.port)
-        try:
+        # Keep the context open beyond authentication only on success.
+        with ExitStack() as opening:
+            try:
+                ws = opening.enter_context(_open(host, self.port, timeout))
+            except RemoteEngineError as exc:
+                raise _WrongPlace(str(exc)) from exc
+            where = protocol.format_address(host, self.port)
             seen = peer_fingerprint(ws.socket)
             if not self._fingerprint or not hmac.compare_digest(seen, self._fingerprint):
                 raise _WrongPlace(
@@ -638,19 +646,20 @@ class RemoteConnection:
                 raise RemoteEngineError(str(reply.get("message") or "The host refused the connection."))
             if reply.get("type") != "ready":
                 raise RemoteEngineError("The host sent a reply this version can't read.")
-        except BaseException:
-            _quiet_close(ws)
-            raise
-        with self._state_lock:
-            if self._closed:
-                _quiet_close(ws)
-                raise RuntimeError("Transcription canceled")
-            self._ws = ws
-            self.host = host
+            with self._state_lock:
+                if self._closed:
+                    raise RuntimeError("Transcription canceled")
+                self._ws = ws
+                self._socket_context = opening.pop_all()
+                self.host = host
         self.ready = reply
-        threading.Thread(
-            target=self._heartbeat, args=(ws,), name="remote-engine-keepalive", daemon=True,
-        ).start()
+        try:
+            threading.Thread(
+                target=self._heartbeat, args=(ws,), name="remote-engine-keepalive", daemon=True,
+            ).start()
+        except BaseException:
+            self._mark_closed()
+            raise
         return reply
 
     def _heartbeat(self, ws) -> None:
@@ -673,7 +682,7 @@ class RemoteConnection:
             except Exception:
                 return  # closed
             answered = pong.wait(KEEPALIVE_TIMEOUT_S)
-            if self._stopped.is_set() or ws.state is not State.OPEN:
+            if self._stopped.is_set() or _socket_state(ws) is not State.OPEN:
                 return
             if not answered:
                 logger.info("Remote engine at %s missed a keepalive ping; closing", self.where)
@@ -811,10 +820,11 @@ class RemoteConnection:
     def _mark_closed(self) -> None:
         with self._state_lock:
             self._closed = True
-            ws, self._ws = self._ws, None
+            self._ws = None
+            context, self._socket_context = self._socket_context, None
         self._stopped.set()
-        if ws is not None:
-            _quiet_close(ws)
+        if context is not None:
+            context.close()
 
     def close(self) -> None:
         """Drop the connection; a request waiting on another thread is canceled."""

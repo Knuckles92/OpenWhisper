@@ -154,16 +154,63 @@ def test_a_different_certificate_is_refused_before_the_token_is_sent(host, tmp_p
 
 
 def test_wrong_path_is_not_mistaken_for_a_host(host):
-    from websockets.sync.client import connect
     from websockets.exceptions import InvalidStatus
+    from websockets.sync.client import connect
+
     from services.remote_asr.tls import client_context
 
-    with pytest.raises(InvalidStatus):
-        connect(f"wss://127.0.0.1:{host.port}/other", ssl=client_context(), open_timeout=3)
+    with (
+        pytest.raises(InvalidStatus),
+        connect(f"wss://127.0.0.1:{host.port}/other", ssl=client_context(), open_timeout=3),
+    ):
+        pytest.fail("The host accepted an unknown path")
+
+
+def test_probe_translates_a_failure_during_context_entry(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from services.remote_asr.client import RemoteUnreachable
+
+    context = MagicMock()
+    context.__enter__.side_effect = ConnectionRefusedError
+    monkeypatch.setattr("websockets.sync.client.connect", lambda *a, **kw: context)
+    with pytest.raises(RemoteUnreachable) as failure:
+        probe_host("127.0.0.1")
+    assert failure.value.refused
+
+
+def test_authenticated_context_stays_open_until_close(monkeypatch):
+    from contextlib import contextmanager
+
+    from services.remote_asr import client
+
+    events = []
+
+    @contextmanager
+    def connect(*args, **kwargs):
+        events.append("enter")
+        try:
+            yield SimpleNamespace(
+                socket=object(), send=lambda _: events.append("hello"),
+                recv=lambda **_: '{"type": "ready"}',
+            )
+        finally:
+            events.append("exit")
+
+    monkeypatch.setattr("websockets.sync.client.connect", connect)
+    monkeypatch.setattr(client, "peer_fingerprint", lambda _: "ABC")
+    connection = RemoteConnection("127.0.0.1", 47821, "token", "ABC")
+    monkeypatch.setattr(connection, "_heartbeat", lambda ws: None)
+    connection.connect()
+    assert events == ["enter", "hello"]
+    connection.close()
+    connection.close()
+    assert events == ["enter", "hello", "exit"]
 
 
 # ---- requests ----
 
+@pytest.mark.filterwarnings("error::DeprecationWarning")
 def test_transcribe_round_trip_carries_audio_and_language(host, engine):
     connection = _connect(host, _pair(host))
     try:
