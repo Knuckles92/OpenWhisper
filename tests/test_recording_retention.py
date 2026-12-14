@@ -362,6 +362,20 @@ class TestRecordingRotation:
         assert recordings["recording_not-a-stamp.wav"].timestamp
 
     @patch("services.storage.history_manager.db")
+    def test_same_second_rotation_uses_numeric_suffix_when_file_times_tie(self, _mock_db):
+        manager = HistoryManager(recordings_folder=self.recordings_dir, max_recordings=2)
+        for suffix in ("", "-2", "-9", "-10"):
+            path = self._touch_recording(f"20260101_120000{suffix}")
+            os.utime(path, (1700000000, 1700000000))
+
+        manager._rotate_recordings()
+
+        assert [rec.filename for rec in manager.get_recordings()] == [
+            "recording_20260101_120000-10.wav",
+            "recording_20260101_120000-9.wav",
+        ]
+
+    @patch("services.storage.history_manager.db")
     @patch("services.storage.history_manager.datetime")
     def test_same_second_recordings_never_overwrite_each_other(
         self, mock_datetime, _mock_db

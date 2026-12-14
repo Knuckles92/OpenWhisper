@@ -13,6 +13,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Fixed
 
+- **Storage limits keep the newest recordings.** When several clips are saved in the same second, OpenWhisper now removes the oldest eligible clip first, even if the files have identical modification times.
 - **Deleted local references stay reserved.** New recordings, uploads and meetings no longer take an earlier entry’s number. The upgrade cannot recover references already reused by older versions.
 - **Search and agents see approved transcript corrections.** Find either spelling, check the original evidence and undo edits to a term or a single occurrence.
 - **Meeting action items keep their deadlines.** The desktop, dashboard, reports and agent tools now agree on dates saved as either `deadline` or `due_date`.

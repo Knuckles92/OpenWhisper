@@ -118,6 +118,7 @@ class RecordingInfo:
     timestamp: str
     file_path: str
     size_bytes: int
+    sequence: int = 1
 
     @property
     def formatted_timestamp(self) -> str:
@@ -143,6 +144,7 @@ class HistoryManager:
         self._usage_cache = None
         self._usage_signature = None
         self._usage_checked_at = 0.0
+        self._last_recording_name = ("", 0)
         # A copy of the newest dictation saved this session, so it stays the
         # last dictation after a move to the paired host deletes its row.
         self._newest_dictation: Optional[HistoryEntry] = None
@@ -367,7 +369,9 @@ class HistoryManager:
                     raise RetryStorageFull
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             stem = f"recording_{timestamp}"
-            suffix = 1
+            # Rotation can free a lower suffix while we're still in the same second.
+            last_stem, last_suffix = self._last_recording_name
+            suffix = last_suffix + 1 if stem == last_stem else 1
             while True:
                 filename = f"{stem}.wav" if suffix == 1 else f"{stem}-{suffix}.wav"
                 # A missing WAV may still be named by a failed row. Reusing
@@ -381,6 +385,7 @@ class HistoryManager:
                 except FileExistsError:
                     suffix += 1
                     continue
+                self._last_recording_name = (stem, suffix)
                 break
 
             self._invalidate_recordings_usage()
@@ -559,21 +564,27 @@ class HistoryManager:
                     filename = entry.name
                     file_path = entry.path
 
+                    # The suffix records save order even when filesystem times tie.
+                    stem = filename.removeprefix("recording_").removesuffix(".wav")
+                    stamp, _, suffix = stem.partition("-")
+                    if not suffix.isdecimal():
+                        stamp, suffix = stem, "1"
                     try:
-                        parts = filename.replace('recording_', '').replace('.wav', '')
-                        dt = datetime.strptime(parts, "%Y%m%d_%H%M%S")
-                        timestamp = dt.isoformat()
+                        timestamp = datetime.strptime(stamp, "%Y%m%d_%H%M%S").isoformat()
+                        sequence = int(suffix)
                     except ValueError:
                         timestamp = datetime.fromtimestamp(stat.st_mtime).isoformat()
+                        sequence = 1
 
                     recordings.append(RecordingInfo(
                         filename=filename,
                         timestamp=timestamp,
                         file_path=file_path,
-                        size_bytes=stat.st_size
+                        size_bytes=stat.st_size,
+                        sequence=sequence,
                     ))
 
-            recordings.sort(key=lambda r: r.timestamp, reverse=True)
+            recordings.sort(key=lambda r: (r.timestamp, r.sequence, r.filename), reverse=True)
 
         except Exception as e:
             logger.error(f"Failed to get recordings: {e}", exc_info=True)
