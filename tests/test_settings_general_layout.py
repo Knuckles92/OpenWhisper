@@ -172,10 +172,9 @@ class TestSettingsGeneralLayout(unittest.TestCase):
 
             general = dialog._pages[GENERAL]
             tiles = general.findChildren(SettingTile)
-            self.assertEqual(len(tiles), 9)
+            self.assertEqual(len(tiles), 8)
             self.assertEqual(general.findChildren(FieldTile), [])
             self.assertIs(dialog.auto_paste_check, dialog.auto_paste_tile.checkbox)
-            self.assertIs(dialog.lock_paste_destination_check, dialog.lock_paste_destination_tile.checkbox)
             self.assertIs(
                 dialog.update_notify_check, dialog.update_notify_tile.checkbox
             )
@@ -540,7 +539,7 @@ class TestSettingsGeneralLayout(unittest.TestCase):
                 dialog.resize(width, 600)
                 for _ in range(8):
                     self.app.processEvents()
-                left, right = dialog.auto_paste_tile, dialog.lock_paste_destination_tile
+                left, right = dialog.auto_paste_tile, dialog.restore_clipboard_tile
                 with self.subTest(width=width):
                     if width == 800:
                         self.assertEqual(left.x(), right.x())

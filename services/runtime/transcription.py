@@ -17,7 +17,7 @@ from services.speech import dictation_pipeline, recognition_context
 from services.actions.model import AGENT_NAMES, ActionKind
 from services.automation import catalog as event_catalog
 from services.automation.events import publish as publish_event
-from services.speech.dictation_pipeline import JobMode, PasteMode, PasteTarget
+from services.speech.dictation_pipeline import JobMode
 from services.input.hotkey_manager import is_accessibility_trusted, send_paste
 from services.runtime.command import CommandRefused
 from services.storage.history_manager import RetryStorageFull, history_manager
@@ -708,7 +708,6 @@ class TranscriptionRuntime:
             logger.warning("Dictation job context unavailable; using a bare job", exc_info=True)
             return dictation_pipeline.DictationJob(
                 mode=mode,
-                paste_mode=PasteMode.LOCKED if mode == JobMode.DICTATION else PasteMode.FOLLOW,
                 **{k: v for k, v in context.items() if k != "include_selection"},
             )
 
@@ -804,7 +803,7 @@ class TranscriptionRuntime:
         # Publish before streaming can show the overlay, using the action
         # resolved for this capture rather than re-reading mutable settings.
         destination = _recording_destination(action, mode)
-        if profile and mode == JobMode.DICTATION:
+        if profile and self._auto_profiles:
             destination = profile.name
         self.controller.recording_destination_changed.emit(destination)
         logger.info("Recording started")
@@ -936,24 +935,6 @@ class TranscriptionRuntime:
                 self._profile_settings = None
                 self._auto_profiles = ()
 
-    def _show_dictation_destination(self, job) -> None:
-        if job is None or job.mode != JobMode.DICTATION:
-            return
-        parts = []
-        if job.paste_mode == PasteMode.LOCKED:
-            destination = dictation_pipeline.paste_destination(job)
-            if destination:
-                parts.append("OpenWhisper" if destination.is_self
-                             else f"To {destination.name or destination.app_id}")
-            elif job.caret is not None and not job.caret.done():
-                parts.append("Checking destination…")
-            else:
-                parts.append("Manual paste")
-        if self._recording_profile:
-            parts.append(self._recording_profile.name)
-        if parts:
-            self.controller.recording_destination_changed.emit(" · ".join(parts))
-
     def _recording_format(self, profile_id: str, mode: str, action_id: str, route: str, source: str):
         """``(action, settings, profile, route)`` for a new recording, or None after saying why not."""
         action = None
@@ -1024,9 +1005,6 @@ class TranscriptionRuntime:
             # release) must not claim a job and transcribe what is left.
             logger.info("Stop ignored: this recording was canceled")
             return
-        # Capture before any preview teardown, UI update or post-roll can
-        # move focus away from the window where the user stopped.
-        self._job = dictation_pipeline.read_caret(self._job)
         with self._job_lock:
             walkthrough = self._walkthrough
         if walkthrough is not None:
@@ -1053,7 +1031,9 @@ class TranscriptionRuntime:
             OverlayState.NONE if walkthrough is not None else OverlayState.PROCESSING
         )
         self.controller.status_update.emit("Processing...")
-        self._show_dictation_destination(self._job)
+        # Where the paste will land: read now, while the recording is
+        # transcribed, not when the user began speaking.
+        self._job = dictation_pipeline.read_caret(self._job)
         self._stop_started_at = time.monotonic()
         try:
             duration = self.controller.recorder.get_recording_duration()
@@ -1153,7 +1133,6 @@ class TranscriptionRuntime:
             self._state.file_size = file_size
             # Linux resolves the foreground window asynchronously.
             self._resolve_auto_profile(self._active_job)
-            self._show_dictation_destination(self._active_job)
             self._state.source_name = self._recording_source_name(self._active_job)
 
             capture_error = getattr(self.controller.recorder, 'last_capture_error', None)
@@ -2811,26 +2790,15 @@ class TranscriptionRuntime:
             self._deliver_walkthrough(ui, transcript)
             return
         status_suffix = f" — {notice}" if notice else ""
+        if self._insert_into_scratchpad(ui, transcript, status_suffix):
+            return
+
+        # A command or transform exists to replace text, so it pastes even
+        # with auto-paste off, but only into the app it provably started in.
         forced = job is not None and job.mode != JobMode.DICTATION
-        # The Scratchpad can take text directly, outside clipboard delivery.
-        if job is not None and job.check_destination:
-            target = dictation_pipeline.paste_target(job)
-            destination = dictation_pipeline.paste_destination(job)
-            internal = destination is not None and destination.is_self
-            if internal and target == PasteTarget.SAME:
-                if self._insert_into_scratchpad(ui, transcript, status_suffix):
-                    return
-            # A click on Stop in Quick Record is not a request to send a
-            # synthetic paste to OpenWhisper's own controls.
-            if target != PasteTarget.SAME or (internal and not forced):
-                ui.discard_clipboard_prefetch()
-                copy = forced or SettingsKey.COPY_CLIPBOARD.read(settings_manager.load_all_settings())
-                copied = copy and self._copy_transcript(transcript, self._delivery_html)
-                status = self._manual_paste_status(target, forced, copied) + status_suffix
-                ui.set_status(status)
-                self._notify(status)
-                return
-        elif self._insert_into_scratchpad(ui, transcript, status_suffix):
+        target = dictation_pipeline.paste_target(job) if forced else None
+        if forced and target != dictation_pipeline.PasteTarget.SAME:
+            self._copy_rewrite(ui, transcript, target)
             return
 
         text = dictation_pipeline.text_for_paste(transcript, job)
@@ -2839,7 +2807,6 @@ class TranscriptionRuntime:
             status_suffix=status_suffix,
             html=dictation_pipeline.html_for_paste(self._delivery_html, transcript, job),
             force_paste=forced,
-            job=job,
         )
         if pasted:
             dictation_pipeline.after_paste(job, text, before_cleanup)
@@ -2969,22 +2936,19 @@ class TranscriptionRuntime:
             ui.set_status("Ready (Added to Scratchpad)" + status_suffix)
         return inserted
 
-    @staticmethod
-    def _manual_paste_status(target: str, rewrite: bool, copied: bool) -> str:
-        changed = target == PasteTarget.CHANGED
-        if rewrite:
-            if not copied:
-                return "Transcription complete (copy failed)"
-            return (
+    def _copy_rewrite(self, ui, transcript: str, target) -> None:
+        """Copy a command's or transform's words when its app can't be confirmed."""
+        ui.discard_clipboard_prefetch()
+        if ui.copy_to_clipboard(transcript):
+            status = (
                 "Rewrite copied — the app changed; paste it where you want"
-                if changed else
+                if target == dictation_pipeline.PasteTarget.CHANGED else
                 "Rewrite copied — couldn't confirm the app; paste it where you want"
             )
-        reason = "Window changed" if changed else "Couldn’t verify the window"
-        action = "Copied for manual paste" if copied else "Copy the transcript in OpenWhisper"
-        if target == PasteTarget.SAME:
-            return action
-        return f"{reason} — {action}"
+        else:
+            status = "Transcription complete (copy failed)"
+        ui.set_status(status)
+        self._notify(status)
 
     def _notify_forced_outcome(self, job, pasted: bool) -> None:
         if not pasted:
@@ -3156,7 +3120,6 @@ class TranscriptionRuntime:
         *,
         html: str = "",
         force_paste: bool = False,
-        job: Optional[dictation_pipeline.DictationJob] = None,
     ) -> bool:
         """Copy and optionally paste only after a successful clipboard write.
 
@@ -3167,17 +3130,13 @@ class TranscriptionRuntime:
                 paste itself succeeded.
             html: Rich-text alternative pasted with ``transcript``, or "".
             force_paste: Paste even with auto-paste turned off.
-            job: The recording's paste policy and destination for the final check.
 
         Returns:
             True when the paste keystroke was sent.
         """
         settings = settings_manager.load_all_settings()
         copy_clipboard = SettingsKey.COPY_CLIPBOARD.read(settings)
-        auto_paste = force_paste or (
-            SettingsKey.AUTO_PASTE.read(settings)
-            and (job is None or job.paste_mode != PasteMode.MANUAL)
-        )
+        auto_paste = force_paste or SettingsKey.AUTO_PASTE.read(settings)
 
         def _status(text: str) -> None:
             self._delivery_status = text + status_suffix
@@ -3189,7 +3148,7 @@ class TranscriptionRuntime:
         paste_blocked = auto_paste and not is_accessibility_trusted()
 
         if auto_paste and not paste_blocked:
-            return self._paste_transcript(transcript, settings, html, _status, job)
+            return self._paste_transcript(transcript, settings, html, _status)
 
         # Only a paste consumes the clipboard snapshot prefetched when the
         # recording started (auto-paste may have been turned off since).
@@ -3218,7 +3177,7 @@ class TranscriptionRuntime:
         _status("Ready")
         return False
 
-    def _paste_transcript(self, transcript: str, settings, html: str, report, job) -> bool:
+    def _paste_transcript(self, transcript: str, settings, html: str, report) -> bool:
         """Stage ``transcript`` on the clipboard and send the paste keystroke.
 
         ``report`` shows the outcome status. Returns True when the paste was sent.
@@ -3238,19 +3197,6 @@ class TranscriptionRuntime:
             return False
 
         logger.info("Transcription copied to clipboard for auto-paste")
-        # Clipboard owners can block while rendering a large snapshot. Check
-        # again here so a focus switch during that wait cannot redirect text.
-        if job is not None and job.check_destination:
-            target = dictation_pipeline.paste_target(job)
-            if target != PasteTarget.SAME:
-                rewrite = job.mode != JobMode.DICTATION
-                if not rewrite and not SettingsKey.COPY_CLIPBOARD.read(settings) and stage.lease:
-                    ui.schedule_clipboard_restore(stage)
-                    copied = False
-                else:
-                    copied = ui.commit_transcript_clipboard(stage, transcript)
-                report(self._manual_paste_status(target, rewrite, copied))
-                return False
         try:
             send_paste()
             logger.info("Transcription auto-pasted")

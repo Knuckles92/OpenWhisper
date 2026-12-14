@@ -892,25 +892,7 @@ class WaveformOverlay(QWidget):
 
     def _badge_text(self) -> str:
         command = self.current_state == self.STATE_COMMAND_LISTENING
-        if command or not self._recording_destination:
-            return "Command Mode" if command else "Hands-free"
-        room = self.width() - 2 * _BADGE_MARGIN - 18 - (13 if self._hands_free else 0)
-        if self.current_state in self.LISTENING_STATES and self._chip_visible():
-            room -= self._chip_width() + 8
-        metrics = QFontMetrics(scaled_font(8, QFont.Weight.DemiBold))
-        text = self._recording_destination
-        if metrics.horizontalAdvance(text) <= room:
-            return text
-        # Keep both the app and the chosen profile identifiable at large font scales.
-        app, separator, profile = text.partition(" · ")
-        elide = Qt.TextElideMode.ElideRight
-        if separator:
-            available = max(0, int(room) - metrics.horizontalAdvance(separator))
-            app_room = max(available // 2, available - metrics.horizontalAdvance(profile))
-            app = metrics.elidedText(app, elide, app_room)
-            profile = metrics.elidedText(profile, elide, available - metrics.horizontalAdvance(app))
-            return app + separator + profile
-        return metrics.elidedText(text, elide, max(0, int(room)))
+        return "Command Mode" if command else self._recording_destination or "Hands-free"
 
     def _badge_width(self) -> float:
         font = scaled_font(8, QFont.Weight.DemiBold)

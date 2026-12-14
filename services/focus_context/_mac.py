@@ -50,24 +50,6 @@ def _import_appkit() -> None:
         logger.info("App awareness is unavailable: AppKit could not be imported")
 
 
-def _front_window(pid: int) -> str:
-    """Use the frontmost normal window number without reading titles or field text."""
-    try:
-        import Quartz
-
-        options = (Quartz.kCGWindowListOptionOnScreenOnly
-                   | Quartz.kCGWindowListExcludeDesktopElements)
-        windows = Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID)
-        for window in windows or ():
-            if (window.get(Quartz.kCGWindowOwnerPID) == pid
-                    and window.get(Quartz.kCGWindowLayer) == 0):
-                number = window.get(Quartz.kCGWindowNumber)
-                return str(number) if number else ""
-    except Exception:
-        logger.debug("Frontmost window number unavailable")
-    return ""
-
-
 def frontmost_identity() -> Optional[AppIdentity]:
     modules = _appkit()
     if modules is None:
@@ -81,15 +63,13 @@ def frontmost_identity() -> Optional[AppIdentity]:
         bundle = str(app.bundleIdentifier() or "")
         name = str(app.localizedName() or "")
         pid = int(app.processIdentifier())
-        window = _front_window(pid)
     if pid == os.getpid():
-        return AppIdentity("openwhisper", "OpenWhisper", pid=pid, window=window, is_self=True,
+        return AppIdentity("openwhisper", "OpenWhisper", pid=pid, is_self=True,
                            platform="macos")
     app_id = bundle.lower() or name.lower()
     if not app_id:
         return None
-    return AppIdentity(app_id, catalog.app_name(app_id, name), pid=pid, window=window,
-                       platform="macos")
+    return AppIdentity(app_id, catalog.app_name(app_id, name), pid=pid, platform="macos")
 
 
 class AxTextReader:

@@ -1470,8 +1470,8 @@ class SettingsDialog(QDialog):
 
     def _build_general_page(self, layout: QVBoxLayout) -> None:
         auto_paste_description = (
-            "Pastes a dictated transcript through the clipboard. "
-            "Upload File results stay in "
+            "Types a dictated transcript into whichever window has focus, "
+            "pasting it through the clipboard. Upload File results stay in "
             "the window with their own Copy buttons."
         )
         if self._native_wayland:
@@ -1488,14 +1488,6 @@ class SettingsDialog(QDialog):
             design_icon("bolt-green.svg"),
         )
         self.auto_paste_check = self.auto_paste_tile.checkbox
-
-        self.lock_paste_destination_tile = SettingTile(
-            "Lock destination when I stop",
-            "Check the active window again before pasting. If it changed or "
-            "can’t be verified, paste manually. Turn off to follow focus.",
-            design_icon("key-blue.svg"),
-        )
-        self.lock_paste_destination_check = self.lock_paste_destination_tile.checkbox
 
         self.restore_clipboard_tile = SettingTile(
             "Restore the clipboard after pasting",
@@ -1571,8 +1563,7 @@ class SettingsDialog(QDialog):
         self._tile_group(
             layout,
             "Output",
-            [self.auto_paste_tile, self.lock_paste_destination_tile,
-             self.restore_clipboard_tile, self.copy_clipboard_tile],
+            [self.auto_paste_tile, self.restore_clipboard_tile, self.copy_clipboard_tile],
         )
         if sys.platform == "darwin":
             permission_row = QHBoxLayout()
@@ -1603,11 +1594,6 @@ class SettingsDialog(QDialog):
             self.auto_paste_check,
             SettingsKey.AUTO_PASTE,
             SettingsKey.AUTO_PASTE.read,
-        )
-        self._bindings.checkbox(
-            self.lock_paste_destination_check,
-            SettingsKey.LOCK_PASTE_DESTINATION,
-            SettingsKey.LOCK_PASTE_DESTINATION.read,
         )
         self._bindings.checkbox(
             self.restore_clipboard_check,

@@ -99,10 +99,6 @@ class ContextCaptureService:
         """The focused app now, or None where it is only known asynchronously."""
         raise NotImplementedError
 
-    def request_target(self) -> Future:
-        """Capture only the paste destination, without reading text or adding to recent apps."""
-        return self.request(include_text=False)
-
     def identity_now(self, timeout_s: float) -> AppIdentity | None:
         """The focused app now, waiting up to ``timeout_s`` where that is asynchronous."""
         return self.current_identity()

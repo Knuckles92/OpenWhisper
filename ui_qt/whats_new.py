@@ -33,8 +33,7 @@ WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
     updated="2026-12-13",
     text=(
-        "Quick Record checks the destination window before pasting. In History, "
-        "open Needs retry to recover failed recordings individually or retry them all."
+        "In History, open Needs retry to recover failed recordings individually or retry them all."
     ),
 )
 

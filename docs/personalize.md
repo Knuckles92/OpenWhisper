@@ -85,24 +85,6 @@ On **Settings → Personalize → Styles** (the *Apps & styles* page):
   provider with the dictation and is never saved. Password fields, terminals,
   OpenWhisper's own windows and apps on **Never read from** are never read.
 
-## Paste destination
-
-With auto-paste enabled, **Settings → App → General → Output → Lock destination
-when I stop** is on by default. You can change windows while speaking.
-When you stop, Quick Record shows the destination app and any selected cleanup
-profile in the overlay. Automatic profile selection uses the app or site where
-you started recording.
-
-If the window changes during processing or OpenWhisper cannot verify it,
-the result stays available in OpenWhisper. With clipboard copying enabled,
-you can paste it manually. Turn off the lock to follow focus until delivery.
-Command Mode and transforms still check the app where the rewrite started.
-
-The check uses local app and window identity. It can also detect a change
-between recognized sites. It cannot distinguish every tab or field inside
-the same window. The lock works independently of app awareness and does
-not require reading text near the cursor.
-
 ## Cleanup levels
 
 **Settings → AI cleanup → Cleanup level** chooses how much cleanup changes:

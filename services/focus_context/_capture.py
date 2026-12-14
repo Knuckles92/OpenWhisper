@@ -218,20 +218,16 @@ class CaptureService(ContextCaptureService):
         self._recent: list[AppIdentity] = []
         self._closed = False
 
-    def request_target(self) -> Future:
-        return self.request(include_text=False, remember=False)
-
-    def request(self, *, include_text: bool, include_selection: bool = False,
-                remember: bool = True) -> Future:
+    def request(self, *, include_text: bool, include_selection: bool = False) -> Future:
         started = time.monotonic()
         future: Future = Future()
         try:
             if self._closed:
                 _settle(future, FocusSnapshot())
             elif self._platform.sync_identity:
-                self._continue(future, self._identity(), include_text, include_selection, started, remember)
+                self._continue(future, self._identity(), include_text, include_selection, started)
             else:
-                self._identify_async(future, include_text, include_selection, started, remember)
+                self._identify_async(future, include_text, include_selection, started)
         except Exception:
             logger.warning("Focus capture failed", exc_info=True)
             _settle(future, FocusSnapshot())
@@ -292,20 +288,19 @@ class CaptureService(ContextCaptureService):
             return None
 
     def _identify_async(self, future: Future, include_text: bool,
-                        include_selection: bool, started: float, remember: bool) -> None:
+                        include_selection: bool, started: float) -> None:
         self._start_timer(self._deadline_s, _settle, future, FocusSnapshot())
 
         def identify() -> None:
             identity = self._identity()
             if not future.done():
-                self._continue(future, identity, include_text, include_selection, started, remember)
+                self._continue(future, identity, include_text, include_selection, started)
 
         threading.Thread(target=identify, name="focus-context-identity", daemon=True).start()
 
     def _continue(self, future: Future, identity: Optional[AppIdentity],
-                  include_text: bool, include_selection: bool, started: float, remember: bool) -> None:
-        if remember:
-            self._remember(identity)
+                  include_text: bool, include_selection: bool, started: float) -> None:
+        self._remember(identity)
         if include_selection and self._refuses(identity):
             # Checked before any read, even where text can't be read at all,
             # so a busy or slow reader can't turn the refusal into "unknown",

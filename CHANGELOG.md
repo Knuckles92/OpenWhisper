@@ -9,7 +9,6 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Added
 
-- **Lock the paste destination when you stop dictating.** Quick Record shows the target app and cleanup profile. If it cannot verify the same window before pasting, it leaves the text for manual delivery. Turn the lock off in **Settings → App → General → Output** to follow focus.
 - **Recover failed recordings in History.** **Needs retry** lets you retry one or all available clips, keep a recording for later or discard it. Failed clips get priority within storage limits, and a successful retry updates the original entry.
 
 ### Fixed
