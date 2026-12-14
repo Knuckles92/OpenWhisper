@@ -12,7 +12,7 @@ import logging
 import os
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from sqlalchemy import case, func, or_, text as sql_text
+from sqlalchemy import case, func, or_, select, text as sql_text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import object_session
@@ -356,22 +356,20 @@ def _content_aggregates(
         for meeting_id, count in transcript_rows
     }
 
-    ranked = session.query(
-        MeetingSegment.meeting_id.label("meeting_id"),
-        MeetingSegment.text.label("text"),
-        func.row_number().over(
-            partition_by=MeetingSegment.meeting_id,
-            order_by=(MeetingSegment.start_s, MeetingSegment.id),
-        ).label("rank"),
-    ).filter(
-        MeetingSegment.meeting_id.in_(meeting_ids),
+    # One statement for the page. SQLite can stop at the earliest nonblank
+    # timestamp per meeting via idx_msegments_time, breaking ties by segment ID.
+    first_line = select(MeetingSegment.text).where(
+        MeetingSegment.meeting_id == MeetingSession.id,
         func.trim(MeetingSegment.text) != "",
-    ).subquery()
+    ).order_by(
+        MeetingSegment.start_s, MeetingSegment.id,
+    ).limit(1).scalar_subquery()
     preview_by_meeting = {
-        meeting_id: str(text or "")
+        meeting_id: text
         for meeting_id, text in session.query(
-            ranked.c.meeting_id, ranked.c.text
-        ).filter(ranked.c.rank == 1).all()
+            MeetingSession.id, first_line
+        ).filter(MeetingSession.id.in_(meeting_ids)).all()
+        if text is not None
     }
     return audio_by_meeting, transcript_count, preview_by_meeting
 

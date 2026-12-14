@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Changed
+
+- **Past Meetings opens faster for large archives.** OpenWhisper now looks up the first nonblank line of each meeting without sorting the entire transcript.
+
 ## [2.9.14] - 2026-12-13
 
 ### Added
