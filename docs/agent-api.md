@@ -89,9 +89,16 @@ substring, with SQLite's ASCII case-insensitive matching. Characters such as
 `%`, `_`, and quotes are literal; there is no query language, stemming, semantic
 ranking, or cloud call. Non-ASCII case folding is not supported in this version.
 
-`/v1/transcriptions` accepts optional `q` matching cleaned text, raw text, and
-source names. `/v1/meetings` accepts optional `q` matching titles. Search currently
-does not match generated meeting summaries or notes; fetch `/insights` after
+OpenWhisper builds local search indexes when it opens the database. The first
+open of a large archive may take longer and use additional disk space. If
+SQLite supports FTS5 trigrams, the app can narrow the candidate set for
+selective searches of three or more characters. The API still checks each
+candidate against the original text and can search without these indexes.
+The agent reader never writes to the database.
+
+`/v1/transcriptions` accepts optional `q` matching cleaned text, raw text,
+titles, and source names. `/v1/meetings` accepts optional `q` matching titles.
+Search excludes generated meeting summaries and notes. Fetch `/insights` after
 finding the relevant meeting.
 
 History lists and unified search accept `since` (inclusive) and `before`

@@ -182,6 +182,15 @@ EMPTY_PREVIEW_FALLBACK_MESSAGE = (
 
 
 @dataclasses.dataclass
+class _StopTiming:
+    """Monotonic timestamps owned by one stopped recording's job slot."""
+
+    requested_at: float
+    processing_at: float
+    result_at: float | None = None
+
+
+@dataclasses.dataclass
 class _RemoteRecording:
     """One capture's host reply. Only decoder workers wait for it."""
 
@@ -288,7 +297,7 @@ class TranscriptionRuntime:
         # Stops the AI write-up of a finished walkthrough while one runs,
         # after its job; Qt thread only.
         self._write_up_cancel: Optional[threading.Event] = None
-        self._stop_started_at = 0.0
+        self._stop_timing: _StopTiming | None = None
         self._cancel_started_at = 0.0
         # True only while _cancel_recording announces that the recording stopped.
         self.canceling_recording = False
@@ -535,7 +544,7 @@ class TranscriptionRuntime:
         job = self._active_job
         if job is not None and job.mode == JobMode.WALKTHROUGH:
             self._end_walkthrough(keep=True)
-        self._stop_started_at = 0.0
+        self._stop_timing = None
         if self._cancel_started_at:
             from services.system.diagnostics import record_metrics
             record_metrics(cancel_s=time.monotonic() - self._cancel_started_at)
@@ -968,10 +977,13 @@ class TranscriptionRuntime:
 
     def stop_recording(self) -> None:
         """Stop audio recording and start transcription."""
+        requested_at = time.monotonic()
         with self._capture_lock:
-            self._stop_recording()
+            self._stop_recording(requested_at)
 
-    def _stop_recording(self) -> None:
+    def _stop_recording(self, requested_at: float | None = None) -> None:
+        if requested_at is None:
+            requested_at = time.monotonic()
         if self.controller.recorder.capture_canceled is True:
             # A cancel already discarded this capture and the stream is only
             # closing; a stop now (the record hotkey, or a push-and-hold
@@ -1007,7 +1019,9 @@ class TranscriptionRuntime:
         # Where the paste will land: read now, while the recording is
         # transcribed, not when the user began speaking.
         self._job = dictation_pipeline.read_caret(self._job)
-        self._stop_started_at = time.monotonic()
+        # Keep stop_to_result_s comparable with previous reports. The new
+        # stop_to_paste_s includes the stop handler and caret lookup, too.
+        processing_at = time.monotonic()
         try:
             duration = self.controller.recorder.get_recording_duration()
         except Exception:
@@ -1033,6 +1047,8 @@ class TranscriptionRuntime:
             self.controller.overlay_state_update.emit(OverlayState.NONE)
             return
 
+        # Only a successful claim may install timings for the worker's result.
+        self._stop_timing = _StopTiming(requested_at, processing_at)
         # Everything left is blocking: capture keeps running for
         # POST_ROLL_MS after the stop request, so waiting it out here would
         # freeze the Qt thread for over a second — exactly while the
@@ -2524,10 +2540,11 @@ class TranscriptionRuntime:
         cleanup_info: Optional[CleanupInfo] = None,
     ) -> None:
         job = self._active_job
-        if self._stop_started_at:
+        timing = self._stop_timing
+        if timing is not None:
             from services.system.diagnostics import record_metrics
-            record_metrics(stop_to_result_s=time.monotonic() - self._stop_started_at)
-            self._stop_started_at = 0.0
+            timing.result_at = time.monotonic()
+            record_metrics(stop_to_result_s=timing.result_at - timing.processing_at)
         # From here the result is delivered and only saving holds the slot:
         # a later Cancel reaches the actions it ran instead.
         if self._settle():
@@ -3043,7 +3060,9 @@ class TranscriptionRuntime:
         paste_blocked = auto_paste and not is_accessibility_trusted()
 
         if auto_paste and not paste_blocked:
-            return self._paste_transcript(transcript, settings, html, _status)
+            # Explicit pastes and rewrites can run independently of dictation.
+            timing = None if force_paste else self._stop_timing
+            return self._paste_transcript(transcript, settings, html, _status, timing)
 
         # Only a paste consumes the clipboard snapshot prefetched when the
         # recording started (auto-paste may have been turned off since).
@@ -3072,7 +3091,9 @@ class TranscriptionRuntime:
         _status("Ready")
         return False
 
-    def _paste_transcript(self, transcript: str, settings, html: str, report) -> bool:
+    def _paste_transcript(
+        self, transcript: str, settings, html: str, report, timing: _StopTiming | None,
+    ) -> bool:
         """Stage ``transcript`` on the clipboard and send the paste keystroke.
 
         ``report`` shows the outcome status. Returns True when the paste was sent.
@@ -3085,7 +3106,9 @@ class TranscriptionRuntime:
             options["html"] = html
         if not SettingsKey.RESTORE_CLIPBOARD.read(settings):
             options["restore"] = False
+        stage_start = time.monotonic()
         stage = ui.stage_transcript_for_paste(transcript, **options)
+        staged_at = time.monotonic()
         if not stage.written:
             logger.error("Failed to copy transcription for auto-paste")
             report("Transcription complete (copy failed)")
@@ -3094,7 +3117,6 @@ class TranscriptionRuntime:
         logger.info("Transcription copied to clipboard for auto-paste")
         try:
             send_paste()
-            logger.info("Transcription auto-pasted")
         except Exception as exc:
             logger.error(f"Failed to auto-paste: {exc}", exc_info=True)
             if ui.commit_transcript_clipboard(stage, transcript):
@@ -3106,6 +3128,18 @@ class TranscriptionRuntime:
                 )
                 report("Auto-paste failed. Open OpenWhisper to copy the transcript.")
             return False
+
+        # Dispatch is the last observable step. Never count clipboard-only
+        # delivery, failure, restoration or history persistence as a paste.
+        if timing is not None and timing.result_at is not None:
+            sent_at = time.monotonic()
+            from services.system.diagnostics import record_metrics
+            record_metrics(
+                stop_to_paste_s=sent_at - timing.requested_at,
+                result_to_paste_s=sent_at - timing.result_at,
+                clipboard_stage_s=staged_at - stage_start,
+            )
+        logger.info("Transcription auto-pasted")
 
         if stage.restore_unavailable:
             logger.warning(
@@ -3254,7 +3288,7 @@ class TranscriptionRuntime:
         return pasted
 
     def on_transcription_error(self, error_message: str) -> None:
-        self._stop_started_at = 0.0
+        self._stop_timing = None
         job = self._active_job
         # Reported now; keeping its audio is all that holds the slot.
         self._settle()
