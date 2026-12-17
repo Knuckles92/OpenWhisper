@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Changed
+
+- **Quick Record takes up less space.** Removed the Command Mode setup link and shortcut reminder below the recording controls. You can still set the shortcut in **Settings → Commands**.
+
 ## [2.9.15] - 2026-12-17
 
 ### Added

@@ -188,8 +188,7 @@ meeting starts. Host-kept entries fetch audio first.
 **Discoverability.** Settings Home gets a Personalize card filled by page
 modules (dictionary count + Add word, snippets count, Match tone to each app,
 Command Mode shortcut). A dismissible "New in OpenWhisper" tile on Home
-(text in `ui_qt/whats_new.py`; `whats_new_seen` holds the note last dismissed). The Quick Record hint shows
-the Command Mode shortcut or "Set a Command Mode shortcut".
+(text in `ui_qt/whats_new.py`; `whats_new_seen` holds the note last dismissed).
 
 ## Architecture
 
@@ -521,7 +520,7 @@ entries; import widgets by module path.
 | --- | --- | --- |
 | S1 Context & styles | 1, 2 | `services/focus_context/`, `services/app_styles.py`, `ui_qt/dialogs/settings_styles.py`, Home privacy strip lines in `settings_dialog._refresh_home`, diagnostics metric names |
 | S2 Levels & prompts | 6, 7a | `services/cleanup_prompts.py`, cleanup prompt constants in `config.py`, `compose_profile_prompt`, `resolve_transcript_cleanup_prompt` and the cleanup-prompt default in `services/settings.py`, the AI cleanup page region and cleanup Home row in `settings_dialog.py`/`settings_home.py`, MCP level control + its `_apply_agent_changes` line (seam), `benchmarks/cleanup_levels/` |
-| S3 Commands | 3 | `services/runtime/command.py`, `services/text_transforms.py`, `services/text_rewrite.py`, `services/synthetic_keys.py`, copy support in `services/hyprland.py`, `ui_qt/dialogs/settings_commands.py`, Quick Record Command Mode hint |
+| S3 Commands | 3 | `services/runtime/command.py`, `services/text_transforms.py`, `services/text_rewrite.py`, `services/synthetic_keys.py`, copy support in `services/hyprland.py`, `ui_qt/dialogs/settings_commands.py` |
 | S4 Dictionary | 4 | `services/dictionary.py`, `services/recognition_context.transcribe`, `transcriber/*`, `services/isolated*.py`, `services/local_asr/{worker,nvidia}.py`, `services/remote_asr/*` hint capability, `services/incremental_dictation.py`, `meeting/corrections.py`, `ui_qt/dialogs/settings_dictionary.py` |
 | S5 Snippets | 5 | `services/snippets.py`, html in `TemporaryClipboard.stage_text`/`commit_text`/pre-render, `ui_qt/dialogs/settings_snippets.py` |
 | S6 Hotkeys | 8, 9 | `services/_hotkey_*.py`, `services/hotkey_manager.py`, `services/_mouse_hook_win.py`, `services/runtime/hotkeys.py` (ordered dispatcher, latch, new actions, transform family, scratchpad window counts as OpenWhisper-active), `binding_key` in `services/omarchy_controls.py`, `ui_qt/widgets/hotkey_capture.py`, `ui_qt/widgets/profile_hotkey_input.py`, Hotkeys page region of `settings_dialog.py` (rows for the four new actions + latch switch), FakeHotkeyManager |
