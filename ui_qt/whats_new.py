@@ -31,9 +31,10 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-13",
+    updated="2026-12-17",
     text=(
-        "In History, open Needs retry to recover failed recordings individually or retry them all."
+        "Open Needs retry in History to retry failed recordings one at a time or all at once. "
+        "You can also keep a clip for later or discard it."
     ),
 )
 
