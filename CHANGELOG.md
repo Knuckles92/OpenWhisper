@@ -7,6 +7,8 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.15] - 2026-12-17
+
 ### Added
 
 - **Recover failed recordings in History.** **Needs retry** lets you retry one or all available clips, keep a recording for later or discard it. Failed clips get priority within storage limits, and a successful retry updates the original entry.
