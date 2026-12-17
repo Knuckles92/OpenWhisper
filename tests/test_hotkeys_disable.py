@@ -337,22 +337,18 @@ def test_omarchy_controls_releases_binds_when_hotkeys_disabled():
 
 
 def test_quick_record_and_ui_controller_hide_hints_when_hotkeys_disabled(monkeypatch, tmp_path):
-    from services.cleanup import text_rewrite
     from ui_qt.widgets import quick_record_tab as qrt_module
     from ui_qt.widgets.quick_record_tab import QuickRecordTab
 
     store = SettingsManager(str(tmp_path / "settings.json"))
     store.save_all_settings({
-        SettingsKey.HOTKEYS: {"command_mode": "ctrl+alt+k", "record_toggle": "kp *"},
+        SettingsKey.HOTKEYS: {"record_toggle": "kp *"},
         SettingsKey.HOTKEYS_ENABLED: False,
     })
     monkeypatch.setattr(qrt_module, "settings_manager", store)
-    monkeypatch.setattr(text_rewrite, "provider_readiness", lambda _settings: True)
 
     tab = QuickRecordTab()
     try:
-        assert not tab.command_hint.isVisibleTo(tab)
-        assert not tab.command_link.isVisibleTo(tab)
         assert "off" in tab.profile_hint.text().lower()
         assert tab.record_button._hotkey_hint_filter._hotkey == ""
     finally:

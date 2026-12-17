@@ -266,12 +266,9 @@ class TestMainWindowCompactMode:
     def test_quick_record_controls_fit_at_minimum_height(self):
         """Record, Stop and Cancel fit unscrolled at the window's floor height."""
         tab = self.window.quick_record_tab
-        # Tallest resting layout: AI cleanup shows the profile card, and the
-        # Command Mode link row sits under the buttons.
+        # AI cleanup adds the profile card above the buttons.
         tab.cleanup_check.setChecked(True)
         tab.profile_card.setVisible(True)
-        tab.command_link.setVisible(True)
-        tab.command_hint.setVisible(False)
 
         self.window.resize(
             config.MAIN_WINDOW_DEFAULT_WIDTH,

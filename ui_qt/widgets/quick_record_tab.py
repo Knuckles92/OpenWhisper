@@ -5,10 +5,8 @@ from typing import Optional
 from PyQt6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QPushButton, QTextEdit, QVBoxLayout, QWidget,
 )
-from PyQt6.QtCore import QEvent, Qt, QSize, QTimer, pyqtSignal
+from PyQt6.QtCore import Qt, QSize, QTimer, pyqtSignal
 
-from ui_qt.dialogs.settings_destinations import COMMANDS
-from ui_qt.utils.agent_lookup import lookup_relay
 from ui_qt.utils.icons import tabler_icon
 from ui_qt.widgets.buttons import SuccessButton, DangerButton, WarningButton
 from ui_qt.widgets.transcription_tab_base import TranscriptionTabBase
@@ -19,7 +17,6 @@ from ui_qt.widgets.upload_file_tab import (
 )
 from ui_qt.widgets.wrapped_label import WrappedLabel
 from ui_qt.widgets.engine_field import engine_combo
-from services.cleanup import text_rewrite
 from services.cleanup.cleanup_profiles import load_cleanup_profiles
 from services.input.hotkey_manager import format_hotkey_display
 from services.settings import (
@@ -67,7 +64,6 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
     record_canceled = pyqtSignal()
     copy_requested = pyqtSignal(str)
     profiles_requested = pyqtSignal()
-    settings_requested = pyqtSignal(str)
     upload_requested = pyqtSignal(str, float)
     upload_files_requested = pyqtSignal(object)
     upload_cancel_requested = pyqtSignal()
@@ -194,25 +190,7 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         self.profile_hint.setObjectName("infoLabel")
         body.addWidget(self.profile_hint)
         layout.addWidget(self.profile_card)
-        # Outside the profile card: Command Mode needs an AI model, not the
-        # cleanup switch the card follows. Built here, so the hint refresh
-        # below finds it, and placed centred under the record buttons.
-        self.command_row = QWidget()
-        command = QVBoxLayout(self.command_row)
-        command.setContentsMargins(0, 0, 0, 0)
-        command.setSpacing(0)
-        self.command_hint = WrappedLabel()
-        self.command_hint.setTextFormat(Qt.TextFormat.PlainText)
-        self.command_hint.setObjectName("infoLabel")
-        self.command_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        command.addWidget(self.command_hint)
-        self.command_link = QPushButton()
-        self.command_link.setObjectName("commandModeHintLink")
-        self.command_link.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.command_link.clicked.connect(lambda: self.settings_requested.emit(COMMANDS))
-        command.addWidget(self.command_link, alignment=Qt.AlignmentFlag.AlignHCenter)
         self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
-        lookup_relay().looked_up.connect(self._on_agent_looked_up)
         self.refresh_cleanup_profiles()
 
     def selected_cleanup_profile_id(self) -> str:
@@ -268,41 +246,10 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
             self.profile_combo.setToolTip("Standard dictation")
         if getattr(self, "is_recording", False):
             self.profile_hint.setText(f"Recording with {profile.name if profile else 'Standard dictation'}")
-        self._refresh_command_hint()
         self.load_cleanup_setting()
         if hasattr(self, "record_button"):
             self.record_button.set_hotkey(shortcut)
             self.stop_button.set_hotkey(shortcut)
-
-    def _refresh_command_hint(self) -> None:
-        settings = settings_manager.load_all_settings()
-        hotkeys_enabled = SettingsKey.HOTKEYS_ENABLED.read(settings)
-        hotkeys = SettingsKey.HOTKEYS.read(settings) or {}
-        command_key = format_hotkey_display(hotkeys.get("command_mode", "")) if hotkeys_enabled else ""
-        # Until an agent's lookup lands, assume the provider still works.
-        ready = text_rewrite.provider_readiness(settings) is not False
-        self.command_hint.setText(
-            f"Command Mode · {command_key} · Select text, then say how to change it."
-        )
-        self.command_hint.setVisible(hotkeys_enabled and bool(command_key) and ready)
-        self.command_link.setText(
-            "Set a Command Mode shortcut  →" if ready else "Set up Command Mode  →"
-        )
-        self.command_link.setToolTip(
-            "Rewrite selected text by voice" if ready
-            else "Command Mode needs an AI cleanup model, even while cleanup is off"
-        )
-        self.command_link.setVisible(hotkeys_enabled and not (command_key and ready))
-
-    def _on_agent_looked_up(self, _agent_id: str) -> None:
-        self._refresh_command_hint()
-
-    def event(self, event):
-        # The AI model is set up in Settings, a separate window; coming back
-        # to this one is when the hint can have gone stale.
-        if event.type() == QEvent.Type.WindowActivate:
-            self._refresh_command_hint()
-        return super().event(event)
 
     def load_cleanup_setting(self):
         super().load_cleanup_setting()
@@ -351,7 +298,6 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         deck_layout.addWidget(self.drop_zone, stretch=2)
 
         layout.addWidget(self.record_deck)
-        layout.addWidget(self.command_row)
 
         self.file_info_card = FileInfoCard()
         self.file_info_card.hide()
@@ -367,7 +313,6 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
 
     def _set_upload_queue_visible(self, visible: bool) -> None:
         self.record_deck.setVisible(not visible)
-        self.command_row.setVisible(not visible)
         self.drop_zone.setVisible(not visible)
         self.file_info_card.setVisible(visible)
 

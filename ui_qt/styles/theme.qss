@@ -6037,8 +6037,7 @@ QListWidget#transformsList::item:selected {
     color: @accent-soft;
 }
 
-/* Quick Record: compact links to Command Mode and Walkthrough settings. */
-QPushButton#commandModeHintLink,
+/* Walkthrough settings link. */
 QPushButton#walkthroughSettingsLink {
     color: @accent;
     background-color: transparent;
@@ -6049,8 +6048,6 @@ QPushButton#walkthroughSettingsLink {
     min-height: 0;
 }
 
-QPushButton#commandModeHintLink:hover,
-QPushButton#commandModeHintLink:focus,
 QPushButton#walkthroughSettingsLink:hover,
 QPushButton#walkthroughSettingsLink:focus {
     color: @accent-soft;
