@@ -66,6 +66,16 @@ SHUTDOWN_JOIN_TIMEOUT_S = 5.0
 RETRY_BUSY_MESSAGE = "Post-meeting steps are already running for this meeting."
 RETRY_FAILED_MESSAGE = "Post-meeting retry failed."
 
+# Log a searchable explanation even when the user missed the warning.
+# Engine messages can include private paths, URLs or exception inputs.
+_MEETING_ERROR_SUMMARIES = {
+    "asr_chunk_failed": "A saved audio segment could not be transcribed",
+    "asr_unavailable": "The transcription engine is unavailable",
+    "capture_incomplete": "The audio recording is incomplete",
+    "processing_unavailable": "Meeting processing is unavailable",
+    "end_failed": "The meeting could not be ended normally",
+}
+
 
 def _with_history_target(url: str, meeting_id: str, *, view: str = "") -> str:
     parts = urlsplit(url)
@@ -2988,11 +2998,25 @@ class MeetingRuntime(QObject):
             })
 
     def _on_error_event(self, payload: Dict[str, Any]) -> None:
+        code = str(payload.get("code") or "")
+        summary = _MEETING_ERROR_SUMMARIES.get(code, "Unknown engine error")
+        logger.error("Meeting error: %s", summary)
         message = payload.get("message") or str(payload)
         with self._lock:
             if self._starting:
                 self._deferred_start_errors.append(str(message))
                 return
+        # A failed decoder can report an error for every saved segment.
+        # Keep the latest recovery instructions visible without blocking End.
+        meeting_id = getattr(self._engine, "meeting_id", None)
+        if code == "asr_chunk_failed" and meeting_id and self.is_active:
+            self.meeting_state_changed.emit({
+                "transcription_warning": {
+                    "meeting_id": meeting_id,
+                    "message": str(message),
+                },
+            })
+            return
         self.meeting_error.emit(str(message))
 
     def _on_background_ready_event(self, payload: Dict[str, Any]) -> None:

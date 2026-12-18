@@ -548,6 +548,28 @@ class TestMeetingModeTabState(unittest.TestCase):
         self.assertEqual(self.tab.status_pill.text(), "Active")
         self.assertEqual(self.tab.elapsed_label.text(), "01:05")
 
+    def test_transcription_warning_survives_end_only_for_the_affected_meeting(self):
+        self.tab.resize(640, 680)
+        self.tab.show()
+        self.tab.set_meeting_state({"active": True, "status": "active", "meeting_id": "m1"})
+        label = self.tab.transcription_warning
+        self.assertTrue(label.isHidden())
+        for message in ("First failure", "Retry saved audio " + "a" * 150):
+            warning = {"meeting_id": "m1", "message": message}
+            self.tab.set_meeting_state({"transcription_warning": warning})
+            self.app.processEvents()
+            self.assertEqual(label.text(), message)
+            self.assertTrue(label.isVisible())
+            self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()))
+            self.assertTrue(self.tab.end_button.isEnabled())
+
+        self.tab.set_meeting_state({"active": False, "status": "ended", "meeting_id": "m1"})
+        self.assertFalse(label.isHidden())
+        self.assertEqual(label.text(), warning["message"])
+        self.tab.set_meeting_state({"meeting_id": "m2", "transcription_warning": warning})
+        self.assertTrue(label.isHidden())
+        self.assertEqual(label.text(), "")
+
     def test_starting_is_non_active_and_does_not_run_timer(self):
         """Startup shows progress without exposing live controls or a timer."""
         self.tab.set_meeting_state({"active": False, "status": "starting"})

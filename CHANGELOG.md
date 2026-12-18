@@ -7,6 +7,11 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Fixed
+
+- **Export Logs opens the save dialog again.** Clicking the button could close OpenWhisper before you chose a file.
+- **Meeting Mode keeps the latest transcription warning on screen.** If transcription fails for several saved audio segments during a meeting, you can review the warning after ending the recording without dismissing a popup for each segment. Search **Help → View Logs…** for `Meeting error` to find the times and types of meeting engine failures.
+
 ### Changed
 
 - **Quick Record takes up less space.** Removed the Command Mode setup link and shortcut reminder below the recording controls. You can still set the shortcut in **Settings → Commands**.

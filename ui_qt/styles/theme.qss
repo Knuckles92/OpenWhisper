@@ -3677,7 +3677,8 @@ QFrame#meetingOnAir[tone="paused"] {
         stop:1 rgba(@warning-rgb, 0.03));
 }
 
-QLabel#meetingModePlatformHint {
+QLabel#meetingModePlatformHint,
+QLabel#meetingTranscriptionWarning {
     color: @text-secondary;
     background-color: @surface-sunken;
     border: 1px solid @border;
@@ -3686,7 +3687,8 @@ QLabel#meetingModePlatformHint {
     font-size: 12px;
 }
 
-QLabel#meetingModePlatformHint[tone="warning"] {
+QLabel#meetingModePlatformHint[tone="warning"],
+QLabel#meetingTranscriptionWarning {
     color: @warning-text;
     background-color: @warning-tint;
     border-color: @warning-tint-border;

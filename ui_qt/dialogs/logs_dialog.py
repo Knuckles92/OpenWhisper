@@ -487,7 +487,8 @@ class LogsDialog(QDialog):
         self.export_btn.setObjectName("logsExportBtn")
         self.export_btn.setMinimumHeight(34)
         self.export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.export_btn.clicked.connect(self.export_logs_to_file)
+        # clicked(bool) would pass the checked state as the destination path.
+        self.export_btn.clicked.connect(lambda: self.export_logs_to_file())
         row.addWidget(self.export_btn)
         return footer
 
