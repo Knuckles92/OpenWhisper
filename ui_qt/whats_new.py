@@ -31,10 +31,10 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-17",
+    updated="2026-12-18",
     text=(
-        "Open Needs retry in History to retry failed recordings one at a time or all at once. "
-        "You can also keep a clip for later or discard it."
+        "Help → Export Logs opens the save dialog again. If a saved audio segment fails "
+        "to transcribe, you can read the latest warning in Meeting Mode after the call."
     ),
 )
 

@@ -359,6 +359,34 @@ def test_nonfatal_engine_error_is_deferred_during_start(runtime):
     assert rt._deferred_start_errors == ["Model is unavailable"]
 
 
+def test_live_chunk_failures_update_the_tab_without_modal_errors(runtime, caplog):
+    rt, _ = runtime
+    rt._engine = _ClockedEngine()
+    rt._engine.meeting_id = "m1"
+    errors, updates = [], []
+    rt.meeting_error.connect(errors.append)
+    rt.meeting_state_changed.connect(updates.append)
+
+    for message in ("Private chunk 1", "Private chunk 2"):
+        rt._on_engine_event("error", {"code": "asr_chunk_failed", "message": message})
+        assert updates[-1]["transcription_warning"] == {"meeting_id": "m1", "message": message}
+    assert errors == []
+    assert caplog.text.count("Meeting error: A saved audio segment") == 2
+
+    rt._on_engine_event("error", {"code": "capture_incomplete", "message": "Private path"})
+    assert errors == ["Private path"]
+    assert "Meeting error: The audio recording is incomplete" in caplog.text
+    assert "Private" not in caplog.text
+
+
+def test_chunk_failure_without_a_live_meeting_still_surfaces_an_error(runtime):
+    rt, _ = runtime
+    errors = []
+    rt.meeting_error.connect(errors.append)
+    rt._on_engine_event("error", {"code": "asr_chunk_failed", "message": "Retry saved audio"})
+    assert errors == ["Retry saved audio"]
+
+
 def test_open_dashboard_without_url_surfaces_error(runtime):
     rt, controller = runtime
     errors = []

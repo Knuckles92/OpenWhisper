@@ -137,6 +137,24 @@ class TestLogsDialog:
         assert out.read_text(encoding="utf-8") == "".join(lines)
         assert not dialog.show_exported_btn.isHidden()
 
+    def test_export_button_prompts_for_path_and_handles_cancel(self, tmp_path, monkeypatch):
+        log = _seed_logs(tmp_path)
+        dialog = LogsDialog(log_file=log, today_provider=lambda: date(2026, 12, 1))
+        out = tmp_path / "exported.txt"
+        choices = iter(["", str(out)])
+        monkeypatch.setattr(
+            "ui_qt.dialogs.logs_dialog.QFileDialog.getSaveFileName",
+            lambda *args: (next(choices), ""),
+        )
+
+        dialog.export_btn.click()
+        assert not out.exists()
+        assert dialog.show_exported_btn.isHidden()
+
+        dialog.export_btn.click()
+        assert out.read_bytes() == log.read_bytes()
+        assert not dialog.show_exported_btn.isHidden()
+
     def test_crash_log_toggle_and_export_bundle(self, tmp_path):
         log = _seed_logs(tmp_path)
         dialog = LogsDialog(log_file=log, today_provider=lambda: date(2026, 12, 1))

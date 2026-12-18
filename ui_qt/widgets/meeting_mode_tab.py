@@ -1147,7 +1147,14 @@ class MeetingModeTab(QWidget):
         main_layout.addWidget(self.scroll_area)
         page = QVBoxLayout(content)
         page.setContentsMargins(24, 6, 24, 16)
-        page.setSpacing(0)
+        page.setSpacing(8)
+
+        self.transcription_warning = WrappedLabel("", break_long_words=True)
+        self.transcription_warning.setObjectName("meetingTranscriptionWarning")
+        self.transcription_warning.setTextFormat(Qt.TextFormat.PlainText)
+        self.transcription_warning.setAccessibleName("Meeting transcription warning")
+        self.transcription_warning.hide()
+        page.addWidget(self.transcription_warning)
 
         self.stage = Stage("meetingStage", STAGE_WIDTH, STAGE_HEIGHT)
         self.split = StudioSplit(
@@ -2718,11 +2725,23 @@ class MeetingModeTab(QWidget):
         if "dashboard_available" in payload:
             self._has_dashboard = bool(payload["dashboard_available"])
 
+        meeting_changed = "meeting_id" in payload and incoming_mid != self._meeting_id
         if "meeting_id" in payload:
-            if incoming_mid != self._meeting_id and self._transcript_copy_timer.isActive():
+            if meeting_changed and self._transcript_copy_timer.isActive():
                 self._transcript_copy_timer.stop()
                 self.finalization_copy_button.set_title("Copy transcript")
             self._meeting_id = incoming_mid
+
+        # The main window replays merged partial updates, including when
+        # switching to another saved meeting after recording ends.
+        if starting_fresh or meeting_changed or "transcription_warning" in payload:
+            warning = payload.get("transcription_warning") or {}
+            text = ""
+            if self._meeting_id and warning.get("meeting_id") == self._meeting_id:
+                text = str(warning.get("message") or "")
+            if text != self.transcription_warning.text():
+                self.transcription_warning.setText(text)
+                self.transcription_warning.setVisible(bool(text))
 
         self._apply_identity(payload)
 
