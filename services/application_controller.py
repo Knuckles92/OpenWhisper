@@ -1249,21 +1249,12 @@ class ApplicationController(QObject):
                 "ui" / "dbus" from the window, tray and desktop shell.
 
         Returns:
-            False when the start was refused (Meeting Mode is active, or the
-            local engine is still loading) so the caller can roll its
-            recording UI back; True otherwise.
+            False when capture or transcription is unavailable, so the
+            caller can roll its recording UI back.
         """
-        if self._refuse_dictation_during_meeting():
-            return False
-        unavailable = self.transcription_readiness_message()
-        if unavailable:
-            self.status_update.emit(unavailable)
-            return False
         return self.transcription_runtime.start_recording(source=source) is not False
 
     def start_profile_recording(self, profile_id: str, *, source: str = "hotkey") -> bool:
-        if self._refuse_dictation_during_meeting():
-            return False
         return self.transcription_runtime.start_recording(profile_id, source=source) is not False
 
     def toggle_profile_recording(self, profile_id: str) -> None:
@@ -1311,20 +1302,10 @@ class ApplicationController(QObject):
         self.transcription_runtime.stop_recording()
 
     def toggle_recording(self) -> bool:
-        """Toggle recording on/off (hotkey callback target).
-
-        Returns:
-            False when a start was refused because Meeting Mode is active;
-            True otherwise.
-        """
-        if not self.recorder.is_recording and self._refuse_dictation_during_meeting():
-            return False
+        """Toggle Quick Record, reporting refused starts to the hotkey handler."""
         if not self.recorder.is_recording:
-            unavailable = self.transcription_readiness_message()
-            if unavailable:
-                self.status_update.emit(unavailable)
-                return False
-        self.transcription_runtime.toggle_recording()
+            return self.start_recording()
+        self.stop_recording()
         return True
 
     def is_meeting_active(self) -> bool:

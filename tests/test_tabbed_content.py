@@ -78,7 +78,10 @@ def test_recording_selects_source_without_visiting_other_tabs(
     assert changes == ([] if previous_tab == source_tab else [source_tab])
     assert tabs.current_index() == source_tab
     assert tabs.stack.currentIndex() == source_tab
-    assert [tabs.tab_bar.isTabEnabled(i) for i in TABS] == [i == source_tab for i in TABS]
+    enabled = {source_tab}
+    if source_tab == TabbedContentWidget.TAB_MEETING_MODE:
+        enabled.add(TabbedContentWidget.TAB_QUICK_RECORD)
+    assert {i for i in TABS if tabs.tab_bar.isTabEnabled(i)} == enabled
 
     tabs.set_recording_state(False, -1)
     tabs.flush_pending_tab_selection()

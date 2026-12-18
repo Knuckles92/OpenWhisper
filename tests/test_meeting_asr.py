@@ -2,6 +2,7 @@
 Tests for live ASR (MeetingAsrEngine: fake backend, retry ×3, timestamped
 segments) and post-meeting offline ASR (silence split, overlap drop).
 """
+import threading
 import time
 from itertools import pairwise
 from types import SimpleNamespace
@@ -73,6 +74,114 @@ def _make_engine(repo, backend):
     engine._backend = backend
     engine.is_available = True
     return engine
+
+
+def test_dictation_uses_resident_model_without_meeting_context_or_commit():
+    repo = FakeRepository()
+    backend = MagicMock()
+    backend.transcribe.return_value = "dictated words"
+    engine = _make_engine(repo, backend)
+    recognition = object()
+    canceled = threading.Event()
+    assert engine.transcribe_dictation("quick.wav", recognition, canceled) == "dictated words"
+    backend.transcribe.assert_called_once_with("quick.wav", recognition=recognition)
+    assert not repo.statuses and not engine._draft_context
+    canceled.set()
+    with pytest.raises(RuntimeError, match="canceled"):
+        engine.transcribe_dictation("quick.wav", recognition, canceled)
+    assert engine._dictation_idle.is_set()
+    engine.stop()
+    with pytest.raises(RuntimeError, match="unavailable"):
+        engine.transcribe_dictation("quick.wav", recognition, threading.Event())
+    backend.transcribe.assert_called_once()
+
+
+@pytest.mark.parametrize("scenario", ["cancel", "finalizing"])
+def test_queued_quick_record_can_exit_without_waiting_for_busy_model(scenario):
+    from concurrent.futures import ThreadPoolExecutor
+
+    backend = MagicMock()
+    engine = _make_engine(FakeRepository(), backend)
+    canceled = threading.Event()
+    started = threading.Event()
+    release = threading.Event()
+
+    def busy(*args, **kwargs):
+        started.set()
+        assert release.wait(3)
+
+    def decode():
+        if scenario == "cancel":
+            with engine._backend_lock:
+                busy()
+        else:
+            with patch("meeting.asr.offline.transcribe_meeting_sessions", busy):
+                engine.transcribe_offline_session("spool")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        active = pool.submit(decode)
+        try:
+            assert started.wait(1)
+            queued = pool.submit(engine.transcribe_dictation, "quick.wav", None, canceled)
+            if scenario == "cancel":
+                canceled.set()
+            with pytest.raises(RuntimeError, match="canceled|unavailable"):
+                queued.result(timeout=1)
+        finally:
+            release.set()
+            active.result(timeout=1)
+    backend.transcribe.assert_not_called()
+    assert engine._dictation_idle.is_set()
+    engine.stop()
+
+
+def test_dictation_gets_next_turn_and_does_not_enter_meeting_results(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    first_started, release, requested = (threading.Event() for _ in range(3))
+    order, saved = [], []
+
+    def decode_meeting(audio, **options):
+        order.append("meeting")
+        if not first_started.is_set():
+            first_started.set()
+            assert release.wait(4)
+        return [FakeWhisperSeg(.1, .2, "meeting words")], SimpleNamespace()
+
+    def decode_dictation(path):
+        order.append("dictation")
+        return "private words"
+
+    backend = SimpleNamespace(
+        model=SimpleNamespace(transcribe=decode_meeting),
+        is_available=lambda: True, transcribe=decode_dictation,
+    )
+    engine = _make_engine(FakeRepository(), backend)
+    clear = engine._dictation_idle.clear
+
+    def mark_request():
+        clear()
+        requested.set()
+
+    engine.start(lambda chunk, segments: saved.extend(s.text for s in segments))
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with patch.object(engine._dictation_idle, "clear", mark_request):
+                engine.enqueue(_chunk(tmp_path, 1))
+                try:
+                    assert first_started.wait(2)
+                    engine.enqueue(_chunk(tmp_path, 2))
+                    result = pool.submit(engine.transcribe_dictation, "quick.wav", None, threading.Event())
+                    assert requested.wait(2)
+                    assert order == ["meeting"]
+                finally:
+                    release.set()
+                assert result.result(timeout=2) == "private words"
+        assert engine.drain(3)
+        assert order == ["meeting", "dictation", "meeting"]
+        assert saved == ["meeting words", "meeting words"]
+    finally:
+        engine.stop()
 
 
 def _chunk(tmp_path, chunk_id=1, start_s=10.0):

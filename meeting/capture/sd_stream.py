@@ -48,6 +48,7 @@ class SdCaptureSource:
         self._active = False
         self._status_logged = False
         self._callback_errors = 0
+        self._input_latency = 0.0
 
     @property
     def device_id(self) -> int:
@@ -79,6 +80,9 @@ class SdCaptureSource:
                 callback=self._callback,
                 finished_callback=self._on_finished,
             )
+            latency = getattr(self._stream, "latency", None)
+            if isinstance(latency, (float, int)) and math.isfinite(latency):
+                self._input_latency = max(0.0, latency)
             self._stream.start()
             self._active = True
             logger.info(
@@ -120,6 +124,11 @@ class SdCaptureSource:
                                self.channel, status)
 
             t_mono = time.monotonic()
+            # An unavailable ADC clock means delivery time. MME can deliver
+            # two buffers together. Keep the spool's monotonic timestamps,
+            # but allow for batching and input latency at privacy boundaries.
+            duration = frames / self._samplerate
+            uncertainty = max(2 * duration, self._input_latency + duration)
             try:
                 adc = float(time_info.inputBufferAdcTime)
                 current = float(time_info.currentTime)
@@ -138,6 +147,8 @@ class SdCaptureSource:
                     # Unsupported clocks keep the monotonic delivery stamp.
                     # Also avoid querying PortAudio from its own callback.
                     t_mono -= current - adc
+                    if current - adc >= duration:
+                        uncertainty = 0.0
             except Exception:
                 pass  # keep the plain monotonic stamp
 
@@ -154,6 +165,7 @@ class SdCaptureSource:
                     frames=mono,
                     sample_rate=self._samplerate,
                     t_mono=t_mono,
+                    timing_uncertainty_s=uncertainty,
                 ))
         except Exception:
             self._callback_errors += 1

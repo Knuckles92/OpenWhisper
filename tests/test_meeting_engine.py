@@ -821,6 +821,18 @@ class TestRequiredStartupServices:
         assert repo.get_meeting(engine.meeting_id) is None
         assert fakes.servers == []
 
+    def test_quick_record_inputs_only_during_live_capture(self, make_engine):
+        engine = make_engine(cloud_enabled=False)
+        assert engine.quick_record_inputs() is None
+        engine.start()
+        capture, decoder = engine.quick_record_inputs()
+        assert capture is engine._capture
+        assert decoder is engine._asr and decoder is not None
+        engine.pause()
+        assert engine.quick_record_inputs() == (capture, decoder)
+        engine.end()
+        assert engine.quick_record_inputs() is None
+
     def test_missing_loopback_still_allows_mic_only_start(
             self, make_engine, fakes):
         fakes.modules["meeting.capture.devices"].find_loopback_device = lambda: None

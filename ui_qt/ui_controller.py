@@ -40,6 +40,7 @@ from ui_qt.main_window import MainWindow
 from ui_qt.overlays import WaveformOverlay
 from ui_qt.system_tray import SystemTrayManager
 from ui_qt.dialogs.app_update_dialog import AppUpdateDialog
+from ui_qt.dialogs.settings_destinations import MEETING_VOICE
 from ui_qt.dialogs.settings_dialog import (
     CLEANUP_PROFILES,
     DICTIONARY,
@@ -350,6 +351,9 @@ class UIController(QObject):
     def _setup_connections(self):
         self.main_window.record_toggled.connect(self._on_record_toggled)
         self.main_window.quick_record_tab.profiles_requested.connect(self.open_cleanup_profiles)
+        self.main_window.quick_record_tab.meeting_settings_requested.connect(
+            lambda: self.open_settings_destination(MEETING_VOICE)
+        )
         self.main_window.record_canceled.connect(self.cancel_recording)
         self.main_window.model_changed.connect(self._on_model_changed)
         self.main_window.whisper_engine_changed.connect(self._on_whisper_engine_changed)
@@ -575,6 +579,8 @@ class UIController(QObject):
             self._apply_ui_font_scale(changes[SettingsKey.UI_FONT_SCALE])
         if SettingsKey.STREAMING_ENABLED in changes:
             self._on_settings_streaming_changed()
+        if SettingsKey.MEETING_QUICK_RECORD in changes:
+            self.main_window.quick_record_tab.refresh_meeting_hint()
         if SettingsKey.AUDIO_ECHO_CANCELLATION in changes:
             self.refresh_echo_cancel_controls()
         if SettingsKey.STREAMING_OVERLAY_FONT_SIZE in changes:
@@ -1741,6 +1747,7 @@ class UIController(QObject):
         dialog.remote_section.bind(self.remote_engine, self.select_transcription_backend)
         dialog.bind_remote_service(self.remote_engine)
         models = dialog.models
+        models.on_meeting_quick_record_changed = self.main_window.quick_record_tab.refresh_meeting_hint
         models.on_set_active_requested = self._on_manager_set_active
         models.on_backend_changed = self.select_transcription_backend
         models.on_runtime_settings_changed = self._on_manager_runtime_changed
@@ -2596,13 +2603,16 @@ class UIController(QObject):
         ):
             self.main_window.refresh_past_meetings()
         if "active" in payload:
+            was_active = self._meeting_active
             self._meeting_active = bool(payload["active"])
-            if self._meeting_active:
+            if self._meeting_active != was_active:
+                self.main_window.quick_record_tab.set_meeting_active(self._meeting_active)
+            if self._meeting_active and not was_active:
                 self.switch_to_meeting_mode()
                 self.main_window.tabbed_content.set_recording_state(
                     True, TabbedContentWidget.TAB_MEETING_MODE
                 )
-            else:
+            elif not self._meeting_active:
                 # Unlock other tabs once capture ends; finalization stays on
                 # the Meeting Mode tab without blocking Quick Record.
                 self.main_window.tabbed_content.set_recording_state(False, -1)

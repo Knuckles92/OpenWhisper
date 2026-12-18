@@ -1,4 +1,5 @@
 """Inactive desktop views retain updates and connect only when opened."""
+import pytest
 from PyQt6.QtTest import QSignalSpy
 
 from ui_qt.ui_controller import UIController
@@ -38,6 +39,36 @@ def test_controller_startup_keeps_inactive_views_unbuilt():
         meeting.pause_requested.emit()
         assert started == ["pause"]
         assert window.meeting_mode_tab is meeting
+    finally:
+        controller.cleanup()
+
+
+@pytest.mark.parametrize("appearance", ["classic", "omarchy"])
+def test_meeting_leaves_quick_record_available_and_does_not_steal_its_tab(monkeypatch, appearance):
+    monkeypatch.setenv("OPENWHISPER_UI", appearance)
+    controller = UIController()
+    try:
+        window = controller.main_window
+        tabs = window.tabbed_content
+        quick = window.quick_record_tab
+        tabs.unlock_meeting_tab()
+        controller.on_meeting_state_changed({"active": True, "status": "active"})
+        assert tabs.tab_bar.isTabEnabled(tabs.TAB_QUICK_RECORD)
+        tabs.set_current_index(tabs.TAB_QUICK_RECORD)
+        controller.on_meeting_state_changed({"active": True, "status": "paused"})
+        assert tabs.current_index() == tabs.TAB_QUICK_RECORD
+        assert "Private" in quick.meeting_hint.text()
+        assert not quick.drop_zone.isEnabled()
+        assert not quick.file_info_card.isEnabled()
+        assert quick.live_preview_check.isHidden()
+        assert quick.echo_cancel_check.isHidden()
+        assert not quick.model_combo.isEnabled()
+        controller.on_meeting_state_changed({"active": False, "status": "ended"})
+        assert quick.model_combo.isEnabled()
+        assert quick.drop_zone.isEnabled()
+        assert quick.file_info_card.isEnabled()
+        assert not quick.live_preview_check.isHidden()
+        assert not quick.echo_cancel_check.isHidden()
     finally:
         controller.cleanup()
 

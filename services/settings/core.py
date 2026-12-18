@@ -688,6 +688,9 @@ class SettingsKey:
     MEETING_WHISPER_MODEL: Final = StrSetting(
         "meeting_whisper_model", config.MEETING_WHISPER_MODEL,
     )
+    MEETING_QUICK_RECORD: Final = ChoiceSetting(
+        "meeting_quick_record", "private", ("private", "shared"),
+    )
     MEETING_LANGUAGE: Final = ChoiceSetting(
         "meeting_language", config.MEETING_LANGUAGE, MeetingLanguage.ALL, normalize=_lower_stripped,
     )

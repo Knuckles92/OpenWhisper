@@ -258,6 +258,8 @@ class TranscriptionRuntime:
         self._retry_batch: Optional[_RetryBatch] = None
         self._remote_recording: _RemoteRecording | None = None
         self._reservation_lock = threading.Lock()
+        self._meeting_asr = None
+        self._meeting_mode = ""
         self._remote_retry_exhausted = False
         self._recording_profile: CleanupProfile | None = None
         self._profile_settings: Optional[Dict[str, Any]] = None
@@ -322,6 +324,12 @@ class TranscriptionRuntime:
         cleaning, or being saved. Nothing else may start meanwhile."""
         with self._job_lock:
             return self._job_active
+
+    @property
+    def busy_for_meeting(self) -> bool:
+        """Wait out a hotkey start that passed the meeting check before its claim."""
+        with self._capture_lock:
+            return self.controller.recorder.is_recording or self.has_active_job
 
     @property
     def cancelable(self) -> bool:
@@ -405,6 +413,8 @@ class TranscriptionRuntime:
         """Drop the recording's job and profile so no later job inherits them."""
         self._release_remote_recording()
         self._discard_echo_capture()
+        self._meeting_asr = None
+        self._meeting_mode = ""
         with self._job_lock:
             self._job = None
             self._previewing = None
@@ -562,6 +572,8 @@ class TranscriptionRuntime:
             record_metrics(cancel_s=time.monotonic() - self._cancel_started_at)
             self._cancel_started_at = 0.0
         self._release_remote_recording()
+        self._meeting_asr = None
+        self._meeting_mode = ""
         with self._job_lock:
             self._recording_profile = None
             self._profile_settings = None
@@ -750,7 +762,33 @@ class TranscriptionRuntime:
     def _start_recording(self, profile_id: str, mode: str = JobMode.DICTATION,
                          selection=None, *, action_id: str = "", source: str = "hotkey",
                          route: str = "", prepared_journal=None) -> bool:
-        if not self._can_start_recording():
+        if getattr(getattr(self.controller, "ui_controller", None), "_meeting_setup_open", False) is True:
+            self.controller.status_update.emit("Close Meeting Mode setup before using Quick Record.")
+            return False
+        capture = meeting_asr = None
+        if self.controller.is_meeting_active():
+            runtime = getattr(self.controller, "meeting_runtime", None)
+            inputs = (runtime.quick_record_inputs()
+                      if runtime and mode == JobMode.DICTATION and not route
+                      and prepared_journal is None else None)
+            if inputs is None:
+                self.controller.status_update.emit(
+                    "Meeting Mode is active — end the meeting to use dictation"
+                )
+                return False
+            capture, local_asr = inputs
+            backend = self.controller.current_backend
+            # Never redirect API/paired dictation through a meeting connection
+            # or upload private audio to a meeting's remote speech server.
+            if (not getattr(backend, "is_remote", False)
+                    and self.controller._current_model_name != "api"):
+                meeting_asr = local_asr
+                if meeting_asr is None and self.controller._engine_released_for_lease:
+                    message = "Quick Record needs the meeting speech engine to be ready."
+                    self.controller.status_update.emit(message)
+                    self._notify(message)
+                    return False
+        if not self._can_start_recording(borrowing=meeting_asr is not None):
             return False
         # Before the preview and early decoding look at the engine.
         self._rearm_remote_engine()
@@ -775,17 +813,28 @@ class TranscriptionRuntime:
                     target=self._reserve_remote_recording, args=(recording,),
                     name="remote-recording-begin", daemon=True,
                 ).start()
-            started = (self.controller.recorder.start_recording(prepared_journal=prepared_journal)
-                       if prepared_journal is not None else self.controller.recorder.start_recording())
+            meeting_mode = ""
+            if capture is not None:
+                meeting_mode = SettingsKey.MEETING_QUICK_RECORD.read(settings or {})
+                started = self.controller.recorder.start_recording(
+                    meeting_capture=capture, private=meeting_mode != "shared",
+                )
+            else:
+                started = (self.controller.recorder.start_recording(prepared_journal=prepared_journal)
+                           if prepared_journal is not None else self.controller.recorder.start_recording())
         except Exception:
             self._release_remote_recording()
             raise
         if not started:
             self._release_remote_recording()
             self._report_start_failure()
+            if capture is not None:
+                self._notify(self.controller.recorder.last_start_error or "Meeting mic unavailable")
             return False
         # Snapshot before publishing Recording: edits and other shortcuts
         # cannot replace the format of a recording already in progress.
+        self._meeting_asr = meeting_asr
+        self._meeting_mode = meeting_mode
         self._recording_profile = profile
         self._profile_settings = settings if profile else None
         # Before the preview and early decoding, which read its
@@ -814,23 +863,27 @@ class TranscriptionRuntime:
         destination = _recording_destination(action, mode)
         if profile and self._auto_profiles:
             destination = profile.name
+        if meeting_mode:
+            destination = f"Quick Record · {meeting_mode.title()}"
         self.controller.recording_destination_changed.emit(destination)
         logger.info("Recording started")
         self.controller.ui_controller.clear_transcription_stats()
         self.controller.ui_controller.main_window.clear_partial_transcription()
-        # The reference begins at the live microphone, after any saved prefix.
-        echo_capture_active = prepared_journal is None and self._start_echo_capture(settings)
-        # Keep buffering the opening words for preview while the host replies.
-        gate = {"wait_for_host": recording.wait_for_host} if recording else {}
-        self.controller.streaming_runtime.start_streaming_session(
-            show_overlay=mode != JobMode.WALKTHROUGH, **gate,
-        )
-        if mode != JobMode.WALKTHROUGH and not echo_capture_active:
-            # A walkthrough is decoded section by section once it stops,
-            # never as one recording, so early windows would be wasted.
-            # When echo cancellation is active, the saved WAV is cleaned
-            # after stop, so early raw-mic windows would not match it.
-            self._incremental.start(self.controller, recognition=self._job.recognition, **gate)
+        # Only the meeting owns a live decoder while sharing its microphone.
+        if not meeting_mode:
+            # The reference begins at the live microphone, after any saved prefix.
+            echo_capture_active = prepared_journal is None and self._start_echo_capture(settings)
+            # Keep buffering the opening words for preview while the host replies.
+            gate = {"wait_for_host": recording.wait_for_host} if recording else {}
+            self.controller.streaming_runtime.start_streaming_session(
+                show_overlay=mode != JobMode.WALKTHROUGH, **gate,
+            )
+            if mode != JobMode.WALKTHROUGH and not echo_capture_active:
+                # A walkthrough is decoded section by section once it stops,
+                # never as one recording, so early windows would be wasted.
+                # When echo cancellation is active, the saved WAV is cleaned
+                # after stop, so early raw-mic windows would not match it.
+                self._incremental.start(self.controller, recognition=self._job.recognition, **gate)
         self.controller.recording_state_changed.emit(True)
         publish_event(
             event_catalog.RECORDING_STARTED, event_catalog.recording_started(self._job)
@@ -904,7 +957,7 @@ class TranscriptionRuntime:
         if recording.recording_id:
             recording.backend.release_recording(recording.recording_id)
 
-    def _can_start_recording(self) -> bool:
+    def _can_start_recording(self, *, borrowing: bool = False) -> bool:
         """Whether a recording may start now; the status line says why not."""
         if getattr(self.controller, "_shutting_down", False) is True:
             return False
@@ -914,13 +967,8 @@ class TranscriptionRuntime:
         if self._host_update_active():
             self._notify("OpenWhisper is preparing an update. Try again shortly.")
             return False
-        if self.controller.is_meeting_active():
-            self.controller.status_update.emit(
-                "Meeting Mode is active — end the meeting to use dictation"
-            )
-            return False
         readiness = getattr(self.controller, "transcription_readiness_message", None)
-        message = readiness() if callable(readiness) else None
+        message = readiness() if not borrowing and callable(readiness) else None
         if message:
             self.controller.status_update.emit(message)
             return False
@@ -982,6 +1030,9 @@ class TranscriptionRuntime:
         elif action is not None:
             self.controller.overlay_state_update.emit(OverlayState.RECORDING)
             self.controller.status_update.emit(f"{action.name} · Listening...")
+        elif self._meeting_mode:
+            self.controller.overlay_state_update.emit(OverlayState.RECORDING)
+            self.controller.status_update.emit(f"Quick Record · {self._meeting_mode.title()}…")
         elif mode == JobMode.WALKTHROUGH:
             self.controller.overlay_state_update.emit(OverlayState.WALKTHROUGH_RECORDING)
             self.controller.status_update.emit(f"{WALKTHROUGH_LABEL} · Recording...")
@@ -1011,6 +1062,11 @@ class TranscriptionRuntime:
     def _stop_recording(self, requested_at: float | None = None) -> None:
         if requested_at is None:
             requested_at = time.monotonic()
+        # A second toggle or late key release can arrive during post-roll,
+        # while the recorder is still marked active. Only the first Stop
+        # owns the preview, meeting decoder and remote reservation.
+        if self.has_active_job:
+            return
         if self.controller.recorder.capture_canceled is True:
             # A cancel already discarded this capture and the stream is only
             # closing; a stop now (the record hotkey, or a push-and-hold
@@ -1108,10 +1164,11 @@ class TranscriptionRuntime:
                 # decoded only if the transcript comes back empty (see
                 # _complete_preview_fallback). A native stream still flushes
                 # here, which can block, so this stays off Qt.
-                self._state.streaming_text = (
-                    self.controller.streaming_runtime.stop_streaming_session()
-                )
-                if echo_reference is None:
+                if not self._meeting_mode:
+                    self._state.streaming_text = (
+                        self.controller.streaming_runtime.stop_streaming_session()
+                    )
+                if not self._meeting_mode and echo_reference is None:
                     self._incremental.keep_stream_final(
                         self.controller.streaming_runtime.finished_stream(),
                         self.controller.recorder.get_recording_duration(),
@@ -1244,7 +1301,7 @@ class TranscriptionRuntime:
                     and not backend.is_available()
                     and (job is None or job.mode == JobMode.DICTATION)):
                 self._retry_remote_for_recording(backend)
-            else:
+            elif self._meeting_asr is None:
                 self._require_backend_ready()
             self._raise_if_canceled()
             self.transcribe_audio_file(audio_path)
@@ -2077,6 +2134,10 @@ class TranscriptionRuntime:
     def _decode_audio(self, backend, audio_path: str, recognition, job) -> str:
         """Only retry speech recognition, before cleanup or delivery can run."""
         def decode():
+            if self._meeting_asr is not None:
+                return self._meeting_asr.transcribe_dictation(
+                    audio_path, recognition, self._cancel_requested,
+                )
             return recognition_context.transcribe(self._incremental, backend, audio_path, recognition)
 
         has_saved_audio = self._state.audio_path or self._retry_entry_id
@@ -2109,7 +2170,8 @@ class TranscriptionRuntime:
     def _decode_and_complete(self, backend, audio_path: str, recognition, job):
         """Decode one recording or file and finish its text; ``(text, raw_text, info)``."""
         raw = self._decode_audio(backend, audio_path, recognition, job)
-        self._complete_preview_fallback(audio_path, raw)
+        if not self._meeting_mode:
+            self._complete_preview_fallback(audio_path, raw)
         self._raise_if_canceled()
         if job is not None and job.mode in (JobMode.COMMAND, JobMode.TRANSFORM):
             return self._complete_command(str(raw), job)
@@ -3120,6 +3182,8 @@ class TranscriptionRuntime:
         self._state.streaming_text = ""
 
     def _model_info_for_history(self) -> str:
+        if self._meeting_asr is not None:
+            return self._meeting_asr.dictation_model_name
         model_info = self.controller._current_model_name
         if self.controller._current_model_name == "local_whisper":
             local_backend = self.controller.transcription_backends.get("local_whisper")

@@ -3028,6 +3028,85 @@ class TestApplicationController:
         assert ui.main_window.recording_state_updates == [True, False]
         assert self._MEETING_REFUSAL in ui.statuses
 
+    @pytest.mark.parametrize("mode", ["private", "shared"])
+    def test_quick_record_in_live_meeting_uses_mic_and_resident_model(self, mode):
+        controller = self._create_controller()
+        controller.meeting_active = True
+        self.settings.all_settings["meeting_quick_record"] = mode
+        capture = object()
+        asr = types.SimpleNamespace(
+            transcribe_dictation=Mock(return_value="meeting dictation"),
+            dictation_model_name="base",
+        )
+        controller.meeting_runtime.quick_record_inputs = lambda: (capture, asr)
+        controller.transcription_readiness_message = Mock(return_value="Model released")
+        start = controller.recorder.start_recording
+        controller.recorder.start_recording = Mock(side_effect=lambda **kwargs: start())
+        assert controller.toggle_recording()
+        controller.recorder.start_recording.assert_called_once_with(
+            meeting_capture=capture, private=mode == "private",
+        )
+        assert controller.toggle_recording()
+        controller.transcription_runtime.finish_recording_job()
+        asr.transcribe_dictation.assert_called_once()
+        assert controller.ui_controller.copied[-1] == "meeting dictation"
+        assert self.history_manager.entries[-1]["text"] == "meeting dictation"
+        assert controller.meeting_active
+        assert controller.transcription_runtime._meeting_asr is None
+
+    def test_repeated_hotkey_during_post_roll_keeps_meeting_decoder(self):
+        controller = self._create_controller()
+        controller.meeting_active = True
+        asr = types.SimpleNamespace(
+            transcribe_dictation=Mock(return_value="one dictation"),
+            dictation_model_name="base",
+        )
+        controller.meeting_runtime.quick_record_inputs = lambda: (object(), asr)
+        start = controller.recorder.start_recording
+        controller.recorder.start_recording = Mock(side_effect=lambda **kwargs: start())
+        # SoundDevice keeps is_recording true during the quiet tail.
+        controller.recorder.stop_recording = Mock(return_value=True)
+        assert controller.toggle_recording()
+        controller.toggle_recording()
+        controller.toggle_recording()
+        controller.recorder.is_recording = False
+        controller.stop_recording()  # a delayed release after the stream closed
+        controller.transcription_runtime.finish_recording_job()
+        asr.transcribe_dictation.assert_called_once()
+        assert controller.ui_controller.copied == ["one dictation"]
+        controller.recorder.stop_recording.assert_called_once()
+
+    def test_meeting_dictation_waits_for_released_local_engine(self):
+        controller = self._create_controller()
+        controller.meeting_active = True
+        controller._engine_released_for_lease = True
+        controller.meeting_runtime.quick_record_inputs = lambda: (object(), None)
+        assert not controller.start_recording()
+        assert not controller.recorder.is_recording
+        assert "meeting speech engine" in controller.ui_controller.statuses[-1]
+
+    def test_meeting_does_not_redirect_api_dictation_to_its_local_model(self):
+        controller = self._create_controller()
+        controller.meeting_active = True
+        controller._current_model_name = "api"
+        controller.meeting_runtime.quick_record_inputs = lambda: (object(), Mock())
+        start = controller.recorder.start_recording
+        controller.recorder.start_recording = Mock(side_effect=lambda **kwargs: start())
+        assert controller.start_recording()
+        assert controller.transcription_runtime._meeting_asr is None
+        controller.transcription_runtime.cancel()
+        assert controller.meeting_active
+        assert not controller.recorder.is_recording
+
+    def test_meeting_cannot_claim_the_model_during_quick_record_post_processing(self):
+        controller = self._create_controller()
+        assert controller.start_recording()
+        controller.stop_recording()
+        assert controller.transcription_runtime.has_active_job
+        controller.meeting_runtime.start_meeting(cloud_enabled=False)
+        assert not controller.meeting_runtime.is_claimed
+        assert "Finish recording" in controller.ui_controller.statuses[-1]
+
     def test_recording_starts_normally_without_a_meeting(self):
         controller = self._create_controller()
         ui = controller.ui_controller
