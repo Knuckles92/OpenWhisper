@@ -326,7 +326,8 @@ class TabbedContentWidget(QWidget):
             self.tab_bar.setTabEnabled(source_tab, True)
             self.set_current_index(source_tab)
         for i in range(self.tab_bar.count()):
-            self.tab_bar.setTabEnabled(i, not is_recording or i == source_tab)
+            quick_record = source_tab == self.TAB_MEETING_MODE and i == self.TAB_QUICK_RECORD
+            self.tab_bar.setTabEnabled(i, not is_recording or i == source_tab or quick_record)
 
         logger.debug(
             f"Recording state: active={is_recording}, source_tab={source_tab}"

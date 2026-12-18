@@ -294,6 +294,7 @@ class ModelAssignments(QObject):
     on_set_active_requested: Optional[Callable[[str], None]] = None
     on_backend_changed: Optional[Callable[[str], None]] = None
     on_runtime_settings_changed: Optional[Callable[[], None]] = None
+    on_meeting_quick_record_changed: Optional[Callable[[], None]] = None
 
     def __init__(
         self,
@@ -630,6 +631,22 @@ class ModelAssignments(QObject):
             self._on_meeting_language_changed
         )
         card.addWidget(self._field("Spoken language", self.meeting_language_combo))
+
+        self.meeting_quick_record_combo = ElidingComboBox()
+        self.meeting_quick_record_combo.setObjectName("meetingQuickRecordCombo")
+        self.meeting_quick_record_combo.setMinimumHeight(40)
+        self.meeting_quick_record_combo.addItem("Private · Exclude mic from meeting", "private")
+        self.meeting_quick_record_combo.addItem("Shared · Include mic in meeting", "shared")
+        self.meeting_quick_record_combo.currentIndexChanged.connect(
+            self._on_meeting_quick_record_changed
+        )
+        card.addWidget(self._field("Quick Record during meetings", self.meeting_quick_record_combo))
+        card.addWidget(self._caption(
+            "Applies to your next Quick Record, even in a meeting already underway. "
+            "Private silences your mic in the meeting recording and transcript while you dictate. "
+            "System audio continues. Mute yourself in the call app separately. "
+            "Your usual dictation history and cloud settings still apply."
+        ))
 
         self._group_title(layout, "Speakers")
         card = self._card(layout)
@@ -1166,6 +1183,20 @@ class ModelAssignments(QObject):
             self.on_runtime_settings_changed()
         self._refresh_meeting_runtime_label()
         self._refresh_rail_values()
+
+    def _on_meeting_quick_record_changed(self, _index: int) -> None:
+        combo = self.meeting_quick_record_combo
+        key = SettingsKey.MEETING_QUICK_RECORD
+        try:
+            settings_manager.save_setting(key, combo.currentData())
+        except Exception as exc:
+            blocked = combo.blockSignals(True)
+            combo.setCurrentIndex(combo.findData(key.read(self._settings_snapshot())))
+            combo.blockSignals(blocked)
+            self._say(f"Couldn't save Quick Record privacy: {exc}")
+            return
+        if self.on_meeting_quick_record_changed:
+            self.on_meeting_quick_record_changed()
 
     def _on_meeting_language_changed(self, _index: int) -> None:
         language = self.meeting_language_combo.currentData()
@@ -1962,6 +1993,10 @@ class ModelAssignments(QObject):
             self.meeting_source_combo.setCurrentIndex(self.meeting_source_combo.findData(source))
             self.meeting_source_combo.blockSignals(blocker)
             self._refresh_meeting_source()
+            combo = self.meeting_quick_record_combo
+            blocked = combo.blockSignals(True)
+            combo.setCurrentIndex(combo.findData(SettingsKey.MEETING_QUICK_RECORD.read(settings)))
+            combo.blockSignals(blocked)
             blocker = self.meeting_language_combo.blockSignals(True)
             language = resolve_meeting_language(settings)
             self.meeting_language_combo.setCurrentIndex(max(0, self.meeting_language_combo.findData(language)))

@@ -162,6 +162,17 @@ Choose **Check audio** and say a few words. OpenWhisper then plays a short tone 
 
 Optional [insight review](docs/meeting-insight-review.md) helps clarify uncertain decisions and commitments. [Fast judgments](docs/typesafe-fast-judgments.md) add citation checks, meaning-based history search, and live meeting cues; enable them under **Meeting Mode → Fast judgments**, with a TypeSafe key, the OpenRouter key you already use, an OpenAI key for OpenAI Decisions, or your own text model. With a model on this computer they send nothing, and live cues and history search work even with AI insights off.
 
+### Quick Record during meetings
+
+Use the usual recording shortcut or open **Quick Record** during a meeting. Wait for the recording overlay, dictate, then stop as usual. Quick Record takes only the meeting microphone. When both speech engines are local, dictation uses the meeting's loaded model. The dictation transcript appears after you stop.
+
+Choose **Settings → Meeting Mode → Voice & speakers → Quick Record during meetings**. Changes apply to the next dictation.
+
+- **Private** (default) replaces your mic with silence in the meeting recording, live preview and transcript while you dictate.
+- **Shared** keeps your mic in the meeting too. Canceling Quick Record leaves that meeting audio intact.
+
+System audio continues in both modes. **Mute yourself in the call app separately** if other participants should not hear you. Your usual dictation history, cloud processing and paste settings still apply.
+
 ### Hotkeys
 
 Change shortcuts and choose **Toggle** or **Push and hold** in **Settings → App → Hotkeys**. Toggle starts and stops recording with successive presses; push-and-hold records until you release the shortcut.

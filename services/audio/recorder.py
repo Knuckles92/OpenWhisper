@@ -252,6 +252,7 @@ class AudioRecorder:
         self._recorded_bytes = 0
         self._recorded_sample_frames = 0
         self.stream: Optional[sd.InputStream] = None
+        self._detach_meeting: Optional[Callable[[], None]] = None
         self.recording_thread: Optional[threading.Thread] = None
         self._stop_requested: bool = False
         # time.monotonic() values; zero while no stop is pending.
@@ -325,8 +326,12 @@ class AudioRecorder:
         return RecordingJournal(self.output_file, self.rate, self.channels,
                                 np.dtype(self.dtype).itemsize, logger.error, initial_wav=audio_path)
 
-    def start_recording(self, *, prepared_journal: Optional[RecordingJournal] = None) -> bool:
-        """Open the input stream before marking the session as recording."""
+    def start_recording(self, *, prepared_journal: Optional[RecordingJournal] = None,
+                        meeting_capture=None, private: bool = True) -> bool:
+        """Open an input or attach to the live meeting mic before announcing capture.
+
+        Private capture silences only the meeting's copy of the mic audio.
+        """
         if self.is_recording or (self.recording_thread and self.recording_thread.is_alive()):
             logger.warning("Recording already in progress")
             return False
@@ -374,7 +379,14 @@ class AudioRecorder:
                 self._recorded_bytes = prepared_journal.written_bytes
                 self._recorded_sample_frames = self._recorded_bytes // prepared_journal.frame_bytes
 
-            self.stream, self.active_device = self._open_first(generation)
+            if meeting_capture is None:
+                self.stream, self.active_device = self._open_first(generation)
+            else:
+                self.active_device = None
+                self._detach_meeting = meeting_capture.subscribe_microphone(
+                    lambda block: self._meeting_block(block, generation),
+                    private=private, lost=self._stream_lost,
+                )
             self._stream_started_at = time.monotonic()
 
             self.is_recording = True
@@ -399,6 +411,7 @@ class AudioRecorder:
         except Exception as e:
             self.last_start_error = self._format_start_error(e)
             logger.error("Failed to start recording: %s", e, exc_info=True)
+            self._detach_microphone()
             self._unwind_failed_stream()
             self.is_recording = False
             self.clear_recording_data(discard=prepared_journal is not None)
@@ -642,6 +655,20 @@ class AudioRecorder:
             )
         return finished
 
+    def _meeting_block(self, block, generation: int) -> None:
+        """Feed the normal journal and level meter from the meeting's mono PCM."""
+        frames = block.frames
+        if not frames.size:
+            return
+        if block.sample_rate != self.rate:
+            # The meeting follows the device rate, even across mic changes.
+            count = max(1, round(frames.size * self.rate / block.sample_rate))
+            frames = np.interp(
+                np.arange(count) * (block.sample_rate / self.rate),
+                np.arange(frames.size), frames,
+            ).astype(self.dtype)
+        self._audio_callback(frames, frames.size, None, None, generation)
+
     def _audio_callback(self, indata: np.ndarray, frames: int, time_info, status,
                         generation: Optional[int] = None):
         try:
@@ -797,11 +824,29 @@ class AudioRecorder:
             if self._audio_spool and self._audio_spool.error:
                 self._fail_capture(self._audio_spool.error)
                 return
-            if self._capture_lost() and not self._switch_device(stop_event):
-                self._fail_capture(NO_MICROPHONE_LEFT)
-                return
+            if self._capture_lost():
+                if self._detach_meeting is not None:
+                    # Only the meeting owns device failover. Never open a
+                    # second input if the meeting ends or its source stalls.
+                    self._fail_capture("Quick Record lost the meeting microphone.")
+                    return
+                if not self._switch_device(stop_event):
+                    self._fail_capture(NO_MICROPHONE_LEFT)
+                    return
+        # A key release can wake the watcher just after Meeting Mode has
+        # closed the tap. Keep partial audio, never paste an interrupted clip.
+        if self._detach_meeting is not None and self._stream_lost.is_set():
+            self._fail_capture("Quick Record lost the meeting microphone.")
+
+    def _detach_microphone(self) -> None:
+        detach, self._detach_meeting = self._detach_meeting, None
+        if detach is not None:
+            with self._callback_lock:
+                self._stream_generation += 1
+            detach()
 
     def _close_capture_stream(self) -> None:
+        self._detach_microphone()
         stream = self.stream
         if not stream:
             return

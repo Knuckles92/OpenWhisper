@@ -38,6 +38,7 @@ class TranscriptionHost(Protocol):
     transcription_backends: Dict[str, TranscriptionBackend]
     current_backend: Optional[TranscriptionBackend]
     _current_model_name: str
+    _engine_released_for_lease: bool
     streaming_runtime: Any
     command_runtime: Any
     action_runtime: Any

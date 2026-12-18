@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Added
+
+- **Quick Record during meetings.** Use the recording shortcut or the Quick Record tab while Meeting Mode is running. Private keeps your mic out of the meeting recording while you dictate. Choose Shared in **Settings → Meeting Mode → Voice & speakers** to include it. Mute your call separately if others should not hear you.
+
 ## [2.9.16] - 2026-12-18
 
 ### Fixed

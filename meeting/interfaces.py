@@ -47,12 +47,16 @@ class CaptureBlock:
         channel: ``mic`` or ``loopback``.
         frames: Mono int16 numpy array at ``sample_rate``.
         sample_rate: Sample rate of ``frames`` in Hz.
-        t_mono: ``time.monotonic()`` timestamp of the first frame.
+        t_mono: ``time.monotonic()`` timestamp of the first frame, or
+            delivery time when the driver provides no capture clock.
+        timing_uncertainty_s: Extra lookback for privacy boundaries when a
+            driver delivers buffered frames without reliable capture times.
     """
     channel: str
     frames: np.ndarray
     sample_rate: int
     t_mono: float
+    timing_uncertainty_s: float = 0.0
 
 
 @dataclass
