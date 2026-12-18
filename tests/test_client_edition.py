@@ -223,7 +223,9 @@ class TestBuildSpecContracts:
                     capture_output=True,
                     text=True,
                     check=False,
-                    timeout=15,
+                    # Cold PowerShell startup can exceed 15s on a busy Windows
+                    # runner. Keep a hang guard below CI's 120s stack dump.
+                    timeout=60,
                 )
                 assert completed.returncode == 0, completed.stderr
 
