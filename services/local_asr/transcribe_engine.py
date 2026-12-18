@@ -5,7 +5,8 @@ import os
 import sys
 from pathlib import Path
 
-_SAMPLE_RATE = 16000
+from services.local_asr.recovery import SAMPLE_RATE, decode_with_recovery
+
 #: Parakeet Unified's buffered stream: 5.6 s of left context, 1.04 s chunks
 #: and 1.04 s of lookahead, transcribe.cpp's default and its most accurate
 #: preset. Live text starts after about 2.1 s of speech. On a GTX 1050 Ti
@@ -76,7 +77,6 @@ class TranscribeRecognizer:
     ):
         from services.local_asr.catalog import BACKENDS
 
-        self._family = family
         self._english_only = (family == "parakeet_unified") if english_only is None else bool(english_only)
         label = BACKENDS[family]
         # The binding loads this library instead of searching for a provider
@@ -142,14 +142,26 @@ class TranscribeRecognizer:
         options = {}
         if transcript_style in TRANSCRIPT_STYLES and self.transcript_styles:
             options["transcript_style"] = transcript_style
-        try:
-            result = self.session.run(samples, language=language, **options)
-        except self._tc.InputTooShort:
-            return dict(text="", segments=[])
-        text = result.text.strip()
-        duration = len(samples) / _SAMPLE_RATE
-        segments = _segments_from_result(result, text, duration)
-        return dict(text=text, segments=segments)
+
+        def decode(window):
+            try:
+                result = self.session.run(window, language=language, **options)
+            except self._tc.InputTooShort:
+                if window is not samples:
+                    # A retry must never commit just the other half.
+                    raise
+                return dict(text="", segments=[])
+            text = result.text.strip()
+            segments = _segments_from_result(result, text, len(window) / SAMPLE_RATE)
+            return dict(text=text, segments=segments)
+
+        # Older bindings lack some exceptions. OutputRepetition inherits
+        # OutputTruncated in transcribe.cpp 0.6.
+        limits = tuple(
+            getattr(self._tc, name) for name in ("OutputTruncated", "InputTooLong")
+            if hasattr(self._tc, name)
+        )
+        return decode_with_recovery(samples, decode, limits)
 
     def stream(self, key, samples, language=None, finish=False):
         """Push audio to the stream ``key`` and return its whole text so far.

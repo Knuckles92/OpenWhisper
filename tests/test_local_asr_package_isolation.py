@@ -18,6 +18,7 @@ def packaged_worker(tmp_path):
     for relative in (
         "services/__init__.py", "services/local_asr/__init__.py",
         "services/local_asr/languages.py", "services/local_asr/worker.py",
+        "services/local_asr/qwen_batch.py", "services/local_asr/recovery.py",
     ):
         shutil.copyfile(root / relative, app / relative)
 

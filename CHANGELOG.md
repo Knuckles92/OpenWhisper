@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Fixed
+
+- **Cohere Transcribe, Qwen3-ASR and Fourier retry shorter sections when transcription hits a length limit or the decoder stops on repetition.** OpenWhisper accepts the transcript only when every section succeeds. In Meeting Mode, the original audio stays available for **Finalize** if recovery fails.
+
 ## [2.9.16] - 2026-12-18
 
 ### Fixed

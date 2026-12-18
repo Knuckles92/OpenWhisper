@@ -262,6 +262,9 @@ def _fake_binding(*, styles=True, languages=_FOURTEEN, detects=True):
     tc = types.ModuleType("transcribe_cpp")
     tc.TranscribeError = type("TranscribeError", (Exception,), {})
     tc.InputTooShort = type("InputTooShort", (tc.TranscribeError,), {})
+    tc.OutputTruncated = type("OutputTruncated", (tc.TranscribeError,), {})
+    tc.OutputRepetition = type("OutputRepetition", (tc.OutputTruncated,), {})
+    tc.InputTooLong = type("InputTooLong", (tc.TranscribeError,), {})
     tc.set_log_callback = lambda handler: None
     tc.backends = lambda: []
     tc.loaded = []
@@ -360,6 +363,98 @@ def test_word_times_become_sentence_segments_for_meetings(binding, tmp_path):
         segments=[dict(text="Um, ship it.", start=.1, end=.9),
                   dict(text="On Monday.", start=1.5, end=2.3)],
     )
+
+
+def test_truncated_cohere_retries_all_samples_and_offsets_meeting_times(binding, tmp_path):
+    tc = binding()
+    state, _, path = _loaded_worker(tmp_path)
+    samples = _samples(6)
+    cut = 44_000  # quiet spot at 2.75 seconds
+    samples[cut - 400:cut + 400] = array.array("f", [0.0]) * 800
+    with open(path, "wb") as audio:
+        audio.write(samples.tobytes())
+    failure = tc.OutputTruncated("generation cap")
+    failure.partial_result = SimpleNamespace(text="incomplete")
+    run = state.engine.session.run = Mock(side_effect=[
+        failure, SimpleNamespace(text="First."), SimpleNamespace(text="Second."),
+    ])
+    result = worker.transcribe(state, "transcribe", dict(
+        audio_path=path, language="de", transcript_style="clean",
+    ))
+    assert [call.args[0] for call in run.call_args_list] == [samples, samples[:cut], samples[cut:]]
+    assert all(call.kwargs == dict(language="de", transcript_style="clean")
+               for call in run.call_args_list)
+    assert result == dict(text="First. Second.", segments=[
+        dict(text="First.", start=0., end=2.75),
+        dict(text="Second.", start=2.75, end=6.),
+    ])
+
+
+def test_repeated_truncation_is_bounded_and_never_commits_partial_text(binding, tmp_path):
+    tc = binding()
+    state, _, _ = _loaded_worker(tmp_path)
+    failure = tc.OutputTruncated("generation cap")
+    run = state.engine.session.run = Mock(side_effect=[
+        failure, SimpleNamespace(text="First."), failure, failure,
+    ])
+    with pytest.raises(tc.OutputTruncated):
+        state.engine.transcribe(_samples(12))
+    assert [len(call.args[0]) // 16000 for call in run.call_args_list] == [12, 6, 6, 3]
+
+
+def test_too_short_retry_does_not_silently_drop_part_of_a_recording(binding, tmp_path):
+    tc = binding()
+    state, _, _ = _loaded_worker(tmp_path)
+    state.engine.session.run = Mock(side_effect=[
+        tc.OutputTruncated(), SimpleNamespace(text="First."), tc.InputTooShort(),
+    ])
+    with pytest.raises(tc.InputTooShort):
+        state.engine.transcribe(_samples(3))
+
+
+def test_other_decode_failures_are_not_split(binding, tmp_path):
+    tc = binding()
+    for family, error, seconds in [
+        (BACKEND, tc.TranscribeError, 5),
+        (BACKEND, tc.OutputTruncated, 1),
+        ("parakeet_unified", tc.TranscribeError, 5),
+    ]:
+        engine = transcribe_engine.TranscribeRecognizer(str(tmp_path), "m.gguf", "cpu", family=family)
+        engine.session.run = Mock(side_effect=error())
+        with pytest.raises(error):
+            engine.transcribe(_samples(seconds))
+        engine.session.run.assert_called_once()
+
+
+@pytest.mark.parametrize("key", [
+    NANO, BIG, "qwen-0.6b", "qwen-1.7b", "fourier-2b", "parakeet-unified-en", "parakeet-110m-en",
+])
+@pytest.mark.parametrize("signal", ["OutputTruncated", "OutputRepetition", "InputTooLong"])
+def test_native_worker_handles_explicit_limits_independently_of_model(binding, tmp_path, key, signal):
+    # A contract test. Parakeet doesn't currently generate these statuses.
+    tc = binding()
+    state = worker.WorkerState()
+    worker.load_engine(state, dict(backend=catalog.BUILTIN_MODELS[key].backend, device="cpu",
+                                   runtime=str(tmp_path), model_path=key + ".gguf"))
+    path = tmp_path / "sample.f32"
+    path.write_bytes(_samples(4).tobytes())
+    run = state.engine.session.run = Mock(side_effect=[
+        getattr(tc, signal)(), SimpleNamespace(text="Yes, yes."), SimpleNamespace(text="Yes, yes."),
+    ])
+    result = worker.transcribe(state, "transcribe", dict(audio_path=str(path), language="en"))
+    assert run.call_count == 3
+    assert result["text"] == "Yes, yes. Yes, yes."
+    assert [seg["start"] for seg in result["segments"]] == [0., 2.]
+
+
+def test_legacy_binding_never_retries_based_on_the_error_message(binding, tmp_path):
+    tc = binding()
+    del tc.InputTooLong, tc.OutputTruncated, tc.OutputRepetition
+    state, _, _ = _loaded_worker(tmp_path)
+    run = state.engine.session.run = Mock(side_effect=tc.TranscribeError("output truncated (status 18)"))
+    with pytest.raises(tc.TranscribeError):
+        state.engine.transcribe(_samples(4))
+    run.assert_called_once()
 
 
 def test_the_requested_style_reaches_a_model_that_writes_both(binding, tmp_path):
@@ -637,3 +732,54 @@ def test_a_style_saved_elsewhere_is_one_of_the_engine_fields_views_reload_for():
     from ui_qt.utils.engine_selection import ENGINE_KEYS
 
     assert SettingsKey.TRANSCRIPT_STYLE in ENGINE_KEYS
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_saved_meeting_recovery_is_atomic_in_live_and_finalize_paths(binding, tmp_path, persistent):
+    from meeting.asr.offline import OfflineWindowError, transcribe_session_audio
+    from meeting.interfaces import SpooledChunk
+    from tests.helpers import write_wav
+    from tests.test_meeting_asr import FakeRepository, _make_engine
+    from transcriber.optional_backend import SpeechDecoder
+
+    tc = binding()
+    state, _, _ = _loaded_worker(tmp_path)
+    backend = LocalSpeechBackend(BACKEND, NANO)
+    backend.model = SpeechDecoder(backend)
+    backend._recognize = lambda samples, language: state.engine.transcribe(
+        array.array("f", samples.tobytes()), language
+    )
+
+    def run(samples, **options):
+        if len(samples) == 64000 or (persistent and samples[0] < 0):
+            raise tc.OutputTruncated("generation cap")
+        return SimpleNamespace(text="First." if samples[0] > 0 else "Second.")
+
+    state.engine.session.run = run
+    path = tmp_path / "meeting.wav"
+    frames = np.repeat(np.array([1000, -1000], dtype=np.int16), 32000)
+    write_wav(path, value=frames, duration_s=4.)
+    original = path.read_bytes()
+    chunk = SpooledChunk(chunk_id=42, meeting_id="m_test", channel="mic", seq=0,
+                         file_path=str(path), start_s=37., duration_s=4., sample_rate=16000)
+    engine = _make_engine(FakeRepository(), backend)
+    committed = []
+    engine._on_chunk_result = lambda chunk, segments: committed.append(segments)
+    engine._attempt_chunk(chunk, remote=False, attempts=3)
+    assert path.read_bytes() == original
+
+    def finalize():
+        return transcribe_session_audio(backend.model, frames, 16000, meeting_id="m_test",
+                                        channel="mic", origin_s=37.)
+
+    if persistent:
+        assert committed == []
+        with pytest.raises(OfflineWindowError):
+            finalize()
+    else:
+        assert len(committed) == 1
+        for segments in (committed[0], finalize()):
+            assert [(s.text, s.start_s, s.end_s) for s in segments] == [
+                ("First.", 37., 39.), ("Second.", 39., 41.),
+            ]
+    assert not backend.is_transcribing
