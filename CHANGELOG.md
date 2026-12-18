@@ -7,6 +7,8 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.16] - 2026-12-18
+
 ### Fixed
 
 - **Export Logs opens the save dialog again.** Clicking the button could close OpenWhisper before you chose a file.

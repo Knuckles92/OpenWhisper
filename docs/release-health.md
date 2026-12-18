@@ -144,6 +144,12 @@ export a full text file (optionally including `openwhisper.crash.log`). Use
 **Help → Open Logs Folder** to jump straight to the folder containing the log
 files.
 
+On Windows, you can also press **Ctrl+S** in the log viewer to open the save
+dialog. If you missed a meeting warning, search for `Meeting error` to see
+when the engine reported a problem and what failed. For a saved audio segment
+that couldn't be transcribed, Meeting Mode keeps the latest warning visible
+after recording ends.
+
 From a terminal, you can also retrieve a day's **raw application log** without
 opening the GUI by running `OpenWhisper --export-log yesterday yesterday.txt`
 or passing a local date such as `2026-11-30`. Source runs use
