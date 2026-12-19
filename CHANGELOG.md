@@ -11,6 +11,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 - **Quick Record during meetings.** Use the recording shortcut or the Quick Record tab while Meeting Mode is running. Private keeps your mic out of the meeting recording while you dictate. Choose Shared in **Settings → Meeting Mode → Voice & speakers** to include it. Mute your call separately if others should not hear you.
 
+### Fixed
+
+- **Cohere Transcribe, Qwen3-ASR and Fourier now retry shorter sections when a decoder hits a length limit or stops on repetition.** Native retries skip digital silence to avoid adding words during pauses. OpenWhisper accepts the transcript only when every section succeeds. In Meeting Mode, the original audio stays available for **Finalize** if recovery fails.
+
 ## [2.9.16] - 2026-12-18
 
 ### Fixed

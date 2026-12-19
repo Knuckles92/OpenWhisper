@@ -6,6 +6,23 @@ step's fixed cost between windows.
 """
 from __future__ import annotations
 
+from services.local_asr.recovery import SAMPLE_RATE, decode_with_recovery
+
+
+class QwenOutputLimit(RuntimeError):
+    """The PyTorch decoder consumed its full generation budget."""
+
+
+def transcribe_window(engine, samples, language):
+    """Single PyTorch window, also used to isolate failures in a batch."""
+    def decode(window):
+        text = engine.transcribe(audio=(window, SAMPLE_RATE), language=language)[0].text
+        segments = [dict(text=text, start=0., end=len(window) / SAMPLE_RATE)] if text else []
+        return dict(text=text, segments=segments)
+
+    return decode_with_recovery(samples, decode, QwenOutputLimit)
+
+
 #: Windows per worker request. A 5080 decoding 1.7B kept getting faster up
 #: to 16 per call; smaller cards stop at what ``memory_batch_size`` allows.
 MAX_BATCH_SIZE = 16
@@ -34,18 +51,18 @@ def transcribe_batch(engine, audios, language, torch, limit):
 
     Running out of GPU memory halves the limit and retries. Any other failure
     of a call with several windows decodes them one at a time, as without
-    batching: one window reaching the output limit fails its whole call, and
-    alone it raises the error the user would have seen anyway.
+    batching. Only a window that hits its own output limit is subdivided.
     """
     texts = []
     try:
         while len(texts) < len(audios):
             group = audios[len(texts):len(texts) + memory_batch_size(torch, limit)]
+            if len(group) == 1:
+                texts.append(transcribe_window(engine, group[0], language)["text"])
+                continue
             try:
-                results = engine.transcribe(audio=[(audio, 16000) for audio in group], language=language)
+                results = engine.transcribe(audio=[(audio, SAMPLE_RATE) for audio in group], language=language)
             except Exception as exc:
-                if len(group) == 1:
-                    raise
                 out_of_memory = isinstance(exc, torch.cuda.OutOfMemoryError)
             else:
                 texts.extend(result.text for result in results)
@@ -55,7 +72,7 @@ def transcribe_batch(engine, audios, language, torch, limit):
             if out_of_memory:
                 limit = max(1, len(group) // 2)
             else:
-                texts.extend(engine.transcribe(audio=(audio, 16000), language=language)[0].text
+                texts.extend(transcribe_window(engine, audio, language)["text"]
                              for audio in group)
         return texts, limit
     finally:

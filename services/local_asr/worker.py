@@ -78,7 +78,6 @@ def boost_phrases(family, phrases) -> list[str]:
     return [phrase for phrase in phrases if isinstance(phrase, str) and phrase.strip()][:50]
 
 
-SAMPLE_RATE = 16000
 #: Families whose engines take a native language code and a samples array.
 NATIVE_FAMILIES = (
     "parakeet", "nemotron", "moonshine", "parakeet_mlx", "parakeet_unified", "cohere_transcribe",
@@ -181,13 +180,15 @@ def use_eager_attention(model):
 
 def limit_qwen_output(model):
     """Fail a decode that used up its token budget instead of returning cut-off text."""
+    from services.local_asr.qwen_batch import QwenOutputLimit
+
     generate = model.generate
 
     def checked_generate(*args, **kwargs):
         output = generate(*args, **kwargs)
         new_tokens = output.sequences.shape[1] - kwargs["input_ids"].shape[1]
         if new_tokens >= kwargs["max_new_tokens"]:
-            raise RuntimeError("Qwen reached its output limit. Try a shorter audio selection.")
+            raise QwenOutputLimit("Qwen reached its output limit. Try a shorter audio selection.")
         return output
     model.generate = checked_generate
 
@@ -237,11 +238,8 @@ def transcribe_native(state, op, request, samples):
 
 def transcribe_qwen(engine, samples, language):
     import numpy as np
-    code = qwen_language_name(language)
-    audio = (np.asarray(samples, dtype=np.float32), SAMPLE_RATE)
-    text = engine.transcribe(audio=audio, language=code)[0].text
-    segments = [dict(text=text, start=0., end=len(samples)/SAMPLE_RATE)] if text else []
-    return dict(text=text, segments=segments)
+    from services.local_asr.qwen_batch import transcribe_window
+    return transcribe_window(engine, np.asarray(samples, dtype=np.float32), qwen_language_name(language))
 
 
 def transcribe_windows(state, request):
