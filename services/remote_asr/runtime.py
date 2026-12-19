@@ -86,7 +86,7 @@ def runtime_state(engine: dict) -> dict:
         "gpu": {"name": gpu.name, "total_mib": gpu.total_mib} if gpu else {},
         "dependencies": dependencies,
     }
-    model = MODELS.get(engine.get("model"))
+    model = MODELS.get(engine.get("model", ""))
     if model and model.backend == family and model.transcript_styles:
         state["transcript_styles"] = list(TranscriptStyle.ALL)
         selected["transcript_style"] = SettingsKey.TRANSCRIPT_STYLE.read(settings)
