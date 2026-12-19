@@ -31,10 +31,11 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-18",
+    updated="2026-12-19",
     text=(
-        "Help → Export Logs opens the save dialog again. If a saved audio segment fails "
-        "to transcribe, you can read the latest warning in Meeting Mode after the call."
+        "Quick Record now works during meetings and keeps your dictation out of the "
+        "meeting recording by default. Mute yourself in the call app if other "
+        "participants shouldn’t hear you."
     ),
 )
 

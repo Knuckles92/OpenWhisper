@@ -7,6 +7,8 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.17] - 2026-12-19
+
 ### Added
 
 - **Cohere transcript style on paired computers.** In Quick Record or Upload File, choose **Remote computer → Style → Clean** to leave out filler words and repetitions. The choice applies to the host and its connected clients. Both computers need this update to change the style remotely.
