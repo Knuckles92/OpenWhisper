@@ -144,6 +144,10 @@ class TranscribeRecognizer:
             options["transcript_style"] = transcript_style
 
         def decode(window):
+            # A split can isolate digital silence inside an audible recording.
+            # Some native decoders invent speech on an all-zero retry.
+            if window is not samples and not any(window):
+                return dict(text="", segments=[])
             try:
                 result = self.session.run(window, language=language, **options)
             except self._tc.InputTooShort:

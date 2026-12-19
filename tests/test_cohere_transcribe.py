@@ -54,7 +54,7 @@ def test_both_models_are_multilingual_meeting_models_on_the_transcribe_runtime(k
     assert model.platforms == ("win_amd64", "linux_x86_64")
     assert model.language_codes == COHERE_LANGUAGES
     assert model.meeting and model.transcript_styles and model.warmup and model.incremental
-    # Neither streams, and neither needs a speech gate: silence decodes to nothing.
+    # Neither model uses streaming or the optional VAD gate.
     assert not (model.streaming or model.stream_final or model.native_stream_preview or model.vad_gate)
     assert not catalog.is_english_only_model(model)
     assert catalog.model_runtime_label(key) == "transcribe.cpp"
@@ -400,6 +400,34 @@ def test_repeated_truncation_is_bounded_and_never_commits_partial_text(binding, 
     with pytest.raises(tc.OutputTruncated):
         state.engine.transcribe(_samples(12))
     assert [len(call.args[0]) // 16000 for call in run.call_args_list] == [12, 6, 6, 3]
+
+
+@pytest.mark.parametrize("leading", [False, True])
+def test_recovery_skips_digital_silence_and_keeps_source_times(binding, tmp_path, leading):
+    tc = binding()
+    state, _, _ = _loaded_worker(tmp_path)
+    quiet = array.array("f", [0.0]) * 16000
+    speech = _samples(1)
+    samples = quiet + speech if leading else speech + quiet
+    run = state.engine.session.run = Mock(side_effect=[
+        tc.OutputTruncated(), SimpleNamespace(text="Hello."),
+    ])
+    result = state.engine.transcribe(samples)
+    assert [call.args[0] for call in run.call_args_list] == [samples, speech]
+    start = 1.0 if leading else 0.0
+    assert result == dict(text="Hello.", segments=[dict(text="Hello.", start=start, end=start + 1)])
+
+
+def test_recovery_preserves_nonzero_quiet_audio(binding, tmp_path):
+    tc = binding()
+    state, _, _ = _loaded_worker(tmp_path)
+    quiet = array.array("f", [0.0]) * 16000
+    quiet[-1] = 1e-6
+    run = state.engine.session.run = Mock(side_effect=[
+        tc.OutputTruncated(), SimpleNamespace(text="A"), SimpleNamespace(text="B"),
+    ])
+    assert state.engine.transcribe(_samples(1) + quiet)["text"] == "A B"
+    assert run.call_args.args[0] == quiet
 
 
 def test_too_short_retry_does_not_silently_drop_part_of_a_recording(binding, tmp_path):
