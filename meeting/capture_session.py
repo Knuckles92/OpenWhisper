@@ -15,11 +15,15 @@ capture layer is imported inside the methods that need it.
 from __future__ import annotations
 
 import logging
+import math
 import sys
 import threading
 import time
 import traceback
+from dataclasses import dataclass
 from typing import Any, Callable, Dict, Hashable, List, Optional
+
+import numpy as np
 
 from meeting.interfaces import (
     CHANNEL_LOOPBACK,
@@ -115,6 +119,29 @@ class FailureLog:
             self._failing.difference_update(keys)
 
 
+@dataclass(frozen=True)
+class _MicrophoneTap:
+    receive: Callable[[CaptureBlock], None]
+    private: bool
+    start: float
+    lost: threading.Event | None
+
+    def feed(self, block: CaptureBlock) -> None:
+        """Exclude buffered speech from before this particular dictation."""
+        if block.timing_uncertainty_s:
+            # The exact split is unknown. Exclude the whole boundary buffer.
+            if block.t_mono - block.timing_uncertainty_s < self.start:
+                return
+        elif block.t_mono < self.start:
+            # Round away floating-point noise at exact sample boundaries.
+            skip = math.ceil(round((self.start - block.t_mono) * block.sample_rate, 5))
+            if skip >= block.frames.size:
+                return
+            block = CaptureBlock(block.channel, block.frames[skip:], block.sample_rate,
+                                 block.t_mono + skip / block.sample_rate)
+        self.receive(block)
+
+
 class MeetingCapture:
     """Capture sources, spools and the capture watchdog for one meeting.
 
@@ -167,6 +194,11 @@ class MeetingCapture:
         self.sources: List[Any] = []
         self.spools: Dict[str, Any] = {}
         self._lock = threading.RLock()
+        # Publish one immutable snapshot to the audio callback. Never wait on
+        # device startup/shutdown locks from that callback.
+        self._quick_record: _MicrophoneTap | None = None
+        self._stopped = False
+        self._private_until = 0.0
         self._watchdog_stop: Optional[threading.Event] = None
         self._watchdog_thread: Optional[threading.Thread] = None
         self._last_attempt: Dict[str, float] = {}
@@ -235,6 +267,7 @@ class MeetingCapture:
 
         self._meeting_id = meeting_id
         self._spool_dir = spool_dir
+        self._stopped = False
         self.sources = []
         self._monitors = {}
         self.stall_channels = set()
@@ -445,10 +478,33 @@ class MeetingCapture:
                                  ("restart", channel))
         return True
 
+    def subscribe_microphone(self, receive: Callable[[CaptureBlock], None], *,
+                             private: bool, lost: threading.Event | None = None) -> Callable[[], None]:
+        """Attach Quick Record to this meeting, including replacement microphones."""
+        with self._lock:
+            if self._stopped or not self._recording() or self.source(CHANNEL_MIC) is None:
+                raise RuntimeError("The meeting microphone is unavailable.")
+            if self._quick_record is not None:
+                raise RuntimeError("Quick Record is already listening.")
+            tap = _MicrophoneTap(receive, private, time.monotonic(), lost)
+            self._quick_record = tap
+
+        def detach() -> None:
+            with self._lock:
+                if self._quick_record is tap:
+                    # A device can still deliver buffered samples from the
+                    # private interval after the recording has closed.
+                    if private:
+                        self._private_until = time.monotonic()
+                    self._quick_record = None
+
+        return detach
+
     def make_block_router(self, channel: str, spool: Any,
                            monitor: Optional[Any] = None) -> Callable[[CaptureBlock], None]:
-        """Audio-thread callback: drops blocks while paused, never raises."""
+        """Route mic-only dictation independently of the meeting pause state."""
         error_logged = [False]
+        tap_error_logged = [False]
         health_error_logged = [False]
 
         def route(block: CaptureBlock) -> None:
@@ -462,9 +518,26 @@ class MeetingCapture:
                     if not health_error_logged[0]:
                         health_error_logged[0] = True
                         logger.exception("Capture health observation failed on %s", channel)
-            if not self._recording() or self._clock.is_paused:
+            if self._stopped or not self._recording():
                 return
             try:
+                if channel == CHANNEL_MIC:
+                    tap = self._quick_record
+                    if tap is not None:
+                        try:
+                            tap.feed(block)
+                        except Exception:
+                            if not tap_error_logged[0]:
+                                tap_error_logged[0] = True
+                                logger.exception("Quick Record microphone callback failed")
+                    earliest = block.t_mono - block.timing_uncertainty_s
+                    if (tap is not None and tap.private) or earliest < self._private_until:
+                        # Preserve time for the session WAV, durable chunks and
+                        # preview. Never send the original on a callback error.
+                        block = CaptureBlock(channel, np.zeros_like(block.frames),
+                                             block.sample_rate, block.t_mono)
+                if self._clock.is_paused:
+                    return
                 t_meeting: Optional[float] = None
                 if channel == CHANNEL_LOOPBACK and self._echo_canceller is not None:
                     t_meeting = self._clock.meeting_time(block.t_mono)
@@ -487,6 +560,13 @@ class MeetingCapture:
         return route
 
     def stop(self) -> None:
+        # Device shutdown can block. Tell the recorder immediately so it
+        # preserves an interrupted dictation and never opens its own input.
+        with self._lock:
+            self._stopped = True
+            tap = self._quick_record
+            if tap is not None and tap.lost is not None:
+                tap.lost.set()
         self._stop_watchdog()
         with self._lock:
             sources, self.sources = self.sources, []

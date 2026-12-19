@@ -64,6 +64,7 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
     record_canceled = pyqtSignal()
     copy_requested = pyqtSignal(str)
     profiles_requested = pyqtSignal()
+    meeting_settings_requested = pyqtSignal()
     upload_requested = pyqtSignal(str, float)
     upload_files_requested = pyqtSignal(object)
     upload_cancel_requested = pyqtSignal()
@@ -83,6 +84,7 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         return getattr(self, "_last_job_was_upload", False)
 
     def __init__(self, parent=None):
+        self._meeting_active = False
         self._last_job_was_upload = False
         super().__init__(parent)
         self.transcription_card.layout.setContentsMargins(16, 8, 16, 8)
@@ -167,6 +169,18 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         self.collapsed_copy_button.setText("Copy")
 
     def _build_content_before_status(self, layout: QVBoxLayout):
+        self.meeting_row = QWidget()
+        meeting = QHBoxLayout(self.meeting_row)
+        meeting.setContentsMargins(0, 0, 0, 0)
+        self.meeting_hint = WrappedLabel()
+        self.meeting_hint.setObjectName("infoLabel")
+        meeting.addWidget(self.meeting_hint, 1)
+        self.meeting_link = QPushButton("Meeting mic settings…")
+        self.meeting_link.clicked.connect(self.meeting_settings_requested)
+        meeting.addWidget(self.meeting_link)
+        self.meeting_row.hide()
+        layout.addWidget(self.meeting_row)
+
         self.profile_card = QFrame()
         self.profile_card.setObjectName("engineCard")
         body = QVBoxLayout(self.profile_card)
@@ -368,16 +382,34 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
             transcription_time, audio_duration, cleanup_time, remote=remote
         )
 
+    def set_meeting_active(self, active: bool) -> None:
+        self._meeting_active = active
+        self.live_preview_check.setVisible(not active)
+        self.echo_cancel_check.setVisible(not active)
+        self.file_info_card.setEnabled(not active)
+        self._update_engine_lock()
+
+    def refresh_meeting_hint(self) -> None:
+        visible = self._meeting_active and not self.is_recording
+        self.meeting_row.setVisible(visible)
+        if visible:
+            mode = SettingsKey.MEETING_QUICK_RECORD.read(settings_manager.load_all_settings())
+            self.meeting_hint.setText(
+                "Shared · Your mic stays in the meeting recording." if mode == "shared" else
+                "Private · Mic excluded from the meeting recording. Mute your call separately."
+            )
+
     def _update_engine_lock(self):
         busy = self.is_transcribing or self.is_recording or self._recording_active
-        self.set_backend_enabled(not busy)
-        self.local_engine.set_busy(busy)
-        self.set_live_preview_locked(busy)
-        self.set_echo_cancel_locked(busy)
+        locked = busy or self._meeting_active
+        self.set_backend_enabled(not locked)
+        self.set_live_preview_locked(locked)
+        self.set_echo_cancel_locked(locked)
+        self.refresh_meeting_hint()
         self.profile_combo.setEnabled(not busy)
         if not self.is_recording:
             self.record_button.set_active(not self.is_transcribing)
-        self.drop_zone.setEnabled(not self.is_recording and not self.is_transcribing)
+        self.drop_zone.setEnabled(not locked)
 
     def _on_record_clicked(self):
         """Request a start; Recording chrome waits for a successful stream."""

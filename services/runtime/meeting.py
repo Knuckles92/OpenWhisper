@@ -943,6 +943,14 @@ class MeetingRuntime(QObject):
             logger.debug("Meeting engine activity check failed", exc_info=True)
             return False
 
+    def quick_record_inputs(self):
+        """Only an established live meeting can lend its microphone."""
+        with self._lock:
+            engine = self._engine
+            if self._starting or engine is None:
+                return None
+        return engine.quick_record_inputs()
+
     @property
     def is_claimed(self) -> bool:
         """True during consent/startup as well as an active meeting.
@@ -1062,7 +1070,11 @@ class MeetingRuntime(QObject):
                 return
             self._starting = True
         backend = getattr(self.controller, "current_backend", None)
+        # Check after publishing the claim and releasing _lock. A hotkey
+        # already opening its own input must finish before we check ownership.
+        transcription = getattr(self.controller, "transcription_runtime", None)
         if (self.controller.recorder.is_recording
+                or (transcription is not None and transcription.busy_for_meeting)
                 or bool(getattr(backend, "is_transcribing", False))):
             with self._lock:
                 self._starting = False
@@ -1251,7 +1263,7 @@ class MeetingRuntime(QObject):
             # Free the dictation model before start() loads the meeting's own.
             # Both resolve "auto" through the same whisper_model setting, so
             # without this the identical weights sit in memory twice. Safe on
-            # this thread: dictation is already refused for the whole meeting,
+            # this thread: Quick Record waits for the live meeting engine,
             # and cleanup()'s ~1s of CUDA teardown is hidden behind the
             # "Starting meeting..." status.
             if getattr(options, "asr_remote", None) is None:

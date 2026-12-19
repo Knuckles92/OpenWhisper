@@ -603,6 +603,15 @@ class MeetingEngine:
         except Exception:
             logger.exception("Ephemeral finalization emit failed")
 
+    def quick_record_inputs(self):
+        """Return the live capture and optional local decoder for Quick Record."""
+        with self._lifecycle_lock:
+            if (not self._active or self._starting or self._end_thread is not None
+                    or self.options.demo_mode):
+                return None
+            local = self.options.asr_remote is None
+            return self._capture, self._asr if local and self._asr_ready else None
+
     def is_active(self) -> bool:
         """True from a successful ``start()`` until ``end()`` completes."""
         return self._active

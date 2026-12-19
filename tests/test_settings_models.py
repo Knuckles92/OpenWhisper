@@ -1286,6 +1286,19 @@ class TestSharedRuntime(_DialogTestCase):
 class TestMeetingFollowsDictation(_DialogTestCase):
     """Meetings use the dictation engine until given one of their own."""
 
+    @pytest.mark.parametrize("appearance", ["classic", "omarchy"])
+    def test_quick_record_defaults_to_private_and_persists_changes(self, monkeypatch, appearance):
+        monkeypatch.setenv("OPENWHISPER_UI", appearance)
+        dialog, values = self._make_dialog(active_model="base")
+        refreshed = []
+        dialog.on_meeting_quick_record_changed = lambda: refreshed.append(values[SettingsKey.MEETING_QUICK_RECORD])
+        combo = dialog.meeting_quick_record_combo
+        assert combo.currentData() == "private"
+        for mode in ("shared", "private"):
+            combo.setCurrentIndex(combo.findData(mode))
+            assert values[SettingsKey.MEETING_QUICK_RECORD] == mode
+        assert refreshed == ["shared", "private"]
+
     def test_following_shows_one_choice_and_names_the_engine(self):
         dialog, _values = self._make_dialog(active_model="base")
         assert dialog.meeting_engine_combo.currentData() is False

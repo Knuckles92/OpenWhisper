@@ -160,6 +160,11 @@ class MeetingAsrEngine:
         self._last_connection_status = None
         self._stop_event = threading.Event()
         self._backend_lock = threading.RLock()
+        # One Quick Record job at a time. Give it the next turn after the
+        # current chunk, without holding up capture or touching draft context.
+        self._offline_started = threading.Event()
+        self._dictation_idle = threading.Event()
+        self._dictation_idle.set()
         self._model_name = model_name
         self._remote = remote
         self._defer_load = defer_load
@@ -307,7 +312,8 @@ class MeetingAsrEngine:
         )
         if preview_type is not None:
             self._preview = preview_type(
-                self._backend, callback, lambda: self._outstanding > 0 or self._stopping,
+                self._backend, callback,
+                lambda: self._outstanding > 0 or self._stopping or not self._dictation_idle.is_set(),
                 self.language or "auto",
             )
 
@@ -418,6 +424,36 @@ class MeetingAsrEngine:
             and getattr(self._backend, "model", None) is not None
         )
 
+    @property
+    def dictation_model_name(self) -> str:
+        return self._model_name
+
+    def transcribe_dictation(self, path: str, recognition, canceled: threading.Event) -> str:
+        """Use resident local weights without enqueueing a meeting segment."""
+        def check_available() -> None:
+            if canceled.is_set():
+                raise RuntimeError("Transcription canceled")
+            if (self._remote is not None or self._stop_event.is_set()
+                    or self._offline_started.is_set() or not self.is_available
+                    or self._backend is None):
+                raise RuntimeError("The meeting speech engine is unavailable.")
+
+        self._dictation_idle.clear()
+        try:
+            # Don't hold a canceled job behind native inference, or queue
+            # a late paste behind an entire offline meeting transcription.
+            while not self._backend_lock.acquire(timeout=0.05):
+                check_available()
+            try:
+                check_available()
+                if recognition and getattr(self._backend, "supports_recognition", False):
+                    return self._backend.transcribe(path, recognition=recognition)
+                return self._backend.transcribe(path)
+            finally:
+                self._backend_lock.release()
+        finally:
+            self._dictation_idle.set()
+
     def transcribe_offline_session(
         self,
         spool_dir: str,
@@ -440,22 +476,22 @@ class MeetingAsrEngine:
         Returns:
             Fresh segments for every channel that has session audio.
         """
-        if self._backend is None or not self.is_available:
-            return []
         from meeting.asr.offline import transcribe_meeting_sessions
 
-        model = getattr(self._backend, "model", None)
-        if model is None:
-            return []
-        return transcribe_meeting_sessions(
-            model,
-            spool_dir,
-            self.meeting_id,
-            chunks,
-            language=self.dominant_language(),
-            progress_cb=progress_cb,
-            echo_cancellation=echo_cancellation,
-        )
+        self._offline_started.set()
+        with self._backend_lock:
+            model = getattr(self._backend, "model", None)
+            if model is None or not self.is_available:
+                return []
+            return transcribe_meeting_sessions(
+                model,
+                spool_dir,
+                self.meeting_id,
+                chunks,
+                language=self.dominant_language(),
+                progress_cb=progress_cb,
+                echo_cancellation=echo_cancellation,
+            )
 
     def dominant_language(self) -> Optional[str]:
         """The configured language, or the one live chunks clearly agreed on.
@@ -522,10 +558,11 @@ class MeetingAsrEngine:
             self._deferred_known = False
             self._idle_cond.notify_all()
 
-        backend = self._backend
-        self._backend = None
-        self._preview = None
-        self.is_available = False
+        with self._backend_lock:
+            backend = self._backend
+            self._backend = None
+            self._preview = None
+            self.is_available = False
         if backend is not None:
             try:
                 cleanup = getattr(backend, "cleanup", None)
@@ -737,10 +774,12 @@ class MeetingAsrEngine:
         try:
             self._set_status(chunk.chunk_id, "processing")
             self._log_queue_wait(chunk)
-            segments = self._transcribe_chunk(
-                chunk, beam_size=self._beam_size_for_backlog(),
-                initial_prompt=self._draft_prompt(chunk),
-            )
+            self._dictation_idle.wait()
+            with self._backend_lock:
+                segments = self._transcribe_chunk(
+                    chunk, beam_size=self._beam_size_for_backlog(),
+                    initial_prompt=self._draft_prompt(chunk),
+                )
             if self._on_chunk_result is None:
                 raise RuntimeError("No durable ASR result callback is registered")
             self._on_chunk_result(chunk, segments)

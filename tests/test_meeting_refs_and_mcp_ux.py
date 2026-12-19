@@ -448,6 +448,7 @@ def test_meeting_runtime_wires_explicit_and_call_detected_titles_into_options(mo
     controller = MagicMock()
     controller.meeting_active = False
     controller.recorder.is_recording = False
+    controller.transcription_runtime.busy_for_meeting = False
     controller.current_backend = None
     controller._backup_in_progress = False
     controller.host_update_active = lambda: False
