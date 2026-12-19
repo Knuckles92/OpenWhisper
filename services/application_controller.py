@@ -16,6 +16,7 @@ from services.update.components import component_coordinator
 from services.storage.database import db
 from services.storage import credentials
 from services.cleanup import dictionary
+from services.audio import audio_player
 from services.audio.recorder import AudioRecorder
 from services.runtime import (
     HotkeyRuntime,
@@ -251,6 +252,7 @@ class ApplicationController(QObject):
             self,
             state=self.transcription_state,
             streaming_state=self.streaming_state,
+            play_cue=audio_player.play_recording_cue,
         )
         self.command_runtime = CommandRuntime(self)
         self.action_runtime = ActionRuntime(self)
@@ -1666,7 +1668,6 @@ def _cleanup_if_present(resource) -> None:
 
 
 def _stop_playback_and_focus_capture() -> None:
-    from services.audio import audio_player
     from services import focus_context
 
     audio_player.stop_playback()

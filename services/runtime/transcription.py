@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import CancelledError
 from typing import Any, Dict, Optional
 
@@ -224,8 +225,11 @@ class TranscriptionRuntime:
         controller: TranscriptionHost,
         state: Optional[PendingTranscriptionStateLike] = None,
         streaming_state: Optional[StreamingStateLike] = None,
+        *,
+        play_cue: Callable[[str], None] | None = None,
     ):
         self.controller = controller
+        self._play_cue = play_cue
         self._state = resolve_pending_state(controller, state)
         self._streaming_state = resolve_streaming_state(controller, streaming_state)
         self._job_lock = threading.Lock()
@@ -885,6 +889,7 @@ class TranscriptionRuntime:
                 # after stop, so early raw-mic windows would not match it.
                 self._incremental.start(self.controller, recognition=self._job.recognition, **gate)
         self.controller.recording_state_changed.emit(True)
+        self._recording_cue("start")
         publish_event(
             event_catalog.RECORDING_STARTED, event_catalog.recording_started(self._job)
         )
@@ -1022,6 +1027,18 @@ class TranscriptionRuntime:
             self.controller.status_update.emit("Cleanup profile no longer exists")
             return None
         return action, settings, profile, route
+
+    def _recording_cue(self, cue: str) -> None:
+        """Optional feedback must never interrupt capture, cancellation or delivery."""
+        # Meeting Mode captures system audio, including our own sounds.
+        if self._play_cue is None or self._meeting_mode or getattr(self.controller, "_shutting_down", False) is True:
+            return
+        try:
+            key = SettingsKey.RECORDING_SOUNDS
+            if key.read(settings_manager.load_settings((key,))):
+                self._play_cue(cue)
+        except Exception:
+            logger.warning("Could not play recording cue %s", cue, exc_info=True)
 
     def _show_listening(self, mode: str, action, profile) -> None:
         if mode == JobMode.COMMAND:
@@ -1393,10 +1410,13 @@ class TranscriptionRuntime:
                 # cleanup each look at it.
                 self._cancel_requested.set()
             job = self._active_job if self._job_active else self._job
+            live_recording = self._job is not None
         if repeat or (discarded and not working):
             return True  # the first Cancel is already stopping it
         self._cancel_started_at = time.monotonic() if recording or working else 0.0
         if self._cancel_started_at:
+            if live_recording:
+                self._recording_cue("cancel")
             self._end_preview()
             publish_event(
                 event_catalog.RECORDING_CANCELED, event_catalog.recording_canceled(job)
@@ -2797,6 +2817,8 @@ class TranscriptionRuntime:
             ),
         )
 
+        if live:
+            self._recording_cue("finish")
         notice = self._delivery_notice()
         status_suffix = f" — {notice}" if notice else ""
         if not self._deliver_to_clipboard:

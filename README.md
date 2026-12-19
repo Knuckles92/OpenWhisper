@@ -23,6 +23,7 @@ Use a [packaged release](#install) with bundled Python and dependencies, or [run
 ## What it does
 
 - **Dictation:** Record from any app with a global hotkey, see a live preview on supported engines, and paste the result into the active window.
+  Short sounds tell you when the microphone opens, when your transcript is ready, and when you cancel. They stay silent during meetings. Turn them off in **Settings → Dictation → Recording → Recording sounds**.
 - **Walkthroughs:** Mark up screenshots as you explain a bug or task. Review the transcript alongside each screenshot, then press `Ctrl+Shift+F12` to paste the latest PDF and instructions into your coding agent’s chat. You choose when to send. OpenWhisper also saves Word and Markdown copies. Available on Windows, macOS, and Linux (X11 and Hyprland). See the [Walkthrough guide](docs/walkthrough.md).
 - **Audio files:** Transcribe one file or a queue, keep results separate or combine them, and copy the output when ready.
 - **Meetings:** Capture microphone and system audio, follow the live transcript and notes in the app or in an optional browser dashboard, review searchable transcripts and AI insights, play recordings, and export. Available on Windows and macOS 13+; Linux system audio is a [preview](docs/linux-system-audio.md).

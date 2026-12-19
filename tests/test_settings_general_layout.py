@@ -224,7 +224,11 @@ class TestSettingsGeneralLayout(unittest.TestCase):
             recording = dialog._pages[RECORDING]
             self.assertGreaterEqual(len(recording.findChildren(QFormLayout)), 1)
             self.assertEqual(len(recording.findChildren(FieldTile)), 2)
-            self.assertEqual(len(recording.findChildren(SettingTile)), 2)
+            self.assertEqual(len(recording.findChildren(SettingTile)), 3)
+            self.assertIs(
+                dialog.recording_sounds_check,
+                dialog.recording_sounds_tile.checkbox,
+            )
             self.assertEqual(
                 group_titles(recording),
                 ["Microphone", "During recording", "Saved recordings"],

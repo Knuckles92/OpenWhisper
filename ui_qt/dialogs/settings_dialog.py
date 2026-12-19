@@ -921,7 +921,7 @@ class SettingsDialog(QDialog):
         self._add_page(
             RECORDING,
             "Recording",
-            "Microphone, live recording options, and saved audio retention.",
+            "Microphone, recording sounds, live preview, and saved audio retention.",
             self._build_recording_page,
         )
         self._add_page(
@@ -2071,10 +2071,22 @@ class SettingsDialog(QDialog):
         self.audio_echo_cancellation_check.toggled.connect(
             self._on_echo_cancel_changed
         )
+        self.recording_sounds_tile = SettingTile(
+            "Recording sounds",
+            "Play a sound when recording starts, when the transcript is ready, "
+            "and when you cancel. Silent during meetings.",
+            design_icon("bell-amber.svg"),
+        )
+        self.recording_sounds_check = self.recording_sounds_tile.checkbox
+        self._bindings.checkbox(
+            self.recording_sounds_check,
+            SettingsKey.RECORDING_SOUNDS,
+            SettingsKey.RECORDING_SOUNDS.read,
+        )
         self._tile_group(
             layout,
             "During recording",
-            [self.streaming_enabled_tile, self.audio_echo_cancellation_tile],
+            [self.streaming_enabled_tile, self.audio_echo_cancellation_tile, self.recording_sounds_tile],
         )
 
         self.recording_retention_combo = ElidingComboBox()

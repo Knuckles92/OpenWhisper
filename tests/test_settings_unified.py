@@ -469,6 +469,15 @@ class TestHome:
         dialog.show_home()
         assert not page.controls[SettingsKey.STREAMING_ENABLED].isChecked()
 
+    def test_recording_sounds_default_on_and_persist(self, make_dialog):
+        dialog, store = make_dialog()
+        dialog.select_destination(RECORDING)
+        assert dialog.recording_sounds_check.isChecked()
+        dialog.recording_sounds_check.click()
+        assert store.get(SettingsKey.RECORDING_SOUNDS) is False
+        dialog.refresh()
+        assert not dialog.recording_sounds_check.isChecked()
+
     def test_microphone_reads_devices_once_its_menu_opens(self, make_dialog):
         from services.audio.audio_devices import InputDevice
         from ui_qt.dialogs.settings_microphones import SYSTEM_DEFAULT, entry_token

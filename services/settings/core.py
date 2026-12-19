@@ -585,6 +585,7 @@ class SettingsKey:
         "transcript_batch_custom_combine", config.TRANSCRIPT_BATCH_CUSTOM_COMBINE,
     )
     MINIMIZE_TRAY: Final = BoolSetting("minimize_tray", True)
+    RECORDING_SOUNDS: Final = BoolSetting("recording_sounds", True)
     STREAMING_ENABLED: Final = BoolSetting(
         "streaming_enabled", config.STREAMING_ENABLED,
     )

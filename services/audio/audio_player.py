@@ -1,9 +1,8 @@
-"""Playback of saved dictation audio from History.
+"""Playback of saved dictation audio and bundled recording cues.
 
-Refused while recording or in a meeting, and stopped when either starts.
-Plays only the recorder's own WAV (mono 16-bit PCM at config.SAMPLE_RATE):
-every recording History keeps is one, since uploads and re-transcriptions
-keep none, so there is no decoder here.
+History playback stops when a recording or meeting starts. The bundled
+cues and saved recordings share one format (mono 16-bit PCM WAV at
+config.SAMPLE_RATE), so there is no decoder here.
 
 Uses its own sounddevice OutputStream rather than ``sd.play``, which shares
 one module-wide stream with anything else that calls it.
@@ -12,6 +11,7 @@ one module-wide stream with anything else that calls it.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import wave
 from functools import partial
@@ -19,7 +19,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from config import config
+from config import bundle_root, config
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +110,7 @@ class AudioPlayer:
             frames = recording_frames(path)
         except (OSError, UnsupportedAudio) as exc:
             self.last_error = str(exc) or type(exc).__name__
-            logger.info("A history recording can't be played: %s", self.last_error)
+            logger.info("WAV playback unavailable: %s", self.last_error)
             return False
         self.stop()
         with self._lock:
@@ -138,7 +138,7 @@ class AudioPlayer:
             )
         except Exception as exc:
             self.last_error = str(exc) or type(exc).__name__
-            logger.warning("History playback couldn't start: %s", self.last_error, exc_info=True)
+            logger.warning("WAV playback couldn't start: %s", self.last_error, exc_info=True)
             self._finish(playback)
             return
         with self._stream_lock:
@@ -150,7 +150,7 @@ class AudioPlayer:
                 stream.start()
             except Exception as exc:
                 self.last_error = str(exc) or type(exc).__name__
-                logger.warning("History playback couldn't start: %s", self.last_error, exc_info=True)
+                logger.warning("WAV playback couldn't start: %s", self.last_error, exc_info=True)
                 playback.stream = None
                 _close(stream)
                 failed = True
@@ -266,6 +266,12 @@ def player() -> AudioPlayer:
         if _player is None:
             _player = AudioPlayer()
         return _player
+
+
+def play_recording_cue(cue: str) -> None:
+    """The bundled cues use the recorder's PCM format and share its playback device."""
+    path = os.path.join(bundle_root(), "ui_qt", "assets", "sounds", cue + ".wav")
+    player().play(path)
 
 
 def stop_playback() -> None:

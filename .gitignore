@@ -11,6 +11,7 @@ diagnostic-failures.tmp
 
 # Audio artifacts
 *.wav
+!/ui_qt/assets/sounds/*.wav
 *.mp3
 # Crash-recovery journal written next to the output file (services/recording_journal.py)
 .*-recovery/

@@ -59,6 +59,8 @@ CONTROL_DESTINATIONS = {'mcp_page': 'mcp',
  'microphone_backup_tile': 'recording',
  'audio_echo_cancellation_tile': 'recording',
  'audio_echo_cancellation_check': 'recording',
+ 'recording_sounds_tile': 'recording',
+ 'recording_sounds_check': 'recording',
  'recording_retention_combo': 'recording',
  'recording_retention_tile': 'recording',
  'max_recordings_label': 'recording',
@@ -277,6 +279,10 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_history_tile',
                 'and uses WebRTC echo cancellation to strip out speakers (shows, videos, music) '
                 'before transcription. Skips automatically when no speaker bleed is detected, '
                 'such as with headphones. On macOS, requires System Audio Recording permission.'),
+               ('recording_sounds_tile',
+                'Recording sounds',
+                'Play a sound when recording starts, when the transcript is ready, and when you cancel. '
+                'Silent during meetings.'),
                ('recording_retention_tile',
                 'Keep recordings',
                 'Limit saved audio by count or folder size. Failed recordings use space first '
