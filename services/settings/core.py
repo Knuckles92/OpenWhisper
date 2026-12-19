@@ -628,7 +628,7 @@ class SettingsKey:
     # Verbatim or clean text from a speech model that writes both (Cohere
     # Transcribe 2, local or through Cohere's API).
     TRANSCRIPT_STYLE: Final = ChoiceSetting(
-        "transcript_style", TranscriptStyle.VERBATIM, TranscriptStyle.ALL,
+        "transcript_style", TranscriptStyle.CLEAN, TranscriptStyle.ALL,
     )
     MEETING_ASR_MODEL: Final = StrSetting("meeting_asr_model", config.MEETING_ASR_MODEL)
     # "local" or "remote" (the paired computer).

@@ -176,7 +176,20 @@ def test_main_self_test_edition_helper_respects_env(monkeypatch):
 # ---- Fingerprint-Verified Invite Pairing ----
 
 
-def test_pair_with_invite_verifies_tls_fingerprint_and_requires_replace_confirmation(tmp_path):
+def test_pair_with_invite_verifies_tls_fingerprint_and_requires_replace_confirmation(tmp_path, monkeypatch):
+    from services.remote_asr import client
+
+    # A busy Windows runner can miss the first loopback connection. Retry
+    # only the unauthenticated probe, never the identity check or pairing.
+    probe = client.probe_host
+
+    def probe_loopback(host, port):
+        try:
+            return probe(host, port)
+        except client.RemoteUnreachable:
+            return probe(host, port, timeout=client.CONNECT_TIMEOUT_S)
+
+    monkeypatch.setattr(client, "probe_host", probe_loopback)
     store = ListStore()
     speech_host = SpeechHost(
         engine_provider=lambda: FakeEngine(),

@@ -1132,6 +1132,8 @@ class TranscriptionTabBase(QWidget):
         """What the paired computer can run, and what it runs now (``RemoteModels``)."""
         self._remote_models = choices
         self.remote_engine.set_state(choices)
+        # Give Device, Language and Style room alongside the model name.
+        self._field_row.setStretchFactor(self.remote_engine, 6 if self.remote_engine.shows_style else 3)
         dependencies = (getattr(choices, "runtime", None) or {}).get("dependencies", [])
         missing = [item["label"] for item in dependencies if item.get("installable")]
         self.remote_manage_button.set_available(missing)

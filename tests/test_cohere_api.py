@@ -113,13 +113,15 @@ def test_only_the_documented_file_types_go_as_they_are(name, taken):
 def test_every_request_names_a_language_the_model_has_or_asks_it_to_detect(language, sent):
     cohere = configured_endpoint(COHERE_ENDPOINT_ID)
     context = RecognitionContext(language=language, phrases=("Ksenia",))
-    assert request_fields(cohere, context) == {"language": sent}
+    assert request_fields(cohere, context) == {"language": sent, "transcript_mode": "clean"}
     # Cohere takes no vocabulary, so nothing is a hint that could be dropped.
     assert transcription_hints(cohere, COHERE_MODEL, context) == {}
 
 
 def test_without_a_context_the_language_is_detected():
-    assert request_fields(configured_endpoint(COHERE_ENDPOINT_ID), None) == {"language": "auto"}
+    assert request_fields(configured_endpoint(COHERE_ENDPOINT_ID), None) == {
+        "language": "auto", "transcript_mode": "clean",
+    }
 
 
 def test_the_clean_style_is_sent_as_the_transcript_mode():
@@ -384,12 +386,12 @@ def test_picking_cohere_shows_its_models_and_a_style_field():
         ]
         assert "uploaded to Cohere (api.cohere.com)" in controls.server_combo.toolTip()
         assert not controls.style_field.isHidden()
-        assert controls.style_combo.currentData() == "verbatim"
+        assert controls.style_combo.currentData() == "clean"
 
         changed = Mock()
         controls.changed.connect(changed)
-        _choose(controls.style_combo, "clean")
-        assert settings_manager.get(SettingsKey.TRANSCRIPT_STYLE) == "clean"
+        _choose(controls.style_combo, "verbatim")
+        assert settings_manager.get(SettingsKey.TRANSCRIPT_STYLE) == "verbatim"
         # A style is read by each upload; the server and model did not change.
         changed.assert_not_called()
         _choose(controls.model_combo, COHERE_NANO_MODEL)
@@ -399,7 +401,7 @@ def test_picking_cohere_shows_its_models_and_a_style_field():
         _choose(controls.server_combo, "groq")
         assert controls.style_field.isHidden()
         _choose(controls.server_combo, COHERE_ENDPOINT_ID)
-        assert controls.style_combo.currentData() == "clean"
+        assert controls.style_combo.currentData() == "verbatim"
         assert controls.model_combo.currentData() == COHERE_NANO_MODEL
     finally:
         controls.close()
