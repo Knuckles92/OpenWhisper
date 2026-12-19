@@ -2,11 +2,11 @@
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QWidget
 
+from services.local_asr.languages import LANGUAGE_LABELS
+from services.settings import TranscriptStyle
 from ui_qt.widgets.engine_field import DEVICE_LABELS, engine_combo, engine_field
 
-from services.local_asr.languages import LANGUAGE_LABELS
-
-_LABELS = {**LANGUAGE_LABELS, **DEVICE_LABELS}
+_LABELS = {**LANGUAGE_LABELS, **DEVICE_LABELS, **dict(TranscriptStyle.CHOICES)}
 
 _DEVICE_TIP = (
     "Choose the hardware on the remote computer. Auto chooses an available device; "
@@ -20,6 +20,7 @@ _LANGUAGE_TIP = (
     "Choose the host engine's language for remote transcription. "
     "Auto detects a supported language; Moonshine supports English only."
 )
+_STYLE_TIP = "Verbatim keeps every word as spoken. Clean leaves out filler words and repetitions."
 _REMOTE_ENGINE_LINK = ("Open Settings → Remote engine", "remote_engine")
 
 
@@ -46,11 +47,13 @@ class RemoteEngineControls(QWidget):
         self.device_combo = engine_combo(())
         self.compute_combo = engine_combo(())
         self.language_combo = engine_combo(())
+        self.style_combo = engine_combo(())
         self._fields = {}
         for key, label, combo, tip in (
             ("device", "Device", self.device_combo, _DEVICE_TIP),
             ("compute_type", "Quant", self.compute_combo, _QUANT_TIP),
             ("language", "Language", self.language_combo, _LANGUAGE_TIP),
+            ("transcript_style", "Style", self.style_combo, _STYLE_TIP),
         ):
             field = engine_field(label, combo, tip + " Changes apply to the host and connected clients.",
                                  [_REMOTE_ENGINE_LINK], self.help_requested.emit)
@@ -58,6 +61,10 @@ class RemoteEngineControls(QWidget):
             layout.addWidget(field, stretch=1)
             combo.activated.connect(lambda index, key=key, combo=combo: self._activate(key, combo.itemData(index)))
         self.set_state(None)
+
+    @property
+    def shows_style(self) -> bool:
+        return not self._fields["transcript_style"].isHidden()
 
     def set_state(self, state) -> None:
         self._state = state
@@ -68,16 +75,26 @@ class RemoteEngineControls(QWidget):
         family = engine.get("family") or runtime.get("family")
         self._fields["compute_type"].setVisible(family in (None, "", "local_whisper"))
         self._fields["language"].setVisible(family not in (None, "", "local_whisper"))
+        styles = runtime.get("transcript_styles") or []
+        self._fields["transcript_style"].setVisible(bool(styles) or family == "cohere_transcribe")
         device = selected.get("device") or engine.get("device")
         options = {
             "device": runtime.get("devices") or [],
             "compute_type": (runtime.get("compute_types") or {}).get(device, []),
             "language": runtime.get("languages") or [],
+            "transcript_style": styles,
         }
         for key, combo in self._combos():
             value = selected.get(key) or engine.get(key)
             blocked = combo.blockSignals(True)
             combo.clear()
+            if key == "transcript_style" and not styles:
+                # An older Cohere host may already use Clean. Never guess its style.
+                combo.addItem("Update host", None)
+                combo.setToolTip("Update OpenWhisper on the host to see and change its transcript style.")
+                combo.setProperty("remoteEditable", False)
+                combo.blockSignals(blocked)
+                continue
             values = list(options[key])
             if value and value not in values:
                 values.append(value)
@@ -104,7 +121,7 @@ class RemoteEngineControls(QWidget):
 
     def _combos(self):
         return (("device", self.device_combo), ("compute_type", self.compute_combo),
-                ("language", self.language_combo))
+                ("language", self.language_combo), ("transcript_style", self.style_combo))
 
     def set_locked(self, locked: bool) -> None:
         self._locked = locked

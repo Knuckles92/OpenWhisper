@@ -255,6 +255,9 @@ class RemoteRuntime(QObject):
         refusal = _apply_engine_overrides(controller, name, family, model, runtime, target_device)
         if refusal is not None:
             return refusal
+        if runtime and set(runtime) == {"transcript_style"} and target_device is None:
+            # The loaded model reads the saved style on every decode.
+            return None
         label = _save_engine_model(family, model)
         if label is None:
             return f"{name} can't run {model}."

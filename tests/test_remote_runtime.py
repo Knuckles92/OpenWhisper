@@ -117,6 +117,111 @@ def test_optional_devices_require_installed_runtime_and_moonshine_is_cpu_only(ha
                          "moonshine", "moonshine-small", {"device": "cuda"})
 
 
+@pytest.fixture
+def cohere(engine, hardware, monkeypatch):
+    from services.update import components
+
+    hardware[0].add("asr-transcribe")
+    monkeypatch.setattr(components, "read_manifest", lambda key: {"version": "0.6.0-linux"})
+    engine.family, engine.model = "cohere_transcribe", "cohere-transcribe-2.0-nano"
+    return engine
+
+
+def test_host_accepts_only_supported_styles_and_keeps_other_settings(cohere):
+    engine = cohere.describe()
+    family, model = cohere.family, cohere.model
+    state = runtime_state(engine)
+    assert state["transcript_styles"] == ["verbatim", "clean"]
+    assert state["selected"]["transcript_style"] == "clean"
+    assert validate_runtime(engine, family, model, {"transcript_style": "clean"}) == {
+        SettingsKey.TRANSCRIPT_STYLE: "clean"}
+    for value in ("tidy", "", [], None):
+        with pytest.raises(ValueError, match="style"):
+            validate_runtime(engine, family, model, {"transcript_style": value})
+    for family, model in (("local_whisper", "turbo"), ("parakeet", "parakeet-v3")):
+        other = {"family": family, "model": model}
+        assert "transcript_styles" not in runtime_state(other)
+        with pytest.raises(ValueError, match="style"):
+            validate_runtime(other, family, model, {"transcript_style": "clean"})
+
+
+def test_remote_style_change_skips_host_reload_and_refreshes_identity(monkeypatch, cohere):
+    from services.remote_asr import engines
+
+    controller = _host_controller(cohere.family)
+    controller._reload_in_flight = False
+    controller.current_backend = SimpleNamespace(backend_id=cohere.family, model_name=cohere.model,
+                                                 device="cpu", device_info="ready", is_available=lambda: True)
+    worker = engines.SpeechWorkerEngine(controller.current_backend)
+    monkeypatch.setattr(engines, "host_engine_for", lambda backend: worker)
+    settings_manager.save_setting(SettingsKey.LOCAL_ASR_LANGUAGE, "ru")
+    settings_manager.save_setting(SettingsKey.TRANSCRIPT_STYLE, "verbatim")
+    before = worker.identity
+    assert controller._switch_engine_to(cohere.family, cohere.model, "laptop",
+                                        runtime={"transcript_style": "clean"}) is None
+    assert worker.identity != before
+    assert settings_manager.get(SettingsKey.TRANSCRIPT_STYLE) == "clean"
+    assert settings_manager.get(SettingsKey.LOCAL_ASR_LANGUAGE) == "ru"
+    controller.reload_whisper_model.assert_not_called()
+
+
+def test_host_style_watch_refreshes_clients_only_while_sharing(monkeypatch):
+    from services.remote_asr import settings as remote_settings
+
+    service = RemoteEngineService(lambda: None)
+    service._host = SimpleNamespace(running=True, port=remote_settings.host_port(), stop=Mock())
+    monkeypatch.setattr(service, "engine_changed", Mock())
+    monkeypatch.setattr(remote_settings, "host_enabled", lambda: True)
+    monkeypatch.setattr(remote_settings, "host_invite_enabled", lambda: False)
+    try:
+        service.apply_host_settings()
+        service.apply_host_settings()
+        settings_manager.save_setting(SettingsKey.TRANSCRIPT_STYLE, "verbatim")
+        service.engine_changed.assert_called_once_with()
+        monkeypatch.setattr(remote_settings, "host_enabled", lambda: False)
+        service.apply_host_settings()
+        settings_manager.save_setting(SettingsKey.TRANSCRIPT_STYLE, "clean")
+        service.engine_changed.assert_called_once_with()
+    finally:
+        service.shutdown()
+
+
+def test_remote_style_round_trip_over_paired_connection(cohere, paired_backend, controls):
+    from ui_qt.widgets.engine_field import FIELD_MINIMUM_WIDTH
+    from ui_qt.widgets.quick_record_tab import QuickRecordTab
+
+    paired_backend.reload_model()
+    tab = QuickRecordTab()
+    try:
+        tab.set_backend("Remote computer")
+        tab.set_remote_models(paired_backend.model_choices())
+        tab.set_remote_link(paired_backend.link())
+        tab.resize(546, 700)
+        tab.show()
+        QApplication.processEvents()
+        fields = tab.remote_engine
+        style = fields.style_combo
+        assert style.isVisible() and style.isEnabled()
+        assert [style.itemText(i) for i in range(style.count())] == ["Verbatim", "Clean"]
+        assert style.currentText() == "Clean"
+        for combo in (fields.device_combo, fields.language_combo, style):
+            assert combo.width() >= FIELD_MINIMUM_WIDTH
+        tab.remote_runtime_selected.connect(paired_backend.request_runtime)
+        style.activated.emit(style.findData("verbatim"))
+        assert not style.isEnabled()
+        assert SettingsKey.TRANSCRIPT_STYLE.read(settings_manager.load_all_settings()) == "clean"
+        paired_backend.reload_model()
+        assert paired_backend.is_available() and not paired_backend.switch_error
+        tab.set_remote_models(paired_backend.model_choices())
+        assert style.currentText() == "Verbatim" and style.isEnabled()
+        tab.set_remote_models(RemoteModels("old-host", engine=cohere.describe()))
+        assert style.currentText() == "Update host" and not style.isEnabled()
+        tab.set_remote_models(_choices(RuntimeEngine("local_whisper", "turbo")))
+        assert not style.isVisible()
+    finally:
+        tab.close()
+
+
 def test_device_change_reloads_same_model_and_adopts_host_precision(paired_backend, controls, engine):
     backend = paired_backend
     backend.reload_model()

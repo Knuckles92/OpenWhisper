@@ -52,12 +52,15 @@ in one change; this extension also requires model-management permission.
 
 Runtime controls are advertised to paired clients as
 ``ready.capabilities.engine_controls``. ``ready.runtime`` describes the host's
-saved device, supported devices and precisions, optional language choices, and
-GPU name/memory; ``ready.engine`` describes what is actually running.
+saved device, supported devices and precisions, optional language choices,
+and GPU name/memory. Models offering multiple styles also report
+``transcript_styles`` and ``selected.transcript_style``. A missing style
+means the host has not reported it. ``ready.engine`` describes what is running.
 ``configure_runtime`` takes the current ``family`` and ``model`` plus a bounded
-``settings`` object (device, compute_type, or language). It follows the same
+``settings`` object (device, compute_type, language, or transcript_style). It follows the same
 paired-client authorization as model selection, rejects stale engine choices,
-and answers after the host reloads. The client reconnects to authoritative
+and answers after any host reload. Style alone takes effect on the next
+decode without reloading the model. The client reconnects to authoritative
 state, including CPU fallback. Older hosts have no editable runtime controls.
 
 Record storage is advertised as ``ready.capabilities.records``: true when the

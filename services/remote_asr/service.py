@@ -184,6 +184,7 @@ class RemoteEngineService:
         # Keep an approved token only in memory until the OS store accepts it.
         self._pending_pairing = None
         self._host = None
+        self._stop_style_watch = None
         self._host_error = ""
         self._listeners: List[Listener] = []
         self._engine_cache: tuple = (None, None)
@@ -1267,6 +1268,8 @@ class RemoteEngineService:
         ``_lock`` is not held while the server stops or starts, so
         ``host_state`` answers meanwhile.
         """
+        from services.settings import SettingsKey, settings_manager
+
         with self._apply_lock:
             enabled = remote_settings.host_enabled()
             port = remote_settings.host_port()
@@ -1276,6 +1279,15 @@ class RemoteEngineService:
                     host = self._ensure_host() if enabled else self._host
                 if host is not None and host.running and (not enabled or host.port != port):
                     host.stop()
+                # Unlike a device change, a style change has no load event to
+                # refresh the other paired computers' controls.
+                if enabled and self._stop_style_watch is None:
+                    self._stop_style_watch = settings_manager.watch(
+                        (SettingsKey.TRANSCRIPT_STYLE,), lambda _keys: self.engine_changed()
+                    )
+                elif not enabled and self._stop_style_watch is not None:
+                    self._stop_style_watch()
+                    self._stop_style_watch = None
                 if enabled and not host.running:
                     host.start(port, bind=self._bind, discovery_port=discovery.DISCOVERY_PORT)
                     # Read fresh: the network may have changed since sharing was last on.
@@ -1567,6 +1579,9 @@ class RemoteEngineService:
         if self._history_client is not None:
             self._history_client.stop()
         with self._apply_lock:
+            if self._stop_style_watch is not None:
+                self._stop_style_watch()
+                self._stop_style_watch = None
             with self._lock:
                 host = self._host
                 ai_services = self._ai_services

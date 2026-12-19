@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from services.local_asr.catalog import (
     BACKENDS,
+    MODELS,
     NVIDIA_VULKAN_RUNTIME,
     TRANSCRIBE_RUNTIME,
     WHISPER_BACKEND,
@@ -10,18 +11,18 @@ from services.local_asr.catalog import (
     runtime_id,
     selected_device,
 )
-from services.settings import SettingsKey, settings_manager
 from services.local_asr.languages import language_choices, selected_language
+from services.settings import SettingsKey, TranscriptStyle, settings_manager
 
 #: The settings a paired computer may change on the host's engine.
-_RUNTIME_FIELDS = {"device", "compute_type", "language"}
+_RUNTIME_FIELDS = {"device", "compute_type", "language", "transcript_style"}
 
 
 def runtime_state(engine: dict) -> dict:
     """Describe saved choices separately from the device actually running."""
-    from services.update.components import gpu_runtime_available, is_installed
-    from services.system.gpu_info import nvidia_gpu
     from services.remote_asr.dependencies import dependency_options
+    from services.system.gpu_info import nvidia_gpu
+    from services.update.components import gpu_runtime_available, is_installed
 
     family = engine.get("family")
     if family not in (*BACKENDS, WHISPER_BACKEND):
@@ -75,7 +76,7 @@ def runtime_state(engine: dict) -> dict:
     dependencies = dependency_options(family)
     if any(option["update_required"] for option in dependencies):
         devices = []
-    return {
+    state = {
         "family": family,
         "model": engine.get("model", ""),
         "selected": selected,
@@ -85,6 +86,11 @@ def runtime_state(engine: dict) -> dict:
         "gpu": {"name": gpu.name, "total_mib": gpu.total_mib} if gpu else {},
         "dependencies": dependencies,
     }
+    model = MODELS.get(engine.get("model"))
+    if model and model.backend == family and model.transcript_styles:
+        state["transcript_styles"] = list(TranscriptStyle.ALL)
+        selected["transcript_style"] = SettingsKey.TRANSCRIPT_STYLE.read(settings)
+    return state
 
 
 def validate_runtime(engine: dict, family: str, model: str, changes: dict) -> dict:
@@ -92,20 +98,29 @@ def validate_runtime(engine: dict, family: str, model: str, changes: dict) -> di
     if (engine.get("family"), engine.get("model")) != (family, model):
         raise ValueError("The host changed engines. Reconnect before changing its runtime.")
     if not isinstance(changes, dict) or not changes or set(changes) - _RUNTIME_FIELDS:
-        raise ValueError("Choose a device or precision supported by the host.")
+        raise ValueError("Choose a runtime setting supported by the host.")
     state = runtime_state(engine)
     if not state:
         raise ValueError("Select a local speech engine on the host first.")
     for option in state["dependencies"]:
         if option["update_required"]:
             raise ValueError(option["reason"])
+    if "transcript_style" in changes:
+        if changes["transcript_style"] not in state.get("transcript_styles", ()):
+            raise ValueError("Choose a transcript style supported by the host model.")
+        if len(changes) == 1:
+            # A style change must not overwrite the host's saved language or device.
+            return {SettingsKey.TRANSCRIPT_STYLE: changes["transcript_style"]}
     device = changes.get("device", state["selected"]["device"])
     if not isinstance(device, str) or device not in state["devices"]:
         raise ValueError("That device isn't ready on the host. Check its hardware and installed runtimes.")
     selected = {**state["selected"], **changes}
     if family == WHISPER_BACKEND:
         return _whisper_settings(state, device, selected, changes)
-    return _local_settings(state, family, device, selected, changes)
+    updates = _local_settings(state, family, device, selected, changes)
+    if "transcript_style" in changes:
+        updates[SettingsKey.TRANSCRIPT_STYLE] = changes["transcript_style"]
+    return updates
 
 
 def _whisper_settings(state: dict, device: str, selected: dict, changes: dict) -> dict:

@@ -9,7 +9,12 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Added
 
+- **Cohere transcript style on paired computers.** In Quick Record or Upload File, choose **Remote computer → Style → Clean** to leave out filler words and repetitions. The choice applies to the host and its connected clients. Both computers need this update to change the style remotely.
 - **Quick Record during meetings.** Use the recording shortcut or the Quick Record tab while Meeting Mode is running. Private keeps your mic out of the meeting recording while you dictate. Choose Shared in **Settings → Meeting Mode → Voice & speakers** to include it. Mute your call separately if others should not hear you.
+
+### Changed
+
+- **Cohere Transcribe 2 and Nano default to Clean.** OpenWhisper leaves out filler words and repetitions unless you choose **Verbatim**. Existing saved choices are preserved.
 
 ### Fixed
 

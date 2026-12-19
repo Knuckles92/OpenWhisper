@@ -547,8 +547,8 @@ def test_a_binding_from_before_styles_existed_has_none(tmp_path, monkeypatch):
 
 # --- the saved style ---------------------------------------------------------
 
-def test_the_saved_style_goes_with_each_decode_of_a_cohere_model_only(monkeypatch):
-    settings = {SettingsKey.TRANSCRIPT_STYLE: "clean"}
+def test_the_default_and_saved_style_go_with_each_decode_of_a_cohere_model_only(monkeypatch):
+    settings = {}
     monkeypatch.setattr(LocalSpeechBackend, "_settings", staticmethod(lambda: settings))
     sent = []
 
@@ -581,10 +581,11 @@ def test_a_remote_engine_leaves_the_style_to_its_host(monkeypatch):
     assert LocalSpeechBackend(BACKEND, BIG).transcript_style() == "clean"
 
 
-def test_the_style_setting_defaults_to_the_models_own_and_rejects_others():
-    assert SettingsKey.TRANSCRIPT_STYLE.read({}) == TranscriptStyle.VERBATIM == "verbatim"
+def test_the_style_setting_defaults_to_clean_and_respects_saved_choices():
+    assert SettingsKey.TRANSCRIPT_STYLE.read({}) == TranscriptStyle.CLEAN == "clean"
     assert SettingsKey.TRANSCRIPT_STYLE.read({"transcript_style": "clean"}) == "clean"
-    assert SettingsKey.TRANSCRIPT_STYLE.read({"transcript_style": "tidy"}) == "verbatim"
+    assert SettingsKey.TRANSCRIPT_STYLE.read({"transcript_style": "verbatim"}) == "verbatim"
+    assert SettingsKey.TRANSCRIPT_STYLE.read({"transcript_style": "tidy"}) == "clean"
     assert TranscriptStyle.ALL == transcribe_engine.TRANSCRIPT_STYLES
 
 
@@ -716,18 +717,18 @@ def test_the_style_field_shows_for_cohere_and_saves_without_reloading(widget):
     assert [field.style_combo.itemText(i) for i in range(field.style_combo.count())] == [
         "Verbatim", "Clean",
     ]
-    assert field.style_combo.currentData() == "verbatim"
+    assert field.style_combo.currentData() == "clean"
     reloaded = Mock()
     field.engine_settings_changed.connect(reloaded)
-    field.style_combo.setCurrentIndex(field.style_combo.findData("clean"))
-    assert manager.get(SettingsKey.TRANSCRIPT_STYLE) == "clean"
+    field.style_combo.setCurrentIndex(field.style_combo.findData("verbatim"))
+    assert manager.get(SettingsKey.TRANSCRIPT_STYLE) == "verbatim"
     # The next decode reads the setting; the loaded model is the same one.
     reloaded.assert_not_called()
     for other in ("parakeet_unified", "qwen_asr", "local_whisper"):
         field.set_backend(other)
         assert field.style_field.isHidden(), other
     field.set_backend(BACKEND)
-    assert not field.style_field.isHidden() and field.style_combo.currentData() == "clean"
+    assert not field.style_field.isHidden() and field.style_combo.currentData() == "verbatim"
     field.set_busy(True)
     assert not field.style_combo.isEnabled()
     field.set_busy(False)

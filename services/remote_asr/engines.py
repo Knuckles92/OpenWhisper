@@ -68,15 +68,19 @@ class SpeechWorkerEngine(HostEngine):
 
     @property
     def identity(self) -> tuple:
-        from services.local_asr.catalog import selected_device
+        from services.local_asr.catalog import MODELS, selected_device
         from services.settings import SettingsKey, settings_manager
 
-        # Read for every request: only the two settings an identity holds.
-        settings = settings_manager.load_settings(
-            (SettingsKey.LOCAL_ASR_DEVICES, SettingsKey.LOCAL_ASR_LANGUAGE))
+        # Include style only for models whose output depends on it.
+        model = MODELS.get(self.backend.model_name)
+        keys = (SettingsKey.LOCAL_ASR_DEVICES, SettingsKey.LOCAL_ASR_LANGUAGE)
+        if model and model.transcript_styles:
+            keys += (SettingsKey.TRANSCRIPT_STYLE,)
+        settings = settings_manager.load_settings(keys)
         return ("worker", self.backend.backend_id, self.backend.model_name, self.backend.device,
                 selected_device(self.backend.backend_id, settings),
-                SettingsKey.LOCAL_ASR_LANGUAGE.read(settings))
+                SettingsKey.LOCAL_ASR_LANGUAGE.read(settings),
+                SettingsKey.TRANSCRIPT_STYLE.read(settings) if model and model.transcript_styles else None)
 
     def describe(self) -> dict:
         from services.local_asr.catalog import MODELS

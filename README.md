@@ -214,7 +214,7 @@ Choose **Settings → App → Appearance → Theme → Omarchy desktop** to foll
 
 - **Models & engines** — Install both the model and its required runtime in **Settings → Models & storage → Models & engines**. Switch between **By Model** and **By Engine** and drag the sidebar's right edge to resize it. Each entry shows its size, publisher, license, and download checks.
 - **Languages:** Choose a supported language or **Auto** for detection. Coverage varies by engine; Moonshine and Parakeet Unified are English-only, and Cohere Transcribe lists its 14. Language selection controls transcription, not translation.
-- **Style:** Cohere Transcribe, on this computer or through Cohere's API, writes a **Verbatim** transcript or a **Clean** one without filler words and repetitions.
+- **Style** defaults to **Clean** for Cohere Transcribe, locally and through Cohere's API. Choose **Verbatim** to keep filler words and repetitions.
 - **Apple Silicon:** Choose **Auto** to use the Apple GPU where supported. See [GPU acceleration](#gpu-acceleration) for engine-specific support.
 
 See [speech model details](docs/speech-models.md) for language coverage, platform requirements, download verification, and Orukeet and Fourier 2B's license and validation status.
