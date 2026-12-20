@@ -218,7 +218,7 @@ class MicrophoneSection:
     def refresh_devices(self) -> None:
         dialog = self.dialog
         meeting_active = getattr(dialog, "get_meeting_active", None)
-        busy = audio_devices.open_stream_count() > 0 or bool(meeting_active and meeting_active())
+        busy = audio_devices.open_stream_count(include_cached=False) > 0 or bool(meeting_active and meeting_active())
         if not busy:
             from services.audio import audio_player
 

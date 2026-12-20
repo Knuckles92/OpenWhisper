@@ -281,8 +281,7 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_history_tile',
                 'such as with headphones. On macOS, requires System Audio Recording permission.'),
                ('recording_sounds_tile',
                 'Recording sounds',
-                'Play a sound when recording starts, when the transcript is ready, and when you cancel. '
-                'Silent during meetings.'),
+                'Play a sound when you start, stop, or cancel a recording. Silent during meetings.'),
                ('recording_retention_tile',
                 'Keep recordings',
                 'Limit saved audio by count or folder size. Failed recordings use space first '

@@ -425,10 +425,10 @@ def load_priority(settings: Optional[Mapping[str, Any]] = None, *, manager=None,
     return result
 
 
-def register_stream(stream: Any) -> None:
-    """Count an open PortAudio stream; refresh_portaudio waits for zero."""
+def register_stream(stream: Any, *, release_idle=None) -> None:
+    """A cached output may offer to close itself on a device refresh."""
     with portaudio_lock:
-        _open_streams[id(stream)] = stream
+        _open_streams[id(stream)] = (stream, release_idle)
 
 
 def unregister_stream(stream: Any) -> None:
@@ -436,8 +436,10 @@ def unregister_stream(stream: Any) -> None:
         _open_streams.pop(id(stream), None)
 
 
-def open_stream_count() -> int:
+def open_stream_count(*, include_cached: bool = True) -> int:
     with portaudio_lock:
+        if not include_cached:
+            return sum(release is None for _, release in _open_streams.values())
         return len(_open_streams)
 
 
@@ -450,6 +452,11 @@ def refresh_portaudio(sd=None) -> bool:
     devices) on the recording start path. Returns False when it was refused.
     """
     sd = sd or _sounddevice()
+    # The output worker needs this lock to unregister its stopped stream.
+    with portaudio_lock:
+        releases = [release for _, release in _open_streams.values()]
+    if None in releases or not all(release() for release in releases):
+        return False
     with portaudio_lock:
         if _open_streams:
             return False

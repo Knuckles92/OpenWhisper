@@ -1113,6 +1113,7 @@ class ApplicationController(QObject):
         if not self._startup_database_requested:
             self._startup_database_requested = True
             self._startup_executor.submit(self._initialize_startup_database)
+            self.component_executor.submit(audio_player.warm_recording_cues)
         # Settings asks whether keys are saved as soon as it is built; the
         # first question loads the OS credential store's bindings (~80 ms).
         self.component_executor.submit(credentials.store().status)
@@ -1587,6 +1588,8 @@ class ApplicationController(QObject):
         for executor in (self.executor, self.component_executor, self.walkthrough_executor):
             _attempt(lambda: executor.shutdown(wait=True, cancel_futures=True),
                      "Error during executor shutdown")
+        # The component worker can no longer be warming the audio output.
+        _attempt(audio_player.player().release_cues, "Error releasing recording sounds")
 
         # Accepted transcripts must survive Quit even while another history
         # save is running. Drain this queue before SQLite or UI resources close.

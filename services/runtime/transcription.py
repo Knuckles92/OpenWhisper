@@ -839,6 +839,13 @@ class TranscriptionRuntime:
         # cannot replace the format of a recording already in progress.
         self._meeting_asr = meeting_asr
         self._meeting_mode = meeting_mode
+        # Start the asynchronous echo reference at the live microphone,
+        # after any saved prefix and before playing our own audio.
+        echo_capture_active = (
+            not meeting_mode and prepared_journal is None and self._start_echo_capture(settings)
+        )
+        # Signal a successful mic open before job setup or the preview can show.
+        self._recording_cue("start", settings)
         self._recording_profile = profile
         self._profile_settings = settings if profile else None
         # Before the preview and early decoding, which read its
@@ -875,8 +882,6 @@ class TranscriptionRuntime:
         self.controller.ui_controller.main_window.clear_partial_transcription()
         # Only the meeting owns a live decoder while sharing its microphone.
         if not meeting_mode:
-            # The reference begins at the live microphone, after any saved prefix.
-            echo_capture_active = prepared_journal is None and self._start_echo_capture(settings)
             # Keep buffering the opening words for preview while the host replies.
             gate = {"wait_for_host": recording.wait_for_host} if recording else {}
             self.controller.streaming_runtime.start_streaming_session(
@@ -889,7 +894,6 @@ class TranscriptionRuntime:
                 # after stop, so early raw-mic windows would not match it.
                 self._incremental.start(self.controller, recognition=self._job.recognition, **gate)
         self.controller.recording_state_changed.emit(True)
-        self._recording_cue("start")
         publish_event(
             event_catalog.RECORDING_STARTED, event_catalog.recording_started(self._job)
         )
@@ -1028,14 +1032,16 @@ class TranscriptionRuntime:
             return None
         return action, settings, profile, route
 
-    def _recording_cue(self, cue: str) -> None:
+    def _recording_cue(self, cue: str, settings: dict | None = None) -> None:
         """Optional feedback must never interrupt capture, cancellation or delivery."""
         # Meeting Mode captures system audio, including our own sounds.
         if self._play_cue is None or self._meeting_mode or getattr(self.controller, "_shutting_down", False) is True:
             return
         try:
             key = SettingsKey.RECORDING_SOUNDS
-            if key.read(settings_manager.load_settings((key,))):
+            if settings is None:
+                settings = settings_manager.load_settings((key,))
+            if key.read(settings):
                 self._play_cue(cue)
         except Exception:
             logger.warning("Could not play recording cue %s", cue, exc_info=True)
@@ -1111,6 +1117,8 @@ class TranscriptionRuntime:
             self.controller.status_update.emit("Failed to stop recording")
             return
 
+        # Acknowledge Stop before post-roll, saving and transcription.
+        self._recording_cue("finish")
         self.controller.recording_state_changed.emit(False)
         self.controller.overlay_state_update.emit(
             OverlayState.NONE if walkthrough is not None else OverlayState.PROCESSING
@@ -2817,8 +2825,6 @@ class TranscriptionRuntime:
             ),
         )
 
-        if live:
-            self._recording_cue("finish")
         notice = self._delivery_notice()
         status_suffix = f" — {notice}" if notice else ""
         if not self._deliver_to_clipboard:

@@ -9,7 +9,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Added
 
-- **Recording sounds** play when dictation starts, when the transcript is ready, and when you cancel. They're on by default and stay silent during meetings. Turn them off in **Settings → Dictation → Recording → Recording sounds**.
+- **Recording sounds** play when you start, stop, or cancel dictation. They're on by default and stay silent during meetings. Turn them off in **Settings → Dictation → Recording → Recording sounds**.
 
 ## [2.9.17] - 2026-12-19
 

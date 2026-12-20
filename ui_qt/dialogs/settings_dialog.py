@@ -2073,8 +2073,7 @@ class SettingsDialog(QDialog):
         )
         self.recording_sounds_tile = SettingTile(
             "Recording sounds",
-            "Play a sound when recording starts, when the transcript is ready, "
-            "and when you cancel. Silent during meetings.",
+            "Play a sound when you start, stop, or cancel a recording. Silent during meetings.",
             design_icon("bell-amber.svg"),
         )
         self.recording_sounds_check = self.recording_sounds_tile.checkbox
