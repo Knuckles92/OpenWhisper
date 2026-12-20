@@ -13,6 +13,7 @@ from services.input.hotkey_manager import format_hotkey_display
 from services.settings import (
     SettingsKey,
     resolve_meeting_mode_intro_seen,
+    resolve_walkthrough_minimize_to_tray,
     settings_manager,
 )
 from ui_qt.utils.collapse_animation import (
@@ -510,6 +511,7 @@ class MainWindow(QMainWindow):
         self.is_recording = False
         # The recording in progress is a walkthrough, which its own tab finishes.
         self.walkthrough_active = False
+        self._restore_after_walkthrough = False
         self._force_quit = False
         # Updated by UIController after QSystemTrayIcon probes the desktop.
         # Defaulting to True preserves construction behavior in lightweight
@@ -1283,6 +1285,7 @@ class MainWindow(QMainWindow):
 
     def set_walkthrough_active(self, active: bool) -> None:
         """Whether the recording in progress is a walkthrough; its tab then finishes it."""
+        starting = active and not self.walkthrough_active
         self.walkthrough_active = bool(active)
         self.update_screen(
             "walkthrough", "set_recording_state", self.is_recording, self.walkthrough_active
@@ -1290,6 +1293,24 @@ class MainWindow(QMainWindow):
         # Bring the walkthrough's controls forward when it starts in full mode.
         if self.walkthrough_active and not self._compact_mode:
             self.tabbed_content.set_current_index(TabbedContentWidget.TAB_WALKTHROUGH)
+
+        if (
+            starting
+            and self.isVisible()
+            and not self.isMinimized()
+            and resolve_walkthrough_minimize_to_tray(settings_manager.load_all_settings())
+        ):
+            self._restore_after_walkthrough = True
+            self.minimize_to_tray()
+        elif not active and self._restore_after_walkthrough:
+            self._restore_after_walkthrough = False
+            if not self._force_quit:
+                # Keep the destination focused for walkthrough auto-paste.
+                from ui_qt.snap.capture import restore_windows
+
+                if self.isMinimized():  # No tray on this desktop.
+                    self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+                restore_windows([self])
 
     def set_status(self, status_text: str):
         if hasattr(self, "_status_reset_timer") and self._status_reset_timer.isActive():
@@ -2685,6 +2706,8 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
+        # Once reopened, a later manual move to the tray should stick.
+        self._restore_after_walkthrough = False
 
         # Skip geometry restoration on initial show (already handled in __init__)
         # This prevents interference with Qt's initial layout calculation
@@ -2694,8 +2717,7 @@ class MainWindow(QMainWindow):
             self._schedule_meeting_mode_intro()
             return
 
-        # Snap temporarily hides the window to photograph the desktop.
-        # Restoring from that hide must preserve the current size and position.
+        # Restoring after a snap or walkthrough should preserve the current geometry.
         if self.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating):
             return
 

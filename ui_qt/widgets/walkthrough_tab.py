@@ -669,8 +669,8 @@ class WalkthroughTab(QWidget):
         self.minimize_switch.toggled.connect(self._on_minimize_toggled)
         body.addWidget(self._row(
             "Minimize to tray", self.minimize_switch,
-            "Gets this window out of the way of what you're showing. "
-            "Open it again from the tray icon."))
+            "Hides this window while you record and brings it back when you stop. "
+            "If it's already in the tray, it stays there."))
 
         self._section(body, "WRITE-UP")
         self.write_up_switch = SettingsSwitch()

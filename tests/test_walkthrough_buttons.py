@@ -636,7 +636,8 @@ def test_snaps_keep_the_overlay_out_only_when_it_is_its_own_window(monkeypatch, 
     assert seen["hint"] == "talk"
 
 
-def test_the_controller_shows_the_walkthrough_everywhere():
+@pytest.mark.parametrize("active", [True, False])
+def test_the_controller_updates_walkthrough_controls_everywhere(active):
     ui = SimpleNamespace(
         tray_manager=Mock(),
         main_window=Mock(),
@@ -644,39 +645,12 @@ def test_the_controller_shows_the_walkthrough_everywhere():
         _show_walkthrough_panel=Mock(),
     )
 
-    UIController.set_walkthrough_active(ui, True)
-
-    ui.tray_manager.set_walkthrough_active.assert_called_once_with(True)
-    ui.main_window.set_walkthrough_active.assert_called_once_with(True)
-    ui.overlay.set_walkthrough_controls.assert_called_once_with(True)
-    ui._show_walkthrough_panel.assert_called_once_with(True)
-
-
-@pytest.mark.parametrize(
-    "ticked, visible, active, minimized",
-    [
-        (True, True, True, True),
-        (False, True, True, False),
-        # Already in the tray: nothing to minimize.
-        (True, False, True, False),
-        # Finishing leaves the window where the user put it.
-        (True, True, False, False),
-    ],
-)
-def test_a_walkthrough_starting_minimizes_the_window_to_the_tray_when_ticked(
-    ticked, visible, active, minimized
-):
-    settings_manager.update_settings({SettingsKey.WALKTHROUGH_MINIMIZE_TO_TRAY: ticked})
-    ui = SimpleNamespace(
-        tray_manager=Mock(),
-        main_window=Mock(**{"isVisible.return_value": visible}),
-        overlay=Mock(),
-        _show_walkthrough_panel=Mock(),
-    )
-
     UIController.set_walkthrough_active(ui, active)
 
-    assert ui.main_window.minimize_to_tray.called is minimized
+    ui.tray_manager.set_walkthrough_active.assert_called_once_with(active)
+    ui.main_window.set_walkthrough_active.assert_called_once_with(active)
+    ui.overlay.set_walkthrough_controls.assert_called_once_with(active)
+    ui._show_walkthrough_panel.assert_called_once_with(active)
 
 
 def test_snaps_keep_the_walkthrough_column_out_while_it_shows(monkeypatch):

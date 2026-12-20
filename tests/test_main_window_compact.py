@@ -326,22 +326,52 @@ class TestMainWindowCompactMode:
         assert self.window.quick_record_tab.model_combo.isEnabled()
         assert self.window.walkthrough_tab.walkthrough_button.text() == "Start Walkthrough"
 
-    def test_a_walkthrough_ended_in_the_tray_reopens_on_its_tab(self):
+    @pytest.mark.parametrize("tray_available", [True, False])
+    def test_walkthrough_restores_the_window_it_minimized(self, tray_available):
         from ui_qt.widgets.tabbed_content import TabbedContentWidget
 
+        self.saved[SettingsKey.WALKTHROUGH_MINIMIZE_TO_TRAY] = True
+        self.window.set_tray_available(tray_available)
         tabs = self.window.tabbed_content
         self.window.show()
         self.window.is_recording = True
         self.window._update_recording_state()
         self.window.set_walkthrough_active(True)
-        self.window.hide()  # "Minimize the window during walkthroughs"
+        if tray_available:
+            assert self.window.isHidden()
+        else:
+            assert self.window.isMinimized()
 
+        # Changing the preference affects the next walkthrough.
+        self.saved[SettingsKey.WALKTHROUGH_MINIMIZE_TO_TRAY] = False
         self.window.set_walkthrough_active(False)
         self.window.is_recording = False
         self.window._update_recording_state()
-        self.window.restore_from_tray()
 
+        assert self.window.isVisible() and not self.window.isMinimized()
         assert tabs.current_index() == TabbedContentWidget.TAB_WALKTHROUGH
+
+    @pytest.mark.parametrize("minimized", [False, True])
+    def test_walkthrough_leaves_an_already_hidden_or_minimized_window_alone(self, minimized):
+        self.saved[SettingsKey.WALKTHROUGH_MINIMIZE_TO_TRAY] = True
+        if minimized:
+            self.window.showMinimized()
+        before = self.window.isVisible(), self.window.windowState()
+        self.window.set_walkthrough_active(True)
+        self.window.set_walkthrough_active(False)
+        assert (self.window.isVisible(), self.window.windowState()) == before
+
+    @pytest.mark.parametrize("auto_hide", [False, True])
+    def test_walkthrough_respects_a_manual_move_to_the_tray(self, auto_hide):
+        self.saved[SettingsKey.WALKTHROUGH_MINIMIZE_TO_TRAY] = auto_hide
+        self.window.show()
+        self.window.set_walkthrough_active(True)
+        assert self.window.isHidden() is auto_hide
+        if auto_hide:
+            self.window.restore_from_tray()
+        self.window.minimize_to_tray()
+        self.window.set_walkthrough_active(False)
+        assert self.window.isHidden()
 
     def test_compact_mode_keeps_a_walkthrough_on_quick_record(self):
         from ui_qt.widgets.tabbed_content import TabbedContentWidget

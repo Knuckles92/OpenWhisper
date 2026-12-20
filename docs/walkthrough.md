@@ -40,8 +40,10 @@ walkthroughs, as a form read top to bottom. They are saved to the same
 settings as **Settings → Dictation → Walkthroughs**:
 
 - **Capture**: **Auto Mode** and **Capture delay** (Windows and macOS, see
-  below), and **Minimize to tray**, which sends the window to the tray as a
-  walkthrough starts. Auto Mode and the delay are set before one starts.
+  below), and **Minimize to tray**, which hides the main window while you
+  record and brings it back when you finish or cancel. If the window was
+  already in the tray or minimized, it stays there. Set Auto Mode and the
+  delay before recording starts.
 - **Write-up**: the **AI write-up** switch; **Written by**, a menu of Claude
   Code, Codex and OpenCode that says whether the last scan of this computer
   found each (an agent that is missing or needs attention shows in amber, and
