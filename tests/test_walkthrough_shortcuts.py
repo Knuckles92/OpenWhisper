@@ -1,12 +1,13 @@
 """The Walkthrough and Screenshot shortcuts (services/runtime/walkthrough.py)."""
 
+import gc
 import time
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from PyQt6.QtCore import QCoreApplication, QObject, QPointF, QRect, pyqtSignal
+from PyQt6.QtCore import QCoreApplication, QEvent, QObject, QPointF, QRect, pyqtSignal
 from PyQt6.QtGui import QColor, QGuiApplication, QImage
 
 from services.input.hotkey_manager import format_hotkey_display
@@ -385,6 +386,32 @@ def test_auto_mode_coalesces_clicks_and_finishes_after_the_pending_shot(h, auto)
     h.controller.stop_recording.assert_called_once()
     auto.hook.stop.assert_called_once()
     assert not h.ui.walkthrough_panel.auto_mode
+
+
+def test_instant_click_burst_survives_collection_before_deferred_delete(h, auto, monkeypatch):
+    from ui_qt.snap import session
+
+    # Use the real SnapSession and the runtime's outcome callbacks. A FakeSnap
+    # stays referenced by FakeUI and never goes through this teardown.
+    owner = QObject()
+    h.settings.values[SettingsKey.WALKTHROUGH_CAPTURE_DELAY] = 0
+    monkeypatch.setattr(session, "snap_support", lambda: (True, ""))
+    monkeypatch.setattr(session.macos_capture, "start", lambda *_: None)
+    monkeypatch.setattr(session.capture, "screen_at_click", lambda _: QGuiApplication.primaryScreen())
+    monkeypatch.setattr(session.capture, "grab", lambda _: _image())
+    monkeypatch.setattr(h.ui, "start_snap", lambda **kw: session.start_snap(parent=owner, **kw))
+
+    for i in range(12):
+        auto.click(i, 40)
+        h.runtime._auto_timer.timeout.emit()
+        QCoreApplication.processEvents()
+        assert h.runtime._auto_snap is None
+        # A burst can trigger GC after the outcome but before Qt destroys the snap.
+        gc.collect(0)
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert not owner.children()
+
+    assert len(auto.session.saved_shots()) == 12
 
 
 @pytest.mark.parametrize("dpr", [1.0, 1.5, 2.0])

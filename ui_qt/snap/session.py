@@ -110,10 +110,11 @@ class SnapSession(QObject):
         self._notice.setSingleShot(True)
         self._notice.setInterval(0)
         self._notice.timeout.connect(self._emit_failure)
-        # Should an owner delete the session mid-snap, nothing is left
-        # hidden. Bound to the list, not the session, which is gone by then.
-        self.destroyed.connect(partial(capture.restore_windows, self._hidden))
-        self.destroyed.connect(partial(_unpark, self._parked))
+        # Guard against the owner disappearing mid-snap. Disconnect these
+        # before reporting an outcome: after deleteLater(), Python can collect
+        # the callbacks before Qt emits destroyed during a burst of captures.
+        self._restore_connection = None
+        self._unpark_connection = None
 
     @property
     def active(self) -> bool:
@@ -196,6 +197,10 @@ class SnapSession(QObject):
                 self._native_capture.finished.connect(self._on_native_capture)
                 return
         self._hidden.extend(capture.hide_windows(keep_out))
+        if self._hidden:
+            self._restore_connection = self.destroyed.connect(
+                partial(capture.restore_windows, self._hidden)
+            )
         if not self._hidden and not self._keep_when_captured:
             self._capture()
             return
@@ -237,6 +242,9 @@ class SnapSession(QObject):
                         zip(self._screens, images, self._window_targets) if i is not None])
 
     def _restore_windows(self) -> None:
+        if self._restore_connection is not None:
+            self.destroyed.disconnect(self._restore_connection)
+            self._restore_connection = None
         capture.restore_windows(self._hidden)
         self._hidden.clear()
 
@@ -261,6 +269,8 @@ class SnapSession(QObject):
         if self._draw:
             self._overlays[0].start_drawing()
         area = self._screens[0].geometry()
+        if self._float_above:
+            self._unpark_connection = self.destroyed.connect(partial(_unpark, self._parked))
         for window in self._float_above:
             window.park(area)
             self._parked.append(window)
@@ -321,6 +331,9 @@ class SnapSession(QObject):
         overlays, self._overlays = self._overlays, []
         for overlay in overlays:
             overlay.hide()
+        if self._unpark_connection is not None:
+            self.destroyed.disconnect(self._unpark_connection)
+            self._unpark_connection = None
         _unpark(self._parked)
         macos.return_focus()
         try:
