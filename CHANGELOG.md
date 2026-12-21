@@ -7,9 +7,15 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.20] - 2026-12-21
+
 ### Changed
 
 - **Stats** now has a sidebar for jumping between sections in **This computer** and **Host**. Compare paired computers’ activity, decode speed, connection status, and storage in one table. The layout adapts to narrow windows and follows your light or dark theme.
+
+### Fixed
+
+- **Quick Record transcription expand and collapse animations no longer jitter.** Expanding or collapsing the Transcription card now resizes the card and window smoothly in one pass without layout jumps, post-animation bounce, or scrollbar flicker.
 
 ## [2.9.19] - 2026-12-21
 

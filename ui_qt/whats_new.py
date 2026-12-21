@@ -33,10 +33,10 @@ WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
     updated="2026-12-21",
     text=(
-        "History entries now open in the full reading window with Markdown "
-        "support, Guided Setup lets you switch between Local, Remote engine, "
-        "and Host roles, and Settings search, labels, and Meeting dialogs have "
-        "been refreshed across the app."
+        "Stats now has a responsive sidebar for jumping between sections in "
+        "This computer and Host, a unified comparison table for paired "
+        "computers, and light/dark theme support. Quick Record transcription "
+        "expand and collapse animations are also smoother."
     ),
 )
 
