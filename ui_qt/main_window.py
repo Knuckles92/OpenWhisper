@@ -1386,7 +1386,8 @@ class MainWindow(QMainWindow):
         """Reclaim/restore window height when the transcription card toggles.
 
         Keeps both tabs in the same collapsed state, then animates the window
-        height by the freed (or restored) body height so the change feels smooth.
+        height in lockstep with the card's own body animation so the transition
+        completes in one smooth pass.
 
         Args:
             collapsed: True if the card was just collapsed, False if expanded.
@@ -1400,8 +1401,28 @@ class MainWindow(QMainWindow):
 
         if not self.isVisible() or self._compact_mode or self._host_mode:
             return
-        if self._current_page() is self.quick_record_tab:
-            self._schedule_page_fit()
+        page = self._current_page()
+        if page is not self.quick_record_tab and page is not source:
+            return
+        self._page_fit_timer.stop()
+        if (
+            self._compositor_managed
+            or self.isMaximized()
+            or self.title_bar._is_maximized
+            or self._resizing
+        ):
+            card = getattr(page, "transcription_card", None)
+            if (
+                not collapsed
+                and card is not None
+                and hasattr(page, "scroll_area")
+            ):
+                content_width = page.scroll_area.contentsRect().width()
+                natural_page_h = self._page_content_height(page, content_width)
+                extra = max(0, page.scroll_area.viewport().height() - natural_page_h)
+                card.set_target_content_height(card.natural_content_height + extra)
+            return
+        self._sync_page_size(animate=True, interrupt_resize=True)
 
     def _schedule_page_fit(self) -> None:
         """Queue a page size check for the next event-loop pass.
@@ -1440,8 +1461,13 @@ class MainWindow(QMainWindow):
             )
         layout = page.scroll_area.widget().layout()
         if layout.hasHeightForWidth() and width > 0:
-            return max(layout.minimumHeightForWidth(width), layout.heightForWidth(width))
-        return max(layout.minimumSize().height(), layout.sizeHint().height())
+            height = max(layout.minimumHeightForWidth(width), layout.heightForWidth(width))
+        else:
+            height = max(layout.minimumSize().height(), layout.sizeHint().height())
+        card = getattr(page, "transcription_card", None)
+        if card is not None and getattr(card, "collapsible", False) and card.is_animating:
+            height += card.settled_height_adjustment()
+        return height
 
     def _page_content_width(self, page: QWidget) -> int:
         """The width ``page``'s content needs: all of it unclipped, or more where it reads better."""
@@ -1474,7 +1500,7 @@ class MainWindow(QMainWindow):
             self._own_width = self.width() - panel
         return wanted
 
-    def _sync_page_size(self, animate: bool = True) -> None:
+    def _sync_page_size(self, animate: bool = True, *, interrupt_resize: bool = False) -> None:
         """Smoothly fit the window to the selected tab's page.
 
         Every tab sizes the window's height to its page, so none shows blank
@@ -1498,7 +1524,7 @@ class MainWindow(QMainWindow):
         ):
             return
         if (
-            self._resize_animation_running()
+            (not interrupt_resize and self._resize_animation_running())
             or self.history_sidebar.animation.state() == QPropertyAnimation.State.Running
         ):
             # Refit once the window settles (_on_resize_animation_finished,
@@ -1507,19 +1533,18 @@ class MainWindow(QMainWindow):
 
         from PyQt6.QtWidgets import QApplication
 
-        # Settle pending layouts so the chrome and the page measure as shown.
-        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        # Settle pending layouts (including nested containers like center_wrapper
+        # that propagate a second LayoutRequest up to scroll_host) so the chrome
+        # and page measure as shown.
+        for _ in range(3):
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        self._page_fit_timer.stop()
         width = self._clamp_geometry(0, 0, self._page_width(page), self.height()).width()
         chrome = self.height() - self.tabbed_content.stack.height()
         # The width the content gets once the window is there, with no scrollbar.
         content_width = page.scroll_area.contentsRect().width() + width - self.width()
-        fit = min(
-            chrome + self._page_content_height(page, content_width), self._max_usable_height()
-        )
-        if fit == self._page_fit and width == self.width():
-            return
-        self._page_fit = fit
-        self._page_floor = min(fit, config.MAIN_WINDOW_MIN_HEIGHT)
+        natural_page_height = self._page_content_height(page, content_width)
+        fit = min(chrome + natural_page_height, self._max_usable_height())
         target = fit
         if self._page_is_elastic(page):
             preferred = (
@@ -1527,6 +1552,22 @@ class MainWindow(QMainWindow):
                 else self._transcript_height
             )
             target = max(fit, preferred or 0)
+        geo = self.geometry()
+        clamped = self._clamp_geometry(geo.x(), geo.y(), width, target)
+        card = getattr(page, "transcription_card", None)
+        if (
+            card is not None
+            and getattr(card, "collapsible", False)
+            and card.is_animating
+            and not card.is_collapsed
+        ):
+            extra = max(0, clamped.height() - (chrome + natural_page_height))
+            card.set_target_content_height(card.natural_content_height + extra)
+
+        if fit == self._page_fit and width == self.width() and target == self.height():
+            return
+        self._page_fit = fit
+        self._page_floor = min(fit, config.MAIN_WINDOW_MIN_HEIGHT)
         # Lower the floor first so a shrink is not stopped short; a rise
         # waits until the window is there, or it would jump.
         self.setMinimumHeight(min(self._page_floor, self.height()))
@@ -1534,8 +1575,7 @@ class MainWindow(QMainWindow):
             if animate:
                 self._animate_resize(width, target)
                 return
-            geo = self.geometry()
-            self.setGeometry(self._clamp_geometry(geo.x(), geo.y(), width, target))
+            self.setGeometry(clamped)
         self.setMinimumHeight(self._page_floor)
 
     def _resize_animation_running(self) -> bool:
