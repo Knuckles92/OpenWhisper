@@ -7,6 +7,24 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.19] - 2026-12-21
+
+### Added
+
+- **Open History entries in the reading window.** The History entry dialog now renders Markdown for uploaded files and includes **Open in reader** for search, zoom, PDF/HTML export, and Print. Long dictations in Quick Record also show the reading-window button.
+- **Re-enable meeting delete confirmations in Settings.** **Settings → Meeting Mode → After the meeting → Ask before deleting a meeting** lets you restore the delete confirmation prompt after checking "Don't ask me again."
+- **Quick menu access to Export History, Walkthrough Library, and What's New.** Added **File → Export History…**, **View → Walkthrough Library**, and **Help → What's New…**, plus the **Host Mode** pill button on compositor-managed (Omarchy/Wayland) headers.
+
+### Changed
+
+- **Refreshed Guided Setup, About, and Meeting dialogs.** Reopening **File → Guided setup…** now lets you switch between Local, Remote engine, and Host roles, adds **Import…** for existing local models, includes **Clean up** in Host setup, and recommends Parakeet MLX on Apple Silicon for multilingual dictation. Styled **Edit meeting**, **Meeting screenshots**, **Set up Meeting Mode**, **Copy meeting agent prompt**, and **Save as write-up style** to match the app theme, updated browser-first and "AI insights" switch copy, standardized **Original / AI** and **Copy Original** labels across history and transcripts, and replaced legacy `"Pi"` activity labels in the meeting web dashboard with neutral **Agent** labels.
+- **Clearer Settings labels and search.** The Settings footer now notes when a page requires clicking **Save**, **Settings → Home** shows the active engine's runtime instead of only Whisper's, **Models & engines** displays both model folders and macOS-accurate device choices, and Settings search now indexes Walkthroughs, Cleanup profiles, Call detection, API & MCP, and Remote engine tiles before those pages are opened.
+
+### Fixed
+
+- **Changing Device or Quantization in Models & engines no longer crashes after opening Voice model.** Fixed a broken callback into the retired Runtime page, and fixed uploaded-file reading windows so they refresh typography and colors on theme or font-size changes.
+- **Accurate Remote engine AI cleanup status, truthful History delete prompts, and Meeting readiness checks.** Fixed **Settings → Home** showing "API key needed" for paired Remote engine cleanup, fixed **HistoryEntryDialog** deletion to respect "Don't ask me again," offer local audio removal, and warn accurately for host-kept records, gated call-detection meeting starts through Meeting Mode readiness checks, stopped Linux setup from chaining into a second audio modal, fixed post-meeting recap note counts and live transcript-correction filtering, and gated Dictionary auto-learning to platforms that support cursor text reading.
+
 ## [2.9.18] - 2026-12-20
 
 ### Added

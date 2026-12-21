@@ -595,6 +595,13 @@ def profile_display_name(
     agent_names = {"claude_code": "Claude Code", "codex": "Codex", "opencode_cli": "OpenCode"}
     if profile_id in agent_names:
         return agent_names[profile_id]
+    if profile_id == "remote_host":
+        host_name = ""
+        if isinstance(settings, dict):
+            pairing = settings.get("remote_client_pairing")
+            if isinstance(pairing, dict):
+                host_name = str(pairing.get("host_name") or "").strip()
+        return f"Remote engine ({host_name})" if host_name else "Remote engine"
     profile = get_profile(profile_id, settings)
     if profile is not None:
         return profile.name

@@ -212,8 +212,8 @@ class MeetingUnsupportedPlatformDialog(QDialog):
             return (
                 "It records your microphone and, through PulseAudio or "
                 "PipeWire, your system audio. If system audio can't be "
-                "opened, it can continue with your microphone only. The live "
-                "transcript shows in your browser."
+                "opened, it can continue with your microphone only. Follow the "
+                "live transcript in OpenWhisper or optionally share it in your browser."
             )
         return (
             "Meeting Mode records microphone and system audio on Windows, "

@@ -304,7 +304,7 @@ class HistoryEntryDialog(QDialog):
         self.transcript_text.setObjectName("historyEntryTranscript")
         self.transcript_text.setReadOnly(True)
         apply_scaled_font(self.transcript_text, 13)
-        self.transcript_text.setText(
+        self._display_transcript_text(
             _failed_recording_hint(bool(self._audio_path)) if self._failed_recording else self._shown_text()
         )
         self.transcript_text.setMinimumHeight(240)
@@ -340,12 +340,21 @@ class HistoryEntryDialog(QDialog):
         self.copy_button.setVisible(not self._failed_recording)
         primary_actions.addWidget(self.copy_button)
 
-        self.copy_raw_button = Button("Copy Raw")
+        self.copy_raw_button = Button("Copy Original")
         self.copy_raw_button.setToolTip("Copy what you said, before AI cleanup")
         self.copy_raw_button.set_base_minimum_size(96, 40)
         self.copy_raw_button.clicked.connect(self._copy_raw_text)
         self.copy_raw_button.setVisible(self._raw_text is not None)
         primary_actions.addWidget(self.copy_raw_button)
+
+        self.open_reader_button = neutral_button(Button("Open in reader"))
+        self.open_reader_button.setToolTip(
+            "Open in the reading window with Find, zoom, PDF/HTML export, and Print"
+        )
+        self.open_reader_button.set_base_minimum_size(96, 40)
+        self.open_reader_button.clicked.connect(self._open_in_reader)
+        self.open_reader_button.setVisible(not self._failed_recording)
+        primary_actions.addWidget(self.open_reader_button)
 
         self.retranscribe_button = Button(
             "Retry transcription" if self._failed_recording else "Transcribe Again"
@@ -487,6 +496,47 @@ class HistoryEntryDialog(QDialog):
             and self._shown_version() != self._version
         )
 
+    def _is_upload_entry(self) -> bool:
+        return (
+            getattr(self.entry, "source", None) == "upload"
+            or getattr(self.entry, "entry_kind", None) == "upload"
+        )
+
+    def _display_transcript_text(self, text: str) -> None:
+        if not self._failed_recording and self._is_upload_entry():
+            from ui_qt.utils.font_scale import current_ui_font_scale
+            from ui_qt.utils.markdown_render import PREVIEW_STYLE, render_markdown
+
+            render_markdown(
+                self.transcript_text.document(),
+                text,
+                PREVIEW_STYLE.scaled(current_ui_font_scale()),
+            )
+            return
+        self.transcript_text.setPlainText(text)
+
+    def _open_in_reader(self) -> None:
+        if self._failed_recording:
+            return
+        from ui_qt.dialogs.transcript_viewer_dialog import TranscriptViewerDialog
+
+        parent = self.parentWidget()
+        viewer = TranscriptViewerDialog(parent)
+        viewer.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        title = (
+            getattr(self.entry, "title", None)
+            or getattr(self.entry, "source_name", None)
+            or self.entry.formatted_timestamp
+        )
+        viewer.set_source(str(title))
+        viewer.set_transcript(self._fixed_text, raw=self._raw_text)
+        if self._showing_raw and self._raw_text is not None:
+            viewer.raw_btn.setChecked(True)
+        viewer.show()
+        viewer.raise_()
+        viewer.activateWindow()
+        self.accept()
+
     def _on_version_toggled(self, checked: bool) -> None:
         """Show the original or the AI version when the toggle changes."""
         if not checked:
@@ -494,9 +544,9 @@ class HistoryEntryDialog(QDialog):
         show_raw = self.raw_btn.isChecked()
         self._showing_raw = show_raw
         if show_raw and self._raw_text is not None:
-            self.transcript_text.setText(self._raw_text)
+            self._display_transcript_text(self._raw_text)
         else:
-            self.transcript_text.setText(self._fixed_text)
+            self._display_transcript_text(self._fixed_text)
         self._refresh_use_version()
 
     def _use_shown_version(self) -> None:
@@ -596,16 +646,61 @@ class HistoryEntryDialog(QDialog):
 
     def _on_delete(self) -> None:
         """Confirm deletion, then request delete and close."""
-        reply = QMessageBox.question(
-            self,
-            "Delete Entry",
-            ("Delete this entry from History? The audio will lose retry protection "
-             "and may be removed by storage limits.") if self._failed_recording else
-            "Delete this transcription from history?\n\nThe saved recording file (if any) will be kept.",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
-            return
+        from PyQt6.QtWidgets import QCheckBox
+        from services.settings import SettingsKey, settings_manager
+
+        self.delete_audio_file = False
+        stored_on = getattr(self.entry, "stored_on", None)
+        should_confirm = True
+        try:
+            should_confirm = SettingsKey.CONFIRM_HISTORY_ENTRY_DELETE.read(
+                settings_manager.load_all_settings()
+            )
+        except Exception:
+            should_confirm = True
+
+        if should_confirm is not False:
+            if stored_on:
+                reply = QMessageBox.question(
+                    self,
+                    "Delete Entry",
+                    f"Delete this transcription from {stored_on}?\n\n"
+                    "Its recording there is deleted too. This cannot be undone.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if reply != QMessageBox.StandardButton.Yes:
+                    return
+            elif self._failed_recording or not self._audio_path:
+                reply = QMessageBox.question(
+                    self,
+                    "Delete Entry",
+                    (
+                        "Delete this entry from History? The audio will lose retry protection "
+                        "and may be removed by storage limits."
+                    ) if self._failed_recording else (
+                        "Delete this transcription from history?\n\nThis cannot be undone."
+                    ),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if reply != QMessageBox.StandardButton.Yes:
+                    return
+            else:
+                box = QMessageBox(self)
+                box.setIcon(QMessageBox.Icon.Warning)
+                box.setWindowTitle("Delete Entry")
+                box.setText("Delete this transcription from history?")
+                box.setInformativeText("This cannot be undone.")
+                box.setStandardButtons(
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+                )
+                box.setDefaultButton(QMessageBox.StandardButton.No)
+                delete_audio_box = QCheckBox("Permanently delete saved audio file too", box)
+                box.setCheckBox(delete_audio_box)
+                if box.exec() != QMessageBox.StandardButton.Yes:
+                    return
+                self.delete_audio_file = delete_audio_box.isChecked()
+
         self.delete_requested.emit(self.entry.id)
         self.accept()

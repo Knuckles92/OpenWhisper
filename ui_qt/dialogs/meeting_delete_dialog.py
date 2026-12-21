@@ -34,6 +34,10 @@ class MeetingDeleteDialog(QDialog):
         self.delete_recordings.setVisible(has_audio)
 
         self.dont_ask_again = QCheckBox("Don't ask me again", self)
+        self.dont_ask_again.setToolTip(
+            "Future deletes keep saved recordings without asking. "
+            "Turn this prompt back on in Settings → Meeting Mode → After the meeting."
+        )
         layout.addWidget(self.dont_ask_again)
 
         # Cancel, then the action on the right, as in the app's other dialogs;

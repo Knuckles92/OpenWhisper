@@ -22,7 +22,6 @@ from PyQt6.QtWidgets import (
     QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -34,6 +33,12 @@ from meeting.editor import EditorPage
 from meeting.export.transcript_txt import format_clock, speaker_name
 from meeting.state.patches import MAX_NAME_LEN, MAX_TEXT_LEN
 from services.storage.titles import normalize_title
+from ui_qt.widgets.buttons import (
+    Button,
+    compact_danger_button,
+    compact_primary_button,
+    neutral_button,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +46,10 @@ logger = logging.getLogger(__name__)
 class MeetingEditorDialog(QDialog):
     def __init__(self, parent, load, save):
         super().__init__(parent)
+        self.setObjectName("meetingEditorDialog")
         self.setWindowTitle("Edit meeting")
         self.setWindowModality(Qt.WindowModality.WindowModal)
-        self.resize(720, 510)
+        self.resize(740, 520)
         self._load = load
         self._save = save
         self._page: EditorPage | None = None
@@ -59,7 +65,10 @@ class MeetingEditorDialog(QDialog):
         self.finished.connect(self._dispose)
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(12)
         form = QFormLayout()
+        form.setSpacing(8)
         self.title_field = QLineEdit()
         self.title_field.textChanged.connect(self._update_save_button)
         form.addRow("&Meeting title", self.title_field)
@@ -71,33 +80,44 @@ class MeetingEditorDialog(QDialog):
         self._build_transcript_tab()
 
         self.status = QLabel()
+        self.status.setObjectName("infoLabel")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        self.save_button = buttons.addButton("Save changes", QDialogButtonBox.ButtonRole.ApplyRole)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
+        self.reload_button = neutral_button(Button("Reload"))
+        self.reload_button.clicked.connect(self._reload)
+        footer.addWidget(self.reload_button)
+        footer.addStretch()
+        self.close_button = neutral_button(Button("Close"))
+        self.close_button.clicked.connect(self.reject)
+        footer.addWidget(self.close_button)
+        self.save_button = compact_primary_button(Button("Save changes"))
         self.save_button.setDefault(True)
         self.save_button.clicked.connect(self._save_changes)
-        self.reload_button = buttons.addButton("Reload", QDialogButtonBox.ButtonRole.ResetRole)
-        self.reload_button.clicked.connect(self._reload)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        footer.addWidget(self.save_button)
+        layout.addLayout(footer)
         self._request_page([None], reset=True)
 
     def _build_notes_tab(self):
         tab = QWidget()
         layout = QVBoxLayout(tab)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
         self.notes = QListWidget()
         self.notes.setAccessibleName("Meeting notes")
         self.notes.currentItemChanged.connect(self._update_note_actions)
         self.notes.itemDoubleClicked.connect(self._edit_note)
         layout.addWidget(self.notes)
         row = QHBoxLayout()
-        add = QPushButton("Add note…")
+        row.setSpacing(8)
+        add = neutral_button(Button("Add note…"))
         add.clicked.connect(self._add_note)
-        self.edit_note = QPushButton("Edit note…")
+        self.edit_note = neutral_button(Button("Edit note…"))
         self.edit_note.clicked.connect(self._edit_note)
-        self.remove_note = QPushButton("Remove note")
+        self.remove_note = compact_danger_button(Button("Remove note"))
         self.remove_note.clicked.connect(self._remove_note)
         for button in (add, self.edit_note, self.remove_note):
             row.addWidget(button)
@@ -108,15 +128,18 @@ class MeetingEditorDialog(QDialog):
     def _build_speakers_tab(self):
         tab = QWidget()
         layout = QVBoxLayout(tab)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
         self.speakers = QListWidget()
         self.speakers.setAccessibleName("Meeting speakers")
         self.speakers.currentItemChanged.connect(self._update_speaker_actions)
         self.speakers.itemDoubleClicked.connect(self._rename_speaker)
         layout.addWidget(self.speakers)
         row = QHBoxLayout()
-        add = QPushButton("Add speaker…")
+        row.setSpacing(8)
+        add = neutral_button(Button("Add speaker…"))
         add.clicked.connect(self._add_speaker)
-        self.rename_speaker = QPushButton("Rename speaker…")
+        self.rename_speaker = neutral_button(Button("Rename speaker…"))
         self.rename_speaker.clicked.connect(self._rename_speaker)
         for button in (add, self.rename_speaker):
             row.addWidget(button)
@@ -127,6 +150,8 @@ class MeetingEditorDialog(QDialog):
     def _build_transcript_tab(self):
         tab = QWidget()
         layout = QVBoxLayout(tab)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
         self.transcript = QTableWidget(0, 3)
         self.transcript.setAccessibleName("Transcript segments")
         self.transcript.setHorizontalHeaderLabels(["Time", "Speaker", "Transcript"])
@@ -144,18 +169,20 @@ class MeetingEditorDialog(QDialog):
         self.transcript.itemDoubleClicked.connect(self._assign_speaker)
         layout.addWidget(self.transcript)
         actions = QHBoxLayout()
-        self.assign_button = QPushButton("Assign speaker…")
+        actions.setSpacing(8)
+        self.assign_button = neutral_button(Button("Assign speaker…"))
         self.assign_button.setToolTip("Select one or more rows, then choose who spoke them")
         self.assign_button.clicked.connect(self._assign_speaker)
         actions.addWidget(self.assign_button)
         actions.addStretch()
-        self.previous = QPushButton("Previous")
+        self.previous = neutral_button(Button("Previous"))
         self.previous.clicked.connect(lambda: self._request_page(self._cursors[:-1]))
-        self.next = QPushButton("Next")
+        self.next = neutral_button(Button("Next"))
         self.next.clicked.connect(
             lambda: self._request_page([*self._cursors, self._page.next_cursor])
         )
         self.page_number = QLabel()
+        self.page_number.setObjectName("infoLabel")
         actions.addWidget(self.previous)
         actions.addWidget(self.page_number)
         actions.addWidget(self.next)

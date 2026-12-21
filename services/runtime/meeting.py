@@ -416,6 +416,27 @@ class MeetingRuntime(QObject):
         except Exception:
             logger.debug("Could not persist seen call provider %s", provider_key, exc_info=True)
 
+    def _start_meeting_from_call(self) -> None:
+        """Start a detected-call meeting after running UI readiness checks when available."""
+        ui = getattr(getattr(self, "controller", None), "ui_controller", None)
+        checker = getattr(ui, "ensure_meeting_start_readiness", None)
+        if callable(checker):
+            try:
+                policy = checker()
+            except Exception as exc:
+                logger.error(f"Meeting start readiness failed: {exc}")
+                policy = None
+            if policy is None:
+                with self._lock:
+                    self._pending_call_app_id = None
+                    self._pending_call_app_label = None
+                    self._pending_call_title = ""
+                    self._pending_call_auto_started = False
+                return
+            self.start_meeting(system_audio_policy=policy)
+            return
+        self.start_meeting()
+
     def _on_call_auto_start_requested(self, candidate: Any) -> None:
         """Start Meeting Mode automatically for a detected call (Qt main thread)."""
         if self.is_claimed or self._state.active:
@@ -430,7 +451,7 @@ class MeetingRuntime(QObject):
             )
             self._pending_call_auto_started = True
         self.meeting_call_auto_started.emit(candidate)
-        self.start_meeting()
+        self._start_meeting_from_call()
 
     def _on_call_end_stop_requested(self, tracker: Any) -> None:
         """Stop Meeting Mode when the auto-stop grace countdown expires (Qt main thread)."""
@@ -457,7 +478,7 @@ class MeetingRuntime(QObject):
                 candidate.suggested_title() if hasattr(candidate, "suggested_title") else ""
             )
             self._pending_call_auto_started = False
-        self.start_meeting()
+        self._start_meeting_from_call()
 
     def dismiss_call_offer(self, offer_id: int) -> None:
         """User clicked 'Not now' on a detected-call offer."""
@@ -496,7 +517,7 @@ class MeetingRuntime(QObject):
                     candidate.suggested_title() if hasattr(candidate, "suggested_title") else ""
                 )
                 self._pending_call_auto_started = True
-            self.start_meeting()
+            self._start_meeting_from_call()
 
     def keep_recording_after_call_end(self) -> None:
         """User clicked 'Keep recording' during the call-ended grace countdown."""

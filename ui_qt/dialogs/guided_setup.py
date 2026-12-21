@@ -92,7 +92,6 @@ ROLE_LOCAL = "local"
 ROLE_CLIENT = "client"
 ROLE_HOST = "host"
 
-STEPS = ("Record", "Clean up", "Output")
 CLIENT_STEPS = (
     (CONNECT_HOST, "Connect"),
     (HOST_AI, "Host AI"),
@@ -102,6 +101,7 @@ CLIENT_STEPS = (
 HOST_STEPS = (
     (HOST_SETUP, "Host setup"),
     (RECORD, "Record"),
+    (CLEAN_UP, "Clean up"),
     (OUTPUT, "Output"),
 )
 LOCAL_STEPS = (
@@ -731,7 +731,7 @@ class GuidedSetupDialog(QDialog):
         )
         card = self._card(column)
         self.microphone = ElidingComboBox()
-        self.microphone.setObjectName("basicSettingsCombo")
+        self.microphone.setObjectName("homeCombo")
         self.microphone.setMinimumHeight(38)
         self.microphone.setMinimumWidth(200)
         self.microphone.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -757,7 +757,7 @@ class GuidedSetupDialog(QDialog):
         shortcut_row.addWidget(_button("Change", self._capture_shortcut))
         self.shortcut_detail = self._row(card, "Shortcut", "", holder)
         self.trigger = ElidingComboBox()
-        self.trigger.setObjectName("basicSettingsCombo")
+        self.trigger.setObjectName("homeCombo")
         self.trigger.setMinimumHeight(38)
         self.trigger.setMinimumWidth(200)
         self.trigger.addItem("Press to start and stop", RecordingTriggerMode.TOGGLE)
@@ -773,6 +773,10 @@ class GuidedSetupDialog(QDialog):
         self.speech_download_button = _button("Download", self._download_speech)
         self.speech_download_button.setAccessibleName("Download the speech model")
         speech_row.addWidget(self.speech_download_button)
+        self.speech_import_button = _button("Import…", self._import_existing_models, "guidedLink")
+        self.speech_import_button.setToolTip("Reuse speech models already downloaded on this computer")
+        self.speech_import_button.setVisible(not remote_invite.is_client_only_edition())
+        speech_row.addWidget(self.speech_import_button)
         self.speech_button = _button("Change", lambda: self._open(VOICE_MODEL), "guidedLink")
         speech_row.addWidget(self.speech_button)
         self.speech_summary = self._row(card, "Speech engine", "", holder)
@@ -795,7 +799,19 @@ class GuidedSetupDialog(QDialog):
         self.speech_multilingual_row.hide()
         card.addWidget(self.speech_multilingual_row)
         self._link_row(column, "More recording options", lambda: self._open(RECORDING))
+        self.switch_role_link = self._link_row(
+            column,
+            "Switch setup role (Remote engine / Host)",
+            lambda: self.show_page(WELCOME),
+        )
+        self.switch_role_link.setVisible(not remote_invite.is_client_only_edition())
         column.addStretch()
+
+    def _import_existing_models(self) -> None:
+        from ui_qt.dialogs.import_models_dialog import import_existing_models
+
+        if import_existing_models(self):
+            self._update_speech_status()
 
     def _clean_up_page(self):
         column, _, _ = self._page(
@@ -924,6 +940,13 @@ class GuidedSetupDialog(QDialog):
         card.addWidget(self.try_note)
         self.ready_access = self._link_row(card, "Enable Accessibility", self._setup_accessibility)
         self.ready_access.hide()
+        column.addWidget(
+            _label(
+                "Explore more anytime: Meeting Mode (mic + system audio notes), "
+                "Walkthroughs (screenshots + voice), recording sounds, and Personalize "
+                "(Dictionary, Snippets, Styles & Commands)."
+            )
+        )
         column.addWidget(
             _label("Change any of this later in Settings, or run setup again from File → Guided setup.")
         )

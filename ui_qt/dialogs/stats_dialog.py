@@ -298,7 +298,7 @@ def _host_service_text(service) -> tuple[str, str]:
 #: Where clicking a feature's row leads, for its tooltip and screen readers.
 _OPENS_TEXT = {
     "meetings": "Open Past Meetings",
-    "files": "Open History on the Upload File tab",
+    "files": "Open History for uploaded files",
     "walkthroughs": "Open your walkthroughs",
     "actions": "Open Actions in Settings",
     "commands": "Open Commands in Settings",

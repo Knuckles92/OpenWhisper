@@ -22,11 +22,14 @@ class NewStyleDialog(QDialog):
     Not ``style``: that would hide QWidget.style().
     """
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, initial_prompt: str = "", title: str = "New write-up style"):
         super().__init__(parent)
-        self.setWindowTitle("New style")
+        self.setObjectName("newStyleDialog")
+        self.setWindowTitle(title)
         self.setMinimumSize(480, 380)
         self.resize(540, 420)
+        self._initial_prompt = initial_prompt
+        self._heading_text = title
         self.saved: WriteUpStyle | None = None
         self._build()
 
@@ -35,7 +38,7 @@ class NewStyleDialog(QDialog):
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
 
-        title = QLabel("New write-up style")
+        title = QLabel(self._heading_text)
         title.setObjectName("headerLabel")
         apply_scaled_font(title, 14, QFont.Weight.DemiBold)
         layout.addWidget(title)
@@ -56,6 +59,8 @@ class NewStyleDialog(QDialog):
         self.prompt_edit.setAccessibleName("Style prompt")
         self.prompt_edit.setPlaceholderText("Say what you want, such as \"a short checklist "
                                             "for a new teammate, one screenshot per step\".")
+        if self._initial_prompt:
+            self.prompt_edit.setPlainText(self._initial_prompt)
         self.prompt_edit.setTabChangesFocus(True)
         # The Walkthrough tab's field look; the theme has none for a bare QPlainTextEdit.
         self.prompt_edit.setStyleSheet(

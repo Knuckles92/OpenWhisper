@@ -132,7 +132,7 @@ def test_the_card_menu_undoes_and_redoes_the_ai_edit():
     card = _card(history.history_manager.get_entry_by_id(entry.id))
     card.version_requested.connect(sidebar._on_version_requested)
     actions = _menu(card)
-    assert {"Copy", "Copy Raw", "Undo AI edit"} <= set(actions)
+    assert {"Copy", "Copy Original", "Undo AI edit"} <= set(actions)
     assert "Use AI version" not in actions
 
     actions["Undo AI edit"].trigger()

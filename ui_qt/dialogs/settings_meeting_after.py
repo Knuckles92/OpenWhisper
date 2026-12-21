@@ -50,11 +50,13 @@ CONTROLS = (
     "meeting_report_views_title",
     "meeting_report_views_info",
     "meeting_report_views_hint",
+    "meeting_confirm_delete_tile",
+    "meeting_confirm_delete_check",
 )
 
 
 class MeetingAfterSection(QObject):
-    """Builds the After End page and keeps at least one report view on.
+    """Builds the After the meeting page and keeps at least one report view on.
 
     The dialog hands in how to save one setting or several at once, the
     binder its plain switches load through, whether it is loading saved
@@ -94,8 +96,8 @@ class MeetingAfterSection(QObject):
     def build(self, layout: QVBoxLayout, tile_group: Callable) -> None:
         self.meeting_end_redecode_tile = SettingTile(
             "Re-transcribe the full recording",
-            "After End, recut the continuous session audio on longer quiet "
-            "gaps and run Whisper again. Live capture is unchanged.",
+            "After a meeting ends, recut the continuous session audio on longer quiet "
+            "gaps and re-transcribe with your meeting speech engine. Live capture is unchanged.",
             design_icon("microphone-blue.svg"),
         )
         self.meeting_end_redecode_check = self.meeting_end_redecode_tile.checkbox
@@ -155,7 +157,7 @@ class MeetingAfterSection(QObject):
 
         tile_group(
             layout,
-            "After End",
+            "After the meeting",
             [
                 self.meeting_end_redecode_tile,
                 self.meeting_end_polish_tile,
@@ -208,8 +210,8 @@ class MeetingAfterSection(QObject):
                     self.meeting_report_signal_tile,
                 ],
                 intro=(
-                    "Each enabled view is generated at End. At least one view "
-                    "stays on."
+                    "Each enabled view is generated when the meeting ends (Editorial "
+                    "and Handoff are also derived in the browser). At least one view stays on."
                 ),
             )
         )
@@ -219,6 +221,25 @@ class MeetingAfterSection(QObject):
         )
         self.meeting_report_views_hint.hide()
         layout.addWidget(self.meeting_report_views_hint)
+
+        self.meeting_confirm_delete_tile = SettingTile(
+            "Ask before deleting a meeting",
+            "Confirm before removing a past meeting and ask whether to also "
+            "delete its saved audio recordings.",
+            design_icon("shield-slate.svg"),
+        )
+        self.meeting_confirm_delete_check = self.meeting_confirm_delete_tile.checkbox
+        self._bindings.checkbox(
+            self.meeting_confirm_delete_check,
+            SettingsKey.CONFIRM_MEETING_DELETE,
+            lambda settings: SettingsKey.CONFIRM_MEETING_DELETE.read(settings),
+        )
+        tile_group(
+            layout,
+            "Past meetings",
+            [self.meeting_confirm_delete_tile],
+            columns=1,
+        )
 
     def load(self, settings: dict) -> None:
         review_on = (

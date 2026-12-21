@@ -11,7 +11,7 @@ from queue import Empty, SimpleQueue
 
 from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import QDialog, QLabel, QProgressBar, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QProgressBar, QVBoxLayout, QWidget
 
 from meeting.interfaces import CHANNEL_MIC
 from meeting.platform import (
@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 class MeetingSetupDialog(QDialog):
     def __init__(self, parent=None, *, starting: bool = False):
         super().__init__(parent)
+        self.setObjectName("meetingSetupDialog")
         self.setWindowTitle("Set up Meeting Mode")
         self.setMinimumWidth(420)
         self._starting = starting
@@ -108,18 +109,19 @@ class MeetingSetupDialog(QDialog):
         self.repair_audio_button.hide()
         layout.addWidget(self.repair_audio_button)
 
-        # Stack actions so enlarged fonts and the microphone-only action fit
-        # without squeezing button labels in a narrow dialog.
-        footer = QVBoxLayout()
+        self.start_hint = self._label("")
+        layout.addWidget(self.start_hint)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(8)
         cancel = Button("Back" if starting else "Close")
         cancel.clicked.connect(self.reject)
         footer.addWidget(cancel)
+        footer.addStretch()
         self.skip_button = Button("Start anyway")
         self.skip_button.hide()
         self.skip_button.clicked.connect(self.accept)
         footer.addWidget(self.skip_button)
-        self.start_hint = self._label("")
-        footer.addWidget(self.start_hint)
         self.finish_button = SuccessButton("Start Meeting" if starting else "Done")
         self.finish_button.clicked.connect(self._finish)
         footer.addWidget(self.finish_button)

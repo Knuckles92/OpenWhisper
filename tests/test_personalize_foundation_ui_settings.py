@@ -357,7 +357,7 @@ class TestHomePersonalize:
 
         link = next(
             button for button in page.findChildren(QPushButton, "homeLink")
-            if button.text().startswith("Dictionary, snippets")
+            if button.text().startswith("Dictionary, rules")
         )
         link.click()
         assert dialog.rail.current_key() == DICTIONARY

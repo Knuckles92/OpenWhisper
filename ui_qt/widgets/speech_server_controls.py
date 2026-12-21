@@ -96,7 +96,6 @@ class SpeechServerControls(QWidget):
             "Style", self.style_combo,
             "How the model writes what it hears. Verbatim keeps every word as "
             "spoken. Clean leaves out filler words and repeated words.",
-            [("Open Settings → App → API keys", "api_keys")], self.help_requested.emit,
         )
         row.addWidget(self.server_field, stretch=1)
         row.addWidget(self.model_field, stretch=1)

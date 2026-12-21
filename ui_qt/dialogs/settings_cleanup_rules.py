@@ -308,7 +308,7 @@ class CleanupRulesSection(QObject):
 
         self.cleanup_rules_empty = EmptyState(
             "No rules yet",
-            "Add your first instruction above to start building a personal cleanup profile.",
+            "Add your first instruction above to start building your learned rules.",
         )
         self.cleanup_rules_library_tile.add_body(self.cleanup_rules_empty)
 

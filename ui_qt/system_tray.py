@@ -144,7 +144,9 @@ class SystemTrayManager(QSystemTrayIcon):
         self.update_action.setMenuRole(QAction.MenuRole.NoRole)
         self.update_action.triggered.connect(self.update_requested)
         self.update_action.setVisible(False)
-        self.exit_action = self.command_menu.addAction("Exit")
+        self.exit_action = self.command_menu.addAction(
+            "Quit" if sys.platform == "darwin" else "Exit"
+        )
         self.exit_action.setMenuRole(QAction.MenuRole.NoRole)
         self.exit_action.triggered.connect(self._on_exit)
 

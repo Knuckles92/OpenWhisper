@@ -128,7 +128,7 @@ def is_english_only_engine(settings: Mapping) -> bool:
 
 def multilingual_engine_options() -> tuple[tuple[str, str, str], ...]:
     """Multilingual local engines available on this platform: ``(backend, label, detail)``."""
-    from config import config
+    from config import config, parakeet_mlx_supported
 
     available = {
         config.MODEL_VALUE_MAP[display]
@@ -136,6 +136,12 @@ def multilingual_engine_options() -> tuple[tuple[str, str, str], ...]:
         if display in config.MODEL_VALUE_MAP
     }
     options: list[tuple[str, str, str]] = []
+    if parakeet_mlx_supported() and "parakeet_mlx" in available:
+        options.append((
+            "parakeet_mlx",
+            "Parakeet MLX (recommended)",
+            "25 European languages \u00b7 Apple GPU (MLX)",
+        ))
     if "parakeet" in available:
         options.append((
             "parakeet",

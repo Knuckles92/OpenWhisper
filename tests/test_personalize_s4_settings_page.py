@@ -234,7 +234,12 @@ class TestRecognitionAndLearning:
         assert dialog.dictionary_steer_tile.description_label.text() == page_module._STEER_OFF_LINE
         assert dialog.dictionary_steer_tile.property("checked") is False
 
-    def test_learning_waits_for_text_reading(self, make_dialog):
+    def test_learning_waits_for_text_reading(self, make_dialog, monkeypatch):
+        from services import focus_context
+        from ui_qt.dialogs import settings_styles
+
+        monkeypatch.setattr(focus_context, "text_reading_supported", lambda: True)
+        monkeypatch.setattr(settings_styles, "text_reading_supported", lambda: True)
         dialog, store = make_dialog()
         open_page(dialog)
         assert dialog.dictionary_learn_tile.isHidden()
@@ -253,6 +258,19 @@ class TestRecognitionAndLearning:
             assert store.load_all_settings()[SettingsKey.DICTIONARY_LEARN_ENABLED] is False
         finally:
             dialog.close()
+
+    def test_learning_gate_explains_when_text_reading_is_unsupported(self, make_dialog, monkeypatch):
+        from services import focus_context
+        from ui_qt.dialogs import settings_styles
+
+        monkeypatch.setattr(focus_context, "text_reading_supported", lambda: False)
+        monkeypatch.setattr(settings_styles, "text_reading_supported", lambda: False)
+        dialog, _store = make_dialog({SettingsKey.APP_CONTEXT_READ_TEXT: True})
+        open_page(dialog)
+        assert dialog.dictionary_learn_tile.isHidden()
+        assert not dialog.dictionary_learn_gate_tile.isHidden()
+        assert "Windows" in dialog.dictionary_learn_gate_tile.description_label.text()
+        assert dialog.findChild(QPushButton, "dictionaryLearnTurnOnButton").isHidden()
 
     def test_loading_never_writes(self, make_dialog):
         dialog, store = make_dialog({SettingsKey.DICTIONARY_STEER_RECOGNITION: False})

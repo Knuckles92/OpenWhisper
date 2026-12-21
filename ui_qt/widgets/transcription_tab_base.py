@@ -89,12 +89,6 @@ _REMOTE_MODEL_HELP = (
     "The model the paired computer transcribes with. Choosing another switches that computer to it, "
     "as if it were chosen there. Only models already downloaded there are listed."
 )
-_BACKEND_HELP = (
-    "Choose which speech recognition engine turns your audio into text. "
-    "Local engines process audio on this computer after download. "
-    "API sends audio to OpenAI, Groq, Google Gemini, AssemblyAI, Cohere, or a speech server you run. "
-    "This choice determines the available models."
-)
 
 
 class TranscriptPane(QFrame):
@@ -460,8 +454,10 @@ class TranscriptionTabBase(QWidget):
         switch_layout.setSpacing(2)
 
         self._version_group = QButtonGroup(self)
-        self.fixed_btn = QPushButton("Fixed")
-        self.raw_btn = QPushButton("Raw")
+        self.fixed_btn = QPushButton("AI")
+        self.fixed_btn.setToolTip("The text after AI cleanup")
+        self.raw_btn = QPushButton("Original")
+        self.raw_btn.setToolTip("What you said, before AI cleanup")
         for btn in (self.fixed_btn, self.raw_btn):
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)

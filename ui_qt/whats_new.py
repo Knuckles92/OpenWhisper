@@ -31,11 +31,12 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-20",
+    updated="2026-12-21",
     text=(
-        "Recording sounds now play when you start, stop, or cancel dictation. "
-        "They’re on by default, stay silent during meetings, and can be turned "
-        "off in Settings → Dictation → Recording."
+        "History entries now open in the full reading window with Markdown "
+        "support, Guided Setup lets you switch between Local, Remote engine, "
+        "and Host roles, and Settings search, labels, and Meeting dialogs have "
+        "been refreshed across the app."
     ),
 )
 

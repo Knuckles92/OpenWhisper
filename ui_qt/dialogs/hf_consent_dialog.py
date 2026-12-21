@@ -279,10 +279,16 @@ class HuggingFaceConsentDialog(QDialog):
                 "and restart to allow downloads."
             )
         elif self.policy == HuggingFaceAccessPolicy.NEVER:
+            hosts = getattr(details, "download_hosts", ()) if details is not None else ()
+            host_label = (
+                "Hugging Face"
+                if not hosts or hosts == ("huggingface.co",)
+                else ", ".join(hosts)
+            )
             lines.append(
-                'Your settings are set to "Never connect" to Hugging Face. '
+                f'Your settings are set to "Never connect" for model downloads ({host_label}). '
                 "You can allow this one download, or change the policy in "
-                "Settings."
+                "Settings → Models & storage → Models & engines."
             )
 
         return "\n\n".join(lines)
