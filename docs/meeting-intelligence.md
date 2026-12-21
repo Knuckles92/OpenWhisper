@@ -26,6 +26,9 @@ Text sent to a server on `localhost` or `127.0.0.1` stays on this computer. A se
 
 For dictation cleanup, enable **Settings → AI cleanup**, teach spelling and style with **Learned rules**, and use [Profiles](cleanup-profiles.md) for reusable formats.
 
+- **Defaults:** Cleanup is off by default, and fresh text-model assignments default to OpenRouter Free. The first time you enable cleanup with no model chosen, OpenWhisper offers a signed-in Claude Code or Codex found on this computer once (used only if you accept).
+- **OpenAI cleanup:** The suggested model is `gpt-6-luna`. Saved OpenAI cleanup assignments using the old `gpt-4o-mini` default resolve to `gpt-6-luna`; other models, providers, and saved meeting assignments are kept. Setting **Thinking level** to **Off** explicitly sends `reasoning.effort: none` through the Responses API.
+
 ## Meeting engines
 
 In **Settings → Meeting Mode → Intelligence**, choose **Pi** (the default), an installed **Claude Code**, **Codex**, or **OpenCode** agent, the packaged **OpenCode SDK**, or **External MCP agent (connect via MCP)** under **Agent core**. The Agent core tile shows **OpenCode SDK** or **External MCP** when selected. Pi uses your selected text endpoint and API key. Install Pi or OpenCode SDK from **Downloads → Components** when available on your platform. OpenWhisper detects installed agents and their sign-in status; you can select a model or keep the agent's default. Agent passes use that agent's sign-in, providers, and models and count toward its account or API usage. Installed agents use a slower live cadence. OpenWhisper does not install, update, or sign into them for you.

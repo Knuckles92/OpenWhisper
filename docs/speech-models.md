@@ -98,3 +98,24 @@ Google Gemini and Astra receive audio only after you stop recording or start a f
 - Audio sent to a server on `localhost` or `127.0.0.1` stays on this computer; anything else is uploaded to that host. The Server field and **Settings → App → API keys** name the destination and which key goes where.
 
 Meeting speaker identification is separate: on-device labels (WeSpeaker) are the default, and the optional cloud pass always uses OpenAI's diarization model with the OpenAI key, whichever server dictation uses.
+
+## Custom models
+
+### Custom Whisper models
+
+Choose **Add custom models…** in **Settings → Models & storage → Models & engines**, **Dictation → Voice model**, or **Meeting Mode → Voice & speakers**:
+
+- **Local files:** Choose a model folder or a parent folder containing several models. OpenWhisper lists complete model folders for you to select.
+- **Hugging Face:** Enter an `owner/model` repository and, optionally, a subfolder such as `ct2_int8_float16`. **Find on Hugging Face** lists compatible model folders without downloading weights. You can also discover models already in the local Hugging Face cache.
+- **Format:** CTranslate2 Whisper folders with `model.bin`, a valid `config.json`, and `tokenizer.json`. Convert original PyTorch weights before use.
+- **Storage:** Downloads follow your Hugging Face policy; cached models load offline. Removing a custom entry keeps its source files.
+
+Click **Add selected**, then choose the model in **Voice model** or **Voice & speakers** to load it.
+
+### Custom models for other engines
+
+Choose **Add custom… → Local speech model (GGUF / ORT / Safetensors)…** in **Settings → Models & storage → Models & engines** to use your own model file with Parakeet, Nemotron Streaming, Parakeet Unified, Cohere Transcribe, Qwen3-ASR, Moonshine, or Parakeet MLX. **Runtime format** lists formats that have a runtime on this computer. Then select the model in **Voice model** or **Voice & speakers**.
+
+- **Format:** Use the same format as the engine's built-in models. Parakeet, Nemotron, Parakeet Unified, and Cohere Transcribe load a `.gguf` file, as does Qwen3-ASR on Windows and Linux. On macOS, Qwen3-ASR loads a Safetensors model folder, Moonshine loads a folder of `.ort` files (choose Small or Medium), and Parakeet MLX loads a folder with `config.json` and Safetensors weights. OpenWhisper checks the format when adding; a model the engine can't run fails on load with the engine's message.
+- **Storage:** The model runs in place without copying or downloading. Removing it keeps its files; if you move the file, add it again.
+- **Paired computers:** A host never offers its custom models to paired computers, and a paired computer cannot switch the host to one.
