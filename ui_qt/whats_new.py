@@ -31,11 +31,11 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-19",
+    updated="2026-12-20",
     text=(
-        "Quick Record now works during meetings and keeps your dictation out of the "
-        "meeting recording by default. Mute yourself in the call app if other "
-        "participants shouldn’t hear you."
+        "Recording sounds now play when you start, stop, or cancel dictation. "
+        "They’re on by default, stay silent during meetings, and can be turned "
+        "off in Settings → Dictation → Recording."
     ),
 )
 

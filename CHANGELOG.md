@@ -7,9 +7,16 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.18] - 2026-12-20
+
 ### Added
 
 - **Recording sounds** play when you start, stop, or cancel dictation. They're on by default and stay silent during meetings. Turn them off in **Settings → Dictation → Recording → Recording sounds**.
+
+### Fixed
+
+- **Walkthroughs restore the main window when finished.** When **Minimize to tray** hides OpenWhisper at the start of a walkthrough, finishing or canceling brings the window back without stealing focus from your destination app. If the window was already in the tray or minimized, it stays there.
+- **Rapid Instant walkthrough captures no longer crash.** Fixed a Qt cleanup race when snapping screenshots in quick succession.
 
 ## [2.9.17] - 2026-12-19
 
