@@ -418,9 +418,19 @@ class LocalEngineControls(QWidget):
             from services.local_asr.catalog import model_supported_here
             self.model_combo.clear()
             if backend in BACKENDS:
-                for key, model in MODELS.items():
-                    if model.backend == backend and (model_supported_here(key) or key == active_model):
-                        self.model_combo.addItem(model.label, key)
+                backend_models = [
+                    (key, model) for key, model in MODELS.items() if model.backend == backend
+                ]
+                supported_models = [
+                    (key, model) for key, model in backend_models if model_supported_here(key)
+                ]
+                choices = supported_models or backend_models
+                if active_model and all(key != active_model for key, _ in choices):
+                    active_obj = MODELS.get(active_model)
+                    if active_obj is not None and active_obj.backend == backend:
+                        choices = [*choices, (active_model, active_obj)]
+                for key, model in choices:
+                    self.model_combo.addItem(model.label, key)
                 self.model_combo.setCurrentIndex(self.model_combo.findData(active_model))
             else:
                 from services.speech.whisper_sources import custom_models

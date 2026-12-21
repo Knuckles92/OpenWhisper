@@ -3336,7 +3336,7 @@ class UIController(QObject):
         open_logs_directory()
 
     def show_about_dialog(self):
-        from services.settings import SettingsKey, settings_manager
+        from services.settings import settings_manager
         from ui_qt.widgets.hotkey_bindings import hotkey_display_name
 
         channel = channel_label(detect_channel())
@@ -3361,10 +3361,15 @@ class UIController(QObject):
             f"<p>Update status: {status_line}</p>" if status_line else ""
         )
         try:
-            snap = settings_manager.load_all_settings()
-            record_key = hotkey_display_name(SettingsKey.HOTKEY.read(snap))
+            hotkeys = {
+                **config.DEFAULT_HOTKEYS,
+                **settings_manager.load_hotkey_settings(),
+            }
+            record_key = hotkey_display_name(
+                hotkeys.get("record_toggle", config.DEFAULT_HOTKEYS["record_toggle"])
+            )
         except Exception:
-            record_key = hotkey_display_name(config.DEFAULT_HOTKEY)
+            record_key = hotkey_display_name(config.DEFAULT_HOTKEYS["record_toggle"])
         QMessageBox.about(
             self.main_window,
             "About OpenWhisper",
