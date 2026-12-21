@@ -83,7 +83,7 @@ function eventDescription(event: AuditEvent): string {
 }
 
 function actorLabel(event: AuditEvent): string {
-  if (event.actor_type === 'agent') return 'Pi';
+  if (event.actor_type === 'agent') return 'Agent';
   if (event.actor_type === 'system') return 'System';
   if (event.actor_type === 'host') return 'Host';
   return 'Participant';
@@ -319,7 +319,7 @@ export default function ActivityPane({
   }
 
   return (
-    <section className={`agent-activity no-print ${expanded ? 'expanded' : 'collapsed'}`} aria-label="Pi agent activity">
+    <section className={`agent-activity no-print ${expanded ? 'expanded' : 'collapsed'}`} aria-label="Agent activity">
       <div className="agent-activity-summary">
         <button
           type="button"
@@ -330,7 +330,7 @@ export default function ActivityPane({
           <span className={`agent-status-dot ${statusTone}`} aria-hidden="true" />
           <span className="agent-activity-copy">
             <span className="agent-activity-title">
-              Pi activity
+              Agent activity
               <span className="agent-activity-count">
                 {agentEvents.length ? `${agentEvents.length} recent` : 'No updates yet'}
               </span>
@@ -352,8 +352,8 @@ export default function ActivityPane({
         <button
           type="button"
           className="agent-activity-hide"
-          aria-label="Hide Pi activity"
-          title="Hide Pi activity"
+          aria-label="Hide agent activity"
+          title="Hide agent activity"
           onClick={onHide}
         >
           ×
@@ -416,7 +416,7 @@ export default function ActivityPane({
                 className={!showAll ? 'selected' : ''}
                 onClick={() => setShowAll(false)}
               >
-                Pi only
+                Agent only
               </button>
               <button
                 type="button"
@@ -435,8 +435,8 @@ export default function ActivityPane({
           {visibleEvents.length === 0 ? (
             <p className="agent-activity-empty">
               {cloudEnabled
-                ? 'Pi has not changed the meeting insights yet.'
-                : 'Turn on AI insights when you want Pi to follow the conversation.'}
+                ? 'The agent has not changed the meeting insights yet.'
+                : 'Turn on AI notes when you want an agent to follow the conversation.'}
             </p>
           ) : (
             <ol className="activity-list">

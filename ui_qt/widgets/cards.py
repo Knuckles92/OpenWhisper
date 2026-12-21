@@ -23,17 +23,6 @@ class Card(QWidget):
         self.setMinimumHeight(100)
 
 
-class ControlPanel(QWidget):
-    """Control panel with buttons and controls."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setObjectName("controlPanel")
-        self.layout = QHBoxLayout(self)
-        self.layout.setContentsMargins(16, 16, 16, 16)
-        self.layout.setSpacing(12)
-
-
 class HeaderCard(Card):
     """Card with a header section.
 

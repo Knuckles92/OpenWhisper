@@ -22,8 +22,6 @@ def backend_picker_label(display_name: str) -> str:
     if parakeet_mlx_supported():
         if display_name == "Parakeet MLX":
             return "Parakeet MLX (recommended)"
-        if display_name == "Parakeet":
-            return "Parakeet (CPU)"
     return display_name
 
 
@@ -31,7 +29,9 @@ def backend_picker_tooltip(display_name: str) -> str:
     if parakeet_mlx_supported():
         if display_name == "Parakeet MLX":
             return MLX_RECOMMENDATION
-        if display_name in ("Parakeet", "Local Whisper", "Whisper"):
+        if display_name == "Parakeet":
+            return "Uses Apple GPU (Metal) when the Metal runtime is installed, or CPU. " + MLX_RECOMMENDATION
+        if display_name in ("Local Whisper", "Whisper"):
             return "Runs on the CPU on this Mac. " + MLX_RECOMMENDATION
     return display_name
 
@@ -45,8 +45,6 @@ def speech_model_picker_label(model_name: str) -> str:
     if parakeet_mlx_supported():
         if model.backend == "parakeet_mlx":
             label += " — recommended"
-        elif model.backend == "parakeet":
-            label += " (CPU)"
     return label
 
 

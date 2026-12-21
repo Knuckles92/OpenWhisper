@@ -75,7 +75,7 @@ class CleanupRuleDialog(QDialog):
         heading.addWidget(title)
 
         subtitle = QLabel(
-            "This instruction becomes part of your personal cleanup profile."
+            "This instruction is added to your learned rules for AI cleanup."
         )
         subtitle.setObjectName("cleanupRuleDialogSubtitle")
         subtitle.setWordWrap(True)

@@ -386,15 +386,7 @@ def test_client_only_settings_hides_host_tab_and_local_model_panels(isolated_ui,
     assert dlg.models.engine_inventory_row.isHidden()
     assert "Get Full OpenWhisper" in dlg.models.client_full_edition_link.text()
 
-    # 3. Runtime page hides local Whisper device/quantization and shows Powered-by-Host card.
-    from PyQt6.QtWidgets import QVBoxLayout, QWidget
-
-    rt_holder = QWidget()
-    dlg.models.build_runtime_page(QVBoxLayout(rt_holder))
-    assert not dlg.models.runtime_client_card.isHidden()
-    assert dlg.models.runtime_local_section.isHidden()
-
-    # 4. Downloads page hides local pane & target bar, shows host pane + Powered-by-Host banner.
+    # 3. Downloads page hides local pane & target bar, shows host pane + Powered-by-Host banner.
     dlg.select_destination(DOWNLOADS)
     assert dlg.downloads.target_bar.isHidden()
     assert dlg.downloads.local_pane.isHidden()

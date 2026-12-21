@@ -45,6 +45,7 @@ class MeetingAgentSetupDialog(QDialog):
         meeting_id: str | None = None,
     ):
         super().__init__(parent)
+        self.setObjectName("meetingAgentSetupDialog")
         self.setWindowTitle("Copy meeting agent prompt")
         self.setMinimumWidth(420)
         self._started_here = False
@@ -132,7 +133,9 @@ class MeetingAgentSetupDialog(QDialog):
                 )
             except Exception:
                 logger.warning("Could not start MCP for meeting agent prompt", exc_info=True)
-                self._retry("Could not start MCP. Check the connection in Settings → API & MCP.")
+                self._retry(
+                    "Could not start MCP. Check the connection in Settings → Automate → API & MCP."
+                )
                 return
             self._started_here = not SettingsKey.MCP_ENABLED.read(saved)
         self.copy_button.setEnabled(False)
@@ -160,7 +163,8 @@ class MeetingAgentSetupDialog(QDialog):
             token = runtime.token()
             if not url or not token:
                 self._retry(
-                    "The agent address or access token is unavailable. Check Settings → API & MCP."
+                    "The agent address or access token is unavailable. "
+                    "Check Settings → Automate → API & MCP."
                 )
                 return
 

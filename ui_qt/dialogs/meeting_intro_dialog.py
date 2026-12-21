@@ -30,15 +30,15 @@ from ui_qt.widgets.buttons import compact_primary_button, neutral_button
 logger = logging.getLogger(__name__)
 
 _FEATURES: Final[tuple[str, ...]] = (
-    "Live transcript and a shareable browser dashboard",
-    "Optional AI insights: topics, decisions, action items",
+    "Live transcript and notes in the app, plus an optional shareable browser dashboard",
+    "Optional AI insights: topics, decisions, action items, or your own MCP agent",
     "Speaker labels, playback, and export",
     "Past meetings stay in the sidebar",
 )
 
 _SETTINGS: Final[tuple[str, ...]] = (
-    "Settings → Meeting Mode — voice model, language, and speakers",
-    "Settings → Meeting Mode — intelligence, recall, dashboard, and after-meeting steps",
+    "Settings → Meeting Mode → Voice & speakers, Intelligence, and Fast judgments",
+    "Settings → Meeting Mode → Call detection, After the meeting, and Dashboard",
 )
 
 
@@ -54,7 +54,7 @@ class MeetingModeIntroDialog(QDialog):
         self.setWindowTitle("Meeting Mode (Beta)")
         self.setAccessibleName("Welcome to Meeting Mode")
         self.setAccessibleDescription(
-            "Overview of meeting capture, the browser dashboard, and Meeting settings."
+            "Overview of meeting capture, live notes, and Meeting settings."
         )
         self.setMinimumWidth(460)
         self.setMaximumWidth(520)
@@ -74,7 +74,7 @@ class MeetingModeIntroDialog(QDialog):
 
         lead = QLabel(
             "Record a meeting — your mic and the other side — and follow "
-            "a live transcript in the browser.\n\n"
+            "the live transcript right in OpenWhisper or optionally share it in your browser.\n\n"
             "Meeting Mode is in beta. Transcripts and insights may be inaccurate."
         )
         lead.setObjectName("meetingIntroLead")

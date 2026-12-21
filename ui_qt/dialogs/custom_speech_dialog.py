@@ -243,7 +243,7 @@ class CustomSpeechModelDialog(QDialog):
         )
         self.path_title_label.setText(f"Model {what}")
         self.path_edit.setPlaceholderText(
-            "…\\model.gguf" if self._format.gguf else "Folder holding the model's files"
+            "path/to/model.gguf" if self._format.gguf else "Folder holding the model's files"
         )
         is_moonshine = self.backend == "moonshine"
         self.arch_label.setVisible(is_moonshine)

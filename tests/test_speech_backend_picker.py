@@ -28,7 +28,9 @@ def test_engine_picker_orders_names_and_recommends_only_supported_macs(monkeypat
     ]
     assert [combo.itemData(i) for i in range(combo.count())] == expected
     cpu = combo.findData("parakeet")
-    assert combo.itemText(cpu) == ("Parakeet (CPU)" if supported else "Parakeet")
+    assert combo.itemText(cpu) == "Parakeet"
+    if supported:
+        assert "Metal" in combo.itemData(cpu, Qt.ItemDataRole.ToolTipRole)
     mlx = combo.findData("parakeet_mlx")
     if supported:
         assert mlx >= 0
@@ -56,7 +58,7 @@ def test_annotated_selection_emits_canonical_name_and_syncs_silently(monkeypatch
     assert tab.model_combo.currentText() == "Parakeet MLX (recommended)"
     assert tab.local_engine.model_combo.currentData() == "parakeet-v3-mlx"
     tab.set_model_selection("parakeet")
-    assert tab.model_combo.currentText() == "Parakeet (CPU)"
+    assert tab.model_combo.currentText() == "Parakeet"
     assert tab.current_backend() == "Parakeet"
     assert changes == ["Parakeet MLX"]
 

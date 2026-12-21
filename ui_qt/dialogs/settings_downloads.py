@@ -1934,7 +1934,7 @@ class DownloadsPage(_ModelBrowserPane):
         elif backend_id == "moonshine":
             choices = ["cpu"]
             current_device = "cpu"
-        elif backend_id == "parakeet_mlx":
+        elif backend_id == "parakeet_mlx" or sys.platform == "darwin":
             choices = ["auto", "cpu"]
             current_device = selected_device(backend_id, settings)
         else:
@@ -3267,15 +3267,18 @@ class DownloadsPage(_ModelBrowserPane):
                 row._set_badge(f"{gone} unavailable", "idle")
 
     def _show_cache_totals(self, seen_repos: Dict[str, CachedModelInfo]) -> None:
+        from config import local_app_dir
+
         total_bytes = sum(info.size_bytes for info in seen_repos.values())
+        hf_dir = get_hf_cache_dir()
+        speech_dir = str(Path(local_app_dir()) / "speech-models")
+        folders = f"{hf_dir} · {speech_dir}" if speech_dir != str(hf_dir) else str(hf_dir)
         if self._cache_inventory_loading:
-            self.stats_label.setText(
-                f"Checking downloaded models… · {get_hf_cache_dir()}"
-            )
+            self.stats_label.setText(f"Checking downloaded models… · {folders}")
         else:
             self.stats_label.setText(
                 f"{len(seen_repos)} of {len(self.rows)} speech models · "
-                f"{format_size_bytes(total_bytes)} used · {get_hf_cache_dir()}"
+                f"{format_size_bytes(total_bytes)} used · {folders}"
             )
 
     # ---- summaries read by Settings (rail, Overview) ----

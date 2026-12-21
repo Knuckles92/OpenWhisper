@@ -2260,17 +2260,6 @@ QWidget#quickRecordContent QTextEdit#transcriptText[headed="true"]:focus {
     padding: 6px 48px 16px 16px;
 }
 
-/* Room for the reading-window button in the pane's top-right corner. */
-QWidget#uploadFileContent QTextEdit#transcriptText,
-QWidget#uploadFileContent QTextEdit#transcriptText:focus {
-    padding: 16px 44px 16px 16px;
-}
-
-QWidget#uploadFileContent QTextEdit#transcriptText[headed="true"],
-QWidget#uploadFileContent QTextEdit#transcriptText[headed="true"]:focus {
-    padding: 6px 44px 16px 16px;
-}
-
 QFrame#transcriptSwitch {
     background-color: @bg;
     border: 1px solid @border;
@@ -4288,6 +4277,11 @@ QDialog#meetingSystemAudioDialog QPushButton:focus,
 QDialog#meetingLinuxAudioDialog QPushButton:focus,
 QDialog#meetingRecoveryDialog QPushButton:focus,
 QDialog#meetingDeleteDialog QPushButton:focus,
+QDialog#meetingEditorDialog QPushButton:focus,
+QDialog#meetingScreenshotsDialog QPushButton:focus,
+QDialog#meetingSetupDialog QPushButton:focus,
+QDialog#meetingAgentSetupDialog QPushButton:focus,
+QDialog#newStyleDialog QPushButton:focus,
 QDialog#textEndpointDialog QPushButton:focus,
 QDialog#accessibilityDialog QPushButton:focus,
 QDialog#guidedSetupDialog QPushButton[tone]:focus {
@@ -5584,10 +5578,7 @@ QFrame#homeDivider {
     border: none;
 }
 
-/* basicSettingsCombo: guided setup's microphone, named for the retired
-   Basic view; drop it once guided_setup.py uses homeCombo. */
-QComboBox#homeCombo,
-QComboBox#basicSettingsCombo {
+QComboBox#homeCombo {
     background-color: @slate-field;
     color: @slate-text;
     border: 1px solid @slate-border-strong;
@@ -5596,8 +5587,7 @@ QComboBox#basicSettingsCombo {
     font-size: 13px;
 }
 
-QComboBox#homeCombo:focus,
-QComboBox#basicSettingsCombo:focus {
+QComboBox#homeCombo:focus {
     border-color: @accent;
 }
 

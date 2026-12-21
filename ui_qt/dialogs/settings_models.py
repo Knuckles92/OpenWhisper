@@ -13,7 +13,6 @@ with its own settings (AI cleanup, the Overview).
 """
 import itertools
 import logging
-import sys
 import threading
 from typing import Callable, Dict, Optional
 
@@ -93,7 +92,6 @@ from ui_qt.dialogs.settings_destinations import (
     CLEANUP,
     MEETING_INTELLIGENCE,
     MEETING_VOICE,
-    RUNTIME,
     VOICE_MODEL,
 )
 from ui_qt.dialogs.settings_metadata import MODEL_CONTROL_DESTINATIONS
@@ -107,7 +105,7 @@ from ui_qt.utils.icons import design_icon as _design_icon
 from ui_qt.widgets import Button, ElidingComboBox, InfoTile
 from ui_qt.widgets.button_row import ButtonRow
 from ui_qt.widgets.buttons import neutral_button
-from ui_qt.widgets.engine_field import DEVICE_LABELS, set_device_choices
+from ui_qt.widgets.engine_field import DEVICE_LABELS
 from ui_qt.widgets.agent_picker import BUILTIN, AgentPicker
 from ui_qt.widgets.local_model_picker import LocalModelPicker
 from ui_qt.widgets.nav_rail import NavRail
@@ -126,11 +124,6 @@ logger = logging.getLogger(__name__)
 _MEETING_SDK_DESCRIPTION = (
     "Pi or OpenCode SDK runs live cards, the note taker, polish, summaries, "
     "and the final report with this endpoint and your API key."
-)
-
-_MEETING_EXTERNAL_MCP_DESCRIPTION = (
-    "An external agent connected over MCP runs live cards, the note taker, "
-    "transcript cleanup, custom reports, and post-meeting finalization."
 )
 
 _CLEANUP_ENDPOINT_DESCRIPTION = (
@@ -288,7 +281,7 @@ class ModelAssignments(QObject):
     #: A model assignment or its rail value changed.
     assignments_changed = pyqtSignal()
 
-    COMPUTE_CHOICES = ("auto", "float16", "float32", "int8")
+    COMPUTE_CHOICES = ("auto", "float16", "int8_float16", "int8", "float32")
 
     #: Assigned by UIController.
     on_set_active_requested: Optional[Callable[[str], None]] = None
@@ -509,11 +502,12 @@ class ModelAssignments(QObject):
         layout.addWidget(self.engine_inventory_row)
 
         self.voice_local_footnote = self._footnote(
-            "For dictation previews, Nemotron uses native streaming; Parakeet "
-            "transcribes short audio chunks with the loaded model; Local "
-            "Whisper uses a separate tiny.en model. The final transcript uses "
-            "your selected model. Nemotron and Moonshine provide native live "
-            "previews in Meeting Mode."
+            "For dictation previews, Nemotron and Parakeet Unified use native "
+            "streaming; Parakeet and Cohere Transcribe transcribe short audio "
+            "chunks with the loaded model; Local Whisper uses a separate tiny.en "
+            "model. The final transcript uses your selected model. Nemotron, "
+            "Parakeet Unified, and Moonshine provide native live previews in "
+            "Meeting Mode."
         )
         self.voice_local_footnote.setVisible(not client_only)
         layout.addWidget(self.voice_local_footnote)
@@ -590,7 +584,7 @@ class ModelAssignments(QObject):
         self.meeting_source_field = self._field("Runs on", self.meeting_source_combo)
         card.addWidget(self.meeting_source_field)
         self.meeting_whisper_picker = LocalModelPicker(include_speech_models=True)
-        self.meeting_whisper_picker.custom_models_requested.connect(self._add_custom_models)
+        self.meeting_whisper_picker.custom_models_requested.connect(self._add_meeting_custom_models)
         self.meeting_whisper_picker.model_changed.connect(
             self._on_meeting_set_active_clicked
         )
@@ -854,73 +848,6 @@ class ModelAssignments(QObject):
         self._built.add(MEETING_INTELLIGENCE)
         return self.meeting_model_tile
 
-    def build_runtime_page(self, layout: QVBoxLayout) -> None:
-        """Models & storage → Runtime: device and quantization."""
-        client_only = remote_invite.is_client_only_edition()
-        self.runtime_client_card = InfoTile(
-            "Powered by your OpenWhisper Host",
-            "GPU and speech runtime settings live on your paired host. Open Manage host models "
-            "to change the host's active model or hardware.",
-            _design_icon("server-blue.svg"),
-        )
-        rt_btn = neutral_button(Button("Manage host models"))
-        rt_btn.clicked.connect(self._open_host_models_or_remote)
-        rt_row = QHBoxLayout()
-        rt_row.addWidget(rt_btn)
-        rt_row.addStretch(1)
-        self.runtime_client_card.add_body_layout(rt_row)
-        rt_link = WrappedLabel(
-            f'Want local models on this PC? <a href="{remote_invite.GITHUB_RELEASES_URL}">'
-            "Get Full OpenWhisper</a>."
-        )
-        rt_link.setTextFormat(Qt.TextFormat.RichText)
-        rt_link.setOpenExternalLinks(True)
-        self.runtime_client_card.add_body(rt_link)
-        self.runtime_client_card.setVisible(client_only)
-        layout.addWidget(self.runtime_client_card)
-
-        self.runtime_local_section = QWidget()
-        local_layout = QVBoxLayout(self.runtime_local_section)
-        local_layout.setContentsMargins(0, 0, 0, 0)
-        local_layout.setSpacing(10)
-        self._group_title(local_layout, "Local Whisper")
-        card = self._card(local_layout)
-        runtime_row = QHBoxLayout()
-        runtime_row.setSpacing(12)
-        device_choices = (
-            ["auto", "cpu"] if sys.platform == "darwin" else ["auto", "cuda", "cpu"]
-        )
-        self.device_combo = ElidingComboBox()
-        self.device_combo.setObjectName("libraryDeviceCombo")
-        set_device_choices(self.device_combo, device_choices)
-        self.device_combo.setMinimumHeight(40)
-        self.device_combo.currentTextChanged.connect(self._on_runtime_changed)
-        self.compute_combo = ElidingComboBox()
-        self.compute_combo.setObjectName("libraryComputeCombo")
-        self.compute_combo.addItems(self.COMPUTE_CHOICES)
-        self.compute_combo.setMinimumHeight(40)
-        self.compute_combo.currentTextChanged.connect(self._on_runtime_changed)
-        runtime_row.addWidget(self._field("Device", self.device_combo))
-        runtime_row.addWidget(self._field("Quantization", self.compute_combo))
-        card.addLayout(runtime_row)
-        card.addWidget(
-            self._caption(
-                "auto picks CUDA when a supported GPU is present and falls back "
-                "to CPU otherwise. Changing either value reloads the local "
-                "engine."
-            )
-        )
-        local_layout.addWidget(
-            self._footnote(
-                "Parakeet, Nemotron, Moonshine, and Qwen3-ASR set their device on "
-                "Dictation → Voice model. Downloaded models and optional "
-                "components are managed in Models & engines."
-            )
-        )
-        self.runtime_local_section.setVisible(not client_only)
-        layout.addWidget(self.runtime_local_section)
-        self._built.add(RUNTIME)
-
     def _pi_label(self) -> str:
         if self._pi_payload_available:
             return "Pi (sidecar)"
@@ -1094,6 +1021,37 @@ class ModelAssignments(QObject):
             self._say(f"Added {len(added)} custom models. Choose a model above to load it.")
             self.assignments_changed.emit()
 
+    def _add_meeting_custom_models(self) -> None:
+        from PyQt6.QtWidgets import QMenu
+        from ui_qt.dialogs.custom_speech_dialog import add_custom_speech_model
+        from ui_qt.dialogs.import_models_dialog import import_existing_models
+
+        menu = QMenu(self._host)
+        menu.addAction(
+            "Import existing models…",
+            lambda: self._finish_custom_model_add(import_existing_models(self._host)),
+        )
+        menu.addSeparator()
+        menu.addAction("Whisper model (CTranslate2)…", self._add_custom_models)
+        menu.addAction(
+            "Local speech model (GGUF / ORT / Safetensors)…",
+            lambda: self._finish_custom_model_add(add_custom_speech_model(self._host)),
+        )
+        btn = getattr(self.meeting_whisper_picker, "custom_button", None)
+        if btn is not None and btn.isVisible():
+            menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+        else:
+            self._add_custom_models()
+
+    def _finish_custom_model_add(self, added) -> None:
+        if not added:
+            return
+        self.refresh()
+        count = len(added) if isinstance(added, (list, tuple, set)) else 1
+        noun = "model" if count == 1 else "models"
+        self._say(f"Added {count} custom {noun}. Choose a model above to use it.")
+        self.assignments_changed.emit()
+
     def _on_meeting_set_active_clicked(self, model_name: str) -> None:
         try:
             from services.local_asr.catalog import MODELS
@@ -1165,24 +1123,6 @@ class ModelAssignments(QObject):
         if destination == "api_keys":
             endpoint = self.api_server.endpoint
             self._host.focus_api_keys(endpoint.connection.api_key_env or None)
-
-    def _on_runtime_changed(self, _text: str = "") -> None:
-        """Persist shared device/quant and ask the controller to reload."""
-        try:
-            settings_manager.update_settings({
-                SettingsKey.WHISPER_DEVICE: self.device_combo.currentData(),
-                SettingsKey.WHISPER_COMPUTE_TYPE: (
-                    self.compute_combo.currentText()
-                ),
-            })
-        except Exception as exc:
-            logger.error("Couldn't save shared Whisper runtime: %s", exc, exc_info=True)
-            self._say(f"Couldn't save device or quant: {exc}")
-            return
-        if self.on_runtime_settings_changed:
-            self.on_runtime_settings_changed()
-        self._refresh_meeting_runtime_label()
-        self._refresh_rail_values()
 
     def _on_meeting_quick_record_changed(self, _index: int) -> None:
         combo = self.meeting_quick_record_combo
@@ -2014,7 +1954,6 @@ class ModelAssignments(QObject):
         self._refresh_rail_values()
 
     def _load_engine_and_runtime(self) -> None:
-        settings = self._settings_snapshot()
         if self._page_is_loading(VOICE_MODEL):
             try:
                 model_value = settings_manager.load_model_selection()
@@ -2037,19 +1976,6 @@ class ModelAssignments(QObject):
             self._update_engine_caption()
             self._update_ondemand_whisper_enabled()
             self.api_server.refresh()
-        if self._page_is_loading(RUNTIME):
-            device = SettingsKey.WHISPER_DEVICE.read(settings)
-            compute = SettingsKey.WHISPER_COMPUTE_TYPE.read(settings)
-            if self.device_combo.findData(str(device)) < 0:
-                device = "auto"
-            blocker = self.device_combo.blockSignals(True)
-            self.device_combo.setCurrentIndex(self.device_combo.findData(str(device)))
-            self.device_combo.blockSignals(blocker)
-            blocker = self.compute_combo.blockSignals(True)
-            if self.compute_combo.findText(str(compute)) < 0:
-                self.compute_combo.addItem(str(compute))
-            self.compute_combo.setCurrentText(str(compute))
-            self.compute_combo.blockSignals(blocker)
         self._refresh_meeting_runtime_label()
 
     def _update_engine_caption(self) -> None:
@@ -2111,13 +2037,13 @@ class ModelAssignments(QObject):
         from services.local_asr.catalog import BACKENDS
         is_speech = backend in BACKENDS
         self.speech_controls.setVisible(is_speech)
-        self.speech_download_button.setVisible(is_speech)
         if is_speech:
             self.speech_controls.set_backend(backend)
         self.api_server.setVisible(backend == "api")
         self.dictation_languages.set_backend(backend)
         # Neither engine keeps anything on this computer.
         on_this_computer = backend not in ("api", "remote")
+        self.speech_download_button.setVisible(on_this_computer)
         self.engine_inventory_title.setVisible(on_this_computer)
         self.engine_inventory_row.setVisible(on_this_computer)
 
@@ -2634,13 +2560,23 @@ class ModelAssignments(QObject):
 
     def runtime_summary(self) -> str:
         settings = self._settings_snapshot()
-        if RUNTIME in self._built:
-            device = self.device_combo.currentText()
-            compute = self.compute_combo.currentText()
-        else:
-            device = SettingsKey.WHISPER_DEVICE.read(settings)
-            device = DEVICE_LABELS.get(device, device)
-            compute = SettingsKey.WHISPER_COMPUTE_TYPE.read(settings)
+        try:
+            backend = settings_manager.load_model_selection()
+        except Exception:
+            backend = config.DEFAULT_BACKEND
+        if backend == "api":
+            return "Cloud API"
+        if backend == "remote":
+            pairing = self._remote_pairing()
+            return f"Remote engine ({pairing.host_name})" if pairing is not None else "Remote engine"
+        from services.local_asr.catalog import BACKENDS
+        if backend in BACKENDS:
+            devices = SettingsKey.LOCAL_ASR_DEVICES.read(settings)
+            device = devices.get(backend, "auto") if isinstance(devices, dict) else "auto"
+            return DEVICE_LABELS.get(device, device)
+        device = SettingsKey.WHISPER_DEVICE.read(settings)
+        device = DEVICE_LABELS.get(device, device)
+        compute = SettingsKey.WHISPER_COMPUTE_TYPE.read(settings)
         return f"{device} · {compute}"
 
     def _refresh_rail_values(self) -> None:
@@ -2648,6 +2584,4 @@ class ModelAssignments(QObject):
         self.rail.set_value(VOICE_MODEL, self.voice_summary())
         self.rail.set_value(MEETING_VOICE, self.meeting_voice_summary())
         self.rail.set_value(MEETING_INTELLIGENCE, self.meeting_text_summary())
-        if RUNTIME in self.rail.keys():
-            self.rail.set_value(RUNTIME, self.runtime_summary())
         self.assignments_changed.emit()

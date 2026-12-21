@@ -357,7 +357,7 @@ def test_a_feature_row_opens_its_feature_by_click_or_key(synchronous):
     dialog.show()
     rows = {row.key: row for row in dialog.findChildren(synchronous.FeatureRow) if row.isVisible()}
     assert list(rows) == ["files", "walkthroughs", "actions", "snippets"]
-    assert rows["files"].toolTip() == "Open History on the Upload File tab"
+    assert rows["files"].toolTip() == "Open History for uploaded files"
     assert rows["files"].accessibleName() == "Audio files: 1 file · 10 min of audio · 2 words"
 
     QApplication.processEvents()

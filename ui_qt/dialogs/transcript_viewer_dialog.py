@@ -469,8 +469,10 @@ class TranscriptViewerDialog(QDialog):
         switch_layout.setContentsMargins(2, 2, 2, 2)
         switch_layout.setSpacing(2)
         self._version_group = QButtonGroup(self)
-        self.fixed_btn = QPushButton("Fixed", switch)
-        self.raw_btn = QPushButton("Raw", switch)
+        self.fixed_btn = QPushButton("AI", switch)
+        self.fixed_btn.setToolTip("The text after AI cleanup")
+        self.raw_btn = QPushButton("Original", switch)
+        self.raw_btn.setToolTip("What you said, before AI cleanup")
         for btn in (self.fixed_btn, self.raw_btn):
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)

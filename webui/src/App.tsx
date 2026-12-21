@@ -14,7 +14,7 @@ import VoiceAssistantBubble from './components/VoiceAssistantBubble';
 import VoiceCommandHelp from './components/VoiceCommandHelp';
 import JoinGate from './components/JoinGate';
 import MeetingBrief from './components/MeetingBrief';
-import MeetingOverview from './components/MeetingOverview';
+import TopicHero from './components/TopicHero';
 import NotesPane from './components/NotesPane';
 import ParticipantsPane from './components/ParticipantsPane';
 import PreFlight from './components/PreFlight';
@@ -456,7 +456,7 @@ function MeetingDashboard({ token, role, guestName, initialSession }: DashboardP
                     />
                   ) : (
                   <>
-                  <MeetingOverview
+                  <TopicHero
                     meetingTitle={ui.state.title || ui.meeting?.title || 'Meeting'}
                     status={ui.state.status}
                     topic={ui.state.topic.current}

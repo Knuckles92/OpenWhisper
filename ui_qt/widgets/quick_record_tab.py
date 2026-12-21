@@ -350,7 +350,8 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         self._last_job_was_upload = False
         self._batch_result = None
         super().set_transcript(text, raw=raw)
-        self.expand_btn.hide()
+        stripped = (text or "").strip()
+        self.expand_btn.setVisible(len(stripped) >= 280 or "\n" in stripped)
         self._reposition_corner_actions()
         self._sync_viewer()
 

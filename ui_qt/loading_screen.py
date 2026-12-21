@@ -91,13 +91,13 @@ class LoadingScreen(QWidget):
             painter.fillRect(rect, self.bg_color)
             painter.fillRect(0, 0, w, 3, self.accent_color)
             painter.setPen(self.text_color)
-            painter.setFont(QFont("Noto Sans", 18, QFont.Weight.DemiBold))
+            painter.setFont(scaled_font(18, QFont.Weight.DemiBold))
             painter.drawText(QRectF(28, 28, w - 56, 40), Qt.AlignmentFlag.AlignLeft, "OpenWhisper")
             painter.setPen(self.accent_color)
-            painter.setFont(QFont("Noto Sans", 11))
+            painter.setFont(scaled_font(11))
             painter.drawText(QRectF(28, 86, w - 56, 28), Qt.AlignmentFlag.AlignLeft, self.status_text)
             painter.setPen(self.subtext_color)
-            painter.setFont(QFont("Noto Sans", 9))
+            painter.setFont(scaled_font(9))
             painter.drawText(QRectF(28, 122, w - 56, 24), Qt.AlignmentFlag.AlignLeft, self.progress_text)
             return
 

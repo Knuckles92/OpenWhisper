@@ -372,6 +372,7 @@ class _DictionaryPage(QObject):
         turn_on.setToolTip("Open Apps & styles to turn on Read text near the cursor")
         fit_compact_button(turn_on)
         turn_on.clicked.connect(self.open_text_reading)
+        self.learn_gate_button = turn_on
         _add_action(self.learn_gate_tile, turn_on)
         self.learn_gate_tile.hide()
         dialog._tile_group(layout, "How your dictionary is used", [self.steer_tile], columns=1)
@@ -417,7 +418,6 @@ class _DictionaryPage(QObject):
         from services.cleanup.dictionary import load_dictionary, spelling_rule, spelling_rules
         from services.speech.recognition_context import SUPPORT_AFTER, SUPPORT_MODEL
         from services.settings import (
-            resolve_app_context_read_text,
             resolve_dictionary_learn_enabled,
             resolve_dictionary_steer_recognition,
         )
@@ -467,10 +467,20 @@ class _DictionaryPage(QObject):
             self.steer_tile.set_description(
                 _STEER_OFF_LINE if _cleanup_on(settings) else _STEER_OFF_NO_CLEANUP_LINE
             )
-        reading = resolve_app_context_read_text(settings)
+        from services.focus_context import text_reading_supported
+        from ui_qt.dialogs.settings_styles import reads_text_near_cursor
+
+        supported = text_reading_supported()
+        reading = reads_text_near_cursor(settings)
         self.learn_switch.setChecked(resolve_dictionary_learn_enabled(settings))
         self.learn_tile.setVisible(reading)
         self.learn_gate_tile.setVisible(not reading)
+        if not reading:
+            self.learn_gate_tile.set_description(
+                _LEARN_GATE_LINE if supported
+                else "Works on Windows for now — learning needs Read text near the cursor."
+            )
+            self.learn_gate_button.setVisible(supported)
         if self._editing and not any(term.id == self._editing for term in terms):
             self.cancel_edit()
 

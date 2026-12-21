@@ -1,11 +1,12 @@
 # Optional guided setup
 
-A first-run window that takes a new user from install to a working dictation:
-a welcome page, three steps (Record → Clean up → Output), and a Ready page
-with a box to try dictating in. Code: `ui_qt/dialogs/guided_setup.py`
-(window), `ui_qt/widgets/microphone_check.py` (microphone test),
-`services/guided_setup.py` (eligibility, state, model status), and
-`UIController.offer_guided_setup` / `open_guided_setup`.
+A first-run window that takes a new user from install to a working setup across
+three roles: **Use on this computer** (Record → Clean up → Output → Ready),
+**Connect to a Remote engine** (Connect → Host AI → Record → Output → Ready),
+or **Set up as Host** (Host setup → Record → Clean up → Output → Ready). Code:
+`ui_qt/dialogs/guided_setup.py` (window), `ui_qt/widgets/microphone_check.py`
+(microphone test), `services/system/guided_setup.py` (eligibility, state, model
+status), and `UIController.offer_guided_setup` / `open_guided_setup`.
 
 ## When it appears
 
@@ -23,20 +24,21 @@ with a box to try dictating in. Code: `ui_qt/dialogs/guided_setup.py`
   "Skip setup" and "All settings" save `skipped`, and reaching the Ready
   page saves `completed`. Reopening a completed setup never downgrades it.
   A failed save shows an error and leaves the window open to retry.
-- File → Guided setup… reopens it at any time, straight to the first step.
+- File → Guided setup… reopens it at any time; the Record step includes a link
+  back to the role chooser for switching to Remote engine or Host setup.
   After a finished setup the footer link reads "Close" instead of "Skip setup".
 
 ## Getting around
 
-- The three step tabs are buttons: any step can be opened in any order.
+- The step tabs are buttons: any step in the active role can be opened in any order.
 - Enter presses Continue (or the focused button). Each page opens with
   focus on Continue, never on the header's "All settings" link.
 
 ## What each page does
 
-- **Welcome** (auto-offer only): says what the three steps cover. The
-  Settings window is not built until "Get started", so the offer costs
-  nothing at startup.
+- **Welcome / Role selection:** lets the user choose Local, Remote engine client,
+  or Host setup (Client-Only builds go straight to Connect). The Settings window
+  is not built until "Get started", so the offer costs nothing at startup.
 - **Record:**
   - Microphone: the Settings inventory; saved backups are kept. "Test"
     opens the chosen microphone (`ui_qt/widgets/microphone_check.py`) and

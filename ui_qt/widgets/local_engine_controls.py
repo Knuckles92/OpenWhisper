@@ -10,14 +10,13 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLayout,
     QMenu,
     QSizePolicy,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
-from PyQt6.QtCore import QPoint, QRect, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QPoint, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 
 from config import config
@@ -136,7 +135,7 @@ class LocalEngineControls(QWidget):
     backend_changed = pyqtSignal(str)
     help_requested = pyqtSignal(str)
 
-    COMPUTE_CHOICES = ["auto", "float16", "float32", "int8"]
+    COMPUTE_CHOICES = ["auto", "float16", "int8_float16", "int8", "float32"]
 
     def __init__(self, parent=None, *, dictation: bool = False, unified: bool = False):
         super().__init__(parent)
@@ -416,11 +415,22 @@ class LocalEngineControls(QWidget):
         if self._unified:
             self._populate_unified_models(backend, active_model, settings)
         else:
+            from services.local_asr.catalog import model_supported_here
             self.model_combo.clear()
             if backend in BACKENDS:
-                for key, model in MODELS.items():
-                    if model.backend == backend:
-                        self.model_combo.addItem(model.label, key)
+                backend_models = [
+                    (key, model) for key, model in MODELS.items() if model.backend == backend
+                ]
+                supported_models = [
+                    (key, model) for key, model in backend_models if model_supported_here(key)
+                ]
+                choices = supported_models or backend_models
+                if active_model and all(key != active_model for key, _ in choices):
+                    active_obj = MODELS.get(active_model)
+                    if active_obj is not None and active_obj.backend == backend:
+                        choices = [*choices, (active_model, active_obj)]
+                for key, model in choices:
+                    self.model_combo.addItem(model.label, key)
                 self.model_combo.setCurrentIndex(self.model_combo.findData(active_model))
             else:
                 from services.speech.whisper_sources import custom_models
@@ -588,73 +598,7 @@ class LocalEngineControls(QWidget):
             self.language_combo.setEnabled(False)
 
 
-class _FlowLayout(QLayout):
-    """Lays items out left to right, wrapping onto new rows that fit the width."""
-
-    def __init__(self, parent=None, spacing: int = 6):
-        super().__init__(parent)
-        self._items = []
-        self.setContentsMargins(0, 0, 0, 0)
-        self.setSpacing(spacing)
-
-    def addItem(self, item):
-        self._items.append(item)
-
-    def count(self):
-        return len(self._items)
-
-    def itemAt(self, index):
-        return self._items[index] if 0 <= index < len(self._items) else None
-
-    def takeAt(self, index):
-        return self._items.pop(index) if 0 <= index < len(self._items) else None
-
-    def expandingDirections(self):
-        return Qt.Orientation(0)
-
-    def heightForWidth(self, width):
-        return self._arrange(QRect(0, 0, width, 0), apply=False)
-
-    def setGeometry(self, rect):
-        super().setGeometry(rect)
-        self._arrange(rect, apply=True)
-
-    def sizeHint(self):
-        return self.minimumSize()
-
-    def minimumSize(self):
-        size = QSize()
-        for item in self._items:
-            if not item.isEmpty():
-                size = size.expandedTo(item.minimumSize())
-        return size
-
-    def _arrange(self, rect: QRect, *, apply: bool) -> int:
-        space = self.spacing()
-        rows, row, used = [], [], 0
-        for item in self._items:
-            if item.isEmpty():
-                continue
-            hint = item.sizeHint()
-            if row and used + space + hint.width() > rect.width():
-                rows.append(row)
-                row, used = [], 0
-            used += (space if row else 0) + hint.width()
-            row.append((item, hint))
-        if row:
-            rows.append(row)
-        y = rect.y()
-        for row in rows:
-            height = max(hint.height() for _item, hint in row)
-            x = rect.x()
-            for item, hint in row:
-                if apply:
-                    width = min(hint.width(), rect.width())
-                    top = y + (height - hint.height()) // 2
-                    item.setGeometry(QRect(QPoint(x, top), QSize(width, hint.height())))
-                x += hint.width() + space
-            y += height + space
-        return max(0, y - space - rect.y()) if rows else 0
+from ui_qt.widgets.flow_layout import FlowLayout as _FlowLayout
 
 
 class _ChipArea(QWidget):

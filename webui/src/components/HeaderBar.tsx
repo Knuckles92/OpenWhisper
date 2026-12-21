@@ -466,7 +466,7 @@ export default function HeaderBar({
                         onToggleActivity();
                       }}
                     >
-                      Show Pi activity
+                      Show agent activity
                     </button>
                   )}
                   <button

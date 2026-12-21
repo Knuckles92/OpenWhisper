@@ -493,7 +493,7 @@ class ModelRuntime(QObject):
         ):
             return (
                 "GPU found, but CUDA is not installed — using CPU. Install "
-                "GPU Acceleration from Downloads to enable it."
+                "GPU Acceleration from Settings → Models & storage → Models & engines to enable it."
             )
         if cause == GpuFallbackCause.MISSING_LIBRARIES:
             return (
