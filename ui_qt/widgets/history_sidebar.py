@@ -713,7 +713,7 @@ class HistoryItemWidget(QFrame):
             copy_shown.triggered.connect(
                 lambda: self.copy_requested.emit(self.entry.id)
             )
-            copy_raw = menu.addAction("Copy Raw")
+            copy_raw = menu.addAction("Copy Original")
             copy_raw.triggered.connect(
                 lambda: self.copy_raw_requested.emit(self.entry.id)
             )

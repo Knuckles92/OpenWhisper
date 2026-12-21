@@ -209,6 +209,9 @@ def privacy_note(settings: dict) -> str:
                 "computer. Never saved.")
     provider = resolve_transcript_cleanup_provider(settings)
     name = profile_display_name(provider, settings) or "your provider"
+    if provider == "remote_host":
+        return (f"Sent only to your paired {name} for AI cleanup. "
+                "Never saved, and never sent to a cloud API from this computer.")
     profile = get_profile(provider, settings)
     if profile is not None and profile.is_local:
         return f"Used only by your AI cleanup provider ({name}), on this computer. Never saved."

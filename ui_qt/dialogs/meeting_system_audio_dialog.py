@@ -73,6 +73,12 @@ class MeetingSystemAudioPermissionDialog(QDialog):
         body.setWordWrap(True)
         layout.addWidget(body)
 
+        self.status_label = QLabel("")
+        self.status_label.setObjectName("infoLabel")
+        self.status_label.setWordWrap(True)
+        self.status_label.hide()
+        layout.addWidget(self.status_label)
+
         layout.addSpacing(8)
         button_layout = QHBoxLayout()
         button_layout.setSpacing(8)
@@ -82,6 +88,15 @@ class MeetingSystemAudioPermissionDialog(QDialog):
         settings_btn.setAutoDefault(False)
         settings_btn.clicked.connect(self._open_settings)
         button_layout.addWidget(settings_btn)
+
+        self.repair_btn = neutral_button(Button("Repair old audio permission…"))
+        self.repair_btn.setObjectName("meetingSystemAudioRepairButton")
+        self.repair_btn.setToolTip(
+            "Removes only OpenWhisper's stale system-audio entry so macOS can ask again."
+        )
+        self.repair_btn.setAutoDefault(False)
+        self.repair_btn.clicked.connect(self._repair_permission)
+        button_layout.addWidget(self.repair_btn)
 
         button_layout.addStretch()
 
@@ -102,6 +117,20 @@ class MeetingSystemAudioPermissionDialog(QDialog):
 
     def _open_settings(self) -> None:
         QDesktopServices.openUrl(QUrl(SCREEN_RECORDING_SETTINGS_URL))
+
+    def _repair_permission(self) -> None:
+        from meeting.platform import reset_stale_system_audio_grant
+
+        if reset_stale_system_audio_grant():
+            self.status_label.setText(
+                "Old system-audio entry removed. Go back and start the meeting again to allow this copy."
+            )
+        else:
+            self.status_label.setText(
+                "Couldn't remove the old entry automatically. Open System Settings, remove the old "
+                "OpenWhisper entry under Screen & System Audio Recording, then try again."
+            )
+        self.status_label.show()
 
     def _finish(self, action: str):
         self.result_action = action

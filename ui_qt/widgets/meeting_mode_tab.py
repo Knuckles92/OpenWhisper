@@ -1885,7 +1885,7 @@ class MeetingModeTab(QWidget):
         self.brief_input.setAccessibleDescription(
             "Optional. What you want out of this meeting's notes, including "
             "anything the AI note taker should watch for. It is read on every "
-            "pass and can be changed from the dashboard during the meeting."
+            "pass and can be edited from the browser dashboard when sharing."
         )
         self.brief_input.setTabChangesFocus(True)
         self.brief_input.setSizePolicy(
@@ -1898,8 +1898,8 @@ class MeetingModeTab(QWidget):
         body_layout.addWidget(self.brief_input)
 
         self.brief_hint = WrappedLabel(
-            "AI insights read this on every pass. You can change it from the "
-            "dashboard."
+            "AI insights read this on every pass. You can also update it from the "
+            "browser dashboard when sharing."
         )
         self.brief_hint.setObjectName("meetingBriefHint")
         body_layout.addWidget(self.brief_hint)
@@ -1965,7 +1965,7 @@ class MeetingModeTab(QWidget):
 
         for number, (title, text) in enumerate((
             ("Start and talk", "Press Start Meeting when the call begins."),
-            ("Follow along", "Open the dashboard for the live transcript and notes."),
+            ("Follow along", "Watch the live transcript and notes right here, or share them in your browser."),
             ("Find it later", "The transcript and audio stay in Past Meetings, "
                               "with a final report when AI insights are on."),
         ), 1):
@@ -2902,7 +2902,9 @@ class MeetingModeTab(QWidget):
                 item_count += sum(
                     1
                     for entry in entries
-                    if isinstance(entry, dict) and str(entry.get("text") or "").strip()
+                    if isinstance(entry, dict)
+                    and str(entry.get("text") or "").strip()
+                    and not (key == "user_notes" and self._is_correction_note(entry))
                 )
         self.live_notes_tab_button.setText(
             f"Notes && Insights ({item_count})" if item_count > 0 else "Notes && Insights"
@@ -2910,6 +2912,14 @@ class MeetingModeTab(QWidget):
         if self._live_segments and "participants" in payload:
             self._render_live_transcript()
         self._render_live_insights()
+
+    @staticmethod
+    def _is_correction_note(item: Dict[str, Any]) -> bool:
+        data = item.get("data")
+        return isinstance(data, dict) and data.get("kind") in (
+            "term_correction",
+            "occurrence_correction",
+        )
 
     def _participant_name_map(self) -> Dict[str, str]:
         raw = self._live_digest.get("participants")
@@ -3004,7 +3014,9 @@ class MeetingModeTab(QWidget):
 
         user_notes = [
             item for item in (cards.get("user_notes") or [])
-            if isinstance(item, dict) and str(item.get("text") or "").strip()
+            if isinstance(item, dict)
+            and str(item.get("text") or "").strip()
+            and not self._is_correction_note(item)
         ]
         if user_notes:
             note_lines: List[str] = []
@@ -3649,19 +3661,19 @@ class MeetingModeTab(QWidget):
         self.finalization_recap_text.setText(preview)
 
         meta_parts: List[str] = []
-        segments = view.count("transcript_segments", "segments")
+        segments = view.count("transcript_segments", "segments", "segment_count")
         if segments:
             meta_parts.append(_plural(segments, "segment"))
-        action_items = view.count("action_items")
+        action_items = view.count("action_items", "action_count")
         if action_items:
             meta_parts.append(_plural(action_items, "action item"))
-        decisions = view.count("decisions")
+        decisions = view.count("decisions", "decision_count")
         if decisions:
             meta_parts.append(_plural(decisions, "decision"))
-        key_points = view.count("key_points")
+        key_points = view.count("key_points", "key_point_count")
         if key_points:
             meta_parts.append(_plural(key_points, "key point"))
-        notes = view.count("user_notes", "notes")
+        notes = view.count("user_notes", "notes", "note_count")
         if notes:
             meta_parts.append(_plural(notes, "note"))
 

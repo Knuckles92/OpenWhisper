@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QInputDialog, QMessageBox
+from PyQt6.QtWidgets import QMessageBox
 
 from services.settings import SettingsKey, settings_manager
 from services.walkthrough import library, write_up
@@ -282,7 +282,14 @@ def test_your_own_words_can_be_saved_as_a_style(tab, monkeypatch):
     assert not tab.save_style_button.isVisibleTo(tab.prompt_area)
     tab.prompt_edit.setPlainText("A checklist for a new teammate.")
     assert tab.save_style_button.isVisibleTo(tab.prompt_area)
-    monkeypatch.setattr(QInputDialog, "getText", lambda *args: ("Onboarding", True))
+
+    def exec_(dialog):
+        assert dialog.prompt_edit.toPlainText() == "A checklist for a new teammate."
+        dialog.name_edit.setText("Onboarding")
+        dialog._save()
+        return dialog.result()
+
+    monkeypatch.setattr(NewStyleDialog, "exec", exec_)
 
     tab.save_style_button.click()
 

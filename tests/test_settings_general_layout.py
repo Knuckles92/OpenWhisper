@@ -256,7 +256,7 @@ class TestSettingsGeneralLayout(unittest.TestCase):
                 dialog.typesafe_enabled_check, dialog.typesafe_enabled_tile.checkbox
             )
             after = dialog._pages[MEETING_AFTER]
-            self.assertEqual(len(after.findChildren(SettingTile)), 7)
+            self.assertEqual(len(after.findChildren(SettingTile)), 8)
             dashboard = dialog._pages[MEETING_DASHBOARD]
             self.assertEqual(len(dashboard.findChildren(SettingTile)), 1)
             self.assertEqual(len(dashboard.findChildren(FieldTile)), 2)

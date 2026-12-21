@@ -505,7 +505,7 @@ class HomePage(QWidget):
             self.accessibility_button.setObjectName("homeLink")
             self.accessibility_button.clicked.connect(self._setup_accessibility)
             group.addWidget(self.accessibility_button, alignment=Qt.AlignmentFlag.AlignLeft)
-        self._link(group, "All dictation settings", RECORDING)
+        self._link(group, "Recording & dictation settings", RECORDING)
 
     def _microphone(self, group):
         # A choice here becomes the first microphone in the Recording order.
@@ -598,7 +598,7 @@ class HomePage(QWidget):
             home_rows = getattr(module, "home_rows", None)
             if home_rows is not None:
                 home_rows(self, group)
-        self._link(group, "Dictionary, snippets, styles and commands", DICTIONARY)
+        self._link(group, "Dictionary, rules, profiles, styles and commands", DICTIONARY)
 
     def _build_meetings(self, group):
         self.meeting_voice = self._page_row(
@@ -694,7 +694,7 @@ class HomePage(QWidget):
             SettingsKey.UPDATE_RESTART_PROMPT_ENABLED,
             resolve_update_restart_prompt_enabled,
         )
-        self._link(group, "Overlay, hotkeys and all app settings", APPEARANCE)
+        self._link(group, "Appearance, overlay and app settings", APPEARANCE)
 
     def _build_storage(self, card):
         group = card.rows
@@ -837,6 +837,8 @@ class HomePage(QWidget):
         profile = get_profile(provider, settings)
         name = profile_display_name(provider, settings)
         from services.settings import TranscriptCleanupProvider
+        if provider == TranscriptCleanupProvider.REMOTE_HOST:
+            return f"{name} · Runs on your paired remote engine. No API key needed on this computer."
         if provider in TranscriptCleanupProvider.INSTALLED:
             return f"{name} · Uses your installed agent's sign-in. Transcript text is sent to its model."
         if profile and profile.is_local:

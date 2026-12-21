@@ -64,7 +64,7 @@ class _Host(QWidget):
     def __init__(self, get_loaded_model):
         super().__init__()
         self.rail = NavRail(self)
-        for key in (VOICE_MODEL, CLEANUP, MEETING_VOICE, MEETING_INTELLIGENCE, RUNTIME):
+        for key in (VOICE_MODEL, CLEANUP, MEETING_VOICE, MEETING_INTELLIGENCE):
             self.rail.add_destination(key, key)
         self.message_label = QLabel(self)
         self.models = ModelAssignments(
@@ -80,7 +80,6 @@ class _Host(QWidget):
             (CLEANUP, self.models.build_cleanup_model_section),
             (MEETING_VOICE, self.models.build_meeting_voice_page),
             (MEETING_INTELLIGENCE, self.models.build_meeting_model_section),
-            (RUNTIME, self.models.build_runtime_page),
         ):
             page = QWidget(self)
             builder(QVBoxLayout(page))
@@ -315,7 +314,7 @@ class TestRail(_DialogTestCase):
         assert dialog.rail.value(MEETING_TEXT) == (
             "OpenRouter · deepseek/test-model"
         )
-        assert dialog.rail.value(SHARED_RUNTIME) == "Auto · auto"
+        assert dialog.runtime_summary() == "Auto · auto"
 
     def test_rail_value_follows_a_new_assignment(self):
         dialog, values = self._make_dialog(
@@ -1258,23 +1257,24 @@ class TestMeetingAgentChoice(_DialogTestCase):
 
 
 class TestSharedRuntime(_DialogTestCase):
-    """Device and quantization are shared, and say so on both surfaces."""
+    """Device and quantization are shared, and runtime_summary reflects the active engine."""
 
-    def test_runtime_change_persists_and_reloads_the_engine(self):
-        dialog, values = self._make_dialog()
-        reloads = []
-        dialog.on_runtime_settings_changed = lambda: reloads.append(True)
+    def test_runtime_summary_tracks_active_engine(self):
+        dialog, values = self._make_dialog(
+            extra_settings={
+                SettingsKey.SELECTED_MODEL: "local_whisper",
+                SettingsKey.WHISPER_DEVICE: "cpu",
+                SettingsKey.WHISPER_COMPUTE_TYPE: "int8",
+            }
+        )
+        assert dialog.runtime_summary() == "CPU · int8"
 
-        dialog.compute_combo.setCurrentText("int8")
+        values[SettingsKey.SELECTED_MODEL] = "api"
+        assert dialog.runtime_summary() == "Cloud API"
 
-        assert values[SettingsKey.WHISPER_COMPUTE_TYPE] == "int8"
-        assert values[SettingsKey.WHISPER_DEVICE] == "auto"
-        assert reloads == [True]
-        assert dialog.rail.value(SHARED_RUNTIME) == "Auto · int8"
-
-        dialog.device_combo.setCurrentText("CPU")
-        assert values[SettingsKey.WHISPER_DEVICE] == "cpu"
-        assert dialog.rail.value(SHARED_RUNTIME) == "CPU · int8"
+        values[SettingsKey.SELECTED_MODEL] = "parakeet"
+        values[SettingsKey.LOCAL_ASR_DEVICES] = {"parakeet": "cuda"}
+        assert dialog.runtime_summary() == "GPU"
 
     def test_meeting_voice_names_the_shared_runtime_destination(self):
         dialog, _values = self._make_dialog(

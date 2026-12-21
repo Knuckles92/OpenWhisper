@@ -1068,6 +1068,10 @@ class MainWindow(QMainWindow):
         downloads_action = file_menu.addAction("Models && engines...", self.open_downloads)
         downloads_action.setMenuRole(QAction.MenuRole.NoRole)
         file_menu.addAction("Hotkeys", self.open_hotkey_settings)
+        export_history_action = file_menu.addAction(
+            "Export History…", self.history_sidebar._on_export_history
+        )
+        export_history_action.setMenuRole(QAction.MenuRole.NoRole)
         file_menu.addSeparator()
         self.minimize_to_tray_action = file_menu.addAction(
             "Minimize to Tray", self.minimize_to_tray
@@ -1107,12 +1111,19 @@ class MainWindow(QMainWindow):
             "Scratchpad", self.scratchpad_requested.emit
         )
         self.stats_action = view_menu.addAction("Stats", self.stats_requested.emit)
+        self.walkthrough_library_action = view_menu.addAction(
+            "Walkthrough Library", self.walkthrough_library_requested.emit
+        )
+        self.walkthrough_library_action.setMenuRole(QAction.MenuRole.NoRole)
         view_menu.addSeparator()
         view_menu.addAction(
             "Open Meeting Dashboard", self.meeting_dashboard_requested.emit
         )
 
         help_menu = menubar.addMenu("Help")
+        whats_new_action = help_menu.addAction("What's New…", self._show_whats_new_dialog)
+        whats_new_action.setMenuRole(QAction.MenuRole.NoRole)
+        help_menu.addSeparator()
         view_logs_action = help_menu.addAction("View Logs…", self.open_logs_viewer)
         view_logs_action.setMenuRole(QAction.MenuRole.NoRole)
         export_logs_action = help_menu.addAction("Export Logs…", self.open_export_logs)
@@ -1133,6 +1144,16 @@ class MainWindow(QMainWindow):
         help_menu.addAction(updates_action)
         about_action = help_menu.addAction("About", self.show_about)
         about_action.setMenuRole(QAction.MenuRole.NoRole)
+
+    def _show_whats_new_dialog(self) -> None:
+        from PyQt6.QtWidgets import QMessageBox
+        from ui_qt.whats_new import WHATS_NEW
+
+        QMessageBox.information(
+            self,
+            f"What's New in OpenWhisper {WHATS_NEW.release_line}",
+            f"{WHATS_NEW.text}\n\nUpdated {WHATS_NEW.updated}.",
+        )
 
     def _load_saved_settings(self):
         try:
@@ -1379,24 +1400,8 @@ class MainWindow(QMainWindow):
 
         if not self.isVisible() or self._compact_mode or self._host_mode:
             return
-        page = self._current_page()
-        if page is self.quick_record_tab:
+        if self._current_page() is self.quick_record_tab:
             self._schedule_page_fit()
-            return
-        if page not in MainWindow.existing_transcription_tabs(self):
-            return
-        # The window moves with the card's own animation, then refits to the
-        # page once both settle (_on_resize_animation_finished).
-        current_height = self.height()
-        if collapsed:
-            # Remember the open transcript's height for the next expand.
-            self._transcript_height = current_height
-            target_height = current_height - delta
-            self.setMinimumHeight(min(self.minimumHeight(), target_height))
-        else:
-            target_height = max(current_height + delta, self._transcript_height)
-            self._transcript_height = target_height
-        self._animate_resize(self.width(), target_height)
 
     def _schedule_page_fit(self) -> None:
         """Queue a page size check for the next event-loop pass.
@@ -2307,7 +2312,10 @@ class MainWindow(QMainWindow):
         dialog.copied.connect(self._on_history_entry_copied_from_dialog)
         dialog.retranscribe_requested.connect(self._on_retranscribe_requested)
         dialog.delete_requested.connect(
-            lambda _entry_id, entry=entry: self._delete_history_entry(entry)
+            lambda _entry_id, entry=entry, dlg=dialog: self._delete_history_entry(
+                entry,
+                delete_audio_file=bool(getattr(dlg, "delete_audio_file", False)),
+            )
         )
         # An edit or a restored version changes the text both lists show.
         dialog.version_changed.connect(lambda _entry_id: self.refresh_history())
@@ -2324,12 +2332,12 @@ class MainWindow(QMainWindow):
         if self.on_show_copied_animation:
             self.on_show_copied_animation()
 
-    def _delete_history_entry(self, entry) -> None:
+    def _delete_history_entry(self, entry, *, delete_audio_file: bool = False) -> None:
         """Delete an entry the entry dialog showed, here or on the host keeping it."""
         if getattr(entry, "stored_on", None):
             self.history_sidebar.delete_remote_entry(entry.id)
             return
-        if history_manager.delete_entry(entry.id):
+        if history_manager.delete_entry(entry.id, delete_audio_file=delete_audio_file):
             self.refresh_history()
             self._on_history_entry_deleted(entry.id)
             logger.info(f"Deleted history entry from dialog: {entry.id[:8]}...")

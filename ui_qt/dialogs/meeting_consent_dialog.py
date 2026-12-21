@@ -284,9 +284,9 @@ class MeetingConsentDialog(QDialog):
         self.body_scroll.add_widget(body)
 
         toggle_note = WrappedLabel(
-            "You can turn this on or off for each meeting with the "
-            '"AI insights" switch. Without it, meetings are '
-            "transcript-only."
+            "You can change this for each meeting under "
+            '"Who takes notes?" on the Meeting Mode tab. Choosing '
+            '"No one" keeps the meeting transcript-only.'
         )
         toggle_note.setObjectName("infoLabel")
         self.body_scroll.add_widget(toggle_note)

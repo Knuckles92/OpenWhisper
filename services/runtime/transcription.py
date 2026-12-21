@@ -3582,7 +3582,7 @@ class TranscriptionRuntime:
         try:
             if destination:
                 history_manager.save_retry_copy(path, destination)
-                status = "Recording saved outside History. Use Upload File to transcribe it."
+                status = "Recording saved outside History. Drop the file into Quick Record to transcribe it."
             else:
                 if os.path.abspath(path) != os.path.abspath(config.RECORDED_AUDIO_FILE):
                     raise ValueError("This file isn't the temporary dictation recording.")

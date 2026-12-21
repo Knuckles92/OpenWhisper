@@ -1878,15 +1878,11 @@ class UIController(QObject):
     def _redraw_rendered_text(self) -> None:
         """Re-render Markdown documents, whose colours are baked in at render time."""
         self.main_window.quick_record_tab.redraw_transcript()
-        if self._meeting_viewer_dialog is not None:
-            self._meeting_viewer_dialog.refresh_typography()
-        upload = getattr(self.main_window, "_screen_widgets", {}).get("upload")
-        if upload is None:
-            return
-        upload.redraw_transcript()
-        viewer = getattr(upload, "_viewer", None)
+        viewer = getattr(self.main_window.quick_record_tab, "_viewer", None)
         if viewer is not None:
             viewer.refresh_typography()
+        if self._meeting_viewer_dialog is not None:
+            self._meeting_viewer_dialog.refresh_typography()
 
     def _on_api_keys_changed(self):
         """A key was saved or removed: redraw key status.
@@ -2099,8 +2095,9 @@ class UIController(QObject):
             0,
             self.main_window,
         )
+        dialog.setObjectName("modelDownloadProgressDialog")
         dialog.setWindowTitle(
-            "Updating Qwen3-ASR to GGUF" if needs_qwen_redownload(model_name) else "Downloading model"
+            "Updating speech model" if needs_qwen_redownload(model_name) else "Downloading speech model"
         )
         dialog.setMinimumDuration(0)
         dialog.setCancelButton(None)
@@ -2231,8 +2228,9 @@ class UIController(QObject):
                 return None
             if not setup_complete():
                 policy = self._open_meeting_setup(starting=True)
-                if policy != "auto":
-                    return policy
+                # MeetingSetupDialog already handles audio verification, permission,
+                # or an explicit "Start anyway" choice — don't chain a second modal.
+                return policy
 
         if not ensure_meeting_system_audio_permission(self.main_window):
             return None
@@ -3338,6 +3336,9 @@ class UIController(QObject):
         open_logs_directory()
 
     def show_about_dialog(self):
+        from services.settings import SettingsKey, settings_manager
+        from ui_qt.widgets.hotkey_bindings import hotkey_display_name
+
         channel = channel_label(detect_channel())
         status_line = ""
         result = self._last_update_result
@@ -3359,21 +3360,27 @@ class UIController(QObject):
         status_html = (
             f"<p>Update status: {status_line}</p>" if status_line else ""
         )
+        try:
+            snap = settings_manager.load_all_settings()
+            record_key = hotkey_display_name(SettingsKey.HOTKEY.read(snap))
+        except Exception:
+            record_key = hotkey_display_name(config.DEFAULT_HOTKEY)
         QMessageBox.about(
             self.main_window,
             "About OpenWhisper",
-            "<p><b>OpenWhisper - Speech-to-Text Application</b></p>"
+            "<p><b>OpenWhisper — Voice Dictation, Meetings &amp; Walkthroughs</b></p>"
             f"<p>Version {config.VERSION}<br>"
             f"Install: {channel}</p>"
             f"{status_html}"
-            "<p>Record audio and turn it into text. Works offline with local "
-            "Whisper or online with OpenAI.</p>"
-            "<p>Features:<br>"
-            "&bull; Local or cloud transcription<br>"
-            "&bull; Global hotkeys (press * to record)<br>"
-            "&bull; Cool waveform visualizations<br>"
-            "&bull; Auto-pastes text for you<br>"
-            "&bull; Runs in the background</p>"
+            "<p>Fast speech-to-text running locally (Parakeet, Cohere, Whisper, "
+            "Qwen3-ASR, Nemotron, Moonshine), over cloud APIs, or via a paired "
+            "Remote engine.</p>"
+            "<p>Highlights:<br>"
+            f"&bull; Global push-to-talk or toggle dictation (record hotkey: {record_key})<br>"
+            "&bull; Meeting Mode with system audio, speaker labels, live notes &amp; reports<br>"
+            "&bull; Screenshot Walkthroughs with AI write-ups and PDF/Markdown export<br>"
+            "&bull; AI Cleanup, Personalize (Dictionary, Snippets, Styles, Commands) &amp; Automation (Actions, Hooks, MCP)<br>"
+            "&bull; Remote engine pairing &amp; Host Mode for sharing GPU transcription across computers</p>"
             '<p><a href="https://openwhisper.app/">openwhisper.app</a> · '
             '<a href="https://openwhisper.app/docs/">Documentation</a> · '
             '<a href="https://openwhisper.dev/">GitHub</a><br>'

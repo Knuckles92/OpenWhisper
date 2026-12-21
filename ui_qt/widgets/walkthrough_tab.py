@@ -30,7 +30,6 @@ from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QMenu,
     QMessageBox,
@@ -63,7 +62,6 @@ from services.walkthrough.styles import (
     DEFAULT_STYLE,
     delete_style,
     load_styles,
-    save_style,
     style_for,
 )
 from services.walkthrough.write_up import AGENTS, DEFAULT_INSTRUCTIONS, agent_name
@@ -1234,18 +1232,17 @@ class WalkthroughTab(QWidget):
         self._save_prompt()
 
     def _save_as_style(self) -> None:
+        from ui_qt.dialogs.new_style_dialog import NewStyleDialog
+
         text = self.prompt_edit.toPlainText().strip()
         self.prompt_popover.hide()
-        name, ok = QInputDialog.getText(
-            self, "Save as style", "Name the style. A name already saved is replaced.")
-        if not ok or not name.strip():
-            return
-        try:
-            settings_manager.mutate_settings(lambda settings: save_style(settings, name, text))
-        except ValueError as exc:
-            QMessageBox.warning(self, "Save as style", str(exc))
+        dialog = NewStyleDialog(self, initial_prompt=text, title="Save as write-up style")
+        if dialog.exec() != NewStyleDialog.DialogCode.Accepted:
             return
         self._styles = load_styles(settings_manager.load_all_settings())
+        if dialog.saved is not None:
+            self.prompt_edit.setPlainText(dialog.saved.instructions)
+            self._save_prompt()
         self._show_preset()
 
     def _delete_style(self) -> None:

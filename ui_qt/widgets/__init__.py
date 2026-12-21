@@ -10,7 +10,6 @@ _EXPORTS = {
     'WarningButton': ('ui_qt.widgets.buttons', 'WarningButton'),
     'AnimatedProgressBar': ('ui_qt.widgets.animated_progress_bar', 'AnimatedProgressBar'),
     'Card': ('ui_qt.widgets.cards', 'Card'),
-    'ControlPanel': ('ui_qt.widgets.cards', 'ControlPanel'),
     'HeaderCard': ('ui_qt.widgets.cards', 'HeaderCard'),
     'HistorySidebar': ('ui_qt.widgets.history_sidebar', 'HistorySidebar'),
     'HistoryEdgeTab': ('ui_qt.widgets.history_sidebar', 'HistoryEdgeTab'),

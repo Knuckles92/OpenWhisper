@@ -234,7 +234,7 @@ _SEARCH_ALIASES = {
     VOICE_MODEL: (
         "Model assignments",
         "Model Manager's choices now sit on Voice model, AI cleanup, Voice & "
-        "speakers, Intelligence, and Runtime",
+        "speakers, Intelligence, and Models & engines",
         "model manager models assign languages i dictate in multilingual language "
         "switcher",
     ),
@@ -896,7 +896,7 @@ class SettingsDialog(QDialog):
             VOICE_MODEL,
             "Voice model",
             "The transcription engine used by Quick Record, hotkey dictation, "
-            "and Upload File.",
+            "and uploaded files.",
             self.models.build_voice_page,
         )
         self._add_page(
@@ -1069,9 +1069,9 @@ class SettingsDialog(QDialog):
 
         footer = QHBoxLayout()
         footer.setSpacing(8)
-        saved = QLabel("Changes save automatically")
-        saved.setObjectName("settingsAutoSaveLabel")
-        footer.addWidget(saved)
+        self._auto_save_label = QLabel("Changes save automatically")
+        self._auto_save_label.setObjectName("settingsAutoSaveLabel")
+        footer.addWidget(self._auto_save_label)
         footer.addWidget(self.message_label, stretch=1)
         close_btn = Button("Done")
         close_btn.setObjectName("modelManagerCloseButton")
@@ -1471,7 +1471,7 @@ class SettingsDialog(QDialog):
     def _build_general_page(self, layout: QVBoxLayout) -> None:
         auto_paste_description = (
             "Types a dictated transcript into whichever window has focus, "
-            "pasting it through the clipboard. Upload File results stay in "
+            "pasting it through the clipboard. Uploaded file results stay in "
             "the window with their own Copy buttons."
         )
         if self._native_wayland:
@@ -3284,6 +3284,19 @@ class SettingsDialog(QDialog):
         self.page_title.setText(title)
         self.page_subtitle.setText(subtitle)
         self.page_menu_button.setText(literal_ampersands(self.rail.name(key)))
+        explicit_save_pages = {
+            CLEANUP_PROFILES,
+            COMMANDS,
+            SNIPPETS,
+            ACTIONS,
+            HOOKS,
+            API_KEYS,
+        }
+        self._auto_save_label.setText(
+            "Use Save on this page to keep edits"
+            if key in explicit_save_pages
+            else "Changes save automatically"
+        )
         if self._pages_ready:
             self.models.on_destination_shown(key)
             if key == OVERVIEW:
@@ -3616,6 +3629,9 @@ class SettingsDialog(QDialog):
         self.rail.set_value(DOWNLOADS, self.downloads.rail_value())
         self.rail.set_value(STORAGE, self._storage_rail_value(settings))
         self.rail.set_value(HOST_MODE, self._host_mode_rail_value(settings))
+        self.rail.set_value(
+            MCP, "On" if SettingsKey.MCP_ENABLED.read(settings) else "Off"
+        )
         if BACKUP in self._built_pages:
             frequency = self.backup_page.saved_frequency
             self.rail.set_value(BACKUP, "Off" if frequency == "off" else str(frequency).title())
@@ -3641,7 +3657,7 @@ class SettingsDialog(QDialog):
     def _on_downloads_runtime_changed(self) -> None:
         """Mirror Device / Quantization changes made in Downloads across Settings."""
         if VOICE_MODEL in self._built_pages:
-            self.models.load_settings(self._settings_snapshot())
+            self.models._load_engine_and_runtime()
         self.models._refresh_meeting_runtime_label()
         if self.models.on_runtime_settings_changed:
             self.models.on_runtime_settings_changed()
