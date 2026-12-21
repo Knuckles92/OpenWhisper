@@ -18,7 +18,6 @@ from services.settings import (
 from ui_qt.overlay_state import OverlayState
 from ui_qt.utils.engine_selection import engine_selection_relay
 from ui_qt.utils.collapse_animation import (
-    SECTION_COLLAPSE_DURATION_MS,
     UNLIMITED_HEIGHT,
     create_max_height_animation,
     run_max_height_animation,
@@ -482,6 +481,9 @@ class TranscriptionTabBase(QWidget):
 
         self.transcription_card.add_content_widget(self.transcript_pane)
         self.transcription_card.toggled.connect(self._on_transcription_toggled)
+        self.transcription_card.animation_finished.connect(
+            self._on_transcription_animation_finished
+        )
 
         # The transcription card is the elastic element: it expands to fill
         # spare height and shrinks first when the window gets smaller.
@@ -1225,11 +1227,13 @@ class TranscriptionTabBase(QWidget):
             self.content_layout.setStretch(self._bottom_stretch_index, 0)
 
     def _on_transcription_toggled(self, collapsed: bool):
+        if collapsed:
+            self._apply_transcription_stretch(True)
         self.transcription_collapsed.emit(collapsed, self.transcription_card.content_height)
-        QTimer.singleShot(
-            SECTION_COLLAPSE_DURATION_MS,
-            lambda c=collapsed: self._apply_transcription_stretch(c),
-        )
+
+    def _on_transcription_animation_finished(self, collapsed: bool):
+        if collapsed == self.is_transcription_collapsed():
+            self._apply_transcription_stretch(collapsed)
 
     def set_transcription_collapsed(self, collapsed: bool):
         """Apply collapsed state without persisting or emitting (sync/restore)."""

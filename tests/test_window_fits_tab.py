@@ -257,3 +257,111 @@ def test_quick_record_fits_wrapped_text_and_shrinks_after_a_long_result(
     assert window.height() == short_height
     assert editor.height() == short_editor_height
     assert editor.verticalScrollBar().maximum() == 0
+
+
+def test_expanding_quick_record_transcript_uses_a_single_lockstep_animation(
+    window, isolated_app_theme,
+):
+    """Expanding or collapsing Quick Record's transcript must run in one smooth pass."""
+    from PyQt6.QtCore import Qt
+
+    apply_ui_font_scale(100, theme_manager=ThemeManager())
+    page = window.quick_record_tab
+    card = page.transcription_card
+    editor = page.transcript_text
+    _settle(window)
+
+    collapsed_height = window.height()
+    # Setting a transcript while collapsed must not jitter the header height.
+    page.set_transcript(
+        "This is a sample transcription result that wraps across a few lines "
+        "to verify smooth first-time expansion without overshoot. " * 4
+    )
+    _settle(window)
+    assert window.height() == collapsed_height
+
+    deck_y = page.record_deck.y()
+    card_y = card.y()
+    base_diff = window.height() - card.height()
+
+    resize_targets = []
+    orig_animate_resize = window._animate_resize
+
+    def record_animate_resize(target_width, target_height):
+        resize_targets.append((target_width, target_height))
+        return orig_animate_resize(target_width, target_height)
+
+    with patch.object(window, "_animate_resize", side_effect=record_animate_resize):
+        card.section_toggle.click()
+        assert len(resize_targets) == 1
+        target_win_h = resize_targets[0][1]
+        target_content_h = card._content_anim.endValue()
+        assert editor.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+
+        while _animations_pending(window):
+            QTest.qWait(20)
+            QApplication.processEvents()
+            assert page.record_deck.y() == deck_y
+            assert card.y() == card_y
+            assert page.scroll_area.verticalScrollBar().maximum() == 0
+            assert abs((window.height() - card.height()) - base_diff) <= 1
+
+        _settle(window)
+        assert len(resize_targets) == 1
+        assert window.height() == target_win_h
+        assert card.content_widget.height() == target_content_h
+        assert editor.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+
+        resize_targets.clear()
+        card.section_toggle.click()
+        assert len(resize_targets) == 1
+        assert resize_targets[0][1] == collapsed_height
+        _settle(window)
+        assert len(resize_targets) == 1
+        assert window.height() == collapsed_height
+
+
+def test_collapse_from_dragged_height_and_rapid_toggle_stay_smooth(
+    window, isolated_app_theme,
+):
+    """Collapsing from a dragged height or toggling mid-animation must not overshoot."""
+    apply_ui_font_scale(100, theme_manager=ThemeManager())
+    page = window.quick_record_tab
+    card = page.transcription_card
+    page.set_transcript("A wrapped transcript for dragged-height collapse testing. " * 6)
+    _settle(window)
+    collapsed_height = window.height()
+
+    window._quick_record_height = 900
+    card.section_toggle.click()
+    _settle(window)
+    assert window.height() == 900
+
+    resize_targets = []
+    orig_animate_resize = window._animate_resize
+
+    def record_animate_resize(target_width, target_height):
+        resize_targets.append(target_height)
+        return orig_animate_resize(target_width, target_height)
+
+    with patch.object(window, "_animate_resize", side_effect=record_animate_resize):
+        card.section_toggle.click()
+        _settle(window)
+        assert resize_targets == [collapsed_height]
+        assert window.height() == collapsed_height
+
+    # Rapid toggle mid-animation must reverse cleanly and finish with matching stretch.
+    window._quick_record_height = None
+    card.section_toggle.click()
+    QTest.qWait(80)
+    QApplication.processEvents()
+    card.section_toggle.click()
+    QTest.qWait(60)
+    QApplication.processEvents()
+    card.section_toggle.click()
+    _settle(window)
+
+    assert not page.is_transcription_collapsed()
+    assert page.content_layout.stretch(page._bottom_stretch_index) == 0
+    assert page.scroll_area.verticalScrollBar().maximum() == 0
+

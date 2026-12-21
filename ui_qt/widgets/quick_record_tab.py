@@ -119,6 +119,7 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         self._corner_actions.adjustSize()
         self.transcript_pane.set_corner_widget(self._corner_actions)
 
+        self.transcription_card.section_toggle.setMinimumHeight(26)
         self.transcription_card.header_layout.insertWidget(
             2, self.collapsed_copy_button
         )
@@ -143,7 +144,10 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         self.collapsed_copy_button.setVisible(
             has_text and self.is_transcription_collapsed()
         )
-        if self.is_transcription_collapsed():
+        if (
+            self.is_transcription_collapsed()
+            and not self.transcription_card.is_animating
+        ):
             self.transcription_card.setMaximumHeight(
                 self.transcription_card.sizeHint().height()
             )
