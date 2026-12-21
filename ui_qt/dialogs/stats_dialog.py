@@ -8,11 +8,11 @@ import logging
 import threading
 from dataclasses import dataclass
 from datetime import date, datetime
-from typing import Optional
 
 from PyQt6 import sip
-from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
+    QWIDGETSIZE_MAX,
     QBoxLayout,
     QDialog,
     QFrame,
@@ -52,13 +52,11 @@ from ui_qt.widgets.wrapped_label import WrappedLabel
 
 logger = logging.getLogger(__name__)
 
-#: Width of the window, at 100% font, from which the four numbers share a row
-#: and sections sit side by side.
+#: Available report width at 100% font, excluding the sidebar.
 _WIDE_WIDTH = 720
-#: Width from which the trend sits beside the words instead of under them.
-_HERO_ROW_WIDTH = 520
+_SIDEBAR_WIDTH = 172
 
-#: Scope tabs in the header.
+#: Source switch in the sidebar, or above the report on compact windows.
 _SCOPES = (("local", "This computer"), ("host", "Host"))
 
 #: Names for the breakdown keys the local stats rows carry; "" is a row without one.
@@ -90,6 +88,17 @@ _HOST_SERVICE_SHORT = {
     "walkthrough": "Walkthroughs",
     "agent_ask": "Agents",
     "record_stored": "Storage",
+}
+
+_FEATURE_ICONS = {
+    "meetings": "users-blue.svg", "files": "file-music-blue.svg",
+    "walkthroughs": "camera-gray.svg", "actions": "send-purple.svg",
+    "commands": "terminal-green.svg", "snippets": "text-plus-green.svg",
+    "dictionary": "book-blue.svg", "transcribe": "microphone-blue.svg",
+    "text_cleanup": "wand-purple.svg", "fast_judge": "bolt-green.svg",
+    "file_decode": "cloud-upload-blue.svg", "meeting_ai": "users-blue.svg",
+    "meeting": "notes-blue.svg", "walkthrough": "camera-gray.svg",
+    "agent_ask": "send-purple.svg", "record_stored": "stack-purple.svg",
 }
 
 #: Period keys with their switch label, hero caption and "the span before".
@@ -142,7 +151,7 @@ def _load_all(remote_service=None) -> _StatsBundle:
     )
 
 
-def _last_active_text(moment: Optional[datetime]) -> str:
+def _last_active_text(moment: datetime | None) -> str:
     if moment is None:
         return ""
     now = datetime.now()
@@ -337,8 +346,8 @@ _TREND_TEXT = {
 }
 
 
-def _trend_values(current: int, previous: Optional[int], key: str, days: Optional[int],
-                  first_day: Optional[date]) -> tuple[str, str]:
+def _trend_values(current: int, previous: int | None, key: str, days: int | None,
+                  first_day: date | None) -> tuple[str, str]:
     """The hero chip's text and tone: this span against the one before it."""
     if days is None:
         return (f"Since {_long_day(first_day)}", "flat") if first_day else ("", "")
@@ -353,7 +362,7 @@ def _trend_values(current: int, previous: Optional[int], key: str, days: Optiona
     return f"Same as {before}", "flat"
 
 
-def _trend(period, first_day: Optional[date]) -> tuple[str, str]:
+def _trend(period, first_day: date | None) -> tuple[str, str]:
     return _trend_values(period.words, period.previous_words, period.key, period.days, first_day)
 
 
@@ -407,7 +416,7 @@ class _Relay(QObject):
     recorded = pyqtSignal()
 
 
-_relay_instance: Optional[_Relay] = None
+_relay_instance: _Relay | None = None
 _tokens = itertools.count(1)
 
 
@@ -423,7 +432,7 @@ def _relay() -> _Relay:
 class StatCard(QWidget):
     """One number with a caption above and a detail below."""
 
-    def __init__(self, caption: str, parent=None):
+    def __init__(self, caption: str, parent=None, *, icon: str = ""):
         super().__init__(parent)
         self.setObjectName("statsStat")
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -433,7 +442,14 @@ class StatCard(QWidget):
         column.setSpacing(1)
         self.caption_label = ElidingLabel(caption)
         self.caption_label.setObjectName("statsCardCaption")
-        column.addWidget(self.caption_label)
+        if icon:
+            heading = QHBoxLayout()
+            heading.setSpacing(6)
+            heading.addWidget(_glyph(icon, "blue", 20, 14))
+            heading.addWidget(self.caption_label, 1)
+            column.addLayout(heading)
+        else:
+            column.addWidget(self.caption_label)
         self.value_label = ElidingLabel("")
         self.value_label.setObjectName("statsCardValue")
         column.addWidget(self.value_label)
@@ -498,8 +514,13 @@ class FeatureRow(QFrame):
         self.setToolTip(opens_text)
         self.setAccessibleName(f"{name}: {detail}")
         self.setAccessibleDescription(opens_text)
-        column = QVBoxLayout(self)
-        column.setContentsMargins(8, 4, 8, 4)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(8, 5, 8, 5)
+        row.setSpacing(9)
+        icon = _FEATURE_ICONS.get(key.removeprefix("host:"), "box-blue.svg")
+        row.addWidget(_glyph(icon, "blue", 26, 16))
+        column = QVBoxLayout()
+        row.addLayout(column, 1)
         column.setSpacing(1)
         line = WrappedLabel(detail)
         line.setObjectName("statsMuted")
@@ -621,7 +642,7 @@ class StatsDialog(QDialog):
     #: The user flipped the "Primarily use as a host" toggle inside Stats.
     host_mode_toggled = pyqtSignal(bool)
 
-    def __init__(self, parent=None, *, initial_scope: Optional[str] = None,
+    def __init__(self, parent=None, *, initial_scope: str | None = None,
                  remote_service=None):
         super().__init__(parent)
         self.setObjectName("statsDialog")
@@ -629,9 +650,15 @@ class StatsDialog(QDialog):
         self.setModal(False)
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
         self.setMinimumSize(360, 360)
-        self.resize(round(640 * current_ui_font_scale()), round(720 * current_ui_font_scale()))
+        scale = current_ui_font_scale()
+        available = self.screen().availableGeometry()
+        self.resize(min(round(1020 * scale), available.width() - 40),
+                    min(round(830 * scale), available.height() - 80))
         self._token = 0
-        self._wide: Optional[bool] = None
+        self._wide = False
+        self._layout_scope: str | None = None
+        self._feature_widgets: list[tuple[FeatureRow, BarChart]] = []
+        self._client_columns: list[QLabel] = []
         self._remote_service = remote_service
         self._client_only = _is_client_only()
         self._user_picked_scope = initial_scope in ("local", "host")
@@ -668,34 +695,81 @@ class StatsDialog(QDialog):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        scroll = QScrollArea()
+        self._shell = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._shell.setSpacing(0)
+        outer.addLayout(self._shell, 1)
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("statsSidebar")
+        rail = QVBoxLayout(self.sidebar)
+        rail.setContentsMargins(12, 14, 12, 12)
+        rail.setSpacing(12)
+        self._shell.addWidget(self.sidebar)
+        report = QVBoxLayout()
+        report.setSpacing(0)
+        self._shell.addLayout(report, 1)
+
+        scroll = self.scroll = QScrollArea()
         scroll.setObjectName("statsScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
         body.setObjectName("statsBody")
-        column = QVBoxLayout(body)
-        column.setContentsMargins(24, 22, 24, 16)
+        column = self._report_column = QVBoxLayout(body)
+        column.setContentsMargins(18, 4, 18, 16)
         column.setSpacing(14)
 
-        title = QLabel("Stats")
-        title.setObjectName("statsTitle")
-        column.addWidget(title)
-        self.intro_label = WrappedLabel("What you do with OpenWhisper, counted and kept on this computer.")
-        self.intro_label.setObjectName("statsIntro")
-        column.addWidget(self.intro_label)
+        header = QHBoxLayout()
+        header.setContentsMargins(18, 12, 18, 10)
+        self.title = QLabel("Stats")
+        self.title.setObjectName("statsTitle")
+        header.addWidget(self.title)
+        header.addStretch()
+        header.setSpacing(10)
+        self.period_bar = SegmentedBar(
+            [(_PERIOD_TEXT[key][0], "") for key, _days in _stats().PERIODS], compact=True
+        )
+        self.period_bar.setAccessibleName("Stats period")
+        for button in self.period_bar.buttons:
+            button.setAutoDefault(False)
+        self.period_bar.activated.connect(self._choose_period)
+        header.addWidget(self.period_bar, 1)
+        report.addLayout(header)
 
         self.scope_bar = SegmentedBar(
             [(label, "") for _key, label in _SCOPES], compact=True
         )
         self.scope_bar.setAccessibleName("Stats source")
-        self.scope_bar.setMaximumWidth(round(330 * current_ui_font_scale()))
         for button in self.scope_bar.buttons:
             button.setAutoDefault(False)
         self.scope_bar.activated.connect(self._choose_scope)
         self.scope_bar.setVisible(not self._client_only)
-        column.addWidget(self.scope_bar)
+        rail.addWidget(self.scope_bar)
+        self.navigation = QWidget()
+        self.navigation.setObjectName("statsNavigation")
+        nav = QVBoxLayout(self.navigation)
+        nav.setContentsMargins(0, 0, 0, 0)
+        nav.setSpacing(5)
+        rail.addWidget(self.navigation, 1)
+        self.nav_buttons = {}
+        for key, text, icon in (
+            ("overview", "Overview", "chart-gray.svg"),
+            ("apps", "Top apps", "layout-grid-blue.svg"),
+            ("features", "Features", "stack-purple.svg"),
+            ("clients", "Performance", "cpu-blue.svg"),
+            ("rhythm", "By hour", "broadcast-green.svg"),
+            ("breakdown", "Breakdown", "adjustments-slate.svg"),
+            ("activity", "Activity", "notes-blue.svg"),
+        ):
+            button = QPushButton(design_icon(icon), text)
+            button.setObjectName("statsNav")
+            button.setAutoDefault(False)
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda checked, k=key: self._jump_to(k))
+            nav.addWidget(button)
+            self.nav_buttons[key] = button
+        nav.addStretch()
 
         self.host_mode_bar = self._build_host_mode_bar()
         column.addWidget(self.host_mode_bar)
@@ -711,10 +785,13 @@ class StatsDialog(QDialog):
         # A stack is as tall as its tallest page, so the short loading and
         # empty pages sat centred in the content page's height, below the fold.
         self.pages.currentChanged.connect(self._fit_pages_to_current)
+        self.pages.currentChanged.connect(self._sync_navigation)
         self._fit_pages_to_current(self.pages.currentIndex())
         column.addWidget(self.pages, 1)
         scroll.setWidget(body)
-        outer.addWidget(scroll, 1)
+        report.addWidget(scroll, 1)
+        scroll.verticalScrollBar().valueChanged.connect(self._track_scroll)
+        self._sync_navigation()
 
         footer = QWidget()
         footer.setObjectName("statsFooter")
@@ -735,10 +812,46 @@ class StatsDialog(QDialog):
         # Reset, the one that Enter clicks. Set once the button is in the dialog.
         close.setDefault(True)
 
+    def _sync_navigation(self) -> None:
+        self._place_host_switch()
+        populated = self.pages.currentIndex() == 2
+        self.period_bar.setVisible(populated)
+        self.nav_buttons["apps"].setText("Clients" if self.scope_key == "host" else "Top apps")
+        self.nav_buttons["features"].setText("Services" if self.scope_key == "host" else "Features")
+        for key, section in self._sections.items():
+            self.nav_buttons[key].setVisible(populated and not section.isHidden())
+        self._track_scroll()
+
+    def _select_section(self, key: str) -> None:
+        for name, button in self.nav_buttons.items():
+            button.setChecked(name == key)
+        for name, section in self._sections.items():
+            set_style_property(section, "targeted", name == key and self.navigation.isVisible())
+
+    def _jump_to(self, key: str) -> None:
+        bar = self.scroll.verticalScrollBar()
+        target = self._sections.get(key)
+        bar.setValue(target.mapTo(self.scroll.widget(), QPoint()).y() - 4 if target else 0)
+        self._select_section(key)
+
+    def _track_scroll(self) -> None:
+        bar = self.scroll.verticalScrollBar()
+        key = "overview"
+        if bar.value() and self.pages.currentIndex() == 2:
+            if bar.value() == bar.maximum():
+                key = "activity"
+            else:
+                positions = [(section.mapTo(self.scroll.viewport(), QPoint()).y(), name)
+                             for name, section in self._sections.items() if not section.isHidden()]
+                key = max((item for item in positions if item[0] <= 12),
+                          default=(0, "overview"))[1]
+        self._select_section(key)
+
     def _build_host_mode_bar(self) -> QFrame:
         frame = QFrame()
         frame.setObjectName("statsHostBar")
         frame.setProperty("active", False)
+        frame.setProperty("inline", False)
         frame.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         row = QHBoxLayout(frame)
         row.setContentsMargins(14, 10, 14, 10)
@@ -765,6 +878,31 @@ class StatsDialog(QDialog):
         row.addWidget(self.primary_host_switch, 0, Qt.AlignmentFlag.AlignVCenter)
         frame.hide()
         return frame
+
+    def _place_host_switch(self) -> None:
+        """Keep the preference available even without live telemetry or any counts."""
+        inline = bool(self._wide and self.scope_key == "host" and self.host_telemetry
+                      and self.pages.currentIndex() == 2)
+        frame = self.host_mode_bar
+        if inline:
+            frame.setFixedWidth(round(195 * current_ui_font_scale()))
+        if frame.property("inline") == inline:
+            return
+        set_style_property(frame, "inline", inline)
+        self.host_bar_detail.setVisible(not inline)
+        if inline:
+            self.host_bar_title.setText("Open Host by default")
+            frame.layout().setContentsMargins(0, 0, 0, 0)
+            frame.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+            self._live_head_row.addWidget(frame)
+        else:
+            self.host_bar_title.setText("Primarily use this computer as a host")
+            frame.layout().setContentsMargins(14, 10, 14, 10)
+            frame.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            frame.setMinimumWidth(0)
+            frame.setMaximumWidth(QWIDGETSIZE_MAX)
+            self._report_column.insertWidget(0, frame)
+        frame.setVisible(self.scope_key == "host" and not self._client_only)
 
     def _fit_pages_to_current(self, index: int) -> None:
         """Size the stack to the page on show; the hidden pages ask for no room."""
@@ -815,32 +953,33 @@ class StatsDialog(QDialog):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(14)
 
-        self.period_bar = SegmentedBar(
-            [(_PERIOD_TEXT[key][0], "") for key, _days in _stats().PERIODS], compact=True
-        )
-        self.period_bar.setAccessibleName("Stats period")
-        self.period_bar.setMaximumWidth(round(330 * current_ui_font_scale()))
-        for button in self.period_bar.buttons:
-            # Enter still closes the window when a period has focus.
-            button.setAutoDefault(False)
-        self.period_bar.activated.connect(self._choose_period)
-        column.addWidget(self.period_bar)
-
         self.host_live_section = self._build_host_live()
         column.addWidget(self.host_live_section)
         column.addWidget(self._build_headline())
+        self._card_grid = QGridLayout()
+        self._card_grid.setContentsMargins(12, 0, 12, 0)
+        self._card_grid.setSpacing(12)
+        column.addLayout(self._card_grid)
         self.features_section = self._build_features()
-        column.addWidget(self.features_section)
+        self.apps_section = self._build_apps()
+        self.rhythm_section = self._build_rhythm()
+        self.client_telemetry_section = self._build_client_telemetry()
         self._pair_grid = QGridLayout()
         self._pair_grid.setContentsMargins(0, 0, 0, 0)
         self._pair_grid.setSpacing(14)
-        self._pairs = [self._build_rhythm(), self._build_apps()]
         column.addLayout(self._pair_grid)
-        self.client_telemetry_section = self._build_client_telemetry()
-        column.addWidget(self.client_telemetry_section)
         self.breakdown_section = self._build_breakdown()
         column.addWidget(self.breakdown_section)
-        column.addWidget(self._build_activity())
+        self.activity_section = self._build_activity()
+        column.addWidget(self.activity_section)
+        self._sections = {
+            "apps": self.apps_section,
+            "features": self.features_section,
+            "clients": self.client_telemetry_section,
+            "rhythm": self.rhythm_section,
+            "breakdown": self.breakdown_section,
+            "activity": self.activity_section,
+        }
         column.addStretch()
         self._set_wide(False)
         return page
@@ -849,6 +988,7 @@ class StatsDialog(QDialog):
         """Live host status, uptime, connected clients, and storage/quota overview."""
         frame = QFrame()
         frame.setObjectName("statsSection")
+        frame.setProperty("panel", "live")
         frame.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         column = QVBoxLayout(frame)
         column.setContentsMargins(16, 14, 16, 14)
@@ -924,60 +1064,66 @@ class StatsDialog(QDialog):
         return frame
 
     def _build_headline(self) -> QFrame:
-        """The span's headline total with trend, bar chart, and four numbers."""
+        """The span's total and chart, with lifetime progress underneath."""
         frame = QFrame()
         frame.setObjectName("statsSection")
+        frame.setProperty("panel", "headline")
         frame.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         column = QVBoxLayout(frame)
         column.setContentsMargins(16, 14, 16, 14)
         column.setSpacing(10)
 
         self._hero_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        self._hero_row.setSpacing(8)
+        self._hero_row.setSpacing(16)
         words = QVBoxLayout()
-        words.setSpacing(2)
+        words.setSpacing(4)
+        words.addStretch()
         self.hero_caption = _label("", "statsHeroCaption")
         words.addWidget(self.hero_caption)
         self.hero_value = _label("", "statsHeroValue")
         words.addWidget(self.hero_value)
-        self._hero_row.addLayout(words, 1)
-        chip_row = QHBoxLayout()
-        chip_row.setContentsMargins(0, 0, 0, 4)
         self.trend_chip = _label("", "statsTrend", eliding=False)
-        chip_row.addWidget(self.trend_chip, 0, Qt.AlignmentFlag.AlignBottom)
-        chip_row.addStretch()
-        self._hero_row.addLayout(chip_row)
+        words.addWidget(self.trend_chip, 0, Qt.AlignmentFlag.AlignLeft)
+        words.addStretch()
+        self._hero_row.addLayout(words, 2)
         column.addLayout(self._hero_row)
 
-        heading = QHBoxLayout()
+        chart = QVBoxLayout()
+        chart.setSpacing(6)
+        self._hero_row.addLayout(chart, 3)
+        self.bars = BarChart(82, tone="accent")
+        chart.addWidget(self.bars)
+        heading = self._chart_heading = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         heading.setSpacing(8)
-        self.chart_title = _label("Words per day", "statsInsight", eliding=False)
-        heading.addWidget(self.chart_title)
+        labels = QHBoxLayout()
+        self.chart_title = _label("Words per day", "statsInsight")
+        labels.addWidget(self.chart_title)
         self.chart_average = _label("", "statsMuted", eliding=False)
-        heading.addWidget(self.chart_average)
+        labels.addWidget(self.chart_average)
+        labels.addStretch()
+        heading.addLayout(labels)
         self.best_label = _label("", "statsMuted")
         self.best_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         heading.addWidget(self.best_label, 1)
-        column.addLayout(heading)
-        self.bars = BarChart(96, tone="accent")
-        column.addWidget(self.bars)
+        chart.addLayout(heading)
 
-        rule = QFrame()
-        rule.setObjectName("statsRule")
-        rule.setFixedHeight(1)
-        column.addWidget(rule)
-        self.saved_card = StatCard("Time saved")
+        milestone = QHBoxLayout()
+        milestone.setSpacing(8)
+        self.milestone_label = _label("", "statsHeroDetail")
+        milestone.addWidget(self.milestone_label, 1)
+        self.milestone_left = _label("", "statsHeroDetail", eliding=False)
+        milestone.addWidget(self.milestone_left)
+        column.addLayout(milestone)
+        self.milestone_bar = ShareBar(0.0, tone="accent", height=6)
+        column.addWidget(self.milestone_bar)
+
+        self.saved_card = StatCard("Time saved", icon="bolt-green.svg")
         self.saved_value = self.saved_card.value_label
         self.saved_detail = self.saved_card.detail_label
-        self.pace_card = StatCard("Speaking pace")
-        self.dictations_card = StatCard("Dictations")
-        self.streak_card = StatCard("Day streak")
+        self.pace_card = StatCard("Speaking pace", icon="microphone-blue.svg")
+        self.dictations_card = StatCard("Dictations", icon="stack-purple.svg")
+        self.streak_card = StatCard("Day streak", icon="chart-gray.svg")
         self.cards = [self.saved_card, self.pace_card, self.dictations_card, self.streak_card]
-        self._card_grid = QGridLayout()
-        self._card_grid.setContentsMargins(0, 2, 0, 0)
-        self._card_grid.setHorizontalSpacing(14)
-        self._card_grid.setVerticalSpacing(12)
-        column.addLayout(self._card_grid)
         return frame
 
     def _build_features(self) -> QFrame:
@@ -1036,22 +1182,15 @@ class StatsDialog(QDialog):
         heading.addWidget(self.active_days_label, 1)
         self.activity = ActivityMap()
         column.addWidget(self.activity)
-        milestone = QHBoxLayout()
-        milestone.setSpacing(8)
-        self.milestone_label = _label("", "statsHeroDetail")
-        milestone.addWidget(self.milestone_label, 1)
-        self.milestone_left = _label("", "statsHeroDetail", eliding=False)
-        self.milestone_left.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        milestone.addWidget(self.milestone_left)
-        column.addLayout(milestone)
-        self.milestone_bar = ShareBar(0.0, tone="accent", height=6)
-        column.addWidget(self.milestone_bar)
         return frame
 
     def _set_wide(self, wide: bool) -> None:
-        if wide == self._wide:
+        if wide == self._wide and self.scope_key == self._layout_scope:
             return
         self._wide = wide
+        self._layout_scope = self.scope_key
+        self._hero_row.setDirection(QBoxLayout.Direction.LeftToRight if wide
+                                    else QBoxLayout.Direction.TopToBottom)
         columns = 4 if wide else 2
         for card in self.cards:
             self._card_grid.removeWidget(card)
@@ -1059,30 +1198,77 @@ class StatsDialog(QDialog):
             self._card_grid.addWidget(card, *divmod(index, columns))
         for col in range(4):
             self._card_grid.setColumnStretch(col, 1 if col < columns else 0)
-        live_columns = 3 if wide else 2
+        live_columns = 3 if wide else 1
         for card in self._live_cards:
             self._live_card_grid.removeWidget(card)
         for index, card in enumerate(self._live_cards):
             self._live_card_grid.addWidget(card, *divmod(index, live_columns))
         for col in range(3):
             self._live_card_grid.setColumnStretch(col, 1 if col < live_columns else 0)
-        for section in self._pairs:
-            self._pair_grid.removeWidget(section)
-        for index, section in enumerate(self._pairs):
-            self._pair_grid.addWidget(section, *((0, index) if wide else (index, 0)))
-        for col in range(2):
-            self._pair_grid.setColumnStretch(col, 1 if wide or col == 0 else 0)
+        self._arrange_sections()
+        self._place_features()
+        for cell in self._client_columns:
+            cell.setVisible(wide)
+
+    def _arrange_sections(self) -> None:
+        """Keep features beside the app and hour panels, but give clients a full row."""
+        grid = self._pair_grid
+        while grid.count():
+            grid.takeAt(0)
+        host = self.scope_key == "host"
+        if self._wide and not host:
+            if self.features_section.isHidden():
+                grid.addWidget(self.apps_section, 0, 0)
+                grid.addWidget(self.rhythm_section, 0, 1)
+            else:
+                grid.addWidget(self.features_section, 0, 0, 2, 1)
+                grid.addWidget(self.apps_section, 0, 1)
+                grid.addWidget(self.rhythm_section, 1, 1)
+            grid.addWidget(self.client_telemetry_section, 2, 0, 1, 2)
+        else:
+            sections = [self.features_section, self.apps_section]
+            if host:
+                sections.reverse()
+            sections.extend([self.client_telemetry_section, self.rhythm_section])
+            for row, section in enumerate(sections):
+                grid.addWidget(section, row, 0)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, int(self._wide and not host))
+
+    def _reflow(self) -> None:
+        scale = current_ui_font_scale()
+        sidebar = self.width() >= 810 * scale and self.height() >= 490 * scale
+        self._shell.setDirection(QBoxLayout.Direction.LeftToRight if sidebar
+                                 else QBoxLayout.Direction.TopToBottom)
+        self.navigation.setVisible(sidebar)
+        self.sidebar.setVisible(sidebar or not self._client_only)
+        rail_width = round(_SIDEBAR_WIDTH * scale)
+        if sidebar:
+            self.sidebar.setFixedWidth(rail_width)
+        else:
+            self.sidebar.setMinimumWidth(0)
+            self.sidebar.setMaximumWidth(QWIDGETSIZE_MAX)
+        self.sidebar.layout().setContentsMargins(12, 14 if sidebar else 6, 12, 8)
+        self.period_bar.setMaximumWidth(round(292 * scale))
+        room = self.width() - (rail_width if sidebar else 0)
+        self._set_wide(room >= _WIDE_WIDTH * scale)
+        self._place_host_switch()
+        compact = room < 520 * scale
+        direction = QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
+        self._live_head_row.setDirection(direction)
+        self._chart_heading.setDirection(direction)
+        self._chart_heading.setSpacing(2 if compact else 8)
+        alignment = Qt.AlignmentFlag.AlignLeft if compact else Qt.AlignmentFlag.AlignRight
+        self.best_label.setAlignment(alignment | Qt.AlignmentFlag.AlignVCenter)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        scale = current_ui_font_scale()
-        self._set_wide(self.width() >= _WIDE_WIDTH * scale)
-        row_dir = (
-            QBoxLayout.Direction.LeftToRight if self.width() >= _HERO_ROW_WIDTH * scale
-            else QBoxLayout.Direction.TopToBottom
-        )
-        self._hero_row.setDirection(row_dir)
-        self._live_head_row.setDirection(row_dir)
+        self._reflow()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.StyleChange and hasattr(self, "_sections"):
+            self._reflow()
 
     def bind_remote_service(self, service) -> None:
         self._remote_service = service
@@ -1099,6 +1285,7 @@ class StatsDialog(QDialog):
         self.scope_key = scope
         self._sync_scope_chrome()
         self._render_active_scope()
+        self._jump_to("overview")
 
     def _choose_scope(self, index: int) -> None:
         if 0 <= index < len(_SCOPES):
@@ -1118,7 +1305,7 @@ class StatsDialog(QDialog):
         self.scope_bar.setCurrentIndex(index)
         is_host = self.scope_key == "host"
         if is_host:
-            self.intro_label.setText(
+            self.title.setToolTip(
                 "What this computer has served to paired computers, kept across restarts."
             )
             self.reset_button.setText("Reset host stats…")
@@ -1126,7 +1313,7 @@ class StatsDialog(QDialog):
                 "Start host counts over; local stats, history, and client records stay as they are"
             )
         else:
-            self.intro_label.setText(
+            self.title.setToolTip(
                 "What you do with OpenWhisper, counted and kept on this computer."
             )
             self.reset_button.setText("Reset stats…")
@@ -1227,6 +1414,7 @@ class StatsDialog(QDialog):
         return self.host_summary if self.scope_key == "host" else self.summary
 
     def _render_active_scope(self) -> None:
+        self._set_wide(self._wide)
         active = self._active_summary()
         if active is None:
             self.reset_button.setEnabled(False)
@@ -1242,15 +1430,11 @@ class StatsDialog(QDialog):
         else:
             self._show(active)
         self.pages.setCurrentIndex(2)
+        self._sync_navigation()
 
     def _choose_period(self, index: int) -> None:
         self.period_key = _stats().PERIODS[index][0]
-        active = self._active_summary()
-        if active is not None and active.entries:
-            if self.scope_key == "host":
-                self._show_host(active)
-            else:
-                self._show(active)
+        self._render_active_scope()
 
     # ---- local view rendering ----
 
@@ -1345,29 +1529,47 @@ class StatsDialog(QDialog):
 
     def _show_features(self, summary, period, bars: list[Bar]) -> None:
         """A row per feature ever used: its count for the span, a detail and a trend."""
-        _clear(self.features_grid)
-        self.feature_rows = []
         ever = summary.period("all")
-        for key in _stats().FEATURES:
-            if not ever.feature(key).count:
-                continue
-            feature = period.feature(key)
-            name, detail = _feature_text(feature)
-            if not feature.count:
+        self._render_features(
+            [period.feature(k) for k in _stats().FEATURES if ever.feature(k).count], bars
+        )
+
+    def _render_features(self, items, bars: list[Bar]) -> None:
+        _clear(self.features_grid)
+        self._feature_widgets.clear()
+        self.feature_rows = []
+        host = self.scope_key == "host"
+        for item in items:
+            name, detail = _host_service_text(item) if host else _feature_text(item)
+            if not item.count:
                 detail = "None in this span"
-            row = len(self.feature_rows)
+            key = f"host:{item.key}" if host else item.key
             opener = FeatureRow(key, name, detail)
             opener.clicked.connect(lambda key=key: self.feature_requested.emit(key))
-            self.features_grid.addWidget(opener, row, 0)
-            trend = BarChart(22, tone="accent", value_text=_TREND_TEXT[key])
-            trend.setFixedWidth(round(72 * current_ui_font_scale()))
+            trend = BarChart(22, tone="accent", value_text=_TREND_TEXT.get(item.key, _requests_text))
+            trend.setFixedWidth(round(58 * current_ui_font_scale()))
             trend.set_bars(
-                [Bar(bar.name, count) for bar, count in zip(bars, feature.trend)],
+                [Bar(bar.name, count) for bar, count in zip(bars, item.trend, strict=False)],
                 f"{name} over this span",
             )
-            self.features_grid.addWidget(trend, row, 1, Qt.AlignmentFlag.AlignVCenter)
+            self._feature_widgets.append((opener, trend))
             self.feature_rows.append((key, name, detail))
+        self._place_features()
+        had_features = not self.features_section.isHidden()
         self.features_section.setVisible(bool(self.feature_rows))
+        if self._wide and had_features != bool(self.feature_rows):
+            self._arrange_sections()
+
+    def _place_features(self) -> None:
+        grid = self.features_grid
+        while grid.count():
+            grid.takeAt(0)
+        paired = self._wide and self.scope_key == "host" and len(self._feature_widgets) > 1
+        grid.setColumnStretch(2, int(paired))
+        for index, (opener, trend) in enumerate(self._feature_widgets):
+            row, col = divmod(index, 2 if paired else 1)
+            grid.addWidget(opener, row, col * 2)
+            grid.addWidget(trend, row, col * 2 + 1, Qt.AlignmentFlag.AlignVCenter)
 
     def _show_rhythm(self, period) -> None:
         self.rhythm.set_grid(period.grid, value_text=words_text)
@@ -1380,6 +1582,7 @@ class StatsDialog(QDialog):
 
     def _show_apps(self, period) -> None:
         _clear(self.apps_grid)
+        self._client_columns.clear()
         apps = period.top_apps
         self.app_rows = list(apps)
         peak = max((words for _name, words in apps), default=0)
@@ -1460,6 +1663,7 @@ class StatsDialog(QDialog):
             self.host_live_section.hide()
             return
         self.host_live_section.show()
+        set_style_property(self.host_live_section, "sharing", bool(tel.sharing_running and not tel.sharing_error))
         if tel.sharing_error:
             self.host_live_dot.set_status(EngineStatus.ATTENTION)
             self.host_live_dot.set_busy(False)
@@ -1701,30 +1905,10 @@ class StatsDialog(QDialog):
         return bars
 
     def _show_host_services(self, summary, period, bars: list[Bar]) -> None:
-        _clear(self.features_grid)
-        self.feature_rows = []
         ever = summary.period("all")
-        for key in _host_stats().SERVICE_KEYS:
-            if not ever.service(key).count:
-                continue
-            service = period.service(key)
-            name, detail = _host_service_text(service)
-            if not service.count:
-                detail = "None in this span"
-            row = len(self.feature_rows)
-            feature_key = f"host:{key}"
-            opener = FeatureRow(feature_key, name, detail)
-            opener.clicked.connect(lambda fk=feature_key: self.feature_requested.emit(fk))
-            self.features_grid.addWidget(opener, row, 0)
-            trend = BarChart(22, tone="accent", value_text=_TREND_TEXT.get(key, _requests_text))
-            trend.setFixedWidth(round(72 * current_ui_font_scale()))
-            trend.set_bars(
-                [Bar(bar.name, count) for bar, count in zip(bars, service.trend)],
-                f"{name} over this span",
-            )
-            self.features_grid.addWidget(trend, row, 1, Qt.AlignmentFlag.AlignVCenter)
-            self.feature_rows.append((feature_key, name, detail))
-        self.features_section.setVisible(bool(self.feature_rows))
+        self._render_features(
+            [period.service(k) for k in _host_stats().SERVICE_KEYS if ever.service(k).count], bars
+        )
 
     def _show_host_rhythm(self, period, formatter) -> None:
         self.rhythm.set_grid(period.grid, value_text=formatter)
@@ -1737,6 +1921,7 @@ class StatsDialog(QDialog):
 
     def _show_host_clients(self, period) -> None:
         _clear(self.apps_grid)
+        self._client_columns.clear()
         clients = period.top_clients
         use_words = period.words > 0
         self.app_rows = [
@@ -1744,7 +1929,16 @@ class StatsDialog(QDialog):
         ]
         total = period.words if use_words else period.requests
         peak = max((val for _name, val in self.app_rows), default=0)
-        for row, client in enumerate(clients):
+        tel = self.host_telemetry
+        connected = {name.casefold() for name in tel.connected_names} if tel else set()
+        if clients:
+            headings = ["Computer", "", "Words" if use_words else "Requests", "Share",
+                        "Requests" if use_words else "", "Decode", "Status" if tel else "",
+                        "Storage" if tel else ""]
+            for col, caption in enumerate(headings):
+                if caption:
+                    self._client_cell(0, col, caption)
+        for row, client in enumerate(clients, start=1):
             value = client.words if use_words else client.requests
             label = _label(client.name, "statsAppName")
             label.setMinimumWidth(50)
@@ -1768,9 +1962,27 @@ class StatsDialog(QDialog):
             percent.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             percent.setToolTip(f"{share}% of host {'words' if use_words else 'requests'} in this span")
             self.apps_grid.addWidget(percent, row, 3)
+            if use_words:
+                self._client_cell(row, 4, f"{client.requests:,}")
+            self._client_cell(row, 5, _speed_text(client.speed_ratio))
+            if tel:
+                online = client.name.casefold() in connected
+                self._client_cell(row, 6, "Connected" if online else "Offline",
+                                  live=online)
+                stored = tel.storage_for(client.device_id, client.name)
+                self._client_cell(row, 7, format_file_size(stored[1]) if stored else "—")
         self.apps_grid.setColumnMinimumWidth(0, round(70 * current_ui_font_scale()))
         self.apps_grid.setColumnMinimumWidth(3, self.fontMetrics().horizontalAdvance("100%"))
         self.no_apps_label.setVisible(not clients)
+
+    def _client_cell(self, row: int, col: int, text: str, *, live: bool = False) -> None:
+        """Extra table columns on desktop. Compact layouts keep the full details below."""
+        style = "statsLiveBadge" if live else ("statsMuted" if row == 0 else "statsAppWords")
+        cell = _label(text, style, eliding=False)
+        align = Qt.AlignmentFlag.AlignLeft if col == 0 else Qt.AlignmentFlag.AlignRight
+        self.apps_grid.addWidget(cell, row, col, align | Qt.AlignmentFlag.AlignVCenter)
+        cell.setVisible(bool(self._wide))
+        self._client_columns.append(cell)
 
     def _show_host_breakdown(self, period) -> None:
         shown = [
@@ -1868,10 +2080,10 @@ def _run(work, token: int) -> None:
 
 
 #: The one Stats window, kept while it is closed so reopening is instant.
-_window: Optional[StatsDialog] = None
+_window: StatsDialog | None = None
 
 
-def show_stats(ui, *, scope: Optional[str] = None) -> None:
+def show_stats(ui, *, scope: str | None = None) -> None:
     """Open the Stats window, or raise it when it is already open."""
     global _window
     dialog = _window
