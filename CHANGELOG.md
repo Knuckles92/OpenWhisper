@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Changed
+
+- **Stats** now has a sidebar for jumping between sections in **This computer** and **Host**. Compare paired computers’ activity, decode speed, connection status, and storage in one table. The layout adapts to narrow windows and follows your light or dark theme.
+
 ## [2.9.19] - 2026-12-21
 
 ### Added

@@ -7,8 +7,9 @@ its accessible name and description.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from datetime import date, timedelta
-from typing import Callable, NamedTuple, Optional, Sequence
+from typing import NamedTuple
 
 from PyQt6.QtCore import QLocale, QPointF, QRectF, Qt
 from PyQt6.QtGui import QBrush, QFont, QLinearGradient, QPainter, QPainterPath, QPen
@@ -61,18 +62,18 @@ class BarChart(QWidget):
         self._tone = tone
         self._value_text = value_text
         self._bars: tuple[Bar, ...] = ()
-        self._highlight: Optional[int] = None
+        self._highlight: int | None = None
         self._average = 0.0
-        self._hover: Optional[int] = None
+        self._hover: int | None = None
         self.setFixedHeight(self._plot_height)
 
     @property
     def bars(self) -> tuple[Bar, ...]:
         return self._bars
 
-    def set_bars(self, bars: Sequence[Bar], name: str, *, highlight: Optional[int] = None,
+    def set_bars(self, bars: Sequence[Bar], name: str, *, highlight: int | None = None,
                  average: float = 0.0,
-                 value_text: Optional[Callable[[int], str]] = None) -> None:
+                 value_text: Callable[[int], str] | None = None) -> None:
         if value_text is not None:
             self._value_text = value_text
         self._bars = tuple(bars)
@@ -111,13 +112,13 @@ class BarChart(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         peak = max((bar.words for bar in self._bars), default=0)
         painter.setFont(_small_font(self))
-        for index, (slot, bar) in enumerate(zip(self._slots(), self._bars)):
+        for index, (slot, bar) in enumerate(zip(self._slots(), self._bars, strict=False)):
             self._paint_column(painter, slot, bar.words, peak, index in (self._highlight, self._hover))
             if bar.axis:
                 # Centred under its column, but kept inside the chart at the ends.
                 text = painter.fontMetrics().horizontalAdvance(bar.axis) + 2
                 x = max(0.0, min(self.width() - text, slot.center().x() - text / 2))
-                painter.setPen(token_color("slate-text-4"))
+                painter.setPen(token_color("slate-text-2"))
                 painter.drawText(QRectF(x, slot.bottom() + 3, text, self._axis_height()),
                                  Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
                                  bar.axis)
@@ -143,7 +144,7 @@ class BarChart(QWidget):
         fill.setColorAt(1, token_color(self._tone, 190 if strong else 80))
         _rounded(painter, column, min(5.0, slot.height() / 8), QBrush(fill))
 
-    def _index_at(self, x: float) -> Optional[int]:
+    def _index_at(self, x: float) -> int | None:
         for index, slot in enumerate(self._slots()):
             if slot.left() - 2 <= x <= slot.right() + 2:
                 return index
@@ -248,7 +249,7 @@ class ActivityMap(QWidget):
         today = self._days[-1][0]
         this_week = today - timedelta(days=self._row(today))
         left = self.width() - weeks * step + self._gap
-        muted = token_color("slate-text-4")
+        muted = token_color("slate-text-3")
         painter.setPen(muted)
         for row in range(7):
             weekday = (self._first_weekday + row) % 7
@@ -285,7 +286,7 @@ class ActivityMap(QWidget):
         step = self._cell + self._gap
         right = self.width()
         more = metrics.horizontalAdvance("More")
-        painter.setPen(token_color("slate-text-4"))
+        painter.setPen(token_color("slate-text-3"))
         painter.drawText(QRectF(right - more, y, more + 2, metrics.height()),
                          Qt.AlignmentFlag.AlignLeft, "More")
         x = right - more - 6 - 5 * step
@@ -294,7 +295,7 @@ class ActivityMap(QWidget):
                           self._cell, self._cell)
             self._paint_cell(painter, cell, level, False)
         less = metrics.horizontalAdvance("Less")
-        painter.setPen(token_color("slate-text-4"))
+        painter.setPen(token_color("slate-text-3"))
         painter.drawText(QRectF(x - less - 6, y, less + 2, metrics.height()),
                          Qt.AlignmentFlag.AlignLeft, "Less")
 
@@ -359,7 +360,7 @@ class HourGrid(QWidget):
             )
         self.update()
 
-    def peak(self) -> Optional[tuple[int, int]]:
+    def peak(self) -> tuple[int, int] | None:
         """The ``(weekday, hour)`` with the most words, or None without any."""
         best = max(
             ((words, -weekday, -hour) for weekday, day in enumerate(self._grid)
@@ -395,7 +396,7 @@ class HourGrid(QWidget):
         painter.setFont(_small_font(self))
         cell, gutter = self._cell(), self._gutter()
         step = cell + self._gap
-        muted = token_color("slate-text-4")
+        muted = token_color("slate-text-3")
         self._cells = []
         for row, weekday in enumerate(self._order):
             top = row * step
@@ -483,7 +484,7 @@ class SplitBar(QWidget):
         if not self._parts:
             _rounded(painter, QRectF(self.rect()), 4, token_color("overlay-rgb", 24))
         shade = 0
-        for rect, (_label, _words, named) in zip(self._rects(), self._parts):
+        for rect, (_label, _words, named) in zip(self._rects(), self._parts, strict=False):
             if named:
                 colour = token_color("accent", self._ALPHAS[min(shade, len(self._ALPHAS) - 1)])
                 shade += 1
@@ -494,7 +495,7 @@ class SplitBar(QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         total = sum(words for _label, words, _named in self._parts)
-        for rect, (label, words, _named) in zip(self._rects(), self._parts):
+        for rect, (label, words, _named) in zip(self._rects(), self._parts, strict=False):
             if rect.left() - 1 <= event.position().x() <= rect.right() + 1:
                 QToolTip.showText(
                     event.globalPosition().toPoint(),

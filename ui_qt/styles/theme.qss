@@ -6757,7 +6757,38 @@ QDialog#statsDialog {
     background-color: @slate-bg;
 }
 
+QFrame#statsSidebar {
+    background-color: @slate-surface;
+    border: none;
+    border-right: 1px solid @slate-border;
+}
+
+QPushButton#statsNav {
+    background: transparent;
+    color: @slate-text-2;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    text-align: left;
+    padding: 9px 10px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QPushButton#statsNav:hover {
+    background-color: @slate-surface-hover;
+}
+
+QPushButton#statsNav:checked {
+    background-color: @accent-tint;
+    color: @accent-soft;
+}
+
+QPushButton#statsNav:focus {
+    border-color: @accent-border;
+}
+
 QScrollArea#statsScroll,
+QWidget#statsNavigation,
 QScrollArea#statsScroll > QWidget,
 QWidget#statsBody,
 QStackedWidget#statsPages,
@@ -6771,11 +6802,10 @@ QWidget#statsFooter {
 QLabel#statsTitle {
     color: @slate-text;
     background-color: transparent;
-    font-size: 20px;
+    font-size: 24px;
     font-weight: 700;
 }
 
-QLabel#statsIntro,
 QLabel#statsMuted {
     color: @slate-text-3;
     background-color: transparent;
@@ -6787,6 +6817,24 @@ QFrame#statsSection {
     background-color: @slate-surface;
     border: 1px solid @slate-border;
     border-radius: 12px;
+}
+
+QFrame#statsSection[panel="headline"] {
+    background-color: @accent-tint;
+    border-color: rgba(@accent-rgb, 0.16);
+}
+
+QFrame#statsSection[targeted="true"] {
+    border-color: @accent-border;
+}
+
+QDialog#statsDialog QLabel#mcpChoiceTitle[selected="true"] {
+    color: @accent-soft;
+}
+
+QFrame#statsSection[panel="live"][sharing="true"] {
+    background-color: rgba(@success-rgb, 0.08);
+    border-color: rgba(@success-rgb, 0.24);
 }
 
 QWidget#statsStat {
@@ -6820,10 +6868,10 @@ QLabel#statsCardIcon {
 }
 
 QLabel#statsCardCaption {
-    color: @slate-text-3;
+    color: @slate-text-2;
     background-color: transparent;
     border: none;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
 }
 
@@ -6831,12 +6879,12 @@ QLabel#statsCardValue {
     color: @slate-text;
     background-color: transparent;
     border: none;
-    font-size: 19px;
+    font-size: 22px;
     font-weight: 700;
 }
 
 QLabel#statsCardDetail {
-    color: @slate-text-4;
+    color: @slate-text-3;
     background-color: transparent;
     border: none;
     font-size: 11px;
@@ -6847,7 +6895,7 @@ QLabel#statsEmptyTitle {
     color: @slate-text;
     background-color: transparent;
     border: none;
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 700;
 }
 
@@ -6872,33 +6920,33 @@ QLabel#statsAppWords {
 }
 
 QLabel#statsAppShare {
-    color: @slate-text-4;
+    color: @slate-text-3;
     background-color: transparent;
     border: none;
     font-size: 11px;
 }
 
 QLabel#statsHeroCaption {
-    color: @slate-text-3;
+    color: @slate-text-2;
     background-color: transparent;
     border: none;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
 }
 
 QLabel#statsHeroValue {
-    color: @slate-text;
+    color: @accent-soft;
     background-color: transparent;
     border: none;
-    font-size: 32px;
+    font-size: 36px;
     font-weight: 800;
 }
 
 QLabel#statsHeroDetail {
-    color: @slate-text-3;
+    color: @slate-text-2;
     background-color: transparent;
     border: none;
-    font-size: 11px;
+    font-size: 12px;
 }
 
 QLabel#statsTrend {
@@ -6938,6 +6986,11 @@ QFrame#statsHostBar {
 QFrame#statsHostBar[active="true"] {
     background-color: rgba(@success-rgb, 0.08);
     border: 1px solid rgba(@success-rgb, 0.35);
+}
+
+QFrame#statsHostBar[inline="true"] {
+    background-color: transparent;
+    border: none;
 }
 
 QLabel#statsHostBarTitle {
@@ -6988,7 +7041,7 @@ QLabel#statsLiveBadge {
 QPushButton#statsLink {
     background: transparent;
     border: none;
-    color: @accent;
+    color: @accent-soft;
     font-size: 12px;
     font-weight: 600;
     padding: 2px 0px;
