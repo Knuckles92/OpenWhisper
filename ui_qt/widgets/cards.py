@@ -333,6 +333,8 @@ class HeaderCard(Card):
             if collapsed:
                 self.content_widget.setVisible(False)
             self._apply_card_size_policy(collapsed)
+            if not collapsed:
+                self.content_layout.activate()
             self._restore_content_scrollbars()
             self.animation_finished.emit(collapsed)
 

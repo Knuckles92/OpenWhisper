@@ -1450,16 +1450,6 @@ class MainWindow(QMainWindow):
         """An open transcript or a walkthrough storyboard fills whatever height the user gives it."""
         return hasattr(page, "fills_height") and page.fills_height()
 
-    @staticmethod
-    def _invalidate_layout_tree(layout) -> None:
-        if layout is None:
-            return
-        for i in range(layout.count()):
-            child_layout = layout.itemAt(i).layout()
-            if child_layout is not None:
-                MainWindow._invalidate_layout_tree(child_layout)
-        layout.invalidate()
-
     def _page_content_height(self, page: QWidget, width: int) -> int:
         """The height ``page`` needs to show all of its content ``width`` wide without scrolling."""
         split = getattr(page, "split", None)
@@ -1469,28 +1459,13 @@ class MainWindow(QMainWindow):
             split.place_for_width(
                 split.width() + width - page.scroll_area.contentsRect().width()
             )
-        scroll_host = page.scroll_area.widget()
-        layout = scroll_host.layout()
-        card = getattr(page, "transcription_card", None)
-        card_animating = (
-            card is not None
-            and getattr(card, "collapsible", False)
-            and card.is_animating
-        )
-        if card_animating:
-            ancestor = card.parentWidget()
-            while ancestor is not None:
-                if ancestor.layout() is not None:
-                    ancestor.layout().invalidate()
-                if ancestor is scroll_host:
-                    break
-                ancestor = ancestor.parentWidget()
-            self._invalidate_layout_tree(layout)
+        layout = page.scroll_area.widget().layout()
         if layout.hasHeightForWidth() and width > 0:
             height = max(layout.minimumHeightForWidth(width), layout.heightForWidth(width))
         else:
             height = max(layout.minimumSize().height(), layout.sizeHint().height())
-        if card_animating:
+        card = getattr(page, "transcription_card", None)
+        if card is not None and getattr(card, "collapsible", False) and card.is_animating:
             height += card.settled_height_adjustment()
         return height
 
@@ -1558,8 +1533,12 @@ class MainWindow(QMainWindow):
 
         from PyQt6.QtWidgets import QApplication
 
-        # Settle pending layouts so the chrome and the page measure as shown.
-        QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        # Settle pending layouts (including nested containers like center_wrapper
+        # that propagate a second LayoutRequest up to scroll_host) so the chrome
+        # and page measure as shown.
+        for _ in range(3):
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        self._page_fit_timer.stop()
         width = self._clamp_geometry(0, 0, self._page_width(page), self.height()).width()
         chrome = self.height() - self.tabbed_content.stack.height()
         # The width the content gets once the window is there, with no scrollbar.
