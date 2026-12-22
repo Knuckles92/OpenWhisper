@@ -148,6 +148,8 @@ class TranscriptionTabBase(QWidget):
     #: Show the Live preview checkbox in the engine footer. The preview only
     #: runs while dictating, so tabs without a microphone flow turn it off.
     LIVE_PREVIEW_CONTROL = True
+    #: Quick Record has a Standard cleanup tile in place of the switch.
+    CLEANUP_CONTROL = True
     #: Show the Echo cancel checkbox in the engine footer. Only applies
     #: to live microphone recordings, so file-upload tabs turn it off.
     ECHO_CANCEL_CONTROL = True
@@ -408,6 +410,8 @@ class TranscriptionTabBase(QWidget):
             "filler words, and apply your cleanup rules.\n"
             "May change wording and adds processing time."
         )
+        if not self.CLEANUP_CONTROL:
+            self.cleanup_check.hide()
 
         self.live_preview_check = self.OPTION_CLASS("Live preview")
         self.live_preview_check.setObjectName("engineLivePreviewCheck")

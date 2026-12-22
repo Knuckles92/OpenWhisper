@@ -2629,6 +2629,42 @@ class TestApplicationController:
         assert not runtime.has_active_job
         assert not self.settings.all_settings["transcript_cleanup_enabled"]
 
+    def test_standard_cleanup_tile_cleans_with_the_switch_off(self):
+        from services.cleanup.cleanup_profiles import STANDARD_CLEANUP
+
+        controller = self._create_controller()
+        runtime = controller.transcription_runtime
+        cleanup = runtime._transcript_cleanup
+        cleanup.is_available = lambda: True
+        prompts = []
+        cleanup.cleanup = lambda text, system_prompt=None: (
+            prompts.append(system_prompt) or "Clean words."
+        )
+        assert controller.start_profile_recording(STANDARD_CLEANUP.id)
+        assert runtime.shown_profile is STANDARD_CLEANUP
+        controller.stop_recording()
+        worker, args = controller.executor.submissions[-1]
+        worker(*args)
+        assert "Output instructions" not in prompts[0]
+        entry = self.history_manager.entries[-1]
+        assert entry["source_name"] == "Quick Record"
+        assert entry["text"] == "Clean words."
+        assert not self.settings.all_settings["transcript_cleanup_enabled"]
+
+    def test_start_is_shown_as_standard_cleanup_only_while_cleanup_is_on(self):
+        from services.cleanup.cleanup_profiles import STANDARD_CLEANUP
+
+        controller = self._create_controller()
+        runtime = controller.transcription_runtime
+        assert controller.start_recording()
+        assert runtime.shown_profile is None
+        controller.cancel()
+        self.settings.all_settings["transcript_cleanup_enabled"] = True
+        assert controller.start_recording()
+        assert runtime.shown_profile is STANDARD_CLEANUP
+        assert runtime._recording_profile is None
+        controller.cancel()
+
     def test_profile_shortcut_stops_without_replacing_recording_format(self):
         controller = self._create_controller()
         assert controller.start_profile_recording("support-ticket")

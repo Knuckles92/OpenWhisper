@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from services.cleanup import restyle as module
-from services.cleanup.cleanup_profiles import STARTER_PROFILES
+from services.cleanup.cleanup_profiles import STANDARD_CLEANUP, STARTER_PROFILES
 
 
 def _cleaner(**kwargs):
@@ -26,9 +26,16 @@ def test_the_profiles_instructions_reach_the_cleanup_model():
     cleaner.__exit__.assert_called_once()
 
 
+def test_standard_cleanup_uses_the_cleanup_settings_prompt():
+    cleaner = _cleaner()
+    with patch.object(module, "TranscriptCleanup", return_value=cleaner):
+        module.restyle("um thanks sam", STANDARD_CLEANUP)
+    assert "Output instructions" not in cleaner.cleanup.call_args.kwargs["system_prompt"]
+
+
 @pytest.mark.parametrize("state, says", [
     ({"available": False}, "Set up"), ({"error": "timeout"}, "didn't answer")])
 def test_a_provider_problem_is_reported(state, says):
     with patch.object(module, "TranscriptCleanup", return_value=_cleaner(**state)), \
             pytest.raises(module.RestyleError, match=says):
-        module.restyle("words", None)
+        module.restyle("words", STANDARD_CLEANUP)

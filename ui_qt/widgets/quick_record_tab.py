@@ -24,7 +24,14 @@ from PyQt6.QtWidgets import (
 )
 
 from config import config
-from services.cleanup.cleanup_profiles import CleanupProfile, load_cleanup_profiles
+from services.cleanup.cleanup_profiles import (
+    STANDARD_CLEANUP,
+    CleanupProfile,
+    choose_start_profile,
+    is_standard_cleanup,
+    load_cleanup_profiles,
+    start_profile_id,
+)
 from services.cleanup.format_utils import (
     format_audio_duration,
     format_file_size,
@@ -112,6 +119,7 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
     TRANSCRIPT_MIN_HEIGHT = 0
     TRANSCRIPT_PLACEHOLDER = ""
     OPTION_CLASS = SwitchOption
+    CLEANUP_CONTROL = False
 
     @property
     def TRANSCRIPT_MARKDOWN(self) -> bool:
@@ -187,12 +195,12 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         body.addWidget(self._build_start())
         body.addWidget(self._build_engine_summary())
 
-        options = QFrame()
+        options = self.options_card = QFrame()
         options.setObjectName("quickCard")
         rows = QVBoxLayout(options)
         rows.setContentsMargins(14, 8, 14, 8)
         rows.setSpacing(2)
-        for check in (self.cleanup_check, self.live_preview_check, self.echo_cancel_check):
+        for check in (self.live_preview_check, self.echo_cancel_check):
             rows.addWidget(check)
         body.addWidget(options)
 
@@ -252,10 +260,11 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         hint.addStretch(1)
         body.addLayout(hint)
 
-        self.standard_link = link_button("Go back to standard dictation")
-        self.standard_link.clicked.connect(lambda: self.set_default_profile(""))
-        self.standard_link.hide()
-        body.addWidget(self.standard_link, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.go_back_link = link_button("")
+        self.go_back_link.clicked.connect(
+            lambda: self.set_default_profile(self.idle_pane.go_back(self._default_profile_id)[1]))
+        self.go_back_link.hide()
+        body.addWidget(self.go_back_link, 0, Qt.AlignmentFlag.AlignHCenter)
         return slot
 
     def _build_engine_summary(self) -> QWidget:
@@ -517,29 +526,39 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
     # ---- profiles ----
 
     def selected_cleanup_profile_id(self) -> str:
-        """The profile Start and the record shortcut use; "" is standard dictation."""
-        return self._default_profile_id
+        """The saved profile Start asks for; "" leaves it to the cleanup setting.
+
+        Standard cleanup is "" too: started that way, an app's own profile
+        can still take the words.
+        """
+        return "" if self._default_profile_id == STANDARD_CLEANUP.id else self._default_profile_id
 
     def set_default_profile(self, profile_id: str) -> None:
-        settings_manager.save_setting(SettingsKey.QUICK_RECORD_PROFILE, profile_id)
+        """Have Start and the record shortcut use a profile; "" is plain dictation."""
+        settings_manager.mutate_settings(
+            lambda settings: choose_start_profile(settings, profile_id))
         self.refresh_cleanup_profiles()
+        if profile_id == STANDARD_CLEANUP.id:
+            self.cleanup_toggled.emit()
 
     def refresh_cleanup_profiles(self) -> None:
+        super().load_cleanup_setting()
         settings = settings_manager.load_all_settings()
         self._cleanup_profiles = load_cleanup_profiles(settings)
-        saved = SettingsKey.QUICK_RECORD_PROFILE.read(settings)
-        self._default_profile_id = saved if self._profile(saved) else ""
+        self._default_profile_id = start_profile_id(settings)
         keys_on = SettingsKey.HOTKEYS_ENABLED.read(settings)
         shortcuts = {
             profile.id: format_hotkey_display(profile.hotkey)
             for profile in self._cleanup_profiles if keys_on and profile.hotkey
         }
-        self.idle_pane.set_profiles(self._cleanup_profiles, self._default_profile_id, shortcuts)
+        self.idle_pane.set_profiles(
+            self._cleanup_profiles, self._default_profile_id, shortcuts,
+            standard_on=SettingsKey.TRANSCRIPT_CLEANUP_ENABLED.read(settings))
         self._refresh_start_hint(settings)
-        self.load_cleanup_setting()
 
     def _profile(self, profile_id: str) -> CleanupProfile | None:
-        return next((p for p in self._cleanup_profiles if p.id == profile_id), None)
+        return next(
+            (p for p in (STANDARD_CLEANUP, *self._cleanup_profiles) if p.id == profile_id), None)
 
     def set_recording_profile(self, profile) -> None:
         """The profile of the recording that is starting, or None."""
@@ -557,7 +576,11 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
                 key = format_hotkey_display(active.hotkey)
             words = ("let go of" if hold else "or press") if key else ""
         else:
-            words = f"Records as {profile.name}" if profile else "Standard dictation"
+            if is_standard_cleanup(profile):
+                # Short enough to leave room for the key beside it.
+                words = profile.name
+            else:
+                words = f"Records as {profile.name}" if profile else "Plain dictation"
             if key:
                 words += ", or hold" if hold else ", or press"
             elif not keys_on:
@@ -566,19 +589,13 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         self.key_hint.setText(key)
         self.key_hint.setVisible(bool(key))
         self.key_hint_after.setVisible(bool(key) and self.is_recording)
-        self.standard_link.setVisible(profile is not None and not self.is_recording)
+        self.go_back_link.setText(self.idle_pane.go_back(self._default_profile_id)[0])
+        self.go_back_link.setVisible(profile is not None and not self.is_recording)
         self.record_button.set_hotkey(key)
         self.stop_button.set_hotkey(key)
 
     def load_cleanup_setting(self):
-        super().load_cleanup_setting()
-        chosen = bool(self._default_profile_id)
-        if chosen:
-            # A profile always uses AI cleanup, whatever standard dictation does.
-            self.cleanup_check.blockSignals(True)
-            self.cleanup_check.setChecked(True)
-            self.cleanup_check.blockSignals(False)
-        self.cleanup_check.setEnabled(not chosen)
+        self.refresh_cleanup_profiles()
 
     def update_hotkeys(self, record_key: str, cancel_key: str, enable_disable_key: str = ""):
         self._standard_record_key = record_key
@@ -770,12 +787,15 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
     def _restyle_menu(self):
         menu = context_menu(self)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        shown = self._result_profile.id if self._result_profile else ""
-        for profile in (None, *self._cleanup_profiles):
-            if (profile.id if profile else "") == shown and (profile or self._raw_text is not None):
+        if self._result_profile:
+            shown = self._result_profile.id
+        else:
+            # Words changed without a profile were changed by standard cleanup.
+            shown = STANDARD_CLEANUP.id if self._raw_text is not None else ""
+        for profile in (STANDARD_CLEANUP, *self._cleanup_profiles):
+            if profile.id == shown:
                 continue
-            name = profile.name.replace("&", "&&") if profile else "Standard cleanup"
-            menu.addAction(name).triggered.connect(
+            menu.addAction(profile.name.replace("&", "&&")).triggered.connect(
                 lambda _checked=False, chosen=profile: self.restyle_as(chosen))
         return menu
 
@@ -786,12 +806,13 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         size = menu.sizeHint()
         menu.popup(corner - menu.rect().topLeft().__class__(size.width(), size.height() + 4))
 
-    def restyle_as(self, profile: CleanupProfile | None) -> None:
+    def restyle_as(self, profile: CleanupProfile) -> None:
         """Write the shown dictation again as ``profile``, from the words as heard."""
         words = self._raw_text if self._raw_text is not None else self._fixed_text
         self._restyle_token = token = next(_tokens)
         self._restyling_as = profile
-        self._restyle_note = f"Rewriting as {profile.name}…" if profile else "Cleaning up…"
+        self._restyle_note = (
+            "Cleaning up…" if is_standard_cleanup(profile) else f"Rewriting as {profile.name}…")
         self._sync_stage()
         done = _relay().done
 
@@ -856,6 +877,7 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         self._meeting_active = active
         self.live_preview_check.setVisible(not active)
         self.echo_cancel_check.setVisible(not active)
+        self.options_card.setVisible(not active)
         self.file_info_card.setEnabled(not active)
         self._update_engine_lock()
 

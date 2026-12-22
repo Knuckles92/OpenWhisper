@@ -61,6 +61,17 @@ def automatic_profile(profiles, identity) -> CleanupProfile | None:
     return fallback
 
 
+#: Standard cleanup, as the profile Quick Record and Settings show it. It is
+#: never saved: its prompt comes from the AI cleanup settings, and Start uses it
+#: when cleanup is on and no saved profile is chosen. The words here are its tile's.
+STANDARD_CLEANUP = CleanupProfile(
+    "standard-cleanup",
+    "Standard cleanup",
+    "Fixes punctuation and removes filler words.",
+    color="green",
+    icon="wand",
+)
+
 STARTER_PROFILES = (
     CleanupProfile(
         "support-ticket",
@@ -175,11 +186,42 @@ def find_cleanup_profile(
     )
 
 
+def is_standard_cleanup(profile: CleanupProfile | None) -> bool:
+    return profile is not None and profile.id == STANDARD_CLEANUP.id
+
+
+def recording_profile(settings: Mapping[str, Any], profile_id: str) -> CleanupProfile | None:
+    """What a recording or upload asked for by id: a saved profile, or standard cleanup."""
+    if profile_id == STANDARD_CLEANUP.id:
+        return STANDARD_CLEANUP
+    return find_cleanup_profile(settings, profile_id)
+
+
+def start_profile_id(settings: Mapping[str, Any]) -> str:
+    """What Start and the record shortcut use, by id; "" is plain dictation, with no AI."""
+    chosen = SettingsKey.QUICK_RECORD_PROFILE.read(settings)
+    if chosen and find_cleanup_profile(settings, chosen) is not None:
+        return chosen
+    return STANDARD_CLEANUP.id if SettingsKey.TRANSCRIPT_CLEANUP_ENABLED.read(settings) else ""
+
+
+def choose_start_profile(settings: dict, profile_id: str) -> None:
+    """Make Start and the record shortcut use a profile, or "" for plain dictation.
+
+    Mutate inside SettingsManager.mutate_settings. A saved profile leaves the
+    cleanup switch alone: it still decides what files dropped outside a tile get.
+    """
+    if profile_id in ("", STANDARD_CLEANUP.id):
+        settings[SettingsKey.TRANSCRIPT_CLEANUP_ENABLED] = bool(profile_id)
+        profile_id = ""
+    settings[SettingsKey.QUICK_RECORD_PROFILE] = profile_id
+
+
 def cleanup_may_run(settings: dict) -> bool:
     """Whether a recording can reach AI cleanup with these settings.
 
-    Standard dictation cleans up when cleanup is on; a profile always does,
-    and is reached from its shortcut or the Quick Record tab's choice.
+    Start and the record shortcut clean up when cleanup is on; a profile always
+    does, and is reached from its shortcut or the Quick Record tab's choice.
     Command Mode and transforms always use the cleanup model, so their
     shortcuts count too.
     """
@@ -229,7 +271,7 @@ def validate_profile(profile: CleanupProfile, settings: dict) -> None:
         raise ValueError("Add instructions for the output you want.")
     if any(
         p.id != profile.id and p.name.casefold() == profile.name.strip().casefold()
-        for p in load_cleanup_profiles(settings)
+        for p in (STANDARD_CLEANUP, *load_cleanup_profiles(settings))
     ):
         raise ValueError("A profile with that name already exists.")
     assigned = {

@@ -185,7 +185,11 @@ from services.input.hotkey_conflicts import (
     hotkey_conflict,
 )
 from ui_qt.widgets.cleanup_profiles_panel import CleanupProfilesPanel
-from services.cleanup.cleanup_profiles import load_cleanup_profiles, profile_hotkey_conflict
+from services.cleanup.cleanup_profiles import (
+    STANDARD_CLEANUP,
+    load_cleanup_profiles,
+    profile_hotkey_conflict,
+)
 from ui_qt.widgets.nav_rail import NavRail
 from ui_qt.widgets.recording_look_preview import RecordingLookPreview
 from ui_qt.widgets.segmented_bar import SegmentedBar
@@ -2393,8 +2397,8 @@ class SettingsDialog(QDialog):
         self.transcript_cleanup_tile = SettingTile(
             "Clean up transcripts with AI",
             "Runs the selected language model on each dictated transcript after "
-            "transcription, together with your learned rules. The provider's "
-            "key lives under API keys.",
+            "transcription, together with your learned rules. This is Standard "
+            "cleanup on Quick Record. The provider's key lives under API keys.",
             design_icon("stack-purple.svg"),
         )
         self.transcript_cleanup_check = self.transcript_cleanup_tile.checkbox
@@ -2533,7 +2537,10 @@ class SettingsDialog(QDialog):
             self.cleanup_profiles_panel.show_library()
 
     def edit_cleanup_profile(self, profile_id: str) -> None:
-        """Open one profile's editor, or a new one for ""."""
+        """Open one profile's editor, or a new one for ""; Standard cleanup's is AI cleanup."""
+        if profile_id == STANDARD_CLEANUP.id:
+            self.select_destination(CLEANUP)
+            return
         self.select_destination(CLEANUP_PROFILES)
         if profile_id:
             self.cleanup_profiles_panel.open_profile(profile_id)
@@ -2541,6 +2548,15 @@ class SettingsDialog(QDialog):
             self.cleanup_profiles_panel.new_profile()
 
     def _on_profiles_saved(self) -> None:
+        # Choosing what Start uses can turn cleanup on or off.
+        switch = self.__dict__.get("transcript_cleanup_check")
+        if switch is not None:
+            enabled = SettingsKey.TRANSCRIPT_CLEANUP_ENABLED.read(settings_manager.load_all_settings())
+            loading, self._loading = self._loading, True
+            try:
+                switch.setChecked(enabled)
+            finally:
+                self._loading = loading
         self._refresh_rail_values()
         if self.on_cleanup_profiles_changed:
             self.on_cleanup_profiles_changed()
@@ -4088,6 +4104,8 @@ class SettingsDialog(QDialog):
         saved = self._persist(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED, bool(checked))
         # After saving: without the switch built, the saved value is the state.
         self._update_cleanup_prompt_ui()
+        if saved and CLEANUP_PROFILES in self._built_pages:
+            self.cleanup_profiles_panel.refresh()
         if saved and self.on_cleanup_changed:
             self.on_cleanup_changed()
 

@@ -212,7 +212,7 @@ See the [Remote engine guide](docs/remote-engine.md) for manual address pairing,
 
 AI cleanup polishes dictation, and meeting intelligence generates notes and insights. Each has its own text-model settings.
 
-- **Dictation:** Enable **Settings → Dictation → AI cleanup**, pick a cleanup level, and choose a text model or an installed Claude Code, Codex, or OpenCode CLI. Customize with **Dictionary**, **Apps & styles**, **Learned rules**, or [Profiles](docs/cleanup-profiles.md) (see [Personalize dictation](docs/personalize.md)).
+- **Dictation:** Click **Standard cleanup** on Quick Record, or turn on **Settings → Dictation → AI cleanup** to use it for every dictation. On that page, pick a cleanup level and choose a text model or an installed Claude Code, Codex, or OpenCode CLI. Customize with **Dictionary**, **Apps & styles**, **Learned rules**, or [Profiles](docs/cleanup-profiles.md) (see [Personalize dictation](docs/personalize.md)).
 - **Providers:** Supports OpenAI, OpenRouter, Ollama, LM Studio, vLLM, llama.cpp, LocalAI, Groq, OpenCode Go/Zen, and custom OpenAI-compatible endpoints. Add keys in **Settings → App → API keys**; local servers are preconfigured and need no key.
 - **Meetings:** Choose an engine in **Settings → Meeting Mode → Intelligence**:
 

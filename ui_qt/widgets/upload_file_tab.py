@@ -1490,7 +1490,7 @@ class FileUploadMixin:
         self.upload_files_requested.emit(request)
 
     def _upload_uses_cleanup(self) -> bool:
-        # A profile always uses AI cleanup, whatever standard dictation does.
+        # A profile always uses AI cleanup, even with the switch off.
         return self.cleanup_check.isChecked() or bool(self.upload_profile_id)
 
     def _on_cancel(self):

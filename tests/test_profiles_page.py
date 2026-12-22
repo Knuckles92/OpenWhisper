@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QMessageBox, QScrollArea
 
 from services.cleanup.cleanup_profiles import (
     PROFILE_IDEAS,
+    STANDARD_CLEANUP,
     STARTER_PROFILES,
     CleanupProfile,
     find_cleanup_profile,
@@ -167,7 +168,7 @@ def test_ideas_leave_out_what_you_already_have(panel):
     _profiles()
     panel.refresh()
     assert "Email" in [tile.idea.name for tile in panel.idea_tiles]
-    assert panel.tiles == {}
+    assert list(panel.tiles) == [STANDARD_CLEANUP.id]
 
 
 def test_an_idea_is_only_kept_once_saved(panel):
@@ -215,7 +216,54 @@ def test_deleting_from_a_tile_names_the_profile(panel):
                       return_value=QMessageBox.StandardButton.Yes) as ask:
         panel._delete(EMAIL)
     assert "Email" in ask.call_args.args[2]
-    assert list(panel.tiles) == ["support-ticket"]
+    assert list(panel.tiles) == [STANDARD_CLEANUP.id, "support-ticket"]
+
+
+def _menu(panel, profile_id):
+    return {action.text(): action for action in panel._tile_menu(panel.tiles[profile_id]).actions()
+            if action.text()}
+
+
+def test_standard_cleanup_opens_its_settings_and_cannot_be_deleted(panel):
+    asked = []
+    panel.destination_requested.connect(asked.append)
+    panel.tiles[STANDARD_CLEANUP.id].click()
+    assert asked == [CLEANUP] and not panel.editing
+    assert list(_menu(panel, STANDARD_CLEANUP.id)) == [
+        "Cleanup settings", "Use for Start and the record shortcut"]
+
+
+def test_start_goes_back_from_a_profile_to_standard_cleanup_and_then_to_none(panel):
+    settings_manager.save_setting(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED, True)
+    panel.refresh()
+    assert panel.tiles[STANDARD_CLEANUP.id].is_default
+    _menu(panel, "email")["Use for Start and the record shortcut"].trigger()
+    assert _default() == "email" and not panel.tiles[STANDARD_CLEANUP.id].is_default
+    _menu(panel, "email")["Stop using it for Start"].trigger()
+    assert _default() == "" and panel.tiles[STANDARD_CLEANUP.id].is_default
+    _menu(panel, STANDARD_CLEANUP.id)["Stop using it for Start"].trigger()
+    assert not any(tile.is_default for tile in panel.tiles.values())
+    assert not settings_manager.get(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED)
+
+
+def test_the_cleanup_switch_and_the_standard_cleanup_tile_agree():
+    dialog = SettingsDialog()
+    dialog.select_destination(CLEANUP)
+    dialog.select_destination(CLEANUP_PROFILES)
+    panel = dialog.cleanup_profiles_panel
+    dialog.transcript_cleanup_check.setChecked(True)
+    assert panel.tiles[STANDARD_CLEANUP.id].is_default
+    _menu(panel, STANDARD_CLEANUP.id)["Stop using it for Start"].trigger()
+    assert not dialog.transcript_cleanup_check.isChecked()
+    _menu(panel, STANDARD_CLEANUP.id)["Use for Start and the record shortcut"].trigger()
+    assert dialog.transcript_cleanup_check.isChecked()
+    dialog.edit_cleanup_profile(STANDARD_CLEANUP.id)
+    assert dialog.stack.currentWidget().widget() is dialog._pages[CLEANUP]
+
+
+def test_a_profile_cannot_take_standard_cleanups_name():
+    with pytest.raises(ValueError, match="already exists"):
+        save_cleanup_profile({}, replace(EMAIL, name="standard Cleanup"))
 
 
 def test_a_duplicate_keeps_the_look_but_not_the_shortcut_or_apps(panel):
@@ -292,7 +340,7 @@ def test_a_profile_deleted_elsewhere_closes_its_editor(panel):
     _profiles(TICKET)
     panel.refresh()
     assert not panel.editing
-    assert list(panel.tiles) == ["support-ticket"]
+    assert list(panel.tiles) == [STANDARD_CLEANUP.id, "support-ticket"]
 
 
 # -- try it

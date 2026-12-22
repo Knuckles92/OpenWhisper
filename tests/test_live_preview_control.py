@@ -33,13 +33,13 @@ def _shown(widget):
 
 
 class TestFooterPlacement:
-    def test_quick_record_shows_the_option_under_ai_cleanup(self):
+    def test_quick_record_shows_the_option_and_no_cleanup_switch(self):
         tab = _shown(QuickRecordTab())
         try:
             assert tab.live_preview_check.isVisible()
             assert tab.live_preview_check.text() == "Live preview"
             assert tab.split.column.isAncestorOf(tab.live_preview_check)
-            assert tab.cleanup_check.y() < tab.live_preview_check.y()
+            assert not tab.cleanup_check.isVisible()
         finally:
             tab.close()
 
