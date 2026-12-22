@@ -29,10 +29,13 @@ from services.cleanup.transcript_cleanup import (
     TranscriptCleanup,
 )
 from services.cleanup.cleanup_profiles import (
+    STANDARD_CLEANUP,
     CleanupProfile,
     automatic_profile,
     find_cleanup_profile,
+    is_standard_cleanup,
     load_cleanup_profiles,
+    recording_profile,
 )
 from services.speech.incremental_dictation import IncrementalDictation
 from services.speech.batch_upload import (
@@ -268,6 +271,8 @@ class TranscriptionRuntime:
         self._recording_profile: CleanupProfile | None = None
         self._profile_settings: Optional[Dict[str, Any]] = None
         self._auto_profiles: tuple[CleanupProfile, ...] = ()
+        #: The recording started with standard cleanup on and nothing else asked for.
+        self._standard_cleanup = False
         # The recording's DictationJob from its start until its stop claims
         # the slot; uploads never inherit one.
         self._job: Optional[dictation_pipeline.DictationJob] = None
@@ -859,6 +864,9 @@ class TranscriptionRuntime:
             include_selection=action is not None and _reads_selection(action),
         )
         self._auto_profiles = ()
+        self._standard_cleanup = (
+            mode == JobMode.DICTATION and not profile and settings is not None
+            and SettingsKey.TRANSCRIPT_CLEANUP_ENABLED.read(settings))
         if (mode == JobMode.DICTATION and not profile and route != "hotkey"
                 and event_catalog.user_started(source) and self._job.focus is not None):
             # Keep the start-of-recording rules even if Settings changes mid-sentence.
@@ -991,6 +999,21 @@ class TranscriptionRuntime:
             return False
         return True
 
+    @property
+    def shown_profile(self) -> CleanupProfile | None:
+        """The profile the running recording is shown as, or None.
+
+        Standard cleanup counts once it is certain: not while an app's own
+        profile or a spoken action may still take the words.
+        """
+        if self._recording_profile is not None:
+            return self._recording_profile
+        job = self._job
+        if (self._standard_cleanup and not self._auto_profiles
+                and job is not None and not job.route):
+            return STANDARD_CLEANUP
+        return None
+
     def _resolve_auto_profile(self, job) -> None:
         if job is None or not self._auto_profiles or self._recording_profile:
             return
@@ -1025,7 +1048,7 @@ class TranscriptionRuntime:
         if profile_id and settings is None:
             settings = settings_manager.load_all_settings()
         # Loaded above whenever there is a profile to find.
-        profile = (find_cleanup_profile(settings, profile_id)
+        profile = (recording_profile(settings, profile_id)
                    if profile_id and settings is not None else None)
         if profile_id and profile is None:
             self.controller.status_update.emit("Cleanup profile no longer exists")
@@ -1312,7 +1335,8 @@ class TranscriptionRuntime:
             return self._action_source_name(job)
         if job is not None and job.mode == JobMode.WALKTHROUGH:
             return WALKTHROUGH_LABEL
-        if self._recording_profile:
+        # Standard cleanup reads the same however it was started.
+        if self._recording_profile and not is_standard_cleanup(self._recording_profile):
             return f"Quick Record · {self._recording_profile.name}"
         return "Quick Record"
 
@@ -1664,7 +1688,7 @@ class TranscriptionRuntime:
     def _use_upload_profile(self, profile_id: str) -> None:
         """Format the upload that just claimed the job with a profile, if one was picked."""
         if profile_id:
-            self._recording_profile = find_cleanup_profile(
+            self._recording_profile = recording_profile(
                 settings_manager.load_all_settings(), profile_id
             )
 
@@ -2030,6 +2054,11 @@ class TranscriptionRuntime:
         else:
             settings = settings_manager.load_all_settings()
         self._formatting_profile = profile
+        # Standard cleanup asked for by name runs even with the switch off, but
+        # everything after that treats it as what it is: no profile.
+        asked = profile is not None
+        if is_standard_cleanup(profile):
+            profile = None
         if not raw or not raw.strip():
             return raw, None, None
         # Before the switch below: the dictionary applies with cleanup off,
@@ -2040,7 +2069,7 @@ class TranscriptionRuntime:
         )
         self._spoken_text = prepared.text
         self._stats_counts = dictation_pipeline.stats_counts(prepared)
-        enabled = profile is not None or SettingsKey.TRANSCRIPT_CLEANUP_ENABLED.read(settings)
+        enabled = asked or SettingsKey.TRANSCRIPT_CLEANUP_ENABLED.read(settings)
         if not enabled or prepared.skip_cleanup:
             return self._finish_without_cleanup(prepared)
 
@@ -2879,8 +2908,9 @@ class TranscriptionRuntime:
             return self._shaping_notice
         profile = self._formatting_profile
         if profile is not None and self._last_cleanup_failure:
+            what = profile.name if is_standard_cleanup(profile) else f"{profile.name} formatting"
             return (
-                f"{profile.name} formatting failed "
+                f"{what} failed "
                 f"({self._last_cleanup_failure}); using raw transcript"
             )
         return ""

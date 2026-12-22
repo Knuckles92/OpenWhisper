@@ -23,7 +23,11 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from services.cleanup.cleanup_profiles import CleanupProfile
+from services.cleanup.cleanup_profiles import (
+    STANDARD_CLEANUP,
+    CleanupProfile,
+    is_standard_cleanup,
+)
 from services.storage.history_calendar import local_wall_time
 from ui_qt.utils.icons import tabler_icon, tinted_pixmap
 from ui_qt.utils.loudness import level_to_height
@@ -270,7 +274,7 @@ class IdlePane(StagePane):
     manage_requested = pyqtSignal()
     #: Change this profile (its id); "" makes a new one.
     edit_requested = pyqtSignal(str)
-    #: The profile Start and the record shortcut should use; "" is standard dictation.
+    #: The profile Start and the record shortcut should use; "" is plain dictation.
     default_chosen = pyqtSignal(str)
     recent_opened = pyqtSignal(object)
     recent_copied = pyqtSignal(object)
@@ -280,6 +284,7 @@ class IdlePane(StagePane):
         self.tiles: dict[str, ProfileTile] = {}
         self.recent_rows: list[RecentRow] = []
         self._profiles: tuple = ()
+        self._standard_on = False
         self._columns = 0
         self._recent_token = 0
 
@@ -327,8 +332,14 @@ class IdlePane(StagePane):
 
     # -- tiles
 
-    def set_profiles(self, profiles, default_id: str, shortcuts: dict[str, str]) -> None:
-        """One tile per profile, in order; ``shortcuts`` is what each one's key chip says."""
+    def set_profiles(self, profiles, default_id: str, shortcuts: dict[str, str],
+                     standard_on: bool = False) -> None:
+        """Standard cleanup's tile, then one per profile, in order.
+
+        ``shortcuts`` is what each one's key chip says. ``standard_on`` is
+        whether Start goes back to standard cleanup without a chosen profile.
+        """
+        self._standard_on = standard_on
         wanted = tuple((profile, shortcuts.get(profile.id, "")) for profile in profiles)
         if wanted != self._profiles or not self._columns:
             self._profiles = wanted
@@ -348,7 +359,8 @@ class IdlePane(StagePane):
             tile.setParent(None)
             tile.deleteLater()
         self.tiles = {}
-        for profile, shortcut in self._profiles:
+        # Standard cleanup stays out of ``_profiles``, whose order picks the colours.
+        for profile, shortcut in ((STANDARD_CLEANUP, ""), *self._profiles):
             tile = ProfileTile(profile, self.look_for(profile), shortcut)
             tile.clicked.connect(lambda _checked=False, pid=profile.id: self.profile_clicked.emit(pid))
             tile.files_dropped.connect(
@@ -360,16 +372,23 @@ class IdlePane(StagePane):
         self._columns = 0
         self._place_tiles()
 
+    def go_back(self, profile_id: str) -> tuple[str, str]:
+        """What undoes ``profile_id`` as Start's profile: its words, and the id to choose."""
+        if self._standard_on and profile_id != STANDARD_CLEANUP.id:
+            return f"Go back to {STANDARD_CLEANUP.name}", STANDARD_CLEANUP.id
+        return "Go back to plain dictation", ""
+
     def _tile_menu(self, tile: ProfileTile):
         menu = context_menu(self)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         if tile.is_default:
-            menu.addAction("Go back to standard dictation").triggered.connect(
-                lambda: self.default_chosen.emit(""))
+            words, before = self.go_back(tile.profile.id)
+            menu.addAction(words).triggered.connect(lambda: self.default_chosen.emit(before))
         else:
             menu.addAction("Use for Start and the record shortcut").triggered.connect(
                 lambda: self.default_chosen.emit(tile.profile.id))
-        menu.addAction("Edit this profile…").triggered.connect(
+        edit = "Cleanup settings…" if is_standard_cleanup(tile.profile) else "Edit this profile…"
+        menu.addAction(edit).triggered.connect(
             lambda: self.edit_requested.emit(tile.profile.id))
         return menu
 

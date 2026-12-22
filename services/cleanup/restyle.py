@@ -1,7 +1,7 @@
 """Clean a finished dictation's words again, in another format."""
 from __future__ import annotations
 
-from services.cleanup.cleanup_profiles import CleanupProfile
+from services.cleanup.cleanup_profiles import CleanupProfile, is_standard_cleanup
 from services.cleanup.transcript_cleanup import TranscriptCleanup
 from services.settings import (
     resolve_transcript_cleanup_model,
@@ -16,8 +16,8 @@ class RestyleError(RuntimeError):
     """The words could not be rewritten; the message is ready to show."""
 
 
-def restyle(words: str, profile: CleanupProfile | None) -> str:
-    """``words`` as heard, formatted with ``profile`` or, for None, as standard cleanup.
+def restyle(words: str, profile: CleanupProfile) -> str:
+    """``words`` as heard, formatted with ``profile``.
 
     Takes seconds and calls the AI cleanup provider: run it on a worker. It
     has its own cleanup client, so it never holds up a recording, and it only
@@ -34,7 +34,7 @@ def restyle(words: str, profile: CleanupProfile | None) -> str:
     prompt = dictation_pipeline.compose_cleanup_prompt(
         job=None,
         settings=settings,
-        profile=profile,
+        profile=None if is_standard_cleanup(profile) else profile,
         rules=resolve_transcript_cleanup_rules(settings),
         prepared=prepared,
     )

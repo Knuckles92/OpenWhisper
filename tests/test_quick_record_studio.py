@@ -10,7 +10,7 @@ from PyQt6.QtGui import QDropEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
-from services.cleanup.cleanup_profiles import STARTER_PROFILES, CleanupProfile
+from services.cleanup.cleanup_profiles import STANDARD_CLEANUP, STARTER_PROFILES, CleanupProfile
 from services.cleanup.restyle import RestyleError
 from services.settings import SettingsKey, settings_manager
 from ui_qt.overlay_state import OverlayState
@@ -73,11 +73,38 @@ def test_every_profile_has_a_tile_that_records_with_it(tab):
     asked, started = [], []
     tab.profile_record_requested.connect(asked.append)
     tab.record_toggled.connect(started.append)
-    assert list(tab.idle_pane.tiles) == [p.id for p in STARTER_PROFILES]
+    assert list(tab.idle_pane.tiles) == [p.id for p in (STANDARD_CLEANUP, *STARTER_PROFILES)]
     QTest.mouseClick(tab.idle_pane.tiles["email"], Qt.MouseButton.LeftButton)
     assert asked == ["email"] and started == []
     # Nothing changes on screen until the microphone is really open.
     assert tab.stage_state == "idle"
+
+
+def test_standard_cleanups_tile_leaves_the_other_colours_alone(tab):
+    pane = tab.idle_pane
+    assert [pane.tiles[p.id].tint for p in STARTER_PROFILES] == list(TINTS[:2])
+    assert pane.tiles[STANDARD_CLEANUP.id].summary == "Fixes punctuation and removes filler words"
+
+
+def test_words_can_be_rewritten_as_standard_cleanup_unless_they_were(tab):
+    def offered():
+        return [action.text() for action in tab._restyle_menu().actions()]
+
+    tab.set_transcript("Plain words")
+    assert offered() == ["Standard cleanup", "Support ticket", "Email"]
+    tab.set_transcript("Clean words.", raw="um clean words")
+    assert offered() == ["Support ticket", "Email"]
+    tab.set_recording_profile(STANDARD_CLEANUP)
+    tab.set_transcript("Same words.")
+    assert tab.result_pane.title.text() == "Standard cleanup"
+    assert offered() == ["Support ticket", "Email"]
+
+
+def test_a_meeting_leaves_no_empty_card_of_options(tab):
+    tab.set_meeting_active(True)
+    assert not tab.options_card.isVisible()
+    tab.set_meeting_active(False)
+    assert tab.options_card.isVisible()
 
 
 def test_a_tile_does_nothing_while_the_last_recording_is_being_written(tab):

@@ -635,7 +635,7 @@ def test_starting_a_walkthrough_never_bounces_through_quick_record(window):
 
     controller = SimpleNamespace(
         transcription_runtime=SimpleNamespace(
-            _recording_profile=None,
+            shown_profile=None,
             current_job=SimpleNamespace(mode=JobMode.WALKTHROUGH),
         ),
         ui_controller=SimpleNamespace(
@@ -682,7 +682,7 @@ def test_starting_a_walkthrough_from_another_tab_leaves_the_window_and_dictation
         moves.append((width, height)), animate(width, height))
 
     runtime = SimpleNamespace(
-        _recording_profile=None,
+        shown_profile=None,
         current_job=SimpleNamespace(mode=JobMode.WALKTHROUGH),
     )
     controller = SimpleNamespace(

@@ -1515,7 +1515,7 @@ class ApplicationController(QObject):
         job = getattr(self.transcription_runtime, "current_job", None)
         is_walkthrough = is_recording and getattr(job, "mode", None) == JobMode.WALKTHROUGH
         if is_recording:
-            self.ui_controller.on_dictation_started(self.transcription_runtime._recording_profile)
+            self.ui_controller.on_dictation_started(self.transcription_runtime.shown_profile)
         self.ui_controller.is_recording = is_recording
         self.ui_controller.main_window.is_recording = is_recording
         if is_walkthrough:

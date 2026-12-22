@@ -24,11 +24,15 @@ from PyQt6.QtWidgets import (
 from services.ai.text_llm import profile_display_name
 from services.cleanup.cleanup_profiles import (
     PROFILE_IDEAS,
+    STANDARD_CLEANUP,
     CleanupProfile,
+    choose_start_profile,
     delete_cleanup_profile,
     find_cleanup_profile,
+    is_standard_cleanup,
     load_cleanup_profiles,
     save_cleanup_profile,
+    start_profile_id,
 )
 from services.input.hotkey_manager import format_hotkey_display
 from services.settings import (
@@ -86,7 +90,7 @@ INSTRUCTIONS_HEIGHT = 128
 def automatic_blocker(settings) -> tuple[str, str]:
     """Why no profile is used automatically now, and the page that changes it; ("", "") if one can."""
     if not SettingsKey.TRANSCRIPT_CLEANUP_ENABLED.read(settings):
-        return "Not yet: AI cleanup is off for standard dictation.", CLEANUP
+        return "Not yet: this needs AI cleanup on.", CLEANUP
     if not resolve_app_context_enabled(settings):
         return "Not yet: OpenWhisper isn't told which app you're in.", STYLES
     chosen = find_cleanup_profile(settings, SettingsKey.QUICK_RECORD_PROFILE.read(settings))
@@ -438,15 +442,20 @@ class CleanupProfilesPanel(QWidget):
     def _fill_library(self) -> None:
         settings = self.manager.load_all_settings()
         profiles = load_cleanup_profiles(settings)
-        default = SettingsKey.QUICK_RECORD_PROFILE.read(settings)
+        default = start_profile_id(settings)
         footer = any(profile.targets for profile in profiles)
         self.tiles = {}
-        for place, profile in enumerate(profiles):
+        # First here as on Quick Record, and at no place of its own, so the
+        # other profiles keep the colours their order gives them.
+        for place, profile in enumerate((STANDARD_CLEANUP, *profiles), -1):
             tile = LibraryTile(
                 profile, profile_look(profile, place),
                 format_hotkey_display(profile.hotkey) if profile.hotkey else "", footer=footer)
             tile.set_default(profile.id == default)
             tile.clicked.connect(lambda _checked=False, pid=profile.id: self.open_profile(pid))
+            if is_standard_cleanup(profile):
+                tile.setAccessibleName("Open the AI cleanup settings")
+                tile.setToolTip("Its level, prompt and model are in AI cleanup\nRight-click for more")
             tile.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             tile.customContextMenuRequested.connect(
                 lambda pos, source=tile: self._tile_menu(source).popup(source.mapToGlobal(pos)))
@@ -465,7 +474,7 @@ class CleanupProfilesPanel(QWidget):
         self.ideas.setVisible(bool(ideas))
         self.model_note.setText(
             f"Profiles are written by {self._provider(settings)}, your AI cleanup choice. "
-            "Recording with one always uses it, even with AI cleanup off.")
+            "Recording with one always uses it, even when Start uses plain dictation.")
         self.library_message.hide()
 
     @staticmethod
@@ -477,26 +486,43 @@ class CleanupProfilesPanel(QWidget):
         profile_id = tile.profile.id
         menu = context_menu(self)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        menu.addAction("Edit").triggered.connect(lambda: self.open_profile(profile_id))
-        menu.addAction("Duplicate").triggered.connect(lambda: self._duplicate(tile.profile))
+        standard = is_standard_cleanup(tile.profile)
+        menu.addAction("Cleanup settings" if standard else "Edit").triggered.connect(
+            lambda: self.open_profile(profile_id))
+        if not standard:
+            menu.addAction("Duplicate").triggered.connect(lambda: self._duplicate(tile.profile))
         if tile.is_default:
-            menu.addAction("Stop using it for Start").triggered.connect(lambda: self._set_default(""))
+            menu.addAction("Stop using it for Start").triggered.connect(self._clear_default)
         else:
             menu.addAction("Use for Start and the record shortcut").triggered.connect(
                 lambda: self._set_default(profile_id))
-        menu.addSeparator()
-        menu.addAction("Delete…").triggered.connect(lambda: self._delete(tile.profile))
+        if not standard:
+            menu.addSeparator()
+            menu.addAction("Delete…").triggered.connect(lambda: self._delete(tile.profile))
         return menu
 
+    def _clear_default(self) -> None:
+        """Back from a saved profile to what cleanup is set to; from standard cleanup, to none."""
+        settings = self.manager.load_all_settings()
+        chosen = start_profile_id(settings) != STANDARD_CLEANUP.id
+        cleans = SettingsKey.TRANSCRIPT_CLEANUP_ENABLED.read(settings)
+        self._set_default(STANDARD_CLEANUP.id if chosen and cleans else "")
+
     def _set_default(self, profile_id: str) -> None:
-        self.manager.save_setting(SettingsKey.QUICK_RECORD_PROFILE, profile_id)
+        self.manager.mutate_settings(lambda settings: choose_start_profile(settings, profile_id))
         self._fill_library()
         self.profiles_changed.emit()
 
     # -- opening the editor
 
     def open_profile(self, profile_id: str) -> bool:
-        """Open a saved profile, asking first about unsaved changes to another one."""
+        """Open a saved profile, asking first about unsaved changes to another one.
+
+        Standard cleanup has no editor here: its settings are the AI cleanup page.
+        """
+        if profile_id == STANDARD_CLEANUP.id:
+            self.destination_requested.emit(CLEANUP)
+            return False
         if self.editing and self._profile_id == profile_id:
             return True
         if not self._save_before_switch():

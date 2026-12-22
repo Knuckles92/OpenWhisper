@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import QMessageBox
 
 from config import config
 from services.cleanup.cleanup_profiles import (
+    STANDARD_CLEANUP,
     STARTER_PROFILES,
     CleanupProfile,
     compose_profile_prompt,
@@ -231,17 +232,49 @@ def test_quick_record_selection_persists_without_changing_standard_cleanup():
     tab.set_default_profile("email")
     assert tab.idle_pane.tiles["email"].is_default
     assert "Email" in tab.start_hint.text()
-    assert not tab.standard_link.isHidden()
-    assert tab.cleanup_check.isChecked()
-    assert not tab.cleanup_check.isEnabled()
+    assert tab.go_back_link.text() == "Go back to plain dictation"
+    assert not tab.go_back_link.isHidden()
     assert not settings_manager.get(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED)
     second = QuickRecordTab()
     assert second.selected_cleanup_profile_id() == "email"
-    second.standard_link.click()
+    second.go_back_link.click()
     assert second.selected_cleanup_profile_id() == ""
-    assert second.standard_link.isHidden()
-    assert second.cleanup_check.isEnabled()
-    assert not second.cleanup_check.isChecked()
+    assert second.go_back_link.isHidden()
+    assert "Plain dictation" in second.start_hint.text()
+
+
+def test_start_uses_standard_cleanup_while_cleanup_is_on():
+    settings_manager.save_setting(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED, True)
+    tab = QuickRecordTab()
+    tile = tab.idle_pane.tiles[STANDARD_CLEANUP.id]
+    assert tile.is_default and "Standard cleanup" in tab.start_hint.text()
+    # Start still asks for no profile, so an app's own one can take the words.
+    assert tab.selected_cleanup_profile_id() == ""
+    # Leaving another profile goes back to it, and leaving it turns cleanup off.
+    tab.set_default_profile("email")
+    assert not tile.is_default
+    assert settings_manager.get(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED)
+    assert tab.go_back_link.text() == "Go back to Standard cleanup"
+    tab.go_back_link.click()
+    assert tile.is_default
+    tab.go_back_link.click()
+    assert not tile.is_default and tab.go_back_link.isHidden()
+    assert not settings_manager.get(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED)
+
+
+def test_choosing_standard_cleanup_turns_cleanup_on():
+    tab = QuickRecordTab()
+    turned_on = []
+    tab.cleanup_toggled.connect(lambda: turned_on.append(True))
+    menu = tab.idle_pane._tile_menu(tab.idle_pane.tiles[STANDARD_CLEANUP.id])
+    assert [action.text() for action in menu.actions()] == [
+        "Use for Start and the record shortcut", "Cleanup settings…"]
+    menu.actions()[0].trigger()
+    assert settings_manager.get(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED)
+    assert settings_manager.get(SettingsKey.QUICK_RECORD_PROFILE) == ""
+    assert turned_on == [True]
+    # A file dropped outside a tile gets the same.
+    assert tab._upload_uses_cleanup()
 
 
 def test_deleting_selected_profile_refreshes_quick_record_to_standard():

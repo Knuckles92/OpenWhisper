@@ -3,6 +3,11 @@
 Profiles turn dictated speech into a reusable output format. **Support ticket**
 and **Email** are included as editable starters.
 
+**Standard cleanup** is the first tile. It fixes punctuation and removes filler
+words, using the level, prompt and learned rules in **Settings → AI cleanup**, so
+it has no editor of its own and can't be deleted. Click it to record with it,
+whatever Start uses.
+
 1. On **Quick Record**, click the **New profile** tile. To change a profile you
    have, right-click its tile and choose **Edit this profile…**, or click **Edit
    profiles** to see them all in **Settings → Profiles**.
@@ -23,7 +28,7 @@ and **Email** are included as editable starters.
    shortcut from another app. Press the shortcut again to stop. **Settings →
    Hotkeys** lists every profile too: set or clear its shortcut there.
 
-Right-click a tile in **Settings → Profiles** to duplicate or delete it.
+Right-click one of your own tiles in **Settings → Profiles** to duplicate or delete it.
 
 ## Automatic profiles
 
@@ -38,14 +43,14 @@ being used automatically, the page says what.
 Turn on **AI cleanup**. Under **Personalize → Styles**, enable
 **Know which app I'm dictating into**. The standard
 recording shortcut uses the app in focus when recording starts. A recognized
-site takes priority over the browser. Leave **Start Recording** on standard
-dictation for automatic selection. Giving it a profile overrides app
+site takes priority over the browser. Leave **Start Recording** on **Standard
+cleanup** for automatic selection. Giving it another profile overrides app
 and site rules for the normal recording shortcut, too. A dedicated profile
 shortcut always uses its own profile. To move a name between profiles,
 remove it from the first list before adding it to the other.
 
 Automatic selection changes the output instructions. It keeps your speech
-model, language and cleanup provider. Unmatched apps use standard dictation.
+model, language and cleanup provider. Unmatched apps use Standard cleanup.
 
 ## Shortcuts and model choice
 
@@ -54,7 +59,7 @@ action keep their existing toggle or push-and-hold mode.
 When a recording is already running, pressing a profile shortcut stops that
 recording and keeps the format chosen at its start.
 
-Manually selected profiles run AI cleanup even when it is off for standard dictation.
+Manually selected profiles run AI cleanup even when Start uses plain dictation.
 They share the cleanup model configured in **Settings → AI cleanup**.
 Choose **Claude Code**, **Codex**, or **OpenCode** there to use an installed,
 signed-in coding agent instead of an API or local endpoint. Each agent has its
@@ -69,13 +74,17 @@ Meetings use their existing settings.
 To transcribe a recording you already have in a profile's format, drop the audio
 file on that profile's tile.
 
-**Start Recording** and the standard shortcut use standard dictation. To have
-them use a profile, right-click its tile and choose **Use for Start and the
-record shortcut**, or turn on **For Start and the record shortcut** in its
-editor; **Go back to standard dictation**, under the button, undoes it. The app remembers this choice. Editing or deleting a profile does
+The tile marked **Default** is what **Start Recording** and the standard shortcut
+use. With none marked they give you plain dictation: your words, with no AI. To
+choose one, right-click its tile and pick **Use for Start and the record
+shortcut**, or turn on **For Start and the record shortcut** in its editor. The
+link under the button goes back. Making **Standard cleanup** the default is the
+same as turning on AI cleanup in Settings, and going back to plain dictation turns
+it off. Audio files dropped outside a tile follow that setting too. The app
+remembers this choice. Editing or deleting a profile does
 not change a recording already in progress. Duplicates start without a shortcut;
-deleting a profile removes its shortcut. Deleting the selected profile returns
-Quick Record to standard dictation.
+deleting a profile removes its shortcut. Deleting the default profile returns
+Start to Standard cleanup, or to plain dictation when AI cleanup is off.
 
 Finished output uses the usual copy and auto-paste settings, and can be copied
 from Quick Record. **Try another style** there writes the same words again in

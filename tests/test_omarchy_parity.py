@@ -238,7 +238,7 @@ def test_quick_records_options_keep_their_whole_names(width):
     QApplication.processEvents()
     try:
         assert tab.split.stacked == (width == 360)
-        for check in (tab.cleanup_check, tab.live_preview_check, tab.echo_cancel_check):
+        for check in (tab.live_preview_check, tab.echo_cancel_check):
             assert check.isVisible()
             assert check.width() >= check.minimumSizeHint().width(), check.text()
     finally:
