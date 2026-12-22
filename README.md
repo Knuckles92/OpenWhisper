@@ -141,8 +141,8 @@ When an upgrade replaces the app while it's running, OpenWhisper offers **Restar
 Open **Meeting Mode** to record microphone and system audio with live transcripts, AI insights, and timestamped quick notes inside the app.
 
 - **First-time check:** **Meeting setup…** verifies speech models, live speaker labels, microphone input, and system audio before your first call (compatible computers reuse your selected native Parakeet model by default).
-- **Brief, Web UI & background reports:** Add an editable meeting brief to guide AI notes and the live copilot, toggle **Web UI** for a browser dashboard and guest link, and use **Continue in the background** to start another meeting while reports finish.
-- **Private screenshots:** Choose **Snap screenshot** during a call to capture and mark up a region on the timeline. Images save locally as PNGs alongside the recording and stay out of Web UI, guest links, AI notes, and transcript exports.
+- **Brief, browser sharing & background reports:** Add an editable meeting brief to guide AI notes and the live copilot, choose **Share in browser** for a browser dashboard and guest link, and use **Continue in the background** to start another meeting while reports finish.
+- **Private screenshots:** Choose **Snap screenshot** during a call to capture and mark up a region on the timeline. Images save locally as PNGs alongside the recording and stay out of the browser dashboard, guest links, AI notes, and transcript exports.
 - **Long-meeting check-ins:** Enable periodic reminders under **Settings → Meeting Mode → Call detection → Meeting check-in** (off by default; paused time doesn't count).
 - **Quick Record during meetings:** Use your normal dictation shortcut mid-call without stopping the meeting. Choose **Private** (default; silences your mic in the meeting transcript while dictating) or **Shared** in **Settings → Meeting Mode → Voice & speakers**. Mute yourself in your call app separately if needed.
 - **Review & edit:** Open **Past Meetings → Edit meeting** to change titles, edit notes and minutes, label speakers, or reassign transcript rows. Optional [insight review](docs/meeting-insight-review.md) and [Fast judgments](docs/typesafe-fast-judgments.md) add commitment checks, semantic history search, and live cues (fully offline with a local text model).
@@ -203,7 +203,7 @@ Traffic is encrypted and restricted to paired computers (manage access under **P
 - **Host Mode:** Open **View → Host Mode** for a dedicated host dashboard with **Signal flow**, **Bento deck**, and **Constellation** views.
 - **Client edition & invite links:** Computers that always use a host can install the lightweight `OpenWhisper-Client-*` build (no local models). Generate a 15-minute download-and-pair link from **Share Client Invite Link** on the host.
 - **Meetings & shared AI:** Choose **Remote computer** under **Settings → Meeting Mode → Voice & speakers** to transcribe meetings on the host (recordings and transcripts stay local). Hosts can also share AI cleanup, Fast judgments, walkthrough write-ups, and meeting AI under **Share this computer**.
-- **Remote model management & history:** Enable **Allow paired computers to manage models** on the host so clients can update runtimes or switch host models, or enable **Allow the paired host to query this computer's history** on a client for [MCP queries](docs/mcp.md#query-paired-clients-directly).
+- **Remote model management & history:** Enable **Allow paired computers to manage models** on the host so clients can update runtimes or switch host models, or enable **Share this computer's history through the paired host's MCP** on a client for [MCP queries](docs/mcp.md#query-paired-clients-directly).
 - **Away from home:** Install [Tailscale](https://tailscale.com/download) on both computers to discover and connect to hosts over your tailnet.
 
 See the [Remote engine guide](docs/remote-engine.md) for manual address pairing, connection retries, host reservations, Omarchy unattended updates, and macOS Keychain troubleshooting.
@@ -212,7 +212,7 @@ See the [Remote engine guide](docs/remote-engine.md) for manual address pairing,
 
 AI cleanup polishes dictation, and meeting intelligence generates notes and insights. Each has its own text-model settings.
 
-- **Dictation:** Enable **Settings → Dictation → AI cleanup**, pick a cleanup level, and choose a text model or an installed Claude Code, Codex, or OpenCode CLI. Customize with **Dictionary**, **Styles**, **Learned rules**, or [Profiles](docs/cleanup-profiles.md) (see [Personalize dictation](docs/personalize.md)).
+- **Dictation:** Enable **Settings → Dictation → AI cleanup**, pick a cleanup level, and choose a text model or an installed Claude Code, Codex, or OpenCode CLI. Customize with **Dictionary**, **Apps & styles**, **Learned rules**, or [Profiles](docs/cleanup-profiles.md) (see [Personalize dictation](docs/personalize.md)).
 - **Providers:** Supports OpenAI, OpenRouter, Ollama, LM Studio, vLLM, llama.cpp, LocalAI, Groq, OpenCode Go/Zen, and custom OpenAI-compatible endpoints. Add keys in **Settings → App → API keys**; local servers are preconfigured and need no key.
 - **Meetings:** Choose an engine in **Settings → Meeting Mode → Intelligence**:
 
@@ -221,7 +221,7 @@ AI cleanup polishes dictation, and meeting intelligence generates notes and insi
 | Pi (default) | Uses your selected text endpoint and API key. Install from **Models & storage → Models & engines → Components** where available. |
 | Claude Code, Codex, or OpenCode | Select an installed agent's tile to use its sign-in, providers, and models. Install, update, and sign in to the agent yourself. |
 | OpenCode SDK | Install from **Models & storage → Models & engines → Components** where available, then select it under **Agent core**. |
-| External MCP agent | Use **Copy agent prompt** in Meeting Mode to let an agent connected over [MCP](docs/mcp.md) write the insights. Needs **Act as Meeting Intelligence** (off by default) in **Settings → Automate → API & MCP**. |
+| External MCP agent | Use **My own agent → Copy prompt** in Meeting Mode to let an agent connected over [MCP](docs/mcp.md) write the insights. Needs **Act as Meeting Intelligence** (off by default) in **Settings → Automate → API & MCP**. |
 
 Installed agents count toward their own account/API usage and refresh live insights less often. If an engine is unavailable, switch engines or continue recording without AI insights.
 
