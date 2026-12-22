@@ -1,69 +1,106 @@
+"""Quick Record: what to record with on the left, and a stage for the words on the right.
+
+The stage opens on a tile per cleanup profile. Clicking one records with it:
+the tile fills the stage, the words show there as they are heard, and the
+finished text stays there until it is closed. The column keeps Start, Stop,
+the engine and the settings in one place throughout.
+"""
+from __future__ import annotations
+
+import itertools
 import logging
-from math import ceil
-from typing import Optional
+import threading
 
+from PyQt6.QtCore import QEvent, QObject, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPushButton, QTextEdit, QVBoxLayout, QWidget,
+    QFrame,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
 )
-from PyQt6.QtCore import Qt, QSize, QTimer, pyqtSignal
 
-from ui_qt.utils.icons import tabler_icon
-from ui_qt.widgets.buttons import SuccessButton, DangerButton, WarningButton
-from ui_qt.widgets.transcription_tab_base import TranscriptionTabBase
-from ui_qt.widgets.upload_file_tab import (
-    DropZoneWidget,
-    FileInfoCard,
-    FileUploadMixin,
+from config import config
+from services.cleanup.cleanup_profiles import CleanupProfile, load_cleanup_profiles
+from services.cleanup.format_utils import (
+    format_audio_duration,
+    format_file_size,
+    format_short_duration,
 )
-from ui_qt.widgets.wrapped_label import WrappedLabel
-from ui_qt.widgets.engine_field import engine_combo
-from services.cleanup.cleanup_profiles import load_cleanup_profiles
+from services.cleanup.restyle import RestyleError, restyle
 from services.input.hotkey_manager import format_hotkey_display
-from services.settings import (
-    SettingsKey,
-    settings_manager,
+from services.runtime.transcription import EMPTY_ASR_MESSAGE
+from services.settings import RecordingTriggerMode, SettingsKey, settings_manager
+from ui_qt.overlay_state import OverlayState
+from ui_qt.utils.icons import tinted_pixmap
+from ui_qt.utils.palette import token_color
+from ui_qt.widgets.buttons import DangerButton, SuccessButton, WarningButton
+from ui_qt.widgets.context_menu import context_menu
+from ui_qt.widgets.profile_tile import PLAIN, Look, TileGrowth
+from ui_qt.widgets.quick_record_stage import (
+    FitScroll,
+    IdlePane,
+    LivePane,
+    ResultPane,
+    StagePane,
+    eliding_label,
+    link_button,
+    text_label,
 )
+from ui_qt.widgets.stats_display import remote_timing_text
+from ui_qt.widgets.studio import COLUMN_WIDTH, Stage, StudioSplit, scaled
+from ui_qt.widgets.switch_option import SwitchOption
+from ui_qt.widgets.transcription_tab_base import TranscriptionTabBase
+from ui_qt.widgets.upload_file_tab import DropZoneWidget, FileInfoCard, FileUploadMixin
+from ui_qt.widgets.wrapped_label import WrappedLabel
 
 logger = logging.getLogger(__name__)
 
+STAGE_HEIGHT = 540
+START_HEIGHT = 52
 
-class _QuickRecordTranscript(QTextEdit):
-    """Prefer the height of the wrapped text, with scrolling for long results."""
+#: Activity after the microphone is off, and what the stage calls it.
+_WORKING = {
+    OverlayState.PROCESSING: "Transcribing…",
+    OverlayState.TRANSCRIBING: "Transcribing…",
+    OverlayState.CLEANING: "Cleaning up…",
+    OverlayState.REWRITING: "Rewriting…",
+    OverlayState.CANCELING: "Canceling…",
+}
 
-    PREVIEW_LINES = 12
 
-    def __init__(self):
-        super().__init__()
-        self.document().documentLayout().documentSizeChanged.connect(self.updateGeometry)
-        self.textChanged.connect(self.updateGeometry)
+class _RestyleRelay(QObject):
+    """Brings rewritten words back to the UI thread: (token, text, error)."""
 
-    def minimumSizeHint(self) -> QSize:
-        size = super().minimumSizeHint()
-        size.setHeight(self._height_for_lines(2 if self.document().isEmpty() else 1))
-        return size
+    done = pyqtSignal(int, str, str)
 
-    def sizeHint(self) -> QSize:
-        size = super().sizeHint()
-        padding = self.height() - self.contentsRect().height()
-        natural_height = ceil(self.document().size().height()) + padding
-        size.setHeight(max(
-            self.minimumSizeHint().height(),
-            min(natural_height, self._height_for_lines(self.PREVIEW_LINES)),
-        ))
-        return size
 
-    def _height_for_lines(self, lines: int) -> int:
-        padding = self.height() - self.contentsRect().height()
-        text_height = lines * self.fontMetrics().lineSpacing()
-        margins = 2 * self.document().documentMargin()
-        return ceil(text_height + margins) + padding
+_relay_instance: _RestyleRelay | None = None
+_tokens = itertools.count(1)
+
+
+def _relay() -> _RestyleRelay:
+    # Made on first use, on the UI thread: a module-level QObject would live
+    # on whichever thread imported this module.
+    global _relay_instance
+    if _relay_instance is None:
+        _relay_instance = _RestyleRelay()
+    return _relay_instance
 
 
 class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
     record_toggled = pyqtSignal(bool)
+    #: Record with this cleanup profile (its id), whatever Start uses.
+    profile_record_requested = pyqtSignal(str)
     record_canceled = pyqtSignal()
     copy_requested = pyqtSignal(str)
+    history_entry_requested = pyqtSignal(object)
     profiles_requested = pyqtSignal()
+    #: Open this profile (its id) in Settings; "" makes a new one.
+    profile_edit_requested = pyqtSignal(str)
     meeting_settings_requested = pyqtSignal()
     upload_requested = pyqtSignal(str, float)
     upload_files_requested = pyqtSignal(object)
@@ -72,267 +109,735 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
 
     CONTENT_OBJECT_NAME = "quickRecordContent"
     INITIAL_STATUS = "Ready to record"
-    TRANSCRIPT_EDITOR = _QuickRecordTranscript
     TRANSCRIPT_MIN_HEIGHT = 0
-    TRANSCRIPT_PLACEHOLDER = (
-        "Transcription will appear here...\n"
-        "Start recording or drop an audio file to begin."
-    )
+    TRANSCRIPT_PLACEHOLDER = ""
+    OPTION_CLASS = SwitchOption
 
     @property
     def TRANSCRIPT_MARKDOWN(self) -> bool:
-        return getattr(self, "_last_job_was_upload", False)
+        return self._last_job_was_upload
 
     def __init__(self, parent=None):
+        self.is_recording = False
         self._meeting_active = False
         self._last_job_was_upload = False
+        self._items = []
+        #: What the stage calls the work after a recording, or "" when idle.
+        self._phase = ""
+        self._engine_open = False
+        self._cleanup_profiles: list[CleanupProfile] = []
+        self._default_profile_id = ""
+        self._standard_record_key = ""
+        #: The profile of the recording now running, and of the words shown.
+        self._active_cleanup_profile: CleanupProfile | None = None
+        self._result_profile: CleanupProfile | None = None
+        self._stats: tuple | None = None
+        self._restyle_token = 0
+        self._copying_row = None
+        self._recent_stale = True
+        self._settled = ""
+        self.stage_state = ""
         super().__init__(parent)
-        self.transcription_card.layout.setContentsMargins(16, 8, 16, 8)
 
-        # State (safe to set after the base constructor: _setup_ui never
-        # reads it, and no signals can fire during init)
-        self.is_recording = False
-
-        self._partial_buffer = []
-
-        self._init_upload_state()
-
-        self._copy_icon = tabler_icon("copy-gray.svg")
-        self._copied_icon = tabler_icon("check-green.svg")
-        self.copy_button = QPushButton()
-        self.collapsed_copy_button = QPushButton("Copy")
-        for button in (self.copy_button, self.collapsed_copy_button):
-            button.setObjectName("transcriptCopyButton")
-            button.setIconSize(QSize(16, 16))
-            button.setFixedHeight(26)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setAccessibleName("Copy transcript")
-            button.clicked.connect(self._request_copy)
-        self.copy_button.setFixedWidth(26)
-
-        self._corner_actions = QWidget()
-        corner_layout = QHBoxLayout(self._corner_actions)
-        corner_layout.setContentsMargins(0, 0, 0, 0)
-        corner_layout.setSpacing(4)
-        corner_layout.addWidget(self.expand_btn)
-        corner_layout.addWidget(self.copy_button)
-        self._corner_actions.adjustSize()
-        self.transcript_pane.set_corner_widget(self._corner_actions)
-
-        self.transcription_card.section_toggle.setMinimumHeight(26)
-        self.transcription_card.header_layout.insertWidget(
-            2, self.collapsed_copy_button
-        )
         self._copy_feedback_timer = QTimer(self)
         self._copy_feedback_timer.setSingleShot(True)
         self._copy_feedback_timer.setInterval(1500)
         self._copy_feedback_timer.timeout.connect(self._reset_copy_feedback)
-        self.transcript_text.textChanged.connect(self._sync_copy_actions)
-        self.transcription_card.toggled.connect(self._sync_copy_actions)
-        self._sync_copy_actions()
-
-    def set_transcription_collapsed(self, collapsed: bool):
-        super().set_transcription_collapsed(collapsed)
-        if hasattr(self, "copy_button"):
-            self._sync_copy_actions()
-
-    def _sync_copy_actions(self):
-        self._copy_feedback_timer.stop()
         self._reset_copy_feedback()
-        has_text = bool(self.shown_transcript().strip())
-        self.copy_button.setEnabled(has_text)
-        self.collapsed_copy_button.setVisible(
-            has_text and self.is_transcription_collapsed()
-        )
-        if (
-            self.is_transcription_collapsed()
-            and not self.transcription_card.is_animating
-        ):
-            self.transcription_card.setMaximumHeight(
-                self.transcription_card.sizeHint().height()
-            )
+        _relay().done.connect(self._on_restyled)
+        self.refresh_cleanup_profiles()
+        self._sync_stage()
 
-    def _request_copy(self):
-        text = self.shown_transcript()
-        if text.strip():
-            self.copy_requested.emit(text)
+    # ---- layout ----
 
-    def show_copy_result(self, succeeded: bool):
-        for button in (self.copy_button, self.collapsed_copy_button):
-            button.setIcon(self._copied_icon if succeeded else self._copy_icon)
-            button.setToolTip(
-                "Copied to clipboard" if succeeded else "Copy failed. Try again."
-            )
-        self.collapsed_copy_button.setText("Copied" if succeeded else "Retry copy")
-        self._copy_feedback_timer.start()
+    def _setup_ui(self):
+        self._build_scroll_area()
+        self._build_engine_widgets()
+        self._build_transcript_pane()
+        # Before the result pane, which places the reading-window button.
+        self.file_info_card = FileInfoCard()
+        self._init_upload_state()
 
-    def _reset_copy_feedback(self):
-        for button in (self.copy_button, self.collapsed_copy_button):
-            button.setIcon(self._copy_icon)
-            button.setToolTip("Copy transcript")
-        self.collapsed_copy_button.setText("Copy")
+        content = QWidget()
+        content.setObjectName(self.CONTENT_OBJECT_NAME)
+        self.scroll_area.setWidget(content)
+        page = QVBoxLayout(content)
+        page.setContentsMargins(24, 6, 24, 16)
 
-    def _build_content_before_status(self, layout: QVBoxLayout):
-        self.meeting_row = QWidget()
-        meeting = QHBoxLayout(self.meeting_row)
-        meeting.setContentsMargins(0, 0, 0, 0)
+        self.stage = Stage("quickStage", STAGE_HEIGHT)
+        self.split = StudioSplit(self._build_column(), self.stage, object_name="quickStudio")
+        page.addWidget(self.split, 1)
+
+        self.idle_pane = self.stage.add(IdlePane())
+        self.live_pane = self.stage.add(LivePane())
+        self.result_pane = self.stage.add(ResultPane(
+            self.transcript_pane, self.version_toggle, self.expand_btn, self.file_info_card))
+        self.engine_pane = self.stage.add(self._build_engine_pane())
+        self.copy_button = self.result_pane.copy_button
+        self._growth = TileGrowth(self.stage)
+        self._growth.finished.connect(self._show_stage_pane)
+        self._apply_sizes()
+
+    def _build_column(self) -> QWidget:
+        column = QWidget()
+        column.setObjectName("quickPlain")
+        body = QVBoxLayout(column)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(12)
+        body.addWidget(self._build_start())
+        body.addWidget(self._build_engine_summary())
+
+        options = QFrame()
+        options.setObjectName("quickCard")
+        rows = QVBoxLayout(options)
+        rows.setContentsMargins(14, 8, 14, 8)
+        rows.setSpacing(2)
+        for check in (self.cleanup_check, self.live_preview_check, self.echo_cancel_check):
+            rows.addWidget(check)
+        body.addWidget(options)
+
+        self.meeting_row = QFrame()
+        self.meeting_row.setObjectName("quickCard")
+        meeting = QVBoxLayout(self.meeting_row)
+        meeting.setContentsMargins(14, 10, 14, 10)
+        meeting.setSpacing(6)
         self.meeting_hint = WrappedLabel()
-        self.meeting_hint.setObjectName("infoLabel")
-        meeting.addWidget(self.meeting_hint, 1)
-        self.meeting_link = QPushButton("Meeting mic settings…")
+        self.meeting_hint.setObjectName("quickNote")
+        meeting.addWidget(self.meeting_hint)
+        self.meeting_link = link_button("Meeting mic settings…")
         self.meeting_link.clicked.connect(self.meeting_settings_requested)
         meeting.addWidget(self.meeting_link)
         self.meeting_row.hide()
-        layout.addWidget(self.meeting_row)
-
-        self.profile_card = QFrame()
-        self.profile_card.setObjectName("engineCard")
-        body = QVBoxLayout(self.profile_card)
-        body.setContentsMargins(14, 10, 14, 10)
-        body.setSpacing(6)
-        row = QHBoxLayout()
-        label = QLabel("Cleanup profile")
-        label.setObjectName("engineResolvedLabel")
-        self.profile_combo = engine_combo([])
-        self.profile_combo.setAccessibleName("Quick Record cleanup profile")
-        label.setBuddy(self.profile_combo)
-        row.addWidget(label)
-        row.addWidget(self.profile_combo, 1)
-        self.manage_profiles_button = QPushButton("Manage…")
-        self.manage_profiles_button.setToolTip("Create cleanup profiles and assign recording shortcuts")
-        self.manage_profiles_button.clicked.connect(self.profiles_requested)
-        row.addWidget(self.manage_profiles_button)
-        body.addLayout(row)
-        self.profile_hint = WrappedLabel()
-        self.profile_hint.setTextFormat(Qt.TextFormat.PlainText)
-        self.profile_hint.setObjectName("infoLabel")
-        body.addWidget(self.profile_hint)
-        layout.addWidget(self.profile_card)
-        self.profile_combo.currentIndexChanged.connect(self._on_profile_changed)
-        self.refresh_cleanup_profiles()
-
-    def selected_cleanup_profile_id(self) -> str:
-        return self.profile_combo.currentData() or ""
-
-    def refresh_cleanup_profiles(self) -> None:
-        settings = settings_manager.load_all_settings()
-        selected = SettingsKey.QUICK_RECORD_PROFILE.read(settings)
-        recording = getattr(self, "is_recording", False)
-        active_profile = getattr(self, "_active_cleanup_profile", None)
-        if recording:
-            selected = active_profile.id if active_profile else ""
-        self.profile_combo.blockSignals(True)
-        self.profile_combo.clear()
-        self.profile_combo.addItem("Standard dictation", "")
-        self._cleanup_profiles = load_cleanup_profiles(settings)
-        if recording and active_profile:
-            self._cleanup_profiles = [p for p in self._cleanup_profiles if p.id != active_profile.id]
-            self._cleanup_profiles.append(active_profile)
-        for profile in self._cleanup_profiles:
-            self.profile_combo.addItem(profile.name, profile.id)
-        self.profile_combo.setCurrentIndex(max(0, self.profile_combo.findData(selected)))
-        self.profile_combo.blockSignals(False)
-        self._refresh_profile_hint()
-
-    def set_recording_profile(self, profile) -> None:
-        self._active_cleanup_profile = profile
-
-    def _on_profile_changed(self) -> None:
-        settings_manager.save_setting(SettingsKey.QUICK_RECORD_PROFILE, self.selected_cleanup_profile_id())
-        self._refresh_profile_hint()
-
-    def _refresh_profile_hint(self) -> None:
-        selected = self.selected_cleanup_profile_id()
-        settings = settings_manager.load_all_settings()
-        hotkeys_enabled = SettingsKey.HOTKEYS_ENABLED.read(settings)
-        profile = next((p for p in self._cleanup_profiles if p.id == selected), None)
-        shortcut = getattr(self, "_standard_record_key", "") if hotkeys_enabled else ""
-        if profile:
-            if hotkeys_enabled and profile.hotkey:
-                shortcut = format_hotkey_display(profile.hotkey)
-            self.profile_hint.setText(
-                "Always uses AI cleanup · " + (f"Record with {shortcut}" if shortcut else "Click Start Recording")
-            )
-            self.profile_combo.setToolTip(profile.instructions)
-        else:
-            if not hotkeys_enabled:
-                self.profile_hint.setText("Uses your usual cleanup settings. Global hotkeys are off — click Start Recording.")
-            elif hasattr(self, "_standard_record_key") and not self._standard_record_key:
-                self.profile_hint.setText("Uses your usual cleanup settings. Click Start Recording to dictate.")
-            else:
-                self.profile_hint.setText("Uses your usual cleanup settings and standard recording shortcut.")
-            self.profile_combo.setToolTip("Standard dictation")
-        if getattr(self, "is_recording", False):
-            self.profile_hint.setText(f"Recording with {profile.name if profile else 'Standard dictation'}")
-        self.load_cleanup_setting()
-        if hasattr(self, "record_button"):
-            self.record_button.set_hotkey(shortcut)
-            self.stop_button.set_hotkey(shortcut)
-
-    def load_cleanup_setting(self):
-        super().load_cleanup_setting()
-        selected = hasattr(self, "profile_combo") and bool(self.selected_cleanup_profile_id())
-        if selected:
-            self.cleanup_check.blockSignals(True)
-            self.cleanup_check.setChecked(True)
-            self.cleanup_check.blockSignals(False)
-        self.cleanup_check.setEnabled(not selected)
-        self.profile_card.setVisible(self.cleanup_check.isChecked())
-
-    def _build_content_after_status(self, layout: QVBoxLayout):
-        self.record_button = SuccessButton("Start Recording")
-        self.cancel_button = WarningButton("Cancel")
-        self.cancel_button.set_base_minimum_size(110, 48)
-        self.cancel_button.set_active(False)
-        self.stop_button = DangerButton("Stop")
-        self.stop_button.set_base_minimum_size(110, 48)
-        self.stop_button.set_active(False)
-
-        buttons_widget = QWidget()
-        buttons_layout = QVBoxLayout(buttons_widget)
-        buttons_layout.setContentsMargins(0, 0, 0, 0)
-        buttons_layout.setSpacing(10)
-
-        top_row = QHBoxLayout()
-        top_row.setSpacing(10)
-        top_row.addWidget(self.record_button, stretch=1)
-
-        bottom_row = QHBoxLayout()
-        bottom_row.setSpacing(10)
-        bottom_row.addWidget(self.stop_button, stretch=1)
-        bottom_row.addWidget(self.cancel_button, stretch=1)
-
-        buttons_layout.addLayout(top_row)
-        buttons_layout.addLayout(bottom_row)
+        body.addWidget(self.meeting_row)
 
         self.drop_zone = DropZoneWidget(compact=True)
+        body.addWidget(self.drop_zone, 1)
+        return column
 
-        self.record_deck = QWidget()
-        self.record_deck.setObjectName("quickRecordDeck")
-        deck_layout = QHBoxLayout(self.record_deck)
-        deck_layout.setContentsMargins(0, 0, 0, 0)
-        deck_layout.setSpacing(12)
-        deck_layout.addWidget(buttons_widget, stretch=3)
-        deck_layout.addWidget(self.drop_zone, stretch=2)
+    def _build_start(self) -> QWidget:
+        """One slot: Start, or Stop and Cancel; under it, the key that does the same."""
+        slot = QWidget()
+        slot.setObjectName("quickPlain")
+        body = QVBoxLayout(slot)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(8)
 
-        layout.addWidget(self.record_deck)
+        self.record_button = SuccessButton("Start Recording")
+        body.addWidget(self.record_button)
+        self.stop_row = QWidget()
+        self.stop_row.setObjectName("quickPlain")
+        row = QHBoxLayout(self.stop_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        self.stop_button = DangerButton("Stop")
+        self.cancel_button = WarningButton("Cancel")
+        self.cancel_button.setProperty("quiet", True)
+        row.addWidget(self.stop_button, 1)
+        row.addWidget(self.cancel_button)
+        self.stop_row.hide()
+        body.addWidget(self.stop_row)
 
-        self.file_info_card = FileInfoCard()
-        self.file_info_card.hide()
-        layout.addWidget(self.file_info_card)
+        hint = QHBoxLayout()
+        hint.setContentsMargins(0, 0, 0, 0)
+        hint.setSpacing(6)
+        hint.addStretch(1)
+        self.start_hint = eliding_label("quickNote")
+        self.key_hint = QLabel()
+        self.key_hint.setObjectName("quickKey")
+        self.key_hint.setTextFormat(Qt.TextFormat.PlainText)
+        self.key_hint_after = QLabel("to stop")
+        self.key_hint_after.setObjectName("quickNote")
+        for label in (self.start_hint, self.key_hint, self.key_hint_after):
+            hint.addWidget(label)
+        hint.addStretch(1)
+        body.addLayout(hint)
+
+        self.standard_link = link_button("Go back to standard dictation")
+        self.standard_link.clicked.connect(lambda: self.set_default_profile(""))
+        self.standard_link.hide()
+        body.addWidget(self.standard_link, 0, Qt.AlignmentFlag.AlignHCenter)
+        return slot
+
+    def _build_engine_summary(self) -> QWidget:
+        """The engine in two lines; its settings open on the stage."""
+        card = QFrame()
+        card.setObjectName("quickCard")
+        body = QVBoxLayout(card)
+        body.setContentsMargins(14, 12, 14, 12)
+        body.setSpacing(4)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(self.status_dot)
+        top.addWidget(self.link_glyph)
+        self.engine_name = eliding_label("quickCardTitle")
+        top.addWidget(self.engine_name, 1)
+        self.engine_button = link_button("Change")
+        self.engine_button.setAccessibleName("Change the speech engine")
+        self.engine_button.clicked.connect(self._toggle_engine)
+        top.addWidget(self.engine_button)
+        body.addLayout(top)
+        body.addWidget(self.resolved_label)
+        body.addWidget(self._build_serving_row())
+        return card
+
+    def _build_engine_pane(self) -> StagePane:
+        pane = StagePane()
+        body = QVBoxLayout(pane)
+        body.setContentsMargins(24, 20, 24, 20)
+        body.setSpacing(14)
+        head = QHBoxLayout()
+        head.addWidget(text_label("Speech engine", "quickHeading"))
+        head.addStretch(1)
+        self.engine_done_button = QPushButton("Done")
+        self.engine_done_button.setProperty("tone", "neutral")
+        self.engine_done_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.engine_done_button.clicked.connect(self._toggle_engine)
+        head.addWidget(self.engine_done_button)
+        body.addLayout(head)
+
+        foot = QHBoxLayout()
+        foot.addWidget(self.runtime_badge)
+        foot.addStretch(1)
+        foot.addWidget(self.remote_manage_button)
+        self._engine_layout.addLayout(foot)
+        host = QWidget()
+        host.setObjectName("quickPlain")
+        holder = QVBoxLayout(host)
+        holder.setContentsMargins(0, 0, 0, 0)
+        holder.addWidget(self.engine_card)
+        body.addWidget(FitScroll(host))
+        body.addStretch(1)
+        return pane
+
+    def _apply_sizes(self) -> None:
+        self.split.set_column_width(scaled(COLUMN_WIDTH))
+        for button in (self.record_button, self.stop_button):
+            button.set_base_minimum_size(0, scaled(START_HEIGHT))
+        self.cancel_button.set_base_minimum_size(scaled(88), scaled(START_HEIGHT))
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.StyleChange and hasattr(self, "_growth"):
+            # A new type size restyles every widget; the column follows it.
+            self._apply_sizes()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._load_recent()
+
+    def event(self, event) -> bool:
+        if event.type() == QEvent.Type.WindowActivate:
+            # "9:42 AM" turns into "Yesterday" while the window sits open.
+            self.refresh_recent()
+        return super().event(event)
 
     def _connect_signals(self):
         super()._connect_signals()
         self._connect_upload_signals()
-        self.cleanup_check.toggled.connect(self.profile_card.setVisible)
         self.record_button.clicked.connect(self._on_record_clicked)
         self.stop_button.clicked.connect(self._on_stop_clicked)
         self.cancel_button.clicked.connect(self._on_cancel_clicked)
+        self.idle_pane.profile_clicked.connect(self._on_profile_clicked)
+        self.idle_pane.files_dropped.connect(self._on_profile_files)
+        self.idle_pane.manage_requested.connect(self.profiles_requested)
+        self.idle_pane.edit_requested.connect(self.profile_edit_requested)
+        self.idle_pane.default_chosen.connect(self.set_default_profile)
+        self.idle_pane.recent_opened.connect(self.history_entry_requested)
+        self.idle_pane.recent_copied.connect(self._copy_recent)
+        self.result_pane.closed.connect(self._close_result)
+        self.result_pane.copy_clicked.connect(self._request_copy)
+        self.result_pane.restyle_clicked.connect(self._open_restyle_menu)
+        for combo in (self.local_engine.model_combo, self.api_server.model_combo):
+            combo.currentTextChanged.connect(self._show_engine_name)
+
+    # ---- the stage ----
+
+    @property
+    def _has_result(self) -> bool:
+        return bool(self._fixed_text.strip())
+
+    def _wanted_state(self) -> str:
+        if self.is_recording:
+            return "live"
+        if self._phase:
+            return "working"
+        if self._engine_open:
+            return "engine"
+        if self._has_result and not self._last_job_was_upload:
+            return "result"
+        return "files" if self._items else "idle"
+
+    def _sync_stage(self) -> None:
+        """Show what the tab is doing now. Every change of state ends here."""
+        state, was = self._wanted_state(), self.stage_state
+        if state == was == "live":
+            return
+        self.stage_state = state
+        if state == "live":
+            self._begin_live()
+        elif state == "working":
+            if was == "live":
+                self.live_pane.finish(self._phase)
+            elif was != "working":
+                self.live_pane.work("Dictation", self._phase)
+            else:
+                self.live_pane.finish(self._phase)
+        elif state in ("result", "files"):
+            self._show_result()
+        self._sync_start()
+        self.engine_button.setText("Close" if state == "engine" else "Change")
+
+        if state == "live" and was == "idle" and self._grow_tile():
+            return
+        self._growth.stop()
+        self._show_stage_pane()
+        if state == "idle":
+            self._load_recent()
+
+    def _show_stage_pane(self) -> None:
+        self.stage.show_only({
+            "live": self.live_pane,
+            "working": self.live_pane,
+            "engine": self.engine_pane,
+            "result": self.result_pane,
+            "files": self.result_pane,
+        }.get(self.stage_state, self.idle_pane))
+
+    def _grow_tile(self) -> bool:
+        """Grow the recording's tile into the stage; False when there is none to see."""
+        profile = self._active_cleanup_profile
+        rect = self.idle_pane.tile_rect(profile.id) if profile else None
+        if rect is None or not self.isVisible():
+            return False
+        self._growth.start(rect, self.live_pane.tint)
+        return True
+
+    def _look(self, profile: CleanupProfile | None) -> Look:
+        """The colour and icon the stage takes for a profile, or for none."""
+        if profile is None:
+            return Look(PLAIN, "")
+        return self.idle_pane.look_for(profile)
+
+    def _begin_live(self) -> None:
+        self._engine_open = False
+        profile = self._active_cleanup_profile
+        tint, icon = self._look(profile)
+        previews = self.live_preview_check.isChecked() and not self._meeting_active
+        self._settled = ""
+        self.live_pane.begin(
+            profile.name if profile else "Recording", tint, icon,
+            "Listening. Your words show here as you speak." if previews
+            else "Listening. Your words show here when you stop.",
+        )
+
+    def _show_result(self) -> None:
+        pane = self.result_pane
+        files = self.stage_state == "files"
+        profile = self._upload_profile() if files else self._result_profile
+        tint, icon = self._look(profile)
+        if files:
+            pane.show_head("Audio file" if len(self._items) == 1 else "Audio files",
+                           tint, icon or "file-music-blue.svg")
+        else:
+            pane.show_head(profile.name if profile else "Dictation", tint, icon or "text-plus-green.svg")
+        versions = self._raw_text is not None
+        pane.show_parts(files=files, words=self._has_result or not files, actions=versions or not files)
+        pane.close_button.setEnabled(not self.is_transcribing)
+        pane.meta.setText(self._meta_text(files))
+        pane.meta.setToolTip(self._meta_detail() if not files else "")
+        pane.meta.setVisible(bool(pane.meta.text()))
+        self._sync_copy_actions()
+
+    def _meta_text(self, files: bool) -> str:
+        if files:
+            return f"Formatted as {self._upload_profile().name}" if self._upload_profile() else ""
+        if self._restyle_token:
+            return self._restyle_note
+        if not self._copyable():
+            return ""
+        count = len(self.shown_transcript().split())
+        parts = [f"{count:,} word{'' if count == 1 else 's'}"]
+        if self._raw_text is not None:
+            parts.append("cleaned up")
+        if self._stats is not None:
+            took, audio, _size, _cleanup, remote = self._stats
+            if audio:
+                parts.append(f"{format_audio_duration(audio)} recorded")
+            if took:
+                parts.append(f"transcribed in {format_short_duration(took)}")
+            where = remote_timing_text(remote)
+            if where:
+                parts.append(where)
+        return " · ".join(parts)
+
+    def _meta_detail(self) -> str:
+        if self._stats is None:
+            return ""
+        _took, _audio, size, cleanup, _remote = self._stats
+        lines = [self._meta_text(False)]
+        if cleanup:
+            lines.append(f"AI cleanup took {format_short_duration(cleanup)}")
+        if size:
+            lines.append(f"Recording size {format_file_size(size)}")
+        return "\n".join(lines)
+
+    def _close_result(self) -> None:
+        """Back to the tiles, or to files still waiting behind a dictation."""
+        if self.stage_state == "files":
+            self.clear_file()
+        else:
+            self.clear_transcription()
+
+    def _toggle_engine(self) -> None:
+        self._engine_open = not self._engine_open
+        self._sync_stage()
+
+    # ---- the engine in the column ----
+
+    def _refresh_engine_status(self) -> None:
+        super()._refresh_engine_status()
+        self._show_engine_name()
+
+    def _show_remote_models(self) -> None:
+        super()._show_remote_models()
+        self._show_engine_name()
+
+    def _show_engine_name(self) -> None:
+        backend = config.MODEL_VALUE_MAP.get(self.current_model)
+        if backend == "remote":
+            models = self._current_remote_models()
+            name = models.current.label if models.current is not None else models.host
+            name = name or "Remote computer"
+        elif backend == "api":
+            name = self.api_server.model_combo.currentText() or "Cloud API"
+        else:
+            name = self.local_engine.model_combo.currentText() or self.current_model
+        self.engine_name.setText(name)
+
+    # ---- profiles ----
+
+    def selected_cleanup_profile_id(self) -> str:
+        """The profile Start and the record shortcut use; "" is standard dictation."""
+        return self._default_profile_id
+
+    def set_default_profile(self, profile_id: str) -> None:
+        settings_manager.save_setting(SettingsKey.QUICK_RECORD_PROFILE, profile_id)
+        self.refresh_cleanup_profiles()
+
+    def refresh_cleanup_profiles(self) -> None:
+        settings = settings_manager.load_all_settings()
+        self._cleanup_profiles = load_cleanup_profiles(settings)
+        saved = SettingsKey.QUICK_RECORD_PROFILE.read(settings)
+        self._default_profile_id = saved if self._profile(saved) else ""
+        keys_on = SettingsKey.HOTKEYS_ENABLED.read(settings)
+        shortcuts = {
+            profile.id: format_hotkey_display(profile.hotkey)
+            for profile in self._cleanup_profiles if keys_on and profile.hotkey
+        }
+        self.idle_pane.set_profiles(self._cleanup_profiles, self._default_profile_id, shortcuts)
+        self._refresh_start_hint(settings)
+        self.load_cleanup_setting()
+
+    def _profile(self, profile_id: str) -> CleanupProfile | None:
+        return next((p for p in self._cleanup_profiles if p.id == profile_id), None)
+
+    def set_recording_profile(self, profile) -> None:
+        """The profile of the recording that is starting, or None."""
+        self._active_cleanup_profile = profile
+
+    def _refresh_start_hint(self, settings) -> None:
+        """The line under Start: what it makes, and the key that does the same."""
+        keys_on = SettingsKey.HOTKEYS_ENABLED.read(settings)
+        key = self._standard_record_key if keys_on else ""
+        hold = SettingsKey.RECORDING_TRIGGER_MODE.read(settings) == RecordingTriggerMode.PUSH_HOLD
+        profile = self._profile(self._default_profile_id)
+        if self.is_recording:
+            active = self._active_cleanup_profile
+            if keys_on and active is not None and active.hotkey:
+                key = format_hotkey_display(active.hotkey)
+            words = ("let go of" if hold else "or press") if key else ""
+        else:
+            words = f"Records as {profile.name}" if profile else "Standard dictation"
+            if key:
+                words += ", or hold" if hold else ", or press"
+            elif not keys_on:
+                words += " · shortcuts are off"
+        self.start_hint.setText(words)
+        self.key_hint.setText(key)
+        self.key_hint.setVisible(bool(key))
+        self.key_hint_after.setVisible(bool(key) and self.is_recording)
+        self.standard_link.setVisible(profile is not None and not self.is_recording)
+        self.record_button.set_hotkey(key)
+        self.stop_button.set_hotkey(key)
+
+    def load_cleanup_setting(self):
+        super().load_cleanup_setting()
+        chosen = bool(self._default_profile_id)
+        if chosen:
+            # A profile always uses AI cleanup, whatever standard dictation does.
+            self.cleanup_check.blockSignals(True)
+            self.cleanup_check.setChecked(True)
+            self.cleanup_check.blockSignals(False)
+        self.cleanup_check.setEnabled(not chosen)
+
+    def update_hotkeys(self, record_key: str, cancel_key: str, enable_disable_key: str = ""):
+        self._standard_record_key = record_key
+        self.cancel_button.set_hotkey(cancel_key)
+        self.refresh_cleanup_profiles()
+
+    # ---- recording ----
+
+    def _can_start(self) -> bool:
+        return not (self.is_transcribing or self.is_recording or self._phase)
+
+    def _on_record_clicked(self):
+        """Request a start; the stage waits for a successful stream."""
+        if self._can_start():
+            self.idle_pane.show_notice("")
+            self.record_button.set_active(False)
+            self.record_toggled.emit(True)
+
+    def _on_profile_clicked(self, profile_id: str) -> None:
+        if self._can_start():
+            self.idle_pane.show_notice("")
+            self.profile_record_requested.emit(profile_id)
+
+    def _on_stop_clicked(self):
+        """Request a stop; button state waits for recording_state_changed."""
+        self.record_toggled.emit(False)
+
+    def _on_cancel_clicked(self):
+        """Request a cancel; chrome is reset by the cancel path."""
+        self.record_canceled.emit()
+
+    def _update_recording_state(self):
+        self._recording_active = self.is_recording
+        if self.stage_state == "live" and not self.is_recording:
+            # The words come next, or word that there are none: until then the
+            # recording keeps the stage, rather than the tiles for a moment.
+            self._phase = _WORKING[OverlayState.TRANSCRIBING]
+        self.set_status("Recording in progress..." if self.is_recording else "Ready to record")
+        self._sync_stage()
+        self.refresh_cleanup_profiles()
+        self._refresh_ready()
+        self._update_engine_lock()
+
+    def set_activity_state(self, state: OverlayState) -> None:
+        super().set_activity_state(state)
+        self._phase = _WORKING.get(state, "")
+        self._sync_stage()
+
+    def _sync_start(self) -> None:
+        """Start, or Stop and Cancel, or what Start is waiting for."""
+        self.stop_row.setVisible(self.is_recording)
+        self.record_button.setVisible(not self.is_recording)
+        self.record_button.setText(self._phase or "Start Recording")
+        self.record_button.set_active(self._can_start())
+        self.engine_button.setEnabled(self._can_start())
+
+    def hear(self, level: float) -> None:
+        """Take the microphone's level (0-1 of full scale) while it records."""
+        if self.is_recording:
+            self.live_pane.strip.hear(level)
+
+    def set_partial_transcription(self, text: str, is_final: bool):
+        if is_final:
+            # Incremental preview emits the full accumulated preview each cycle,
+            # so it replaces the words so far.
+            self._settled = text
+        self.live_pane.words.set_words(self._settled, "" if is_final else text)
+
+    def clear_partial_transcription(self):
+        self._settled = ""
+        self.live_pane.words.set_words("", "")
+
+    def show_recording_error(self, message: str) -> None:
+        """Say above the tiles why the last recording has no words."""
+        reason = (message or "").removeprefix("Error: ").strip()
+        self.idle_pane.show_notice("" if "canceled" in reason.lower() else reason)
+
+    # ---- the result ----
+
+    def _show_version_toggle(self, visible: bool) -> None:
+        # Beside Copy here, so the words keep their own margins.
+        self.version_toggle.setVisible(visible)
+
+    def _on_version_toggled(self, checked: bool):
+        super()._on_version_toggled(checked)
+        if checked:
+            self._sync_copy_actions()
+
+    def set_transcript(self, text: str, raw=None):
+        self._last_job_was_upload = False
+        self._batch_result = None
+        self._result_profile, self._active_cleanup_profile = self._active_cleanup_profile, None
+        self._show_words(text, raw)
+
+    def _show_words(self, text: str, raw) -> None:
+        self._restyle_token = 0
+        super().set_transcript(text, raw=raw)
+        words = self._fixed_text.strip()
+        self.expand_btn.setVisible(len(words) >= 280 or "\n" in words)
+        self.idle_pane.show_notice("")
+        self._sync_viewer()
+        # The words end the work, whichever of the two signals comes first.
+        self._phase = ""
+        self._sync_stage()
+
+    def set_upload_transcript(self, text: str, raw=None):
+        self._last_job_was_upload = True
+        self._batch_result = None
+        super().set_transcript(text, raw=raw)
+        self._finish_upload_transcript(text)
+        self._sync_stage()
+
+    def clear_transcription(self):
+        self._batch_result = None
+        self._result_profile = self._active_cleanup_profile = None
+        self._stats = None
+        self._restyle_token = 0
+        self._phase = ""
+        super().clear_transcription()
+        self.expand_btn.hide()
+        self._sync_viewer()
+        self._sync_stage()
+
+    def set_transcription_stats(
+        self, transcription_time: float, audio_duration: float, file_size: int,
+        cleanup_time: float | None = None, remote=None,
+    ):
+        self._stats = (transcription_time, audio_duration, file_size, cleanup_time, remote)
+        self._sync_stage()
+
+    def clear_transcription_stats(self):
+        self._stats = None
+
+    def set_upload_transcription_stats(
+        self, transcription_time: float, audio_duration: float, file_size: int,
+        cleanup_time: float | None = None, remote=None,
+    ):
+        self.file_info_card.set_result(
+            transcription_time, audio_duration, cleanup_time, remote=remote
+        )
+
+    def _copyable(self) -> bool:
+        words = self.shown_transcript().strip()
+        return bool(words) and words != EMPTY_ASR_MESSAGE
+
+    def _sync_copy_actions(self) -> None:
+        self._copy_feedback_timer.stop()
+        ready = self._copyable() and not self._restyle_token
+        self.copy_button.setEnabled(ready)
+        self._reset_copy_feedback()
+        self.result_pane.restyle_button.setEnabled(ready)
+
+    def _request_copy(self):
+        text = self.shown_transcript()
+        if text.strip():
+            self._copying_row = None
+            self.copy_requested.emit(text)
+
+    def _copy_recent(self, row) -> None:
+        self._copying_row = row
+        self.copy_requested.emit(row.entry.text)
+
+    def show_copy_result(self, succeeded: bool):
+        row, self._copying_row = self._copying_row, None
+        if row is not None:
+            row.show_copied(succeeded)
+            return
+        self._set_copy_icon("check-green.svg" if succeeded else "copy-gray.svg")
+        self.copy_button.setToolTip(
+            "Copied to clipboard" if succeeded else "Copy failed. Try again."
+        )
+        self.copy_button.setText("Copied" if succeeded else "Retry copy")
+        self._copy_feedback_timer.start()
+
+    def _set_copy_icon(self, icon: str) -> None:
+        # In the colour of the button's own words, which sit on the accent.
+        color = token_color("on-accent" if self.copy_button.isEnabled() else "slate-text-disabled")
+        self.copy_button.setIcon(
+            QIcon(tinted_pixmap(icon, color, 16, self.copy_button.devicePixelRatioF())))
+
+    def _reset_copy_feedback(self):
+        self._set_copy_icon("copy-gray.svg")
+        self.copy_button.setIconSize(QSize(16, 16))
+        self.copy_button.setToolTip("Copy transcript")
+        self.copy_button.setText("Copy")
+
+    # -- another style
+
+    def _restyle_menu(self):
+        menu = context_menu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        shown = self._result_profile.id if self._result_profile else ""
+        for profile in (None, *self._cleanup_profiles):
+            if (profile.id if profile else "") == shown and (profile or self._raw_text is not None):
+                continue
+            name = profile.name.replace("&", "&&") if profile else "Standard cleanup"
+            menu.addAction(name).triggered.connect(
+                lambda _checked=False, chosen=profile: self.restyle_as(chosen))
+        return menu
+
+    def _open_restyle_menu(self) -> None:
+        button = self.result_pane.restyle_button
+        menu = self._restyle_menu()
+        corner = button.mapToGlobal(button.rect().topRight())
+        size = menu.sizeHint()
+        menu.popup(corner - menu.rect().topLeft().__class__(size.width(), size.height() + 4))
+
+    def restyle_as(self, profile: CleanupProfile | None) -> None:
+        """Write the shown dictation again as ``profile``, from the words as heard."""
+        words = self._raw_text if self._raw_text is not None else self._fixed_text
+        self._restyle_token = token = next(_tokens)
+        self._restyling_as = profile
+        self._restyle_note = f"Rewriting as {profile.name}…" if profile else "Cleaning up…"
+        self._sync_stage()
+        done = _relay().done
+
+        def work() -> None:
+            try:
+                text, error = restyle(words, profile), ""
+            except RestyleError as exc:
+                text, error = "", str(exc)
+            except Exception:
+                logger.warning("Could not rewrite a dictation", exc_info=True)
+                text, error = "", "Couldn't rewrite it. Try again."
+            done.emit(token, text, error)
+
+        threading.Thread(target=work, name="quick-restyle", daemon=True).start()
+
+    def _on_restyled(self, token: int, text: str, error: str) -> None:
+        if token != self._restyle_token:
+            # Closed, or other words came in: nobody is waiting for these.
+            return
+        self._restyle_token = 0
+        if error or not text.strip():
+            self._sync_stage()
+            self.result_pane.meta.setText(error or "The AI returned nothing. Your words are unchanged.")
+            self.result_pane.meta.show()
+            return
+        heard = self._raw_text if self._raw_text is not None else self._fixed_text
+        self._result_profile = self._restyling_as
+        self._show_words(text, heard)
+
+    # ---- audio files ----
+
+    def _on_profile_files(self, profile_id: str, paths: list, skipped: int) -> None:
+        if self.is_transcribing:
+            return
+        self.upload_profile_id = profile_id
+        self._on_files_selected(paths, skipped)
+
+    def _upload_profile(self) -> CleanupProfile | None:
+        return self._profile(self.upload_profile_id)
 
     def _set_upload_queue_visible(self, visible: bool) -> None:
-        self.record_deck.setVisible(not visible)
-        self.drop_zone.setVisible(not visible)
-        self.file_info_card.setVisible(visible)
+        self._sync_stage()
+
+    def _render(self) -> None:
+        super()._render()
+        self._sync_stage()
 
     def _emit_upload_cancel(self) -> None:
         self.upload_cancel_requested.emit()
@@ -340,52 +845,12 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
     def _emit_upload_copy(self, text: str) -> None:
         self.upload_copy_requested.emit(text)
 
-    def _reposition_corner_actions(self) -> None:
-        if hasattr(self, "_corner_actions"):
-            self._corner_actions.adjustSize()
-            self.transcript_pane._place_corner_widget()
+    # ---- meetings, locks and status ----
 
     def set_status(self, status_text: str):
         if self.file_info_card.is_progress_shown:
             self.file_info_card.progress.set_detail(status_text)
         super().set_status(status_text)
-
-    def set_transcript(self, text: str, raw=None):
-        self._last_job_was_upload = False
-        self._batch_result = None
-        super().set_transcript(text, raw=raw)
-        stripped = (text or "").strip()
-        self.expand_btn.setVisible(len(stripped) >= 280 or "\n" in stripped)
-        self._reposition_corner_actions()
-        self._sync_viewer()
-
-    def set_upload_transcript(self, text: str, raw=None):
-        self._last_job_was_upload = True
-        self._batch_result = None
-        super().set_transcript(text, raw=raw)
-        self._finish_upload_transcript(text)
-        self._reposition_corner_actions()
-
-    def clear_transcription(self):
-        self._batch_result = None
-        super().clear_transcription()
-        if hasattr(self, "expand_btn"):
-            self.expand_btn.hide()
-            self._reposition_corner_actions()
-            self._sync_viewer()
-
-    def set_upload_transcription_stats(
-        self,
-        transcription_time: float,
-        audio_duration: float,
-        file_size: int,
-        cleanup_time: Optional[float] = None,
-        remote=None,
-    ):
-        self.stats_widget.clear()
-        self.file_info_card.set_result(
-            transcription_time, audio_duration, cleanup_time, remote=remote
-        )
 
     def set_meeting_active(self, active: bool) -> None:
         self._meeting_active = active
@@ -411,66 +876,29 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         self.set_live_preview_locked(locked)
         self.set_echo_cancel_locked(locked)
         self.refresh_meeting_hint()
-        self.profile_combo.setEnabled(not busy)
-        if not self.is_recording:
-            self.record_button.set_active(not self.is_transcribing)
         self.drop_zone.setEnabled(not locked)
+        self._fade(self.drop_zone, locked)
+        self.idle_pane.set_drops_enabled(not locked)
+        self.result_pane.close_button.setEnabled(not self.is_transcribing)
+        self._sync_start()
 
-    def _on_record_clicked(self):
-        """Request a start; Recording chrome waits for a successful stream."""
-        if self.is_transcribing:
-            return
-        self.record_button.set_active(False)
-        self.record_toggled.emit(True)
+    @staticmethod
+    def _fade(widget: QWidget, faded: bool) -> None:
+        if not faded:
+            widget.setGraphicsEffect(None)
+        elif widget.graphicsEffect() is None:
+            effect = QGraphicsOpacityEffect(widget)
+            effect.setOpacity(0.45)
+            widget.setGraphicsEffect(effect)
 
-    def _on_stop_clicked(self):
-        """Request a stop; button state waits for recording_state_changed."""
-        self.record_toggled.emit(False)
+    # ---- recent recordings ----
 
-    def _on_cancel_clicked(self):
-        """Request a cancel; chrome is reset by the cancel path."""
-        self.record_canceled.emit()
+    def refresh_recent(self) -> None:
+        """History changed: read the newest recordings again, now or when next shown."""
+        self._recent_stale = True
+        self._load_recent()
 
-    def _update_recording_state(self):
-        self._recording_active = self.is_recording
-        self.refresh_cleanup_profiles()
-        if self.is_recording:
-            self.record_button.set_active(False)
-            self.record_button.setText("Recording...")
-            self.stop_button.set_active(True)
-            self.cancel_button.set_active(True)
-            self.set_status("Recording in progress...")
-        else:
-            self.record_button.set_active(not self.is_transcribing)
-            self.record_button.setText("Start Recording")
-            self.stop_button.set_active(False)
-            self.cancel_button.set_active(False)
-            self.set_status("Ready to record")
-        self._refresh_ready()
-        self._update_engine_lock()
-
-    def set_partial_transcription(self, text: str, is_final: bool):
-        if is_final:
-            # Incremental preview emits the full accumulated preview each cycle,
-            # so we REPLACE (not append) the buffer contents.
-            self._partial_buffer = [text] if text else []
-
-        combined = " ".join(self._partial_buffer)
-        if not is_final:
-            if combined:
-                combined += " "
-            combined += text + " ..."
-
-        self.set_transcript(combined)
-
-        cursor = self.transcript_text.textCursor()
-        cursor.movePosition(cursor.MoveOperation.End)
-        self.transcript_text.setTextCursor(cursor)
-
-    def clear_partial_transcription(self):
-        self._partial_buffer.clear()
-
-    def update_hotkeys(self, record_key: str, cancel_key: str, enable_disable_key: str = ""):
-        self._standard_record_key = record_key
-        self._refresh_profile_hint()
-        self.cancel_button.set_hotkey(cancel_key)
+    def _load_recent(self) -> None:
+        if self._recent_stale and self.isVisible() and self.stage_state == "idle":
+            self._recent_stale = False
+            self.idle_pane.load_recent()

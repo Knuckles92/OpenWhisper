@@ -308,9 +308,8 @@ class AppConfig:
     WHISPER_MODEL_CHOICES: List[str] = None
 
     # Main window sizing
-    # The styled three-tab bar asks for about 574px before its 48px container
-    # margins and the collapsed history edge. Keep enough room for that full
-    # layout so labels and footer controls cannot collide or clip.
+    # Room for each mode's page, stacked, beside the icons-only rail and the
+    # collapsed history edge.
     MAIN_WINDOW_MIN_WIDTH: int = 650
     # The window fits its height to each tab's page and may not be dragged
     # shorter than the page, up to this cap, so a long page can still be
@@ -320,15 +319,16 @@ class AppConfig:
     # Sized so neither transcription tab needs a scrollbar at rest while still
     # keeping the collapsed workspace compact.
     MAIN_WINDOW_DEFAULT_HEIGHT: int = 680
-    MAIN_WINDOW_TRANSCRIPTION_EXPAND_HEIGHT: int = 840
     MAIN_WINDOW_HISTORY_SIDEBAR_WIDTH: int = 380
     MAIN_WINDOW_HISTORY_EDGE_TAB_WIDTH: int = 24
+    # The page's; the rail and an open side panel add their own on top.
     MAIN_WINDOW_MAX_WIDTH: int = 1280
     MAIN_WINDOW_COMPACT_WIDTH: int = 420
     MAIN_WINDOW_COMPACT_HEIGHT: int = 250
     # Host Mode's first size: room for the dashboard's wide looks (signal
     # flow, bento deck, constellation), which give way to one column in a
-    # narrower window. Clamped to the screen, and remembered once resized.
+    # narrower window. The rail adds its own width. Clamped to the screen, and
+    # remembered once resized.
     MAIN_WINDOW_HOST_DEFAULT_WIDTH: int = 1180
     MAIN_WINDOW_HOST_DEFAULT_HEIGHT: int = 900
 

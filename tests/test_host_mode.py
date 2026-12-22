@@ -1450,6 +1450,7 @@ def test_host_mode_keeps_its_own_window_size_and_place(window):
     window.set_host_mode(False)
     assert settings_manager.get(SettingsKey.HOST_WINDOW_GEOMETRY) == {
         "x": 10, "y": 5, "width": 700, "height": config.MAIN_WINDOW_MIN_HEIGHT,
+        "rail": window.rail.width(),
     }
     window.set_host_mode(True)
     assert window.geometry() == QRect(10, 5, 700, config.MAIN_WINDOW_MIN_HEIGHT)
@@ -1459,7 +1460,7 @@ def test_the_first_host_mode_window_grows_to_fit_the_dashboard(window):
     window.setGeometry(0, 0, config.MAIN_WINDOW_DEFAULT_WIDTH, config.MAIN_WINDOW_MIN_HEIGHT)
     window.set_host_mode(True)
     available = window._available_screen_rect()
-    assert window.width() == min(config.MAIN_WINDOW_HOST_DEFAULT_WIDTH, available.width())
+    assert window.width() == min(window._host_default_width(), available.width())
     assert window.height() == min(config.MAIN_WINDOW_HOST_DEFAULT_HEIGHT, available.height())
 
 
@@ -1540,7 +1541,7 @@ def test_picking_a_look_widens_a_window_too_narrow_for_it(window, service):
     assert window.host_dashboard.arrangement == "stacked"
     window.host_dashboard.view_picker.buttons[1].click()
     _pump()
-    assert window.width() == config.MAIN_WINDOW_HOST_DEFAULT_WIDTH
+    assert window.width() == window._host_default_width()
     assert window.height() == 720
     assert window.host_dashboard.arrangement == "deck"
     # Wide enough already: the window is left as it is.
@@ -1551,12 +1552,24 @@ def test_picking_a_look_widens_a_window_too_narrow_for_it(window, service):
     assert window.width() == 1100
 
 
+def test_a_host_window_sized_before_the_rail_keeps_its_dashboard_width(window):
+    window._available_screen_rect = lambda: QRect(0, 0, 1920, 1080)
+    settings_manager.save_setting(SettingsKey.HOST_VIEW, "deck")
+    settings_manager.save_setting(
+        SettingsKey.HOST_WINDOW_GEOMETRY, {"x": 10, "y": 5, "width": 1180, "height": 900})
+    window.set_host_mode(True)
+    assert window.width() == 1180 + window.rail.width()
+    window.set_host_mode(False)
+    window.set_host_mode(True)
+    assert window.width() == 1180 + window.rail.width()
+
+
 def test_a_host_window_sized_before_the_looks_is_widened_once(window):
     window._available_screen_rect = lambda: QRect(0, 0, 1920, 1080)
     settings_manager.save_setting(
         SettingsKey.HOST_WINDOW_GEOMETRY, {"x": 10, "y": 5, "width": 780, "height": 780})
     window.set_host_mode(True)
-    assert window.width() == config.MAIN_WINDOW_HOST_DEFAULT_WIDTH
+    assert window.width() == window._host_default_width()
     assert window.height() == config.MAIN_WINDOW_HOST_DEFAULT_HEIGHT
     # From here on the window is as the person leaves it, however narrow.
     window.setGeometry(10, 5, 700, 700)
@@ -1575,7 +1588,9 @@ def test_the_dashboards_model_choice_reaches_the_window_signal(window):
 def test_a_dictation_finishing_behind_the_dashboard_leaves_its_size_alone(window):
     window.set_host_mode(True)
     size = window.size()
-    window._on_stats_visibility_changed(True)
+    window.set_transcript("Some words. " * 200)
+    window.set_transcription_stats(0.4, 12.0, 100_000)
+    QApplication.processEvents()
     assert not hasattr(window, "_resize_animation") or (
         window._resize_animation.state() != window._resize_animation.State.Running
     )

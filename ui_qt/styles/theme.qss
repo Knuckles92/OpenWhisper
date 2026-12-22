@@ -1926,38 +1926,91 @@ QLineEdit#hotkeyInput {
     font-weight: 600;
 }
 
+/* Settings → Profiles: the library of tiles, and the editor one opens into. */
 QWidget#cleanupProfilesPanel,
-QWidget#cleanupProfileLibrary,
 QWidget#cleanupProfilesPanel QLabel,
 QWidget#cleanupProfilesPanel QCheckBox {
     background: transparent;
 }
 
-/* The editor is a card, like the tiles on the other Settings pages. */
-QWidget#cleanupProfileEditor {
-    background-color: @slate-surface;
-    border: 1px solid @slate-border;
-    border-radius: 12px;
-}
-
-QListWidget#cleanupProfilesList {
-    background: @slate-surface;
-    color: @slate-text;
-    border: 1px solid @slate-border;
-    border-radius: 10px;
-    padding: 5px;
+QWidget#cleanupProfilesPanel QCheckBox {
     font-size: 13px;
-    outline: none;
 }
 
-QListWidget#cleanupProfilesList::item {
-    padding: 10px 8px;
-    border-radius: 6px;
+QWidget#cleanupProfilesPanel QFrame#quickCard {
+    background-color: @slate-surface;
+    border-color: @slate-border;
 }
 
-QListWidget#cleanupProfilesList::item:selected {
-    background: @accent-tint-strong;
-    color: @accent-soft;
+QWidget#cleanupProfilesPanel QFrame#quickStagePane QLabel#quickSection {
+    color: @text-body;
+}
+
+/* The name is the card's title, and a field once you point at it. */
+QLineEdit#profileName {
+    background-color: transparent;
+    color: @text-heading;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 20px;
+    font-weight: 700;
+}
+
+QLineEdit#profileName:hover {
+    background-color: rgba(@overlay-rgb, 0.06);
+}
+
+QLineEdit#profileName:focus {
+    background-color: rgba(@overlay-rgb, 0.06);
+    border-color: @accent;
+}
+
+QTextEdit#profileField {
+    background-color: @slate-field;
+    color: @text;
+    border: 1px solid @border;
+    border-radius: 9px;
+    padding: 8px 10px;
+    font-size: 13px;
+}
+
+QTextEdit#profileField:focus {
+    border-color: @accent;
+}
+
+QPushButton#profileChip {
+    background-color: rgba(@overlay-rgb, 0.08);
+    color: @text;
+    border: 1px solid @border-strong;
+    border-radius: 12px;
+    padding: 4px 11px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QPushButton#profileChip:hover, QPushButton#profileChip:focus {
+    background-color: rgba(@overlay-rgb, 0.14);
+    border-color: @border-hover;
+}
+
+QLabel#profileResult {
+    color: @text;
+    font-size: 13px;
+}
+
+QLabel#profileMessage {
+    color: @success-text;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QLabel#profileMessage[problem="true"] {
+    color: @warning-text;
+}
+
+QWidget#profileIconGrid {
+    background: transparent;
 }
 
 QLineEdit#hotkeyInput:focus {
@@ -2250,14 +2303,197 @@ QTextEdit#transcriptText[headed="true"] {
     padding-top: 6px;
 }
 
+/* On Quick Record's stage, the pane around the words has the margins. */
 QWidget#quickRecordContent QTextEdit#transcriptText,
-QWidget#quickRecordContent QTextEdit#transcriptText:focus {
-    padding: 16px 48px 16px 16px;
+QWidget#quickRecordContent QTextEdit#transcriptText:focus,
+QTextEdit#quickLiveWords,
+QTextEdit#quickLiveWords:focus {
+    background-color: transparent;
+    border: none;
+    padding: 0;
+    color: @text;
+    font-size: 16px;
 }
 
-QWidget#quickRecordContent QTextEdit#transcriptText[headed="true"],
-QWidget#quickRecordContent QTextEdit#transcriptText[headed="true"]:focus {
-    padding: 6px 48px 16px 16px;
+QTextEdit#quickLiveWords,
+QTextEdit#quickLiveWords:focus {
+    padding: 4px 8px;
+}
+
+QWidget#quickRecordContent QFrame#transcriptPane,
+QWidget#quickRecordContent,
+QWidget#quickStudio,
+QWidget#quickPlain,
+QWidget#quickStage,
+QLabel#quickPlain,
+QScrollArea#quickFitScroll {
+    background-color: transparent;
+    border: none;
+}
+
+QWidget#quickRecordContent QCheckBox {
+    font-size: 13px;
+}
+
+/* Quick Record: the column's cards, and the stage in its profile's colour. */
+QFrame#quickCard {
+    background-color: @surface;
+    border: 1px solid @border;
+    border-radius: 12px;
+}
+
+QFrame#quickStagePane {
+    background-color: @surface-sunken;
+    border: 1px solid @border-subtle;
+    border-radius: 14px;
+}
+
+QFrame#quickStagePane[tint="blue"] {
+    background-color: rgba(@accent-rgb, 0.18);
+    border-color: rgba(@accent-rgb, 0.30);
+}
+
+QFrame#quickStagePane[tint="purple"] {
+    background-color: rgba(@purple-rgb, 0.18);
+    border-color: rgba(@purple-rgb, 0.30);
+}
+
+QFrame#quickStagePane[tint="amber"] {
+    background-color: rgba(@warning-rgb, 0.18);
+    border-color: rgba(@warning-rgb, 0.30);
+}
+
+QFrame#quickStagePane[tint="teal"] {
+    background-color: rgba(@accent-cyan-rgb, 0.18);
+    border-color: rgba(@accent-cyan-rgb, 0.30);
+}
+
+QFrame#quickStagePane[tint="green"] {
+    background-color: rgba(@success-rgb, 0.18);
+    border-color: rgba(@success-rgb, 0.30);
+}
+
+/* The recording's header: lit when it is plain, its profile's tint otherwise. */
+QFrame#quickOnAir {
+    background-color: rgba(@overlay-rgb, 0.05);
+    border: 1px solid @border;
+    border-radius: 12px;
+}
+
+QFrame#quickOnAir[tone="live"] {
+    border-color: rgba(@danger-rgb, 0.42);
+    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 rgba(@danger-rgb, 0.26), stop:0.55 rgba(@danger-rgb, 0.10),
+        stop:1 rgba(@danger-rgb, 0.04));
+}
+
+QFrame#quickOnAir[tone="tint"] {
+    background-color: transparent;
+    border-color: transparent;
+}
+
+QLabel#quickHeading {
+    color: @text-heading;
+    font-size: 18px;
+    font-weight: 700;
+    background: transparent;
+}
+
+QLabel#quickStageTitle {
+    color: @text-heading;
+    font-size: 16px;
+    font-weight: 700;
+    background: transparent;
+}
+
+QLabel#quickStageClock {
+    color: @text-heading;
+    font-size: 20px;
+    font-weight: 700;
+    background: transparent;
+}
+
+QLabel#quickSection {
+    color: @text-secondary-strong;
+    font-size: 13px;
+    font-weight: 600;
+    background: transparent;
+}
+
+QLabel#quickCardTitle {
+    color: @text;
+    font-size: 13px;
+    font-weight: 600;
+    background: transparent;
+}
+
+QLabel#quickNote {
+    color: @text-secondary;
+    font-size: 12px;
+    background: transparent;
+}
+
+QFrame#quickStagePane[tint="blue"] QLabel#quickNote,
+QFrame#quickStagePane[tint="purple"] QLabel#quickNote,
+QFrame#quickStagePane[tint="amber"] QLabel#quickNote,
+QFrame#quickStagePane[tint="teal"] QLabel#quickNote,
+QFrame#quickStagePane[tint="green"] QLabel#quickNote {
+    color: @text-body;
+}
+
+QLabel#quickNotice {
+    color: @warning-text;
+    background-color: @warning-tint;
+    border: 1px solid @warning-tint-border;
+    border-radius: 8px;
+    padding: 8px 12px;
+    margin-bottom: 14px;
+    font-size: 12px;
+}
+
+QLabel#quickKey {
+    color: @text-body;
+    background-color: rgba(@overlay-rgb, 0.08);
+    border: 1px solid @border-strong;
+    border-radius: 5px;
+    padding: 1px 7px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QPushButton#quickLink {
+    color: @accent-soft;
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 2px 4px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QPushButton#quickLink:hover, QPushButton#quickLink:focus {
+    background-color: rgba(@accent-rgb, 0.14);
+}
+
+QPushButton#quickLink:disabled {
+    color: @text-muted;
+}
+
+QFrame#quickRecent {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+}
+
+QFrame#quickRecent:hover, QFrame#quickRecent:focus {
+    background-color: rgba(@overlay-rgb, 0.06);
+    border-color: @border;
+}
+
+QLabel#quickRecentWords {
+    color: @text-body;
+    font-size: 13px;
+    background: transparent;
 }
 
 QFrame#transcriptSwitch {
@@ -3189,45 +3425,11 @@ QCheckBox#engineEchoCancelCheck::indicator:checked:disabled {
     border-color: @accent-muted;
 }
 
-/* Content Tab Bar */
-QTabBar#contentTabBar::tab {
-    background-color: transparent;
-    color: @text-secondary;
+/* The modes down the main window's left side */
+QWidget#modeRail {
+    background-color: @bg;
     border: none;
-    padding: 12px 24px;
-    font-size: 14px;
-    font-weight: 600;
-    min-width: 120px;
-    margin-right: 8px;
-}
-
-QTabBar#contentTabBar::tab:selected {
-    color: @accent;
-    border-bottom: 2px solid @accent;
-}
-
-QTabBar#contentTabBar::tab:hover:!selected {
-    color: @text;
-}
-
-QTabBar#contentTabBar::tab:disabled {
-    color: @text-faint;
-}
-
-/* Meeting Mode is the last tab. Grey it on macOS/Linux without disabling
-   the tab, so a selected unsupported session is not stolen by Qt. Once
-   opened it reads like any selected tab, never like a disabled one. */
-QTabBar#contentTabBar[unsupportedMeeting="true"]::tab:last {
-    color: @text-faint;
-}
-
-QTabBar#contentTabBar[unsupportedMeeting="true"]::tab:last:hover {
-    color: @text-muted;
-}
-
-QTabBar#contentTabBar[unsupportedMeeting="true"]::tab:last:selected {
-    color: @accent;
-    border-bottom: 2px solid @accent;
+    border-right: 1px solid @border-subtle;
 }
 
 /* Tooltips — elevated surface so they read against the dark window.
@@ -5990,7 +6192,7 @@ QWidget[tileId="commandShortcutField"] {
     background: transparent;
 }
 
-/* The transform editor is a card, like the profile editor beside it in the rail. */
+/* The transform editor is a card, like the tiles on the other Settings pages. */
 QWidget#transformEditor {
     background-color: @slate-surface;
     border: 1px solid @slate-border;

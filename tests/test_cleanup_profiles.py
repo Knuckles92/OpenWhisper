@@ -142,22 +142,35 @@ def test_editor_save_duplicate_and_delete_update_library():
     assert changed.call_count == 3
 
 
-def test_editor_automatic_targets_round_trip_and_conflicts():
+def _open(profile_id="support-ticket"):
     panel = CleanupProfilesPanel()
-    panel.targets_edit.setText("Jira, jira, notepad.exe")
-    panel._add_target(panel.target_picker.findText("Gmail"))
+    assert panel.open_profile(profile_id)
+    return panel
+
+
+def _saved():
+    return load_cleanup_profiles(settings_manager.load_all_settings())
+
+
+def test_editor_automatic_targets_round_trip_and_conflicts():
+    panel = _open()
+    panel.targets.picker.setEditText("Jira, jira")
+    panel.targets.add_typed()
+    # Typed and never added: saving takes it too.
+    panel.targets.picker.setEditText("notepad.exe, Gmail")
     assert panel.save_profile()
     profiles = load_cleanup_profiles(settings_manager.load_all_settings())
     assert profiles[0].targets == ("Jira", "notepad.exe", "Gmail")
+    assert list(panel.targets.chips) == ["Jira", "notepad.exe", "Gmail"]
     panel.duplicate_profile()
-    assert panel.targets_edit.text() == ""
-    panel.targets_edit.setText("GMAIL")
+    assert panel.targets.names() == ()
+    panel.targets.set_names(["GMAIL"])
     assert not panel.save_profile()
     assert "already uses" in panel.message.text()
 
 
 def test_editor_reports_conflict_and_keeps_draft():
-    panel = CleanupProfilesPanel()
+    panel = _open()
     panel.name_edit.setText("Ticket")
     panel.hotkey_input.set_hotkey(config.DEFAULT_HOTKEYS["cancel"])
     assert not panel.save_profile()
@@ -169,15 +182,14 @@ def test_editor_reports_conflict_and_keeps_draft():
     )
 
 
-def test_save_while_switching_keeps_list_and_editor_on_destination():
-    panel = CleanupProfilesPanel()
+def test_saving_on_the_way_to_another_profile_opens_that_one():
+    panel = _open()
     panel.name_edit.setText("Technical ticket")
     with patch.object(
         QMessageBox, "question", return_value=QMessageBox.StandardButton.Save
     ):
-        panel.profile_list.setCurrentRow(1)
+        assert panel.open_profile("email")
     assert panel.name_edit.text() == "Email"
-    assert panel.profile_list.currentRow() == 1
     assert (
         load_cleanup_profiles(settings_manager.load_all_settings())[0].name
         == "Technical ticket"
@@ -185,15 +197,16 @@ def test_save_while_switching_keeps_list_and_editor_on_destination():
 
 
 def test_cancel_switch_and_refresh_keep_unsaved_work():
-    panel = CleanupProfilesPanel()
+    panel = _open()
     panel.name_edit.setText("Unfinished ticket")
     with patch.object(
         QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel
     ):
-        panel.profile_list.setCurrentRow(1)
+        assert not panel.open_profile("email")
+        assert not panel.close_editor()
     panel.refresh()
+    assert panel.editing
     assert panel.name_edit.text() == "Unfinished ticket"
-    assert panel.profile_list.currentRow() == 0
 
 
 def test_standard_hotkey_editor_rejects_profile_collision():
@@ -215,40 +228,41 @@ def test_quick_record_selection_persists_without_changing_standard_cleanup():
     settings_manager.save_setting(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED, False)
     tab = QuickRecordTab()
     assert tab.selected_cleanup_profile_id() == ""
-    tab.profile_combo.setCurrentIndex(tab.profile_combo.findData("email"))
+    tab.set_default_profile("email")
+    assert tab.idle_pane.tiles["email"].is_default
+    assert "Email" in tab.start_hint.text()
+    assert not tab.standard_link.isHidden()
     assert tab.cleanup_check.isChecked()
     assert not tab.cleanup_check.isEnabled()
     assert not settings_manager.get(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED)
     second = QuickRecordTab()
     assert second.selected_cleanup_profile_id() == "email"
-    second.is_recording = True
-    second._update_recording_state()
-    assert not second.profile_combo.isEnabled()
-    second.is_recording = False
-    second._update_recording_state()
-    second.profile_combo.setCurrentIndex(0)
+    second.standard_link.click()
+    assert second.selected_cleanup_profile_id() == ""
+    assert second.standard_link.isHidden()
     assert second.cleanup_check.isEnabled()
     assert not second.cleanup_check.isChecked()
 
 
 def test_deleting_selected_profile_refreshes_quick_record_to_standard():
     tab = QuickRecordTab()
-    tab.profile_combo.setCurrentIndex(tab.profile_combo.findData("email"))
+    tab.set_default_profile("email")
     settings_manager.mutate_settings(lambda s: delete_cleanup_profile(s, "email"))
     tab.refresh_cleanup_profiles()
     assert tab.selected_cleanup_profile_id() == ""
 
 
-def test_hotkey_profile_is_shown_during_capture_without_changing_next_selection():
+def test_a_recordings_profile_is_shown_without_changing_what_start_uses():
     tab = QuickRecordTab()
     tab.set_recording_profile(STARTER_PROFILES[1])
     tab.is_recording = True
     tab._update_recording_state()
-    assert tab.selected_cleanup_profile_id() == "email"
-    assert tab.profile_hint.text() == "Recording with Email"
+    assert tab.live_pane.title.text() == "Email"
+    assert tab.live_pane.tint == tab.idle_pane.look_for(STARTER_PROFILES[1]).tint
+    # Deleted meanwhile: the recording still finishes as what it started as.
     settings_manager.mutate_settings(lambda s: delete_cleanup_profile(s, "email"))
     tab.refresh_cleanup_profiles()
-    assert tab.selected_cleanup_profile_id() == "email"
+    assert tab.live_pane.title.text() == "Email"
     tab.is_recording = False
     tab._update_recording_state()
     assert tab.selected_cleanup_profile_id() == ""
@@ -352,7 +366,7 @@ def test_pynput_and_carbon_route_profiles_without_changing_standard_mode():
 
 
 def test_leaving_settings_saves_a_valid_draft():
-    panel = CleanupProfilesPanel()
+    panel = _open()
     panel.name_edit.setText("Technical ticket")
     assert panel.has_unsaved_changes()
     assert panel.save_draft()
@@ -364,7 +378,7 @@ def test_leaving_settings_saves_a_valid_draft():
 
 
 def test_leaving_settings_asks_before_dropping_a_draft_that_cannot_save():
-    panel = CleanupProfilesPanel()
+    panel = _open()
     panel.hotkey_input.set_hotkey(config.DEFAULT_HOTKEYS["cancel"])
     # Nobody to ask (a hidden window): the draft stays in the editor.
     assert panel.save_draft()

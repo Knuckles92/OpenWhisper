@@ -18,7 +18,7 @@ column at the screen's edge and its Snap menu) and
 
 ## Using it
 
-The main window's **Walkthrough** tab (between Upload File and Meeting Mode)
+The main window's **Walkthrough** tab (in the rail on the left, below Quick Record)
 has a **Start Walkthrough** button. While one records it reads **Finish
 Walkthrough**, a **Cancel** button joins it, and the window keeps the
 Walkthrough tab in front; a walkthrough started in compact mode stays there.
@@ -95,11 +95,10 @@ The right side of the tab is a stage that shows one thing at a time:
 - with none open, how a walkthrough works and the three newest walkthroughs,
   each opening on the stage with a click, Enter or Space.
 
-The window widens for the two sides (to about 1040 pixels at the usual type
-size, or as far as the screen allows) and gives the width back when you
-switch to another tab; a window you've already made wider stays as it is. It
-keeps the same size whatever the stage shows and whatever you change in the
-column, and a height you drag it to stays. In a window too narrow for both,
+The window is the same size for all three modes, with room for the two sides
+(about 1170 pixels wide at the usual type size, or as far as the screen
+allows). It keeps that size whatever the stage shows and whatever you change
+in the column, and a size you drag it to stays, in every mode. In a window too narrow for both,
 the column goes above the stage. Screenshots grow with the room each row has,
 and in a narrow window the header actions drop below the title, so nothing
 is cut off at the right edge.

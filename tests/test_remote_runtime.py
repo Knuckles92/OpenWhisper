@@ -198,6 +198,7 @@ def test_remote_style_round_trip_over_paired_connection(cohere, paired_backend, 
         tab.set_remote_link(paired_backend.link())
         tab.resize(546, 700)
         tab.show()
+        tab.engine_button.click()
         QApplication.processEvents()
         fields = tab.remote_engine
         style = fields.style_combo

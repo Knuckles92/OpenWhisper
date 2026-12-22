@@ -60,8 +60,6 @@ from ui_qt.widgets.context_menu import context_menu
 SCREEN_MARGIN = 18
 #: Gap between the visible card and its window's edge when it sits inside one.
 WINDOW_MARGIN = 12
-#: Room left for the main window's footer buttons below an in-window card.
-WINDOW_FOOTER = 52
 OFFER_TIMEOUT_MS = 20_000
 #: Time left after the pointer leaves an offer or notice it was holding open.
 LINGER_MS = 5_000
@@ -612,9 +610,8 @@ class CallDetectionCard(QWidget):
                     0,
                     area.bottom()
                     - size.height()
-                    - WINDOW_FOOTER
+                    - WINDOW_MARGIN
                     + SHADOW
-                    + SHADOW_DROP
                     + 1,
                 ),
             )

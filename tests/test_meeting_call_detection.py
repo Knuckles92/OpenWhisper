@@ -973,6 +973,7 @@ class TestCallDetectionUIAndSettings:
             card.present_offer(zoom, offer_id=6)
             card.not_now_btn.click()
             card.present_call_ended("Zoom", grace_s=30)
+            _wait(ENTER_MS + 150)
             assert host.rect().contains(card.geometry())
             card.keep_recording_btn.click()
             card.present_auto_started(zoom)

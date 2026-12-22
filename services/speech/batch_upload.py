@@ -37,6 +37,8 @@ class BatchUploadRequest:
     relation: str = BatchRelation.SEPARATE
     custom_instructions: str = ""
     custom_combine: bool = False
+    #: The cleanup profile to format the words with, or "" for standard cleanup.
+    profile_id: str = ""
 
     @property
     def combine(self) -> bool:

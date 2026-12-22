@@ -53,7 +53,8 @@ def test_meeting_leaves_quick_record_available_and_does_not_steal_its_tab(monkey
         quick = window.quick_record_tab
         tabs.unlock_meeting_tab()
         controller.on_meeting_state_changed({"active": True, "status": "active"})
-        assert tabs.tab_bar.isTabEnabled(tabs.TAB_QUICK_RECORD)
+        assert tabs.rail.modes[tabs.TAB_QUICK_RECORD].isEnabled()
+        assert not tabs.rail.modes[tabs.TAB_WALKTHROUGH].isEnabled()
         tabs.set_current_index(tabs.TAB_QUICK_RECORD)
         controller.on_meeting_state_changed({"active": True, "status": "paused"})
         assert tabs.current_index() == tabs.TAB_QUICK_RECORD
@@ -64,6 +65,7 @@ def test_meeting_leaves_quick_record_available_and_does_not_steal_its_tab(monkey
         assert quick.echo_cancel_check.isHidden()
         assert not quick.model_combo.isEnabled()
         controller.on_meeting_state_changed({"active": False, "status": "ended"})
+        assert tabs.rail.modes[tabs.TAB_WALKTHROUGH].isEnabled()
         assert quick.model_combo.isEnabled()
         assert quick.drop_zone.isEnabled()
         assert quick.file_info_card.isEnabled()

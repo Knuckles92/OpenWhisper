@@ -29,7 +29,7 @@ def tab():
 def test_ready_details_and_runtime_messages_share_the_card(tab):
     tab.set_device_info("Parakeet TDT 0.6B v3 | cuda", True)
     assert tab.findChild(QLabel, "statusLabel") is None
-    assert tab.engine_card.isAncestorOf(tab.resolved_label)
+    assert tab.status_dot.parentWidget() is tab.resolved_label.parentWidget()
     assert tab.resolved_label.text() == "Parakeet TDT 0.6B v3 | cuda"
     tab.set_status("Copied to clipboard")
     assert tab.resolved_label.text() == "Copied to clipboard"

@@ -1624,9 +1624,9 @@ class TranscriptionRuntime:
         return None
 
     def upload_audio_file(
-        self, audio_path: str, duration_seconds: Optional[float] = None
+        self, audio_path: str, duration_seconds: Optional[float] = None, profile_id: str = ""
     ) -> None:
-        """Transcribe an uploaded audio file."""
+        """Transcribe an uploaded audio file, formatted with a cleanup profile when given."""
         if self.controller.is_meeting_active():
             self.controller.status_update.emit(
                 "Meeting Mode is active — end it before uploading audio"
@@ -1644,6 +1644,7 @@ class TranscriptionRuntime:
             self._report_busy("uploading audio")
             return
         self._forget_recording()
+        self._use_upload_profile(profile_id)
 
         logger.info(f"Processing uploaded audio file: {audio_path}")
         self._deliver_to_clipboard = False
@@ -1660,6 +1661,13 @@ class TranscriptionRuntime:
             logger.error(f"Failed to process uploaded audio: {exc}", exc_info=True)
             self.on_transcription_error(_start_failure_message(exc))
 
+    def _use_upload_profile(self, profile_id: str) -> None:
+        """Format the upload that just claimed the job with a profile, if one was picked."""
+        if profile_id:
+            self._recording_profile = find_cleanup_profile(
+                settings_manager.load_all_settings(), profile_id
+            )
+
     def upload_audio_files(self, request: BatchUploadRequest) -> None:
         """Transcribe several uploaded files as one job.
 
@@ -1673,7 +1681,9 @@ class TranscriptionRuntime:
             return
         if len(request.items) == 1:
             item = request.items[0]
-            self.upload_audio_file(item.audio_path, item.duration_seconds)
+            self.upload_audio_file(
+                item.audio_path, item.duration_seconds, profile_id=request.profile_id
+            )
             return
         if self.controller.is_meeting_active():
             self.controller.status_update.emit(
@@ -1695,6 +1705,7 @@ class TranscriptionRuntime:
             self._report_busy("uploading audio")
             return
         self._forget_recording()
+        self._use_upload_profile(request.profile_id)
 
         logger.info("Processing %d uploaded audio files", len(request.items))
         self._deliver_to_clipboard = False

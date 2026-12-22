@@ -36,7 +36,7 @@ from ui_qt.widgets.upload_file_tab import (
     FileInfoCard,
     UploadFileTab,
     UploadQueueRow,
-    _audio_paths_from_mime,
+    audio_paths_from_mime,
 )
 from ui_qt.widgets.transcription_tab_base import TranscriptionTabBase
 
@@ -151,11 +151,11 @@ class TestDropZoneWidget:
         assert emitted == []
         assert not event.isAccepted()
 
-    def test_audio_paths_from_mime_ignores_non_local_urls(self):
+    def testaudio_paths_from_mime_ignores_non_local_urls(self):
         mime_data = QMimeData()
         mime_data.setUrls([QUrl("https://example.com/a.mp3"), QUrl.fromLocalFile("/x/b.mp3")])
 
-        paths, skipped = _audio_paths_from_mime(mime_data)
+        paths, skipped = audio_paths_from_mime(mime_data)
 
         assert [os.path.basename(p) for p in paths] == ["b.mp3"]
         assert skipped == 1
@@ -1682,6 +1682,7 @@ class TestMainWindowUploadTabIntegration:
     )
     @patch.object(TranscriptionTabBase, "load_cleanup_setting")
     def test_transcription_tabs_do_not_scroll_at_minimum_height(self, _mock_setting):
+        from PyQt6.QtCore import QRect
         from PyQt6.QtTest import QTest
         from ui_qt.main_window import MainWindow
         from ui_qt.widgets.tabbed_content import TabbedContentWidget
@@ -1702,6 +1703,8 @@ class TestMainWindowUploadTabIntegration:
             settings_manager, "save_setting"
         ):
             window = MainWindow()
+            window._available_screen_rect = lambda: QRect(0, 0, 1600, 1000)
+            window._max_usable_height = lambda: 1000
             window.resize(config.MAIN_WINDOW_DEFAULT_WIDTH, config.MAIN_WINDOW_MIN_HEIGHT)
             window.show()
             QApplication.processEvents()
@@ -2025,19 +2028,19 @@ class TestQuickRecordSideBySideUploadDeck:
         tab.show()
         QApplication.processEvents()
 
-        assert tab.record_deck.isVisible()
+        assert tab.stage_state == "idle"
         assert tab.drop_zone.isVisible()
         assert not tab.file_info_card.isVisible()
 
         with _inline_threads():
             tab._on_files_selected([str(clip)], 0)
 
-        assert not tab.record_deck.isVisible()
+        assert tab.stage_state == "files"
         assert tab.file_info_card.isVisible()
         assert tab.queued_paths == [str(clip)]
 
         tab.clear_file()
-        assert tab.record_deck.isVisible()
+        assert tab.stage_state == "idle"
         assert tab.drop_zone.isVisible()
         assert not tab.file_info_card.isVisible()
 

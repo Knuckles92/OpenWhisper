@@ -158,8 +158,9 @@ class TranscriptionTabBase(QWidget):
     #: Render the transcript as Markdown. Off for dictation, whose cleanup
     #: returns prose; on where the transcript carries structure of its own.
     TRANSCRIPT_MARKDOWN = False
-    TRANSCRIPT_EDITOR = QTextEdit
     TRANSCRIPT_MIN_HEIGHT = 130
+    #: How the footer's on/off options look; a QCheckBox either way.
+    OPTION_CLASS = QCheckBox
 
     BACKEND_CHIP_MAX_WIDTH = 150
 
@@ -212,6 +213,40 @@ class TranscriptionTabBase(QWidget):
         self.load_echo_cancel_setting()
 
     def _setup_ui(self):
+        """One column: the engine, the tab's own controls, then the transcript."""
+        content_layout = self._build_page()
+        self._build_engine_widgets()
+        self._engine_layout.addWidget(self._build_engine_footer())
+        self._engine_layout.addWidget(self._build_serving_row())
+        content_layout.addWidget(self.engine_card)
+
+        self._build_content_before_status(content_layout)
+
+        self._build_transcript_pane()
+        self.transcription_card = HeaderCard("Transcription", collapsible=True)
+        self.transcription_card.add_content_widget(self.transcript_pane)
+        self.transcription_card.toggled.connect(self._on_transcription_toggled)
+        self.transcription_card.animation_finished.connect(
+            self._on_transcription_animation_finished
+        )
+
+        # The transcription card is the elastic element: it expands to fill
+        # spare height and shrinks first when the window gets smaller.
+        content_layout.addWidget(self.transcription_card, stretch=1)
+
+        self.stats_widget = TranscriptionStatsWidget()
+        content_layout.addWidget(self.stats_widget)
+
+        # Managed bottom stretch: 0 while expanded (card fills), 1 while
+        # collapsed (pushes the compact content to the top).
+        content_layout.addStretch()
+        self._bottom_stretch_index = content_layout.count() - 1
+
+        # Always start collapsed to keep the main window compact on launch.
+        self.set_transcription_collapsed(True)
+
+    def _build_scroll_area(self) -> None:
+        """The page's scroll area, filling the tab; the window measures what it holds."""
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
@@ -226,6 +261,11 @@ class TranscriptionTabBase(QWidget):
             "QScrollArea#transcriptionTabScrollArea { border: none; "
             "background: transparent; }"
         )
+        main_layout.addWidget(self.scroll_area)
+
+    def _build_page(self) -> QVBoxLayout:
+        """A centred column in the scroll area; returns its layout."""
+        self._build_scroll_area()
 
         scroll_host = QWidget()
         scroll_host.setObjectName("transcriptionTabScrollHost")
@@ -254,14 +294,19 @@ class TranscriptionTabBase(QWidget):
 
         scroll_host_layout.addLayout(center_wrapper)
         self.scroll_area.setWidget(scroll_host)
-        main_layout.addWidget(self.scroll_area)
+        return content_layout
 
-        # Engine card: 3-way source selector (Local / Cloud API / Remote computer),
-        # one clean row of fields for the active source, then a footer carrying
-        # status, runtime badge, AI cleanup and Live preview.
+    def _build_engine_widgets(self) -> None:
+        """The engine card's fields, and the status and options shown with it.
+
+        The card holds a 3-way source selector (Local / Cloud API / Remote
+        computer) and one clean row of fields for the active source. The
+        status, runtime badge and option switches are made here and laid out
+        by the tab.
+        """
         self.engine_card = QFrame()
         self.engine_card.setObjectName("engineCard")
-        engine_layout = QVBoxLayout(self.engine_card)
+        engine_layout = self._engine_layout = QVBoxLayout(self.engine_card)
         engine_layout.setContentsMargins(14, 12, 14, 12)
         engine_layout.setSpacing(10)
 
@@ -355,7 +400,7 @@ class TranscriptionTabBase(QWidget):
         self.runtime_badge.setObjectName("engineRuntimeBadge")
         self.runtime_badge.hide()
 
-        self.cleanup_check = QCheckBox("AI cleanup")
+        self.cleanup_check = self.OPTION_CLASS("AI cleanup")
         self.cleanup_check.setObjectName("engineCleanupCheck")
         self.cleanup_check.setToolTip(
             "On-demand dictation only; not walkthroughs.\n"
@@ -364,18 +409,20 @@ class TranscriptionTabBase(QWidget):
             "May change wording and adds processing time."
         )
 
-        self.live_preview_check = QCheckBox("Live preview")
+        self.live_preview_check = self.OPTION_CLASS("Live preview")
         self.live_preview_check.setObjectName("engineLivePreviewCheck")
         self.live_preview_check.setToolTip(_LIVE_PREVIEW_TIP)
         if not self.LIVE_PREVIEW_CONTROL:
             self.live_preview_check.hide()
 
-        self.echo_cancel_check = QCheckBox("Echo cancel")
+        self.echo_cancel_check = self.OPTION_CLASS("Echo cancel")
         self.echo_cancel_check.setObjectName("engineEchoCancelCheck")
         self.echo_cancel_check.setToolTip(_ECHO_CANCEL_TIP)
         if not self.ECHO_CANCEL_CONTROL:
             self.echo_cancel_check.hide()
 
+    def _build_engine_footer(self) -> QWidget:
+        """The status line with the options beside it, or under it when narrow."""
         status = QWidget()
         status.setObjectName("engineFooterStatus")
         status_row = QHBoxLayout(status)
@@ -404,10 +451,10 @@ class TranscriptionTabBase(QWidget):
             _STATUS_LEAD_WIDTH,
             stacked_alignment=Qt.AlignmentFlag.AlignLeft,
         )
-        engine_layout.addWidget(self.engine_footer)
+        return self.engine_footer
 
-        # Host side: which paired computers use this one's engine, slid in
-        # below the footer while any is connected.
+    def _build_serving_row(self) -> QWidget:
+        """Host side: which paired computers use this one's engine, slid in while any is connected."""
         self.serving_row = QWidget()
         self.serving_row.setObjectName("remoteServingRow")
         serving_layout = QHBoxLayout(self.serving_row)
@@ -421,16 +468,9 @@ class TranscriptionTabBase(QWidget):
         self.serving_row.setMaximumHeight(0)
         self.serving_row.hide()
         self._serving_anim = create_max_height_animation(self.serving_row, self)
-        engine_layout.addWidget(self.serving_row)
+        return self.serving_row
 
-        content_layout.addWidget(self.engine_card)
-
-        self._build_content_before_status(content_layout)
-
-        self._build_content_after_status(content_layout)
-
-        self.transcription_card = HeaderCard("Transcription", collapsible=True)
-
+    def _build_transcript_pane(self) -> None:
         # One painted surface holds the Fixed / Raw switch and the text, and
         # the text edit inside it is borderless, so the switch reads as the
         # corner of the box rather than a row of buttons floating above it.
@@ -469,7 +509,7 @@ class TranscriptionTabBase(QWidget):
         self.fixed_btn.setChecked(True)
         self.version_toggle.hide()
 
-        self.transcript_text = self.TRANSCRIPT_EDITOR()
+        self.transcript_text = QTextEdit()
         self.transcript_text.setObjectName("transcriptText")
         self.transcript_text.setReadOnly(True)
         self.transcript_text.setMinimumHeight(self.TRANSCRIPT_MIN_HEIGHT)
@@ -479,32 +519,8 @@ class TranscriptionTabBase(QWidget):
         pane_layout.addWidget(self.version_toggle)
         pane_layout.addWidget(self.transcript_text, stretch=1)
 
-        self.transcription_card.add_content_widget(self.transcript_pane)
-        self.transcription_card.toggled.connect(self._on_transcription_toggled)
-        self.transcription_card.animation_finished.connect(
-            self._on_transcription_animation_finished
-        )
-
-        # The transcription card is the elastic element: it expands to fill
-        # spare height and shrinks first when the window gets smaller.
-        content_layout.addWidget(self.transcription_card, stretch=1)
-
-        self.stats_widget = TranscriptionStatsWidget()
-        content_layout.addWidget(self.stats_widget)
-
-        # Managed bottom stretch: 0 while expanded (card fills), 1 while
-        # collapsed (pushes the compact content to the top).
-        content_layout.addStretch()
-        self._bottom_stretch_index = content_layout.count() - 1
-
-        # Always start collapsed to keep the main window compact on launch.
-        self.set_transcription_collapsed(True)
-
     def _build_content_before_status(self, layout: QVBoxLayout):
         """Insert tab-specific widgets after the engine card."""
-
-    def _build_content_after_status(self, layout: QVBoxLayout):
-        """Insert tab-specific widgets before the transcription card."""
 
     def _connect_signals(self):
         engine_selection_relay().changed.connect(self.sync_engine_selection)
@@ -1243,10 +1259,6 @@ class TranscriptionTabBase(QWidget):
     def is_transcription_collapsed(self) -> bool:
         """Whether the transcription card is currently collapsed."""
         return self.transcription_card.is_collapsed
-
-    def fills_height(self) -> bool:
-        """An open transcript takes whatever height the window is given."""
-        return not self.is_transcription_collapsed()
 
     def expand_transcription(self) -> None:
         """Expand the transcript card through the normal user-toggle path."""

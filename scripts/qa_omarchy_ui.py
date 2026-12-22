@@ -174,7 +174,7 @@ def main() -> int:
             window.set_host_mode(False, persist=False)
             sibling.close()
             settle()
-        hint = HotkeyHintFilter(window.quit_button, "Ctrl+Q")
+        hint = HotkeyHintFilter(window.rail.settings_button, "Ctrl+,")
         print("Showing native shortcut hint", flush=True)
         hint.show_hint()
         settle()

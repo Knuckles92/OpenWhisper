@@ -42,7 +42,6 @@ from ui_qt.system_tray import SystemTrayManager
 from ui_qt.dialogs.app_update_dialog import AppUpdateDialog
 from ui_qt.dialogs.settings_destinations import MEETING_VOICE
 from ui_qt.dialogs.settings_dialog import (
-    CLEANUP_PROFILES,
     DICTIONARY,
     DOWNLOADS,
     HOTKEYS,
@@ -350,6 +349,10 @@ class UIController(QObject):
     def _setup_connections(self):
         self.main_window.record_toggled.connect(self._on_record_toggled)
         self.main_window.quick_record_tab.profiles_requested.connect(self.open_cleanup_profiles)
+        self.main_window.quick_record_tab.profile_edit_requested.connect(self.edit_cleanup_profile)
+        self.main_window.quick_record_tab.profile_record_requested.connect(
+            lambda profile_id: self.start_recording(profile_id)
+        )
         self.main_window.quick_record_tab.meeting_settings_requested.connect(
             lambda: self.open_settings_destination(MEETING_VOICE)
         )
@@ -691,7 +694,6 @@ class UIController(QObject):
             tab.set_upload_transcript(text, raw=raw)
         else:
             self.main_window.set_transcript(text, raw=raw)
-        tab.expand_transcription()
         self.hide_overlay()
 
     def _display_transcription_error(self, message: str) -> None:
@@ -701,6 +703,7 @@ class UIController(QObject):
             self.main_window.quick_record_tab.show_job_error(message)
         else:
             self.main_window.clear_transcription()
+            self.main_window.quick_record_tab.show_recording_error(message)
         self.hide_overlay()
         self._dismiss_walkthrough_panel_for_job()
 
@@ -714,6 +717,7 @@ class UIController(QObject):
 
     def _apply_audio_levels_to_overlay(self, levels: List[float]):
         self.overlay.update_audio_levels(levels)
+        self.main_window.quick_record_tab.hear(max(levels, default=0.0))
         if self._walkthrough_panel is not None and levels:
             self._walkthrough_panel.hear(max(levels))
 
@@ -1679,8 +1683,15 @@ class UIController(QObject):
     def open_cleanup_profiles(self) -> None:
         dialog = self._prepare_settings_dialog()
         dialog.refresh()
-        dialog.select_destination(CLEANUP_PROFILES)
+        dialog.show_cleanup_profiles()
         self._raise_dialog(dialog)
+
+    def edit_cleanup_profile(self, profile_id: str) -> None:
+        """Show Settings on one profile, or on a new one for ""."""
+        dialog = self._prepare_settings_dialog()
+        dialog.refresh()
+        self._raise_dialog(dialog)
+        dialog.edit_cleanup_profile(profile_id)
 
     def _on_cleanup_profiles_changed(self) -> None:
         self.main_window.quick_record_tab.refresh_cleanup_profiles()
@@ -2600,13 +2611,11 @@ class UIController(QObject):
                 self.main_window.quick_record_tab.set_meeting_active(self._meeting_active)
             if self._meeting_active and not was_active:
                 self.switch_to_meeting_mode()
-                self.main_window.tabbed_content.set_recording_state(
-                    True, TabbedContentWidget.TAB_MEETING_MODE
-                )
+                self.main_window.tabbed_content.set_meeting_active(True)
             elif not self._meeting_active:
-                # Unlock other tabs once capture ends; finalization stays on
-                # the Meeting Mode tab without blocking Quick Record.
-                self.main_window.tabbed_content.set_recording_state(False, -1)
+                # Finalization stays on the Meeting Mode page without
+                # blocking the other modes.
+                self.main_window.tabbed_content.set_meeting_active(False)
         # Dashboard pause/resume events can omit "active". The tray still
         # needs the new phase without changing ownership of the microphone.
         if payload.keys() & {"active", "status", "paused", "finalization", "dashboard_available"}:
@@ -2929,7 +2938,9 @@ class UIController(QObject):
         self._transcription_source_tab = "upload"
         logger.info(f"File upload transcription started: {audio_path}")
         if self.on_upload_audio:
-            self.on_upload_audio(audio_path, duration_seconds)
+            self.on_upload_audio(
+                audio_path, duration_seconds, self.main_window.quick_record_tab.upload_profile_id
+            )
 
     def _on_upload_files_transcribe(self, request) -> None:
         self._transcription_source_tab = "upload"

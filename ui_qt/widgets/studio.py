@@ -1,7 +1,8 @@
-"""A control column beside a stage: the layout the Walkthrough and Meeting tabs share.
+"""A control column beside a stage: the layout all three modes share.
 
 The column holds what you set; the stage shows what is happening. Neither
-moves the other, and the stage changing what it shows never resizes the window.
+moves the other, and neither the stage changing what it shows nor switching
+modes resizes the window: every mode asks for the same page size.
 """
 from __future__ import annotations
 
@@ -25,6 +26,15 @@ def scaled(value: int) -> int:
     return round(value * current_ui_font_scale())
 
 
+def page_size() -> QSize:
+    """What each mode's page asks for, side by side: the column and stage at
+    their full width, and the height of the tallest column, Walkthrough's.
+
+    That height is measured: its gaps stay put while its rows grow with the type.
+    """
+    return QSize(scaled(COLUMN_WIDTH) + GAP + scaled(STAGE_WIDTH), 238 + scaled(428))
+
+
 class Stage(QWidget):
     """The right side's one slot: whichever pane shows fills it.
 
@@ -33,12 +43,10 @@ class Stage(QWidget):
     to the next.
     """
 
-    def __init__(self, object_name: str = "walkthroughStage", width: int = STAGE_WIDTH,
-                 height: int | None = None):
+    def __init__(self, object_name: str = "walkthroughStage", height: int | None = None):
         super().__init__()
         self.setObjectName(object_name)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self._width = width
         #: At 100% type, growing with it; None keeps the fixed minimum.
         self._height = height
         self._panes: list[QWidget] = []
@@ -65,7 +73,7 @@ class Stage(QWidget):
         return STAGE_MIN.height() if self._height is None else scaled(self._height)
 
     def sizeHint(self) -> QSize:
-        return QSize(scaled(self._width), self._stage_height())
+        return QSize(scaled(STAGE_WIDTH), self._stage_height())
 
     def minimumSizeHint(self) -> QSize:
         return QSize(scaled(STAGE_MIN.width()), self._stage_height())

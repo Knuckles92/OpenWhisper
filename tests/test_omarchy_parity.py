@@ -228,51 +228,19 @@ def test_no_main_window_button_loses_its_ampersand(omarchy, monkeypatch, mode):
         window.close()
 
 
-def _engine_footer_tab(width: int):
+@pytest.mark.parametrize("width", [360, 1050])
+def test_quick_records_options_keep_their_whole_names(width):
     from ui_qt.widgets.quick_record_tab import QuickRecordTab
 
     tab = QuickRecordTab()
-    tab.resize(width, 500)
+    tab.resize(width, 600)
     tab.show()
     QApplication.processEvents()
-    return tab
-
-
-def _options(tab) -> list:
-    return [
-        check
-        for check in (tab.cleanup_check, tab.live_preview_check, tab.echo_cancel_check)
-        if check.isVisible()
-    ]
-
-
-def test_engine_options_take_their_own_line_when_the_window_is_narrow():
-    tab = _engine_footer_tab(360)
     try:
-        assert tab.engine_footer.stacked
-        options = _options(tab)
-        assert len(options) >= 2
-        for check in options:
+        assert tab.split.stacked == (width == 360)
+        for check in (tab.cleanup_check, tab.live_preview_check, tab.echo_cancel_check):
+            assert check.isVisible()
             assert check.width() >= check.minimumSizeHint().width(), check.text()
-        status_y = tab.status_dot.mapTo(tab, tab.status_dot.rect().topLeft()).y()
-        option_y = options[0].mapTo(tab, options[0].rect().topLeft()).y()
-        assert option_y > status_y
-        left = options[0].mapTo(tab.engine_card, options[0].rect().topLeft()).x()
-        assert left < tab.engine_card.width() // 4, "options start at the left edge"
-    finally:
-        tab.close()
-
-
-def test_engine_options_sit_beside_the_status_when_there_is_room():
-    tab = _engine_footer_tab(760)
-    try:
-        assert not tab.engine_footer.stacked
-        options = _options(tab)
-        for check in options:
-            assert check.width() >= check.minimumSizeHint().width(), check.text()
-        status_y = tab.status_dot.mapTo(tab, tab.status_dot.rect().center()).y()
-        option_y = options[0].mapTo(tab, options[0].rect().center()).y()
-        assert abs(option_y - status_y) <= 6
     finally:
         tab.close()
 

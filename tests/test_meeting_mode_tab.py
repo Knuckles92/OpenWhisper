@@ -62,13 +62,7 @@ class TestMeetingModeTabRegistration(unittest.TestCase):
 
     def test_meeting_mode_is_the_last_tab(self):
         self.assertEqual(TabbedContentWidget.TAB_MEETING_MODE, 2)
-        self.assertEqual(self.window.tabbed_content.tab_bar.count(), 3)
-        self.assertEqual(
-            self.window.tabbed_content.tab_bar.tabText(
-                TabbedContentWidget.TAB_MEETING_MODE
-            ),
-            "Meeting Mode",
-        )
+        self.assertEqual(self.window.rail.modes[-1].text(), "Meeting Mode")
         meeting_tab = self.window.meeting_mode_tab
         self.assertIs(
             self.window.tabbed_content.stack.widget(
@@ -157,16 +151,9 @@ class TestMeetingModeTabRegistration(unittest.TestCase):
             self.assertLessEqual(top_left.x() + control.width(), viewport.width())
             self.assertLessEqual(top_left.y() + control.height(), viewport.height())
 
-        tab_bar = self.window.tabbed_content.tab_bar
-        meeting_rect = tab_bar.tabRect(TabbedContentWidget.TAB_MEETING_MODE)
-        # Three expanding tabs share the leftover width after the 380px
-        # sidebar. "Meeting Mode" is the longest label; require a usable
-        # tab, not a width that only fits at the window maximum.
-        self.assertGreaterEqual(meeting_rect.width(), 120)
-        self.assertGreaterEqual(
-            meeting_rect.width(),
-            tab_bar.tabRect(TabbedContentWidget.TAB_QUICK_RECORD).width() - 2,
-        )
+        meeting = self.window.rail.modes[TabbedContentWidget.TAB_MEETING_MODE]
+        self.assertTrue(meeting.isVisible())
+        self.assertGreaterEqual(meeting.height(), meeting.minimumSizeHint().height())
 
 
 class TestMeetingModeWindowHeight(unittest.TestCase):
@@ -299,25 +286,6 @@ class TestMeetingModeWindowHeight(unittest.TestCase):
             tab.stage.mapTo(tab, QPoint()).y(),
         )
 
-    def test_switch_to_and_from_meeting_mode_adjusts_height(self):
-        """Each tab brings back its own fitted height."""
-        self.window.tabbed_content.set_current_index(
-            TabbedContentWidget.TAB_QUICK_RECORD
-        )
-        self._settle()
-        resting_height = self.window.height()
-
-        self.window.tabbed_content.set_current_index(
-            TabbedContentWidget.TAB_MEETING_MODE
-        )
-        self._settle()
-        self.assertNotEqual(self.window.height(), resting_height)
-
-        self.window.tabbed_content.set_current_index(
-            TabbedContentWidget.TAB_QUICK_RECORD
-        )
-        self._settle()
-        self.assertEqual(self.window.height(), resting_height)
 
 class TestMeetingModeTabState(unittest.TestCase):
     @classmethod

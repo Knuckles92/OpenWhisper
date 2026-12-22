@@ -24,6 +24,7 @@ def test_model_help_links_emit_destinations_and_close():
     tab = QuickRecordTab()
     tab.resize(700, 500)
     tab.show()
+    tab.engine_button.click()
     QApplication.processEvents()
     help_button = tab.local_engine.model_combo.parentWidget().findChild(FieldHelp)
     destinations = []
@@ -43,6 +44,7 @@ def test_help_card_is_a_window_anchored_to_the_caption():
     tab = QuickRecordTab()
     tab.resize(700, 500)
     tab.show()
+    tab.engine_button.click()
     QApplication.processEvents()
     help_button = tab.local_engine.model_combo.parentWidget().findChild(FieldHelp)
     try:

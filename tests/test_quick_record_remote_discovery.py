@@ -149,6 +149,7 @@ def _make_tab(service: FakeRemoteService) -> QuickRecordTab:
     tab = QuickRecordTab()
     tab.show()
     tab.bind_remote_service(service)
+    tab.engine_button.click()
     QApplication.processEvents()
     return tab
 

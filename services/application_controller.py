@@ -1435,11 +1435,11 @@ class ApplicationController(QObject):
             self.transcription_runtime.retry_recordings(entry_ids)
 
     def upload_audio_file(
-        self, audio_path: str, duration_seconds: Optional[float] = None
+        self, audio_path: str, duration_seconds: Optional[float] = None, profile_id: str = ""
     ) -> None:
         if not self._refuse_dictation_during_meeting():
             self.transcription_runtime.upload_audio_file(
-                audio_path, duration_seconds=duration_seconds
+                audio_path, duration_seconds=duration_seconds, profile_id=profile_id
             )
 
     def upload_audio_files(self, request) -> None:

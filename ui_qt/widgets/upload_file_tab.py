@@ -102,7 +102,7 @@ def _is_supported_audio(path: str) -> bool:
     return path.lower().endswith(SUPPORTED_EXTENSIONS)
 
 
-def _audio_paths_from_mime(mime: QMimeData) -> tuple[list[str], int]:
+def audio_paths_from_mime(mime: QMimeData) -> tuple[list[str], int]:
     """Local audio paths in drop order, and how many dropped URLs were not."""
     paths: list[str] = []
     skipped = 0
@@ -234,14 +234,14 @@ class DropZoneWidget(QFrame):
 
         layout.addSpacing(4 if compact else 8)
 
-        title = QLabel("Upload audio" if compact else "Drop audio files here")
+        title = QLabel("Drop audio, or browse" if compact else "Drop audio files here")
         apply_scaled_font(title, 12 if compact else 13, QFont.Weight.DemiBold)
         title.setStyleSheet("color: @text;")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
 
         subtitle = WrappedLabel(
-            "Drop files or click to browse"
+            "Drop it on a tile to use that profile"
             if compact
             else "or click to browse  ·  several files become a queue"
         )
@@ -283,7 +283,7 @@ class DropZoneWidget(QFrame):
         if not self.isEnabled():
             event.ignore()
             return
-        paths, skipped = _audio_paths_from_mime(event.mimeData())
+        paths, skipped = audio_paths_from_mime(event.mimeData())
         if paths or skipped:
             # Accept URL drags here so Qt delivers drop and leave for invalid files too.
             event.acceptProposedAction()
@@ -299,7 +299,7 @@ class DropZoneWidget(QFrame):
         if not self.isEnabled():
             event.ignore()
             return
-        paths, skipped = _audio_paths_from_mime(event.mimeData())
+        paths, skipped = audio_paths_from_mime(event.mimeData())
         if paths:
             event.acceptProposedAction()
             self.files_selected.emit(paths, skipped)
@@ -860,14 +860,14 @@ class FileInfoCard(QFrame):
         if self._transcribing or not event.mimeData().hasUrls():
             event.ignore()
             return
-        paths, _ = _audio_paths_from_mime(event.mimeData())
+        paths, _ = audio_paths_from_mime(event.mimeData())
         if paths:
             event.acceptProposedAction()
         else:
             event.ignore()
 
     def dropEvent(self, event: QDropEvent):
-        paths, skipped = _audio_paths_from_mime(event.mimeData())
+        paths, skipped = audio_paths_from_mime(event.mimeData())
         if paths and not self._transcribing:
             event.acceptProposedAction()
             self.files_dropped.emit(paths, skipped)
@@ -1043,6 +1043,9 @@ class FileUploadMixin:
     Mixed into both ``QuickRecordTab`` (which hosts the compact side-by-side
     drop tile) and the standalone ``UploadFileTab`` widget.
     """
+
+    #: The cleanup profile the files were dropped on, or "" for standard cleanup.
+    upload_profile_id = ""
 
     def _init_upload_state(self) -> None:
         self._viewer = None
@@ -1440,7 +1443,7 @@ class FileUploadMixin:
                 self.drop_zone.set_notice("That file no longer exists — drop it again")
                 return
             self.file_info_card.set_transcribing(
-                True, with_cleanup=self.cleanup_check.isChecked()
+                True, with_cleanup=self._upload_uses_cleanup()
             )
             self._update_engine_lock()
             duration = self._preview.duration_seconds if self._preview else 0.0
@@ -1466,7 +1469,7 @@ class FileUploadMixin:
             item.transcript = ""
         total = len(self._items)
         self.file_info_card.set_transcribing(
-            True, with_cleanup=self.cleanup_check.isChecked(), total_files=total
+            True, with_cleanup=self._upload_uses_cleanup(), total_files=total
         )
         self.file_info_card.queue.render(self._items)
         self.file_info_card.queue.set_note("")
@@ -1482,8 +1485,13 @@ class FileUploadMixin:
             relation=self._relation,
             custom_instructions=self._custom_instructions,
             custom_combine=self._custom_combine,
+            profile_id=self.upload_profile_id,
         )
         self.upload_files_requested.emit(request)
+
+    def _upload_uses_cleanup(self) -> bool:
+        # A profile always uses AI cleanup, whatever standard dictation does.
+        return self.cleanup_check.isChecked() or bool(self.upload_profile_id)
 
     def _on_cancel(self):
         if not self.is_transcribing:
@@ -1602,6 +1610,7 @@ class FileUploadMixin:
 
     def clear_file(self):
         self._items = []
+        self.upload_profile_id = ""
         self._audio_path = None
         self._preview = None
         self._queue_note = ""

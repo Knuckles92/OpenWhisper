@@ -381,7 +381,6 @@ def test_copy_menu_stars_set_the_default_without_copying(tab, capture):
 def test_the_tab_opens_on_the_newest_walkthrough_beside_its_settings(tab, capture):
     assert tab.review.folder == capture.folder
     assert tab.stage_state == "review"
-    assert tab.fills_height()
     assert not tab.review.isHidden()
     assert tab.empty_pane.isHidden() and tab.recording_pane.isHidden()
     # Nothing folds away: the settings stay open beside the storyboard.
@@ -402,8 +401,6 @@ def test_with_no_walkthrough_the_stage_says_how_and_offers_none(tmp_path):
     assert tab.recent_rows == []
     assert tab.recent_box.isHidden()
     assert tab.empty_hint.text() == "Start one on the left."
-    # The same size in every state, so the window never jumps.
-    assert tab.fills_height()
     tab.close()
 
 
@@ -571,13 +568,14 @@ def _open_tab(window, index):
     _settle(window)
 
 
-def test_a_storyboard_widens_the_window_and_the_next_tab_gives_the_width_back(window):
+def test_the_studio_tabs_share_one_width_and_the_saved_one_stays_the_users(window):
     from config import config
     from services.settings import SettingsKey, settings_manager
+    from ui_qt.widgets.studio import page_size
     from ui_qt.widgets.tabbed_content import TabbedContentWidget
     _open_tab(window, TabbedContentWidget.TAB_WALKTHROUGH)
     tab = window.walkthrough_tab
-    assert tab.scroll_area.contentsRect().width() == tab.preferred_width()
+    assert tab.scroll_area.contentsRect().width() == page_size().width()
     assert not tab.split.stacked
     # The width the window keeps for next time is the user's own.
     with patch.object(settings_manager, "save_setting") as save:
@@ -586,23 +584,9 @@ def test_a_storyboard_widens_the_window_and_the_next_tab_gives_the_width_back(wi
     assert key == SettingsKey.WINDOW_GEOMETRY
     assert saved["width"] == config.MAIN_WINDOW_DEFAULT_WIDTH
 
+    width = window.width()
     _open_tab(window, TabbedContentWidget.TAB_QUICK_RECORD)
-    assert window.width() == config.MAIN_WINDOW_DEFAULT_WIDTH
-
-
-def test_opening_a_studio_tab_resizes_the_window_in_one_move(window):
-    """A narrow window measures the side-by-side page it is about to show."""
-    from ui_qt.widgets.tabbed_content import TabbedContentWidget
-
-    moves = []
-    animate = window._animate_resize
-    window._animate_resize = lambda width, height: (
-        moves.append((width, height)), animate(width, height))
-    for index in (TabbedContentWidget.TAB_WALKTHROUGH, TabbedContentWidget.TAB_MEETING_MODE):
-        _open_tab(window, TabbedContentWidget.TAB_QUICK_RECORD)
-        moves.clear()
-        _open_tab(window, index)
-        assert moves == [(window.width(), window.height())]
+    assert window.width() == width
 
 
 def test_the_window_keeps_one_size_whatever_the_stage_shows(window):
@@ -682,7 +666,7 @@ def test_starting_a_walkthrough_never_bounces_through_quick_record(window):
     assert window.size() == size
 
 
-def test_starting_a_walkthrough_from_another_tab_moves_once_and_dictation_still_uses_quick_record(window):
+def test_starting_a_walkthrough_from_another_tab_leaves_the_window_and_dictation_still_uses_quick_record(window):
     from types import SimpleNamespace
     from services.application_controller import ApplicationController
     from services.speech.dictation_pipeline import JobMode
@@ -717,7 +701,7 @@ def test_starting_a_walkthrough_from_another_tab_moves_once_and_dictation_still_
     window.set_walkthrough_active(True)
     _settle(window)
     assert tabs_visited == [TabbedContentWidget.TAB_WALKTHROUGH]
-    assert moves == [(window.width(), window.height())]
+    assert moves == []
 
     window.set_walkthrough_active(False)
     ApplicationController._on_recording_state_changed(controller, False)
@@ -735,12 +719,15 @@ def test_starting_a_walkthrough_from_another_tab_moves_once_and_dictation_still_
 def test_a_window_already_wide_enough_keeps_its_width(window):
     from ui_qt.widgets.tabbed_content import TabbedContentWidget
 
-    window.setGeometry(40, 40, 1100, 700)
+    start = window.geometry().bottomRight()
+    window._begin_resize((1, 0), start)
+    window._apply_resize_delta(start + QPoint(1200 - window.width(), 0))
+    window._finish_resize()
     _settle(window)
     _open_tab(window, TabbedContentWidget.TAB_WALKTHROUGH)
-    assert window.width() == 1100
+    assert window.width() == 1200
     _open_tab(window, TabbedContentWidget.TAB_QUICK_RECORD)
-    assert window.width() == 1100
+    assert window.width() == 1200
 
 
 def _toggle_panel(window):

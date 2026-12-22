@@ -429,10 +429,8 @@ def test_main_ui_echo_cancel_checkbox_placement_locking_and_persistence():
         try:
             assert tab.echo_cancel_check.isVisible()
             assert tab.echo_cancel_check.text() == "Echo cancel"
-            assert tab.engine_card.isAncestorOf(tab.echo_cancel_check)
-            preview_x = tab.live_preview_check.mapTo(tab, tab.live_preview_check.rect().topLeft()).x()
-            echo_x = tab.echo_cancel_check.mapTo(tab, tab.echo_cancel_check.rect().topLeft()).x()
-            assert preview_x < echo_x
+            assert tab.split.column.isAncestorOf(tab.echo_cancel_check)
+            assert tab.live_preview_check.y() < tab.echo_cancel_check.y()
 
             # Defaults off, toggles persist and emit
             assert not tab.echo_cancel_check.isChecked()

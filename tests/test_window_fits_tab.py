@@ -1,4 +1,4 @@
-"""The main window fits its height to whichever tab is open."""
+"""The main window has one size for every mode, and keeps the one the user gives it."""
 import os
 import time
 from unittest.mock import patch
@@ -7,7 +7,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPoint, QPropertyAnimation, QRect
+from PyQt6.QtCore import QEvent, QObject, QPoint, QPropertyAnimation, QRect
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -16,6 +16,7 @@ from services.settings import settings_manager
 from ui_qt.main_window import MainWindow
 from ui_qt.utils.font_scale import apply_ui_font_scale
 from ui_qt.utils.theme_manager import ThemeManager
+from ui_qt.widgets.studio import page_size
 from ui_qt.widgets.tabbed_content import TabbedContentWidget
 
 TABS = (
@@ -46,7 +47,7 @@ def window(_session_qt_application):
 def _animations_pending(window) -> bool:
     if window._resize_animation_running():
         return True
-    if window._page_fit_timer.isActive() or window._stats_reveal_timer.isActive():
+    if window._page_fit_timer.isActive():
         return True
     if window.history_sidebar.animation.state() == QPropertyAnimation.State.Running:
         return True
@@ -55,16 +56,11 @@ def _animations_pending(window) -> bool:
         for anim in window.findChildren(QPropertyAnimation)
     ):
         return True
-    page = window._current_page()
-    if hasattr(page, "_bottom_stretch_index") and hasattr(page, "is_transcription_collapsed"):
-        expected_bottom_stretch = 1 if page.is_transcription_collapsed() else 0
-        if page.content_layout.stretch(page._bottom_stretch_index) != expected_bottom_stretch:
-            return True
     return False
 
 
 def _settle(window, timeout_ms: int = 5000):
-    # Two window animations and the transcript card's own can run back to back,
+    # Two window animations can run back to back,
     # with zero-ms timers chaining follow-up fits once an animation finishes.
     deadline = time.monotonic() + timeout_ms / 1000.0
     quiet_passes = 0
@@ -93,7 +89,8 @@ def _blank_below(page) -> int:
     lowest = max(
         child.mapTo(viewport, QPoint(0, child.height())).y()
         for child in page.scroll_area.widget().findChildren(QWidget)
-        if child.isVisible() and not child.findChildren(QWidget)
+        # Quick Record's stage is a filled panel: its bottom is the page's end.
+        if child.isVisible() and (not child.findChildren(QWidget) or child.objectName() == "quickStage")
     )
     return viewport.height() - lowest
 
@@ -110,7 +107,7 @@ def test_every_tab_fits_the_window_to_its_page(window, tab):
 
 
 def test_showing_the_window_again_fits_it_at_once(window):
-    """A tall saved height (an open transcript's) is not kept as blank space."""
+    """A tall saved height is not kept as blank space."""
     fitted = window.height()
     window.hide()
     window.resize(window.width(), 900)
@@ -138,45 +135,82 @@ def test_the_walkthrough_tab_keeps_its_size_as_its_settings_change(window):
 
 
 def test_a_dragged_walkthrough_height_stays(window):
-    """Its stage takes the height it is given, as an open transcript does."""
+    """Its stage takes the height it is given."""
     page = _open(window, TabbedContentWidget.TAB_WALKTHROUGH)
     fitted = window.height()
 
-    window.resize(window.width(), fitted + 120)
-    _settle(window)
+    _drag(window, (0, 1), QPoint(0, 120))
     page.write_up_switch.setChecked(not page.write_up_switch.isChecked())
     _settle(window)
     assert window.height() == fitted + 120
     assert page.stage.height() > 0
 
 
-def test_an_open_transcript_keeps_the_height_the_user_gives_it(window):
-    page = _open(window, TabbedContentWidget.TAB_QUICK_RECORD)
-    collapsed = window.height()
-
-    page.expand_transcription()
-    _settle(window)
-    assert window.height() > collapsed
-    start = window.geometry().bottomLeft()
-    window._begin_resize((0, 1), start)
-    window._apply_resize_delta(start + QPoint(0, 900 - window.height()))
+def _drag(window, edge, delta):
+    start = window.geometry().bottomRight()
+    window._begin_resize(edge, start)
+    window._apply_resize_delta(start + delta)
     window._finish_resize()
     _settle(window)
-    assert window.height() == 900
 
-    _open(window, TabbedContentWidget.TAB_WALKTHROUGH)
-    assert window.height() < 900
-    _open(window, TabbedContentWidget.TAB_QUICK_RECORD)
-    assert window.height() == 900
 
-    page.transcription_card.set_collapsed(True)
+MODES = (
+    TabbedContentWidget.TAB_WALKTHROUGH,
+    TabbedContentWidget.TAB_MEETING_MODE,
+    TabbedContentWidget.TAB_QUICK_RECORD,
+)
+
+
+class _Resizes(QObject):
+    """Every size ``window`` is given from here on."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.sizes = []
+        window.installEventFilter(self)
+
+    def eventFilter(self, _window, event):
+        if event.type() == QEvent.Type.Resize:
+            self.sizes.append(event.size())
+        return False
+
+
+@pytest.mark.parametrize("scale", [100, 115, 130, 150])
+def test_switching_modes_never_resizes_the_window(window, isolated_app_theme, scale):
+    window._available_screen_rect = lambda: QRect(0, 0, 2560, 1400)
+    apply_ui_font_scale(scale, theme_manager=ThemeManager())
+    window._refit_page()
     _settle(window)
-    assert window.height() == collapsed
-    assert _blank_below(page) < 48
+    size, resizes = window.size(), _Resizes(window)
+    for mode in MODES:
+        page = _open(window, mode)
+        assert not page.split.stacked
+        assert page.scroll_area.verticalScrollBar().maximum() == 0
+        assert page.split.column.height() >= page.split.column.minimumSizeHint().height()
+        assert window._page_content_height(page, page.scroll_area.contentsRect().width()) \
+            == page_size().height()
+    # Not even for a moment on the way.
+    assert resizes.sizes == []
+    assert window.size() == size
 
-    page.expand_transcription()
-    _settle(window)
-    assert window.height() == 900
+
+@pytest.mark.parametrize("delta", [QPoint(120, 150), QPoint(-150, -40), QPoint(-420, 0)])
+def test_a_dragged_size_is_kept_in_every_mode(window, delta):
+    """Taller, shorter than the page or narrow enough to stack: it is the user's size."""
+    _drag(window, (1, 1), delta)
+    size = window.size()
+    for mode in MODES:
+        _open(window, mode)
+        assert window.size() == size
+
+
+def test_a_dragged_width_is_kept_from_tab_to_tab(window):
+    wide = window.width() + 150
+    _drag(window, (1, 0), QPoint(150, 0))
+    assert window.width() == wide
+    for tab in (*TABS, TabbedContentWidget.TAB_QUICK_RECORD):
+        _open(window, tab)
+        assert window.width() == wide
 
 
 def test_dragging_an_edge_of_a_maximized_window_leaves_maximized(window):
@@ -222,146 +256,30 @@ def test_the_left_edge_stops_at_the_width_cap_without_sliding(window):
     assert window.geometry().right() == right
 
 
-def test_quick_record_fits_wrapped_text_and_shrinks_after_a_long_result(
-    window, isolated_app_theme,
-):
+def test_quick_record_keeps_one_size_whatever_its_stage_shows(window, isolated_app_theme):
+    """Recording, a long result, the engine and a failure all fit the same window."""
     apply_ui_font_scale(100, theme_manager=ThemeManager())
     page = window.quick_record_tab
-    editor = page.transcript_text
-    short = "A short recording."
-    page.set_transcript(short)
-    page.expand_transcription()
+    _settle(window)
+    size, column = window.size(), page.split.column.geometry()
+
+    def unchanged():
+        _settle(window)
+        assert window.size() == size
+        assert page.split.column.geometry() == column
+        assert page.scroll_area.verticalScrollBar().maximum() == 0
+
+    window.is_recording = True
+    window._update_recording_state()
+    unchanged()
+    window.is_recording = False
+    window._update_recording_state()
+    page.set_transcript("A much longer transcript. " * 250, raw="heard")
     page.set_transcription_stats(0.3, 3, 100_000)
-    _settle(window)
-    short_height = window.height()
-    short_editor_height = editor.height()
-
-    assert editor.verticalScrollBar().maximum() == 0
-    assert editor.viewport().height() <= editor.document().size().height() + 1
-    assert page.scroll_area.verticalScrollBar().maximum() == 0
-
-    page.set_transcript("A longer result with enough text to wrap. " * 11)
-    _settle(window)
-    assert editor.height() > short_editor_height
-    assert editor.verticalScrollBar().maximum() == 0
-    assert editor.viewport().height() <= editor.document().size().height() + 1
-
-    page.set_transcript("A much longer transcript. " * 250)
-    _settle(window)
-    assert window.height() > short_height
-    assert editor.verticalScrollBar().maximum() > 0
-    assert page.scroll_area.verticalScrollBar().maximum() == 0
-
-    page.set_transcript(short)
-    _settle(window)
-    assert window.height() == short_height
-    assert editor.height() == short_editor_height
-    assert editor.verticalScrollBar().maximum() == 0
-
-
-def test_expanding_quick_record_transcript_uses_a_single_lockstep_animation(
-    window, isolated_app_theme,
-):
-    """Expanding or collapsing Quick Record's transcript must run in one smooth pass."""
-    from PyQt6.QtCore import Qt
-
-    apply_ui_font_scale(100, theme_manager=ThemeManager())
-    page = window.quick_record_tab
-    card = page.transcription_card
-    editor = page.transcript_text
-    _settle(window)
-
-    collapsed_height = window.height()
-    # Setting a transcript while collapsed must not jitter the header height.
-    page.set_transcript(
-        "This is a sample transcription result that wraps across a few lines "
-        "to verify smooth first-time expansion without overshoot. " * 4
-    )
-    _settle(window)
-    assert window.height() == collapsed_height
-
-    deck_y = page.record_deck.y()
-    card_y = card.y()
-    base_diff = window.height() - card.height()
-
-    resize_targets = []
-    orig_animate_resize = window._animate_resize
-
-    def record_animate_resize(target_width, target_height):
-        resize_targets.append((target_width, target_height))
-        return orig_animate_resize(target_width, target_height)
-
-    with patch.object(window, "_animate_resize", side_effect=record_animate_resize):
-        card.section_toggle.click()
-        assert len(resize_targets) == 1
-        target_win_h = resize_targets[0][1]
-        target_content_h = card._content_anim.endValue()
-        assert editor.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-
-        while _animations_pending(window):
-            QTest.qWait(20)
-            QApplication.processEvents()
-            assert page.record_deck.y() == deck_y
-            assert card.y() == card_y
-            assert page.scroll_area.verticalScrollBar().maximum() == 0
-            assert abs((window.height() - card.height()) - base_diff) <= 1
-
-        _settle(window)
-        assert len(resize_targets) == 1
-        assert window.height() == target_win_h
-        assert card.content_widget.height() == target_content_h
-        assert editor.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
-
-        resize_targets.clear()
-        card.section_toggle.click()
-        assert len(resize_targets) == 1
-        assert resize_targets[0][1] == collapsed_height
-        _settle(window)
-        assert len(resize_targets) == 1
-        assert window.height() == collapsed_height
-
-
-def test_collapse_from_dragged_height_and_rapid_toggle_stay_smooth(
-    window, isolated_app_theme,
-):
-    """Collapsing from a dragged height or toggling mid-animation must not overshoot."""
-    apply_ui_font_scale(100, theme_manager=ThemeManager())
-    page = window.quick_record_tab
-    card = page.transcription_card
-    page.set_transcript("A wrapped transcript for dragged-height collapse testing. " * 6)
-    _settle(window)
-    collapsed_height = window.height()
-
-    window._quick_record_height = 900
-    card.section_toggle.click()
-    _settle(window)
-    assert window.height() == 900
-
-    resize_targets = []
-    orig_animate_resize = window._animate_resize
-
-    def record_animate_resize(target_width, target_height):
-        resize_targets.append(target_height)
-        return orig_animate_resize(target_width, target_height)
-
-    with patch.object(window, "_animate_resize", side_effect=record_animate_resize):
-        card.section_toggle.click()
-        _settle(window)
-        assert resize_targets == [collapsed_height]
-        assert window.height() == collapsed_height
-
-    # Rapid toggle mid-animation must reverse cleanly and finish with matching stretch.
-    window._quick_record_height = None
-    card.section_toggle.click()
-    QTest.qWait(80)
-    QApplication.processEvents()
-    card.section_toggle.click()
-    QTest.qWait(60)
-    QApplication.processEvents()
-    card.section_toggle.click()
-    _settle(window)
-
-    assert not page.is_transcription_collapsed()
-    assert page.content_layout.stretch(page._bottom_stretch_index) == 0
-    assert page.scroll_area.verticalScrollBar().maximum() == 0
-
+    unchanged()
+    assert page.transcript_text.verticalScrollBar().maximum() > 0
+    page.clear_transcription()
+    page.show_recording_error("The speech model could not be loaded. " * 4)
+    unchanged()
+    page.engine_button.click()
+    unchanged()

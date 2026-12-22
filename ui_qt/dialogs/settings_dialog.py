@@ -2523,7 +2523,22 @@ class SettingsDialog(QDialog):
         self.cleanup_profiles_panel.profiles_changed.connect(self._on_profiles_saved)
         self.cleanup_profiles_panel.capture_changed.connect(self._on_profile_capture)
         self.cleanup_profiles_panel.model_requested.connect(self.focus_cleanup_model)
+        self.cleanup_profiles_panel.destination_requested.connect(self.select_destination)
         layout.addWidget(self.cleanup_profiles_panel)
+
+    def show_cleanup_profiles(self) -> None:
+        """Open Profiles on every profile, unless one is open with unsaved changes."""
+        self.select_destination(CLEANUP_PROFILES)
+        if not self.cleanup_profiles_panel.has_unsaved_changes():
+            self.cleanup_profiles_panel.show_library()
+
+    def edit_cleanup_profile(self, profile_id: str) -> None:
+        """Open one profile's editor, or a new one for ""."""
+        self.select_destination(CLEANUP_PROFILES)
+        if profile_id:
+            self.cleanup_profiles_panel.open_profile(profile_id)
+        else:
+            self.cleanup_profiles_panel.new_profile()
 
     def _on_profiles_saved(self) -> None:
         self._refresh_rail_values()

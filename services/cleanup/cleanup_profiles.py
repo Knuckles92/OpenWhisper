@@ -20,13 +20,17 @@ class CleanupProfile:
     hotkey: str = ""
     use_learned_rules: bool = True
     targets: tuple[str, ...] = ()
+    #: Its tile's colour and icon, by name; "" follows its place in the list and its name.
+    color: str = ""
+    icon: str = ""
 
     def to_dict(self) -> dict:
         result = asdict(self)
+        for key in ("targets", "color", "icon"):
+            if not result[key]:
+                result.pop(key)
         if self.targets:
             result["targets"] = list(self.targets)
-        else:
-            result.pop("targets")
         return result
 
 
@@ -77,6 +81,53 @@ STARTER_PROFILES = (
 )
 
 
+#: More formats to start a profile from. Offered, never added by themselves.
+PROFILE_IDEAS = (
+    *STARTER_PROFILES,
+    CleanupProfile(
+        "chat-message",
+        "Chat message",
+        "Write the dictation as a short, friendly chat message. Keep it casual and "
+        "direct, in one or two short paragraphs. No subject line, greeting or sign-off "
+        "unless one was spoken.",
+    ),
+    CleanupProfile(
+        "to-do-list",
+        "To-do list",
+        "Turn the dictation into a checklist with one task per line, each starting "
+        "with a verb. Keep names, dates and deadlines with their task. Leave out "
+        "anything that is not a task.",
+    ),
+    CleanupProfile(
+        "meeting-notes",
+        "Meeting notes",
+        "Write the dictation as meeting notes with short bullets under Discussed, "
+        "Decided and Next steps. Put the owner and date beside each next step when "
+        "they were spoken. Omit empty sections.",
+    ),
+    CleanupProfile(
+        "status-update",
+        "Status update",
+        "Write the dictation as a brief status update with Done, Doing and Blocked. "
+        "Use one short bullet per item and omit empty sections.",
+    ),
+    CleanupProfile(
+        "commit-message",
+        "Commit message",
+        "Write the dictation as a git commit message: an imperative summary line of at "
+        "most 72 characters, a blank line, then a short body saying what changed and "
+        "why. Keep file, function and flag names exact.",
+    ),
+    CleanupProfile(
+        "journal-entry",
+        "Journal entry",
+        "Write the dictation as a first-person journal entry in my own voice. Fix the "
+        "grammar, split it into natural paragraphs, and keep my wording and feelings. "
+        "Do not summarize.",
+    ),
+)
+
+
 def load_cleanup_profiles(settings: Mapping[str, Any]) -> list[CleanupProfile]:
     """Read valid profiles; starters appear only before a library is saved."""
     raw = SettingsKey.TRANSCRIPT_CLEANUP_PROFILES.read(settings)
@@ -105,9 +156,15 @@ def load_cleanup_profiles(settings: Mapping[str, Any]) -> list[CleanupProfile]:
                 normalize_hotkey(hotkey) if isinstance(hotkey, str) else "",
                 item.get("use_learned_rules", True) is not False,
                 profile_targets(item.get("targets")),
+                _look(item.get("color")),
+                _look(item.get("icon")),
             )
         )
     return profiles
+
+
+def _look(value) -> str:
+    return value.strip() if isinstance(value, str) else ""
 
 
 def find_cleanup_profile(

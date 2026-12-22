@@ -258,6 +258,7 @@ def test_a_profile_draft_takes_the_shortcut_set_on_hotkeys(make_dialog):
     dialog.show()
     dialog.select_destination(CLEANUP_PROFILES)
     panel = dialog.cleanup_profiles_panel
+    assert panel.open_profile("support-ticket")
     assert panel.name_edit.text() == "Support ticket"
     panel.instructions_edit.setPlainText("A short ticket.")
 

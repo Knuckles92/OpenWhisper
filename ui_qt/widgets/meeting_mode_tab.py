@@ -19,15 +19,14 @@ current state untouched).
 """
 import itertools
 import logging
-import math
 import sys
 import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import QEvent, QObject, QPointF, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QFont, QPainter
+from PyQt6.QtCore import QEvent, QObject, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -58,12 +57,12 @@ from meeting.time_utils import (
 from services.settings.types import BoolSetting
 from services.settings import SettingsKey, settings_manager
 from ui_qt.utils.icons import design_icon
-from ui_qt.utils.palette import token_color
 from ui_qt.utils.restyle import repolish, set_style_property
 from ui_qt.widgets.buttons import Button, DangerButton, SuccessButton
 from ui_qt.widgets.cards import Card
 from ui_qt.widgets.eliding_label import ElidingLabel
-from ui_qt.widgets.studio import COLUMN_WIDTH, GAP, Stage, StudioSplit, scaled
+from ui_qt.widgets.live_dot import LiveDot
+from ui_qt.widgets.studio import COLUMN_WIDTH, Stage, StudioSplit, scaled
 from ui_qt.widgets.wrapped_label import WrappedLabel
 from ui_qt.utils.font_scale import apply_scaled_font, current_ui_font_scale, scaled_font
 from ui_qt.utils.markdown_render import PREVIEW_STYLE, render_markdown
@@ -71,9 +70,7 @@ from ui_qt.utils.markdown_render import PREVIEW_STYLE, render_markdown
 logger = logging.getLogger(__name__)
 
 # Sizes at 100% type; each grows with the font scale.
-#: The stage: the width it asks for beside the column, and its height, which
-#: holds the empty state with three recent meetings and sets the page's.
-STAGE_WIDTH = 560
+#: The least height the stage works in: the empty state with three recent meetings.
 STAGE_HEIGHT = 540
 #: Under the column's top edge: Start, or the two dashboard actions.
 TOP_SLOT_HEIGHT = 48
@@ -489,59 +486,6 @@ def _relay() -> _RecentRelay:
     if _relay_instance is None:
         _relay_instance = _RecentRelay()
     return _relay_instance
-
-
-class LiveDot(QWidget):
-    """The recording light. It breathes only while audio is being captured."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(22, 22)
-        self._live = False
-        self._phase = 0.0
-        self._timer = QTimer(self)
-        self._timer.setInterval(50)
-        self._timer.timeout.connect(self._tick)
-
-    def set_live(self, live: bool) -> None:
-        self._live = bool(live)
-        self._sync()
-
-    def _sync(self) -> None:
-        if self._live and self.isVisible():
-            self._timer.start()
-        else:
-            self._timer.stop()
-            self._phase = 0.0
-        self.update()
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        self._sync()
-
-    def hideEvent(self, event) -> None:
-        super().hideEvent(event)
-        self._sync()
-
-    def _tick(self) -> None:
-        # One breath every two seconds.
-        self._phase = (self._phase + 0.025) % 1.0
-        self.update()
-
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        centre = QPointF(self.width() / 2, self.height() / 2)
-        if self._live:
-            swell = 0.5 - 0.5 * math.cos(self._phase * 2 * math.pi)
-            painter.setBrush(token_color("danger", round(40 + 50 * (1 - swell))))
-            radius = 7.0 + 4.0 * swell
-            painter.drawEllipse(centre, radius, radius)
-            painter.setBrush(token_color("danger"))
-        else:
-            painter.setBrush(token_color("text-muted"))
-        painter.drawEllipse(centre, 5.0, 5.0)
 
 
 class RecentMeetingRow(QFrame):
@@ -984,6 +928,8 @@ class MeetingModeTab(QWidget):
     resume_requested = pyqtSignal()
     end_requested = pyqtSignal()
     recording_elapsed = pyqtSignal(int)  # Active recording seconds, excluding pauses.
+    #: What capture is doing ("live", "paused" or "" when none runs) and its clock.
+    on_air_changed = pyqtSignal(str, str)
     open_dashboard_requested = pyqtSignal()
     open_report_requested = pyqtSignal()
     edit_meeting_requested = pyqtSignal(str)
@@ -1156,7 +1102,7 @@ class MeetingModeTab(QWidget):
         self.transcription_warning.hide()
         page.addWidget(self.transcription_warning)
 
-        self.stage = Stage("meetingStage", STAGE_WIDTH, STAGE_HEIGHT)
+        self.stage = Stage("meetingStage", STAGE_HEIGHT)
         self.split = StudioSplit(
             self._build_column(), self.stage, object_name="meetingStudio"
         )
@@ -3466,6 +3412,7 @@ class MeetingModeTab(QWidget):
         for widget in (self.session_card, self.status_pill):
             set_style_property(widget, "tone", tone)
         self.live_dot.set_live(tone == "live")
+        self._announce_on_air()
         # Pause becomes Resume, and a button sizes itself to its new label.
         self.pause_button.setFixedWidth(scaled(ON_AIR_PAUSE_WIDTH))
         self.end_button.setFixedWidth(scaled(ON_AIR_END_WIDTH))
@@ -3495,10 +3442,6 @@ class MeetingModeTab(QWidget):
             if getattr(self, "_built", False):
                 self._render_live_transcript()
                 self._render_live_insights()
-
-    def preferred_width(self) -> int:
-        """Room for the column beside the stage, at any type size."""
-        return self.split.column_width + GAP + scaled(STAGE_WIDTH)
 
     # ---- recent meetings (the empty stage) ----
 
@@ -3933,8 +3876,13 @@ class MeetingModeTab(QWidget):
         self.elapsed_label.setAccessibleName(
             f"Meeting elapsed time: {elapsed_text}"
         )
+        self._announce_on_air()
         if self._active and not self._paused:
             self.recording_elapsed.emit(total)
+
+    def _announce_on_air(self) -> None:
+        tone = "" if not self._active else "paused" if self._paused else "live"
+        self.on_air_changed.emit(tone, self.elapsed_label.text() if tone else "")
 
     @property
     def web_ui_enabled(self) -> bool:

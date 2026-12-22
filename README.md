@@ -9,7 +9,7 @@ Use a [packaged release](#install) with bundled Python and dependencies, or [run
 **Feedback:** If you’re unhappy with any part of the app, please [open a GitHub issue](https://github.com/Knuckles92/OpenWhisper/issues) and I’ll do my best to make it right ASAP.
 
 <p align="center">
-  <img width="724" alt="OpenWhisper Quick Record with Parakeet Unified, transcribe.cpp, AI cleanup, live preview, and Upload audio" src="docs/screenshots/01-quick-record-idle.png" />
+  <img width="724" alt="OpenWhisper Quick Record with Parakeet Unified, transcribe.cpp, AI cleanup, live preview, and audio upload" src="docs/screenshots/01-quick-record-idle.png" />
 </p>
 
 <p align="center">
@@ -134,7 +134,7 @@ When an upgrade replaces the app while it's running, OpenWhisper offers **Restar
 1. **Choose a speech backend** in **Settings → Dictation → Voice model**. Windows x64 and Linux x86_64 default to **Parakeet Unified** (English); Apple Silicon Macs on macOS 14+ default to **Parakeet MLX**; other platforms default to **Local Whisper**. For other languages, switch to **Parakeet TDT v3**, **Local Whisper**, or **Qwen3-ASR** from Guided Setup or **Voice model → Languages I dictate in**.
 2. **Download your model** (and any optional runtime) via Guided Setup or **Settings → Models & storage → Models & engines**, or add an API key in **Settings → App → API keys** for [cloud transcription](docs/speech-models.md#api-transcription-servers).
 3. **Select your microphone** in **Settings → Dictation → Recording** (and grant [macOS permissions](#macos-permissions) if on Mac).
-4. **Start dictating** with **Quick Record** or your hotkey, or drop existing recordings onto **Upload audio**. Interrupted dictations retry automatically and fall back to [**History → Needs retry**](docs/reliability.md#recover-a-failed-dictation) so audio isn't lost.
+4. **Start dictating** with **Quick Record** or your hotkey, or drop existing recordings onto **Drop audio, or browse**. Interrupted dictations retry automatically and fall back to [**History → Needs retry**](docs/reliability.md#recover-a-failed-dictation) so audio isn't lost.
 
 ### Meeting Mode
 

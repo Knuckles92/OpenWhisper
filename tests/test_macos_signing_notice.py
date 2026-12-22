@@ -86,7 +86,6 @@ def test_upgrade_notice_fits_and_dismissal_is_independent(profile, monkeypatch, 
     button = banner.findChild(QPushButton)
     assert tile.isVisible() and button.isVisible()
     assert banner.setup_button.isVisible()
-    assert widget.tab_bar.mapTo(widget, widget.tab_bar.rect().bottomLeft()).y() < banner.y()
     assert banner.geometry().bottom() < widget.stack.y()
     assert "Developer ID" in tile.title_label.text()
     assert "Accessibility" in tile.description_label.text()

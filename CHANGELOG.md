@@ -7,6 +7,26 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Added
+
+- **Record with a cleanup profile in one click.** Quick Record now shows a tile for each profile. Click one to record with it, or drop an audio file on it to transcribe the file in that format.
+- **Try another style.** After a dictation, have the same words written again with another profile. The new version stays in the window for you to copy; it isn't pasted or saved over the original in History.
+- **Recent recordings on Quick Record.** Your newest recordings are listed under the tiles, ready to copy or open.
+- **Give a profile its own colour and icon.** Its tile, its recordings and the recent list on Quick Record all use them.
+- **Try a profile before you save it.** **Settings → Profiles** can run sample words through a profile while you are still editing it.
+- **Ideas for new profiles.** Start from a chat message, to-do list, meeting notes, status update, commit message or journal entry.
+
+### Changed
+
+- **The main window has a side rail.** **Quick Record**, **Walkthrough** and **Meeting Mode** now sit down the left side, with **Stats**, **Settings** and **To tray** below them, in place of the tabs and the bottom row of buttons. In a narrow window the rail shows icons only; point at one for its name.
+- **The window keeps its size when you switch modes.** Quick Record, Walkthrough and Meeting Mode now share one size. If you drag the window to another size, every mode keeps that too.
+- **See what's recording from any mode.** A red dot on the rail marks the mode that is recording, and a meeting shows its running time there too. The dot turns grey while a meeting is paused.
+- **Quit left the main window.** Use **File → Exit**, `Ctrl+Q` or the tray menu. Compact Mode keeps its **Quit** button.
+- **Host Mode keeps the rail.** Click a mode to leave Host Mode and open it.
+- **Quick Record has a new layout.** Start, the speech engine and the switches sit on the left. On the right, one stage shows your profiles, then your voice and words as you speak, then the finished text. The window keeps its size throughout. Click **Change** beside the engine to choose a model or computer.
+- **Profile choice moved from the menu to the tiles.** To have **Start Recording** and the standard shortcut use a profile, right-click its tile.
+- **Settings → Profiles has a new layout.** Profiles are the same tiles you click on Quick Record, and each one opens into its own editor. Apps and sites are now chips you add and remove, and the page says when a profile can't be used automatically and why. **New profile** on Quick Record goes straight to a new one, and a tile's right-click menu opens that profile.
+
 ## [2.9.20] - 2026-12-21
 
 ### Changed

@@ -421,14 +421,14 @@ def test_too_narrow_for_both_the_column_goes_above_the_stage(tab):
 
 
 def test_a_larger_type_size_widens_the_column(tab, monkeypatch):
-    narrow = tab.preferred_width()
+    narrow = studio.page_size().width()
     monkeypatch.setattr(studio, "current_ui_font_scale", lambda: 1.3)
 
     tab._apply_sizes()
 
     assert tab.split.column_width == round(walkthrough_tab.COLUMN_WIDTH * 1.3)
     assert tab.agent_field.width() == round(walkthrough_tab.FIELD_WIDTH * 1.3)
-    assert tab.preferred_width() > narrow
+    assert studio.page_size().width() > narrow
 
 
 def _saved_prompt():

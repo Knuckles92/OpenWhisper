@@ -3,33 +3,43 @@
 Profiles turn dictated speech into a reusable output format. **Support ticket**
 and **Email** are included as editable starters.
 
-1. On **Quick Record**, check **AI cleanup** to show **Cleanup profile**, then
-   click **Manage…**. You can also open **Settings → Profiles**.
-2. Select a starter, or click **New profile**. Give it a name and instructions
-   describing the structure, headings, tone, and details you want.
-3. Optionally include your learned rules and set a dedicated recording shortcut.
-   Click the shortcut field, press the keys, then release them. Escape cancels
-   capture; **Clear** removes the shortcut. Shortcuts already assigned to another
-   profile or a standard action cannot be saved.
-4. Click **Save profile**. Choose it on Quick Record and click **Start Recording**,
-   or press its shortcut from another app. Press the profile shortcut again to
-   stop. **Settings → Hotkeys** lists every profile too: set or clear its shortcut
-   there, or use **Open Profiles** for the editor.
+1. On **Quick Record**, click the **New profile** tile. To change a profile you
+   have, right-click its tile and choose **Edit this profile…**, or click **Edit
+   profiles** to see them all in **Settings → Profiles**.
+2. Give it a name, then say what should come back: the structure, headings, tone
+   and details you want. You can also start from an idea, such as **Chat message**
+   or **Meeting notes**, and change it.
+3. Its colour and icon are chosen for you. Click a colour, or click the icon to
+   pick another. Quick Record uses them too.
+4. Under **Try it**, change the sample words if you like and click **Try it** to
+   see what the profile makes of them. It uses the instructions as typed, saved or
+   not, and sends the words to your AI cleanup provider. Nothing is pasted or
+   added to History.
+5. Optionally set a recording shortcut. Click the shortcut field, press the keys,
+   then release them. Escape cancels; **Clear** removes the shortcut. A shortcut
+   already used by another profile or a standard action can't be saved. Turn off
+   **Also follow my learned rules** to leave those out.
+6. Click **Save**. Click its tile on Quick Record to record with it, or press its
+   shortcut from another app. Press the shortcut again to stop. **Settings →
+   Hotkeys** lists every profile too: set or clear its shortcut there.
+
+Right-click a tile in **Settings → Profiles** to duplicate or delete it.
 
 ## Automatic profiles
 
-In **Settings → Personalize → Profiles**, choose a profile and use **Add…**
-under **Use automatically in apps or sites**. You can also type comma-separated
-app names or executable names, such as `Outlook, notepad.exe`. For websites,
-use a recognized site name such as `Gmail` from the picker. OpenWhisper uses
+In **Settings → Personalize → Profiles**, open a profile and add names under
+**Automatically, in these apps and sites**. Pick one from the list, or type an app or
+executable name, such as `notepad.exe`, and press Enter. For websites, use a
+recognized site name such as `Gmail` from the list. OpenWhisper uses
 the existing window-title recognition, so a browser tab has to identify the
-site. Save the profile. Clear its list and save again to stop automatic use.
+site. Click a name to remove it. Save the profile. If something keeps it from
+being used automatically, the page says what.
 
 Turn on **AI cleanup**. Under **Personalize → Styles**, enable
 **Know which app I'm dictating into**. The standard
 recording shortcut uses the app in focus when recording starts. A recognized
-site takes priority over the browser. Leave Quick Record on **Standard
-dictation** for automatic selection. Choosing a profile there overrides app
+site takes priority over the browser. Leave **Start Recording** on standard
+dictation for automatic selection. Giving it a profile overrides app
 and site rules for the normal recording shortcut, too. A dedicated profile
 shortcut always uses its own profile. To move a name between profiles,
 remove it from the first list before adding it to the other.
@@ -54,14 +64,22 @@ agent can take longer than a direct API request. Cancel stops the cleanup run;
 an unavailable agent, timeout, or other failure keeps the original transcript.
 Their output instructions replace the standard cleanup prompt. Learned rules are
 optional; the profile's format takes priority over conflicting formatting rules.
-Uploads and meetings use their existing settings.
+Meetings use their existing settings.
 
-The app remembers the Quick Record selection. Editing or deleting a profile does
+To transcribe a recording you already have in a profile's format, drop the audio
+file on that profile's tile.
+
+**Start Recording** and the standard shortcut use standard dictation. To have
+them use a profile, right-click its tile and choose **Use for Start and the
+record shortcut**, or turn on **For Start and the record shortcut** in its
+editor; **Go back to standard dictation**, under the button, undoes it. The app remembers this choice. Editing or deleting a profile does
 not change a recording already in progress. Duplicates start without a shortcut;
 deleting a profile removes its shortcut. Deleting the selected profile returns
 Quick Record to standard dictation.
 
 Finished output uses the usual copy and auto-paste settings, and can be copied
-from Quick Record. History records the profile name and retains the raw transcript
+from Quick Record. **Try another style** there writes the same words again in
+another profile. That version stays on screen for you to copy: it is not pasted,
+and History keeps the first one. History records the profile name and retains the raw transcript
 when cleanup changes it. If cleanup is unavailable or fails, the app keeps the raw
 transcript and reports the formatting failure.

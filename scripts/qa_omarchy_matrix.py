@@ -204,6 +204,8 @@ def exercise_ui(runtime, window, settings, settle, capture, report, keepalive):
 
     window.tabbed_content.set_current_index(0)
     window.restore_from_tray()
+    # The engine's fields open on the stage.
+    window.quick_record_tab.engine_button.click()
     settle()
     combo = next(
         c for c in window.quick_record_tab.findChildren(QComboBox) if c.isVisible()

@@ -6,8 +6,6 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QCheckBox, QPushButton
 
 from meeting.platform import meeting_mode_supported, meeting_unsupported_os_name
@@ -405,9 +403,9 @@ class TestMeetingTabUnsupportedLock(unittest.TestCase):
     def test_windows_tab_is_not_muted_or_locked(self):
         tabs = self._make_tabs(supported=True)
         self.assertFalse(tabs.meeting_tab_is_locked())
-        self.assertNotEqual(tabs.tab_bar.property("unsupportedMeeting"), True)
+        self.assertFalse(tabs.rail.modes[tabs.TAB_MEETING_MODE].muted)
         self.assertEqual(
-            tabs.tab_bar.tabToolTip(tabs.TAB_MEETING_MODE),
+            tabs.rail.modes[tabs.TAB_MEETING_MODE].toolTip(),
             "Meeting Mode is in beta. Transcripts and insights may be inaccurate.",
         )
 
@@ -418,8 +416,8 @@ class TestMeetingTabUnsupportedLock(unittest.TestCase):
         ):
             tabs = self._make_tabs(supported=False)
             self.assertTrue(tabs.meeting_tab_is_locked())
-            self.assertEqual(tabs.tab_bar.property("unsupportedMeeting"), True)
-            tip = tabs.tab_bar.tabToolTip(tabs.TAB_MEETING_MODE).lower()
+            self.assertTrue(tabs.rail.modes[tabs.TAB_MEETING_MODE].muted)
+            tip = tabs.rail.modes[tabs.TAB_MEETING_MODE].toolTip().lower()
             self.assertTrue(
                 "not supported" in tip or "unsupported" in tip or "preview" in tip,
                 tip,
@@ -432,39 +430,21 @@ class TestMeetingTabUnsupportedLock(unittest.TestCase):
         ):
             tabs = self._make_tabs(supported=False, acked=True)
             self.assertFalse(tabs.meeting_tab_is_locked())
-            self.assertEqual(tabs.tab_bar.property("unsupportedMeeting"), True)
-            tip = tabs.tab_bar.tabToolTip(tabs.TAB_MEETING_MODE).lower()
+            self.assertTrue(tabs.rail.modes[tabs.TAB_MEETING_MODE].muted)
+            tip = tabs.rail.modes[tabs.TAB_MEETING_MODE].toolTip().lower()
             self.assertTrue(
                 "unsupported" in tip or "preview" in tip or "not supported" in tip,
                 tip,
             )
 
-    def test_selected_unsupported_tab_reads_as_selected_not_disabled(self):
-        import re
-        from pathlib import Path
-
-        def rule(sheet, selector):
-            match = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", sheet)
-            self.assertIsNotNone(match, selector)
-            return " ".join(match.group(1).split())
-
+    def test_selected_unsupported_mode_reads_as_selected_not_muted(self):
         tabs = self._make_tabs(supported=False, acked=True)
-        local = tabs.tab_bar.styleSheet()
-        theme = (
-            Path(__file__).resolve().parents[1] / "ui_qt" / "styles" / "theme.qss"
-        ).read_text(encoding="utf-8")
-        for sheet, prefix in ((local, "QTabBar"), (theme, "QTabBar#contentTabBar")):
-            selected = rule(sheet, f"{prefix}::tab:selected")
-            locked_selected = rule(
-                sheet, f'{prefix}[unsupportedMeeting="true"]::tab:last:selected'
-            )
-            # Same accent text and underline as any selected tab.
-            self.assertEqual(locked_selected, selected)
-            # The unselected locked tab keeps its muted look.
-            self.assertNotEqual(
-                rule(sheet, f'{prefix}[unsupportedMeeting="true"]::tab:last'),
-                selected,
-            )
+        meeting = tabs.rail.modes[TabbedContentWidget.TAB_MEETING_MODE]
+        quick = tabs.rail.modes[TabbedContentWidget.TAB_QUICK_RECORD]
+        selected = quick._ink()
+        self.assertNotEqual(meeting._ink(), tabs.rail.modes[1]._ink())
+        meeting.click()
+        self.assertEqual(meeting._ink(), selected)
 
     def test_linux_preview_tab_tooltip(self):
         with patch(
@@ -472,7 +452,7 @@ class TestMeetingTabUnsupportedLock(unittest.TestCase):
             return_value=True,
         ), patch("sys.platform", "linux"):
             tabs = self._make_tabs(supported=False)
-            tip = tabs.tab_bar.tabToolTip(tabs.TAB_MEETING_MODE).lower()
+            tip = tabs.rail.modes[tabs.TAB_MEETING_MODE].toolTip().lower()
             self.assertIn("preview", tip)
             self.assertNotIn("system audio is unavailable", tip)
 
@@ -497,12 +477,7 @@ class TestMeetingTabUnsupportedLock(unittest.TestCase):
             ".acknowledge_unsupported_meeting_mode",
             return_value=False,
         ) as ack:
-            rect = tabs.tab_bar.tabRect(TabbedContentWidget.TAB_MEETING_MODE)
-            QTest.mouseClick(
-                tabs.tab_bar,
-                Qt.MouseButton.LeftButton,
-                pos=rect.center(),
-            )
+            tabs.rail.modes[TabbedContentWidget.TAB_MEETING_MODE].click()
             self.app.processEvents()
             ack.assert_called_once()
         self.assertEqual(tabs.current_index(), TabbedContentWidget.TAB_QUICK_RECORD)
@@ -515,13 +490,8 @@ class TestMeetingTabUnsupportedLock(unittest.TestCase):
             ".acknowledge_unsupported_meeting_mode",
             return_value=True,
         ):
-            rect = tabs.tab_bar.tabRect(TabbedContentWidget.TAB_MEETING_MODE)
-            QTest.mouseClick(
-                tabs.tab_bar,
-                Qt.MouseButton.LeftButton,
-                pos=rect.center(),
-            )
+            tabs.rail.modes[TabbedContentWidget.TAB_MEETING_MODE].click()
             self.app.processEvents()
         self.assertEqual(tabs.current_index(), TabbedContentWidget.TAB_MEETING_MODE)
         self.assertFalse(tabs.meeting_tab_is_locked())
-        self.assertEqual(tabs.tab_bar.property("unsupportedMeeting"), True)
+        self.assertTrue(tabs.rail.modes[tabs.TAB_MEETING_MODE].muted)

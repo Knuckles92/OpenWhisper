@@ -8,7 +8,7 @@ import functools
 from pathlib import Path
 
 from PyQt6.QtCore import QSize
-from PyQt6.QtGui import QIcon, QPixmap
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
 
 from config import bundle_root
 
@@ -39,3 +39,22 @@ def design_icon(filename: str) -> QIcon:
     icon = QIcon(tabler_icon(filename))
     icon.addPixmap(icon.pixmap(24, 24), QIcon.Mode.Disabled, QIcon.State.Off)
     return icon
+
+
+@functools.lru_cache(maxsize=256)
+def _tinted(filename: str, color: str, size: int, ratio: float) -> QPixmap:
+    pixmap = tabler_icon(filename).pixmap(QSize(size, size), ratio)
+    painter = QPainter(pixmap)
+    # Only the strokes are drawn, so recolouring what is there tints the icon.
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(pixmap.rect(), QColor(color))
+    painter.end()
+    return pixmap
+
+
+def tinted_pixmap(filename: str, color: QColor, size: int, ratio: float = 1.0) -> QPixmap:
+    """A bundled icon drawn in ``color`` instead of the one it was saved in.
+
+    For an icon that follows the theme, or takes the colour of what it sits on.
+    """
+    return _tinted(filename, color.name(), size, ratio)

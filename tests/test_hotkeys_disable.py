@@ -349,7 +349,8 @@ def test_quick_record_and_ui_controller_hide_hints_when_hotkeys_disabled(monkeyp
 
     tab = QuickRecordTab()
     try:
-        assert "off" in tab.profile_hint.text().lower()
+        assert "off" in tab.start_hint.text().lower()
+        assert tab.key_hint.text() == ""
         assert tab.record_button._hotkey_hint_filter._hotkey == ""
     finally:
         tab.close()

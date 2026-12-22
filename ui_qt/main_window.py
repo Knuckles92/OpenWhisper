@@ -23,8 +23,13 @@ from ui_qt.utils.collapse_animation import (
 )
 from ui_qt.utils.desktop import compositor_managed, without_window_buttons
 from ui_qt.utils.palette import token_color
+from ui_qt.widgets.studio import COLUMN_WIDTH, STAGE_MIN, page_size, scaled
 
 logger = logging.getLogger(__name__)
+
+#: What stands beside a page's column and stage: its margins, the gap between
+#: the two, and the side panel's edge tab.
+_PAGE_SIDES = 2 * 24 + 16 + 24
 
 
 class WindowGlyphButton(QPushButton):
@@ -390,7 +395,6 @@ class CustomTitleBar(QFrame):
 
 
 from ui_qt.widgets import (
-    Button,
     HistorySidebar, HistoryEdgeTab, HotkeyHintFilter,
     TabbedContentWidget, QuickRecordTab,
     CompactRecordController, history_playback,
@@ -499,7 +503,6 @@ class MainWindow(QMainWindow):
             config.MAIN_WINDOW_MIN_WIDTH,
             config.MAIN_WINDOW_MIN_HEIGHT,
         )
-        self.setMaximumWidth(config.MAIN_WINDOW_MAX_WIDTH)
         self.resize(
             config.MAIN_WINDOW_DEFAULT_WIDTH,
             config.MAIN_WINDOW_DEFAULT_HEIGHT,
@@ -535,15 +538,15 @@ class MainWindow(QMainWindow):
         self._geometry_format = "collapsed_content_v1"
 
         self._current_tab_index = TabbedContentWidget.TAB_QUICK_RECORD
-        # Quick Record fits the wrapped transcript until the user drags its height.
-        self._quick_record_height = None
-        self._transcript_height = config.MAIN_WINDOW_TRANSCRIPTION_EXPAND_HEIGHT
+        # The height the user dragged the window to, kept in every mode; until
+        # then the window fits its page.
+        self._user_height = None
         # The page height the window last fitted, so it refits only on change.
         self._page_fit = None
         # The content width the page last asked for, so it rewidens only on change.
         self._page_width_need = None
-        # The window's width, without the side panel, from before a page
-        # widened it; a page that fits in it gets it back.
+        # The window's width, without the side panel, from before the page
+        # widened it; it comes back once the page fits in it again.
         self._own_width = None
         # How short the window may go on this page: its fit, capped so a long
         # page can still be shrunk to scroll.
@@ -574,13 +577,6 @@ class MainWindow(QMainWindow):
         self._tab_history_refresh_timer.timeout.connect(
             self._refresh_history_sidebar_if_expanded
         )
-        #: A result's stats card, to scroll into view once the window has
-        #: finished growing for it.
-        self._stats_to_reveal = None
-        self._stats_reveal_timer = QTimer(self)
-        self._stats_reveal_timer.setSingleShot(True)
-        self._stats_reveal_timer.setInterval(SECTION_COLLAPSE_DURATION_MS + 50)
-        self._stats_reveal_timer.timeout.connect(self._reveal_shown_stats)
 
         self.on_show_copied_animation: Optional[Callable] = None
         #: Asked before a quit the user requested; False keeps the app open.
@@ -667,11 +663,7 @@ class MainWindow(QMainWindow):
             self._screen_placeholders[key] = placeholder
             self.tabbed_content.add_tab(placeholder, label)
 
-        # Sync the stack with the tab bar after all tabs have been added
-        # (fixes timing issue where tab bar index is restored before stack has widgets)
-        self.tabbed_content.sync_stack_with_tab_bar()
-
-        self.compact_controller = CompactRecordController()
+        self.compact_controller = CompactRecordController(self.QUIT_SHORTCUT)
         self.compact_controller.hide()
         self.compact_controller.record_requested.connect(
             self.quick_record_tab.record_button.click
@@ -691,6 +683,7 @@ class MainWindow(QMainWindow):
         self.quick_record_tab.record_toggled.connect(self._on_quick_record_toggled)
         self.quick_record_tab.record_canceled.connect(self._on_quick_record_canceled)
         self.quick_record_tab.copy_requested.connect(self.quick_record_copy_requested)
+        self.quick_record_tab.history_entry_requested.connect(self._open_history_entry)
         self.quick_record_tab.upload_requested.connect(self._on_upload_file_transcribe)
         self.quick_record_tab.upload_files_requested.connect(self.upload_files_requested.emit)
         self.quick_record_tab.upload_cancel_requested.connect(self.upload_cancel_requested.emit)
@@ -702,6 +695,8 @@ class MainWindow(QMainWindow):
         # View → Host Mode shows this instead of the tabs (see set_host_mode).
         self._main_area_layout = main_area_layout
 
+        self.rail = self.tabbed_content.rail
+        root_layout.addWidget(self.rail)
         root_layout.addWidget(main_area, stretch=1)
 
         self.history_edge_tab = HistoryEdgeTab()
@@ -746,7 +741,9 @@ class MainWindow(QMainWindow):
         # Sync the sidebar with the restored tab (must be after history_sidebar is created)
         self._on_tab_changed(self.tabbed_content.current_index())
 
-        self._build_footer(outer_layout)
+        self._connect_rail()
+        if not self._compositor_managed:
+            self.setMaximumWidth(self._width_limit())
 
     def _connect_transcription_tab(self, tab):
         tab.model_changed.connect(self._on_model_changed)
@@ -761,8 +758,6 @@ class MainWindow(QMainWindow):
         tab.engine_downloads_requested.connect(
             lambda: self.settings_destination_requested.emit("engine_downloads")
         )
-        tab.transcription_collapsed.connect(self._on_transcription_collapsed)
-        tab.stats_widget.visibility_changed.connect(self._on_stats_visibility_changed)
 
     def existing_transcription_tabs(self):
         return (self.quick_record_tab,)
@@ -833,6 +828,9 @@ class MainWindow(QMainWindow):
                 widget.walkthroughs_changed.connect(self.walkthroughs_changed)
             elif key == "meeting":
                 widget.past_meeting_requested.connect(self.past_meeting_requested)
+                widget.on_air_changed.connect(
+                    self.rail.modes[TabbedContentWidget.TAB_MEETING_MODE].set_live
+                )
         for method, (args, kwargs) in self._screen_updates[key].items():
             if isinstance(method, tuple):
                 method = method[0]
@@ -896,162 +894,66 @@ class MainWindow(QMainWindow):
         state = self._screen_updates["meeting"].get("set_meeting_state", (({},), {}))[0][0]
         return bool(state.get("active"))
 
-    _FOOTER_BAR_STYLE = """
-        QWidget#footerBar {
-            background-color: @bg;
-            border-top: 1px solid @border-subtle;
-        }
-    """
-
-    _TRAY_BUTTON_STYLE = """
-        QPushButton#trayButton {
-            background-color: @surface;
-            color: @text-body;
-            border: 1px solid @border;
-            border-radius: 8px;
-            padding: 6px 18px;
-            font-weight: 600;
-            font-size: 13px;
-        }
-        QPushButton#trayButton:hover {
-            background-color: @accent;
-            color: @on-accent;
-            border: 1px solid @accent;
-        }
-        QPushButton#trayButton:pressed {
-            background-color: @accent-pressed;
-            color: @on-accent;
-        }
-    """
-
-    _STATS_BUTTON_STYLE = """
-        QPushButton#statsButton {
-            background-color: @surface;
-            color: @purple-text;
-            border: 1px solid @border;
-            border-radius: 8px;
-            padding: 6px 18px;
-            font-weight: 600;
-            font-size: 13px;
-        }
-        QPushButton#statsButton:hover {
-            background-color: @purple;
-            color: @on-accent;
-            border: 1px solid @purple;
-        }
-        QPushButton#statsButton:pressed {
-            background-color: rgba(@purple-rgb, 0.8);
-            color: @on-accent;
-        }
-    """
-
-    _SETTINGS_BUTTON_STYLE = """
-        QPushButton#settingsButton {
-            background-color: @surface;
-            color: @accent-cyan;
-            border: 1px solid @border;
-            border-radius: 8px;
-            padding: 6px 18px;
-            font-weight: 600;
-            font-size: 13px;
-        }
-        QPushButton#settingsButton:hover {
-            background-color: @accent;
-            color: @on-accent;
-            border: 1px solid @accent;
-        }
-        QPushButton#settingsButton:pressed {
-            background-color: @accent-pressed;
-            color: @on-accent;
-        }
-    """
-
-    _QUIT_BUTTON_STYLE = """
-        QPushButton#quitButton {
-            background-color: @surface;
-            color: @danger-text;
-            border: 1px solid @border;
-            border-radius: 8px;
-            padding: 6px 18px;
-            font-weight: 600;
-            font-size: 13px;
-        }
-        QPushButton#quitButton:hover {
-            background-color: @danger;
-            color: @on-accent;
-            border: 1px solid @danger;
-        }
-        QPushButton#quitButton:pressed {
-            background-color: @danger-pressed;
-            color: @on-accent;
-        }
-    """
-
-    def _build_footer(self, outer_layout: QVBoxLayout) -> None:
-        self.footer = QWidget()
-        self.footer.setObjectName("footerBar")
-        self.footer.setFixedHeight(48)
-        self.footer.setStyleSheet(self._FOOTER_BAR_STYLE)
-
-        footer_layout = QHBoxLayout(self.footer)
-        footer_layout.setContentsMargins(16, 7, 16, 7)
-        footer_layout.setSpacing(0)
-        footer_layout.addStretch()
-
-        self.tray_button = Button("Hide" if self._compositor_managed else "Minimize to Tray")
-        self.tray_button.setObjectName("trayButton")
-        self.tray_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.tray_button.setFixedHeight(34)
-        self.tray_button.setMinimumWidth(60 if self._compositor_managed else 140)
-        self.tray_button.setToolTip("Hide OpenWhisper in the system tray")
-        self.tray_button.setStyleSheet(self._TRAY_BUTTON_STYLE)
-        self.tray_button.set_hotkey(
-            format_hotkey_display(config.DEFAULT_HOTKEYS["minimize_tray"])
+    def _connect_rail(self) -> None:
+        """The rail's own buttons, and what a click on a mode does beyond opening it."""
+        self.tabbed_content.tab_chosen.connect(self._on_tab_chosen)
+        self.rail.stats_button.clicked.connect(self.stats_requested)
+        self.rail.settings_button.set_tip("Settings, models, and downloads")
+        self.rail.settings_button.clicked.connect(self.open_settings)
+        self.rail.tray_button.set_tip("Hide OpenWhisper in the system tray")
+        self.rail.tray_button.clicked.connect(self.minimize_to_tray)
+        if self._compositor_managed:
+            self.rail.tray_button.rename("Hide")
+        self._tray_hint = HotkeyHintFilter(
+            self.rail.tray_button, format_hotkey_display(config.DEFAULT_HOTKEYS["minimize_tray"])
         )
-        self.tray_button.clicked.connect(self.minimize_to_tray)
-        footer_layout.addWidget(self.tray_button)
+        self.compact_controller.tray_button.clicked.connect(self.minimize_to_tray)
+        self.compact_controller.settings_button.clicked.connect(self.open_settings)
+        self.compact_controller.quit_button.clicked.connect(self.request_quit)
+        self._sync_rail()
 
-        footer_layout.addSpacing(10)
+    def _on_tab_chosen(self, _index: int) -> None:
+        """A mode picked from the rail opens even when Host Mode was in front."""
+        if self._host_mode:
+            self.set_host_mode(False)
 
-        self.stats_button = QPushButton("Stats")
-        self.stats_button.setObjectName("statsButton")
-        self.stats_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.stats_button.setFixedHeight(34)
-        self.stats_button.setMinimumWidth(80)
-        self.stats_button.setStyleSheet(self._STATS_BUTTON_STYLE)
-        self.stats_button.setToolTip("Your words, pace, streak and favorite apps")
-        self.stats_button.clicked.connect(self.stats_requested.emit)
-        footer_layout.addWidget(self.stats_button)
+    def _rail_width_in(self, window_width: int) -> int:
+        """How wide the rail is in a window this wide: its names go before the
+        page's column and stage have to stack."""
+        full = self.rail.width_when(compact=False)
+        room = window_width - self.history_sidebar.width() - full
+        compact = self._host_mode or room < scaled(COLUMN_WIDTH + STAGE_MIN.width()) + _PAGE_SIDES
+        return self.rail.width_when(compact=True) if compact else full
 
-        footer_layout.addSpacing(10)
-
-        self.settings_button = QPushButton("Settings")
-        self.settings_button.setObjectName("settingsButton")
-        self.settings_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.settings_button.setFixedHeight(34)
-        self.settings_button.setMinimumWidth(100)
-        self.settings_button.setStyleSheet(self._SETTINGS_BUTTON_STYLE)
-        self.settings_button.setToolTip(
-            "Settings, models, and downloads (starts on the Overview)"
+    def _sync_rail(self) -> None:
+        if self._compact_mode or (
+            self.history_sidebar.animation.state() == QPropertyAnimation.State.Running
+        ):
+            return
+        self.rail.set_compact(
+            self._rail_width_in(self.width()) < self.rail.width_when(compact=False)
         )
-        self.settings_button.clicked.connect(self.open_settings)
-        footer_layout.addWidget(self.settings_button)
+        self.rail.set_away(self._host_mode)
+        self.rail.stats_button.set_tip(
+            "Host usage, served words, clients, and local stats" if self._host_mode
+            else "Your words, pace, streak and favorite apps"
+        )
 
-        footer_layout.addSpacing(10)
+    def _sync_live_modes(self) -> None:
+        """Mark the mode a recording in progress belongs to."""
+        modes = self.rail.modes
+        live = "live" if self.is_recording else ""
+        modes[TabbedContentWidget.TAB_QUICK_RECORD].set_live(
+            "" if self.walkthrough_active else live)
+        modes[TabbedContentWidget.TAB_WALKTHROUGH].set_live(
+            live if self.walkthrough_active else "")
 
-        self.quit_button = QPushButton("Quit")
-        self.quit_button.setObjectName("quitButton")
-        self.quit_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.quit_button.setFixedHeight(34)
-        self.quit_button.setMinimumWidth(100)
-        self.quit_button.setStyleSheet(self._QUIT_BUTTON_STYLE)
-        HotkeyHintFilter(self.quit_button, self.QUIT_SHORTCUT)
-        self.quit_button.clicked.connect(self.request_quit)
-        footer_layout.addWidget(self.quit_button)
-
-        footer_layout.addStretch()
-
-        outer_layout.addWidget(self.footer)
+    def _width_limit(self) -> int:
+        """The widest the window goes: the page's own cap, plus what stands beside it."""
+        return (
+            config.MAIN_WINDOW_MAX_WIDTH + self.rail.width_when(compact=False)
+            + self.history_sidebar.width()
+        )
 
     def _setup_menu(self):
         self.menuBar().hide()
@@ -1189,7 +1091,9 @@ class MainWindow(QMainWindow):
             self.sidebar_action.setText(panel_name)
 
         self._schedule_history_sidebar_refresh()
-        self._refit_page()
+        # Every mode asks for one size, so this leaves the window as it is
+        # unless this page has more to show than that holds.
+        self._sync_page_size()
 
         if meeting_mode:
             self._schedule_meeting_mode_intro()
@@ -1301,6 +1205,7 @@ class MainWindow(QMainWindow):
             "walkthrough", "set_recording_state", self.is_recording, self.walkthrough_active
         )
         self.update_screen("meeting", "set_recording_active", self.is_recording)
+        self._sync_live_modes()
         if started and (not self.walkthrough_active or self._compact_mode):
             self.tabbed_content.set_current_index(TabbedContentWidget.TAB_QUICK_RECORD)
 
@@ -1311,6 +1216,7 @@ class MainWindow(QMainWindow):
         self.update_screen(
             "walkthrough", "set_recording_state", self.is_recording, self.walkthrough_active
         )
+        self._sync_live_modes()
         # Bring the walkthrough's controls forward when it starts in full mode.
         if self.walkthrough_active and not self._compact_mode:
             self.tabbed_content.set_current_index(TabbedContentWidget.TAB_WALKTHROUGH)
@@ -1382,48 +1288,6 @@ class MainWindow(QMainWindow):
     def clear_transcription_stats(self):
         self.quick_record_tab.clear_transcription_stats()
 
-    def _on_transcription_collapsed(self, collapsed: bool, delta: int):
-        """Reclaim/restore window height when the transcription card toggles.
-
-        Keeps both tabs in the same collapsed state, then animates the window
-        height in lockstep with the card's own body animation so the transition
-        completes in one smooth pass.
-
-        Args:
-            collapsed: True if the card was just collapsed, False if expanded.
-            delta: The body height that was hidden/shown, in pixels.
-        """
-        source = self.sender()
-        self._shared_tab_updates["set_transcription_collapsed"] = ((collapsed,), {})
-        for tab in MainWindow.existing_transcription_tabs(self):
-            if tab is not source:
-                tab.set_transcription_collapsed(collapsed)
-
-        if not self.isVisible() or self._compact_mode or self._host_mode:
-            return
-        page = self._current_page()
-        if page is not self.quick_record_tab and page is not source:
-            return
-        self._page_fit_timer.stop()
-        if (
-            self._compositor_managed
-            or self.isMaximized()
-            or self.title_bar._is_maximized
-            or self._resizing
-        ):
-            card = getattr(page, "transcription_card", None)
-            if (
-                not collapsed
-                and card is not None
-                and hasattr(page, "scroll_area")
-            ):
-                content_width = page.scroll_area.contentsRect().width()
-                natural_page_h = self._page_content_height(page, content_width)
-                extra = max(0, page.scroll_area.viewport().height() - natural_page_h)
-                card.set_target_content_height(card.natural_content_height + extra)
-            return
-        self._sync_page_size(animate=True, interrupt_resize=True)
-
     def _schedule_page_fit(self) -> None:
         """Queue a page size check for the next event-loop pass.
 
@@ -1434,11 +1298,7 @@ class MainWindow(QMainWindow):
             self._page_fit_timer.start(0)
 
     def _refit_page(self, animate: bool = True) -> None:
-        """Fit the window to the page now, even if its size has not changed.
-
-        Not deferred: a page just switched to would otherwise show a frame at
-        the old height, with a scrollbar it is about to lose.
-        """
+        """Fit the window to the page now, even if its size has not changed."""
         self._page_fit = None
         self._page_width_need = None
         self._sync_page_size(animate)
@@ -1446,12 +1306,8 @@ class MainWindow(QMainWindow):
     def _current_page(self) -> QWidget:
         return self.tabbed_content.stack.currentWidget()
 
-    def _page_is_elastic(self, page: QWidget) -> bool:
-        """An open transcript or a walkthrough storyboard fills whatever height the user gives it."""
-        return hasattr(page, "fills_height") and page.fills_height()
-
     def _page_content_height(self, page: QWidget, width: int) -> int:
-        """The height ``page`` needs to show all of its content ``width`` wide without scrolling."""
+        """The height ``page`` asks for ``width`` wide: the modes' shared one, or more to not scroll."""
         split = getattr(page, "split", None)
         if split is not None and split.width() > 0:
             # Measure the side-by-side layout a wider window will show, not the
@@ -1464,26 +1320,21 @@ class MainWindow(QMainWindow):
             height = max(layout.minimumHeightForWidth(width), layout.heightForWidth(width))
         else:
             height = max(layout.minimumSize().height(), layout.sizeHint().height())
-        card = getattr(page, "transcription_card", None)
-        if card is not None and getattr(card, "collapsible", False) and card.is_animating:
-            height += card.settled_height_adjustment()
+        if split is not None and not split.stacked:
+            height = max(height, page_size().height())
         return height
 
     def _page_content_width(self, page: QWidget) -> int:
-        """The width ``page``'s content needs: all of it unclipped, or more where it reads better."""
-        need = page.scroll_area.widget().minimumSizeHint().width()
-        if hasattr(page, "preferred_width"):
-            need = max(need, page.preferred_width())
-        return need
+        """The width ``page`` asks for: the modes' shared one, or more to not clip."""
+        return max(page.scroll_area.widget().minimumSizeHint().width(), page_size().width())
 
     def _page_width(self, page: QWidget) -> int:
         """The window width for ``page``: the user's own, widened while the page needs more.
 
-        Widening remembers the width it started from, and the next page that
-        fits in that width gets it back, so the Walkthrough tab's storyboard
-        doesn't leave every other tab wide. The width is chosen again only
-        when the page's need changes (or on _refit_page), so a width the user
-        drags stays until then.
+        Widening remembers the width it started from, which comes back when
+        smaller type fits in it. The width is chosen again only when the
+        page's need changes (or on _refit_page), so a width the user drags
+        stays until then.
         """
         need = self._page_content_width(page)
         if need == self._page_width_need:
@@ -1491,8 +1342,13 @@ class MainWindow(QMainWindow):
         self._page_width_need = need
         panel = self.history_sidebar.width()
         own = self.width() if self._own_width is None else self._own_width + panel
-        # Everything beside the page's content (side panel included) stays as wide.
-        wanted = self.width() - page.scroll_area.contentsRect().width() + need
+        # Everything beside the page's content stays as wide, but the rail,
+        # which shows its names once the window has room for them.
+        beside = self.width() - self.rail.width() - page.scroll_area.contentsRect().width()
+        wanted = beside + need + self._rail_width_in(own)
+        if wanted > own:
+            wanted = beside + need + self.rail.width_when(compact=False)
+            wanted = beside + need + self._rail_width_in(wanted)
         if wanted <= own:
             self._own_width = None
             return own
@@ -1500,16 +1356,13 @@ class MainWindow(QMainWindow):
             self._own_width = self.width() - panel
         return wanted
 
-    def _sync_page_size(self, animate: bool = True, *, interrupt_resize: bool = False) -> None:
-        """Smoothly fit the window to the selected tab's page.
+    def _sync_page_size(self, animate: bool = True) -> None:
+        """Smoothly fit the window to the open mode's page.
 
-        Every tab sizes the window's height to its page, so none shows blank
-        space below its content or a scrollbar it does not need, and the
-        window follows as rows come and go. An open transcript can fill
-        the height the user last gave it. A page that needs more width
-        than the window has widens it (_page_width). The
-        window refits only when the page's needs change (or on _refit_page),
-        so a size the user drags stays until then.
+        Every mode asks for the same size (studio.page_size), so switching
+        between them leaves the window alone. A page with more to show than
+        that grows it. A size the user drags is kept from then on, in every
+        mode, and the page scrolls if it has to; larger type still widens it.
         """
         page = self._current_page()
         if (
@@ -1524,7 +1377,7 @@ class MainWindow(QMainWindow):
         ):
             return
         if (
-            (not interrupt_resize and self._resize_animation_running())
+            self._resize_animation_running()
             or self.history_sidebar.animation.state() == QPropertyAnimation.State.Running
         ):
             # Refit once the window settles (_on_resize_animation_finished,
@@ -1539,30 +1392,20 @@ class MainWindow(QMainWindow):
         for _ in range(3):
             QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
         self._page_fit_timer.stop()
+        # The rail widens with the type size.
+        self.setMaximumWidth(self._width_limit())
         width = self._clamp_geometry(0, 0, self._page_width(page), self.height()).width()
         chrome = self.height() - self.tabbed_content.stack.height()
         # The width the content gets once the window is there, with no scrollbar.
-        content_width = page.scroll_area.contentsRect().width() + width - self.width()
+        content_width = (
+            page.scroll_area.contentsRect().width() + width - self.width()
+            + self.rail.width() - self._rail_width_in(width)
+        )
         natural_page_height = self._page_content_height(page, content_width)
         fit = min(chrome + natural_page_height, self._max_usable_height())
-        target = fit
-        if self._page_is_elastic(page):
-            preferred = (
-                self._quick_record_height if page is self.quick_record_tab
-                else self._transcript_height
-            )
-            target = max(fit, preferred or 0)
+        target = fit if self._user_height is None else self._user_height
         geo = self.geometry()
         clamped = self._clamp_geometry(geo.x(), geo.y(), width, target)
-        card = getattr(page, "transcription_card", None)
-        if (
-            card is not None
-            and getattr(card, "collapsible", False)
-            and card.is_animating
-            and not card.is_collapsed
-        ):
-            extra = max(0, clamped.height() - (chrome + natural_page_height))
-            card.set_target_content_height(card.natural_content_height + extra)
 
         if fit == self._page_fit and width == self.width() and target == self.height():
             return
@@ -1587,7 +1430,6 @@ class MainWindow(QMainWindow):
     def _on_resize_animation_finished(self) -> None:
         if self._compact_mode or self._host_mode:
             return
-        # A transcript toggle moves the window ahead of the floor's refit.
         self.setMinimumHeight(min(self._page_floor, self.height()))
         self._schedule_page_fit()
 
@@ -1601,38 +1443,6 @@ class MainWindow(QMainWindow):
         if screen is None:
             return UNLIMITED_HEIGHT
         return screen.availableGeometry().height()
-
-    def _on_stats_visibility_changed(self, visible: bool):
-        if self._host_mode:
-            # A dictation finished behind the dashboard, which is not its page.
-            return
-        stats = self.sender()
-        if visible and isinstance(stats, QWidget):
-            self._stats_to_reveal = stats
-            self._stats_reveal_timer.start()
-
-    def _reveal_shown_stats(self) -> None:
-        """Scroll a result's stats into view below the transcript.
-
-        The window grows to fit them like any other row, but not past the
-        screen (1024x640), past an open transcript's height, or where the
-        compositor sizes it, which left the stats under the tab's fold,
-        behind the footer.
-        """
-        from PyQt6.QtWidgets import QApplication, QScrollArea
-
-        stats, self._stats_to_reveal = self._stats_to_reveal, None
-        try:
-            if stats is None or not stats.isVisible():
-                return
-            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
-            area = stats.parentWidget()
-            while area is not None:
-                if isinstance(area, QScrollArea):
-                    area.ensureWidgetVisible(stats, 0, 12)
-                area = area.parentWidget()
-        except RuntimeError:
-            pass  # The tab was deleted before the window settled.
 
     def open_settings(self):
         logger.info("Opening settings dialog")
@@ -1673,13 +1483,9 @@ class MainWindow(QMainWindow):
     def set_tray_available(self, available: bool) -> None:
         """Enable tray-only UI only when the desktop actually has a tray."""
         self._tray_available = bool(available)
-        self.tray_button.setVisible(self._tray_available)
+        self.rail.tray_button.setVisible(self._tray_available)
+        self.compact_controller.tray_button.setVisible(self._tray_available)
         self.minimize_to_tray_action.setVisible(self._tray_available)
-        if not self._tray_available:
-            self.tray_button.setEnabled(False)
-            self.tray_button.setToolTip(
-                "This desktop session does not provide a system tray."
-            )
 
     def minimize_to_tray(self):
         if not self._tray_available:
@@ -1735,9 +1541,8 @@ class MainWindow(QMainWindow):
 
         history_playback.stop_all()
         self.tabbed_content.hide()
+        self.rail.hide()
         self.compact_controller.show()
-        # Four footer buttons don't fit the compact width; Stats stays in the tray menu.
-        self.stats_button.hide()
         self.history_edge_tab.hide()
         self.history_sidebar.hide()
         self.title_bar.title_label.hide()
@@ -1760,12 +1565,10 @@ class MainWindow(QMainWindow):
 
         if not self._compositor_managed:
             self.setMinimumSize(config.MAIN_WINDOW_MIN_WIDTH, self._page_floor)
-            self.setMaximumSize(
-                config.MAIN_WINDOW_MAX_WIDTH + self.history_sidebar.width(), UNLIMITED_HEIGHT
-            )
+            self.setMaximumSize(self._width_limit(), UNLIMITED_HEIGHT)
         self.compact_controller.hide()
         self.tabbed_content.show()
-        self.stats_button.show()
+        self.rail.show()
         self.history_edge_tab.show()
         self.history_sidebar.show()
         self.title_bar.title_label.show()
@@ -1851,12 +1654,6 @@ class MainWindow(QMainWindow):
                 if enabled
                 else f"Switch to Host Mode — primarily use this computer as a host ({host_key})"
             )
-        if hasattr(self, "stats_button"):
-            self.stats_button.setToolTip(
-                "Host usage, served words, clients, and local stats"
-                if enabled
-                else "Your words, pace, streak and favorite apps"
-            )
 
     def _build_host_view_menu(self, view_menu) -> None:
         """View → Host View: the dashboard's looks, as its own picker lists them."""
@@ -1905,7 +1702,7 @@ class MainWindow(QMainWindow):
         geo = self.geometry()
         self.setGeometry(self._clamp_geometry(
             geo.x(), geo.y(),
-            max(geo.width(), config.MAIN_WINDOW_HOST_DEFAULT_WIDTH), geo.height(),
+            max(geo.width(), self._host_default_width()), geo.height(),
         ))
 
     def toggle_host_mode(self, _checked: Optional[bool] = None) -> None:
@@ -1950,6 +1747,7 @@ class MainWindow(QMainWindow):
             self.history_sidebar.hide()
             self.host_dashboard.show()
             self.title_bar.title_label.setText("OpenWhisper Host")
+            self._sync_rail()
             self._restore_host_geometry()
             self._remember_host_view()
         else:
@@ -1965,6 +1763,7 @@ class MainWindow(QMainWindow):
             else:
                 self._restore_window_geometry()
             self._pre_host_geometry = None
+            self._sync_rail()
             self._refit_page()
 
         # History and compact mode belong to the recording view.
@@ -1987,6 +1786,10 @@ class MainWindow(QMainWindow):
         except Exception as e:
             logger.warning(f"Failed to restore host mode: {e}", exc_info=True)
 
+    def _host_default_width(self) -> int:
+        """Room for the dashboard's wide looks beside the icons-only rail."""
+        return config.MAIN_WINDOW_HOST_DEFAULT_WIDTH + self.rail.width_when(compact=True)
+
     def _save_host_geometry(self) -> None:
         if self._compositor_managed:
             return
@@ -1996,7 +1799,10 @@ class MainWindow(QMainWindow):
         try:
             settings_manager.save_setting(
                 SettingsKey.HOST_WINDOW_GEOMETRY,
-                {"x": geo.x(), "y": geo.y(), "width": geo.width(), "height": geo.height()},
+                {
+                    "x": geo.x(), "y": geo.y(), "width": geo.width(), "height": geo.height(),
+                    "rail": self.rail.width_when(compact=True),
+                },
             )
         except Exception as e:
             logger.warning(f"Failed to save host window geometry: {e}", exc_info=True)
@@ -2027,11 +1833,14 @@ class MainWindow(QMainWindow):
                     int(saved["x"]), int(saved["y"]),
                     int(saved["width"]), int(saved["height"]),
                 )
+                if "rail" not in saved:
+                    # Saved before the rail: the dashboard keeps its width beside it.
+                    target.setWidth(target.width() + self.rail.width_when(compact=True))
                 if SettingsKey.HOST_VIEW.stored(settings) is None:
                     # Left from before the dashboard had its wide looks: this
                     # once, make room for the one it opens with. A window
                     # narrowed after that stays as it is left.
-                    target.setWidth(max(target.width(), config.MAIN_WINDOW_HOST_DEFAULT_WIDTH))
+                    target.setWidth(max(target.width(), self._host_default_width()))
                     target.setHeight(max(target.height(), config.MAIN_WINDOW_HOST_DEFAULT_HEIGHT))
         except (TypeError, ValueError) as e:
             logger.warning(f"Invalid host window geometry: {e}")
@@ -2044,7 +1853,7 @@ class MainWindow(QMainWindow):
             target = QRect(
                 current.x(),
                 current.y(),
-                max(current.width(), config.MAIN_WINDOW_HOST_DEFAULT_WIDTH),
+                max(current.width(), self._host_default_width()),
                 max(current.height(), config.MAIN_WINDOW_HOST_DEFAULT_HEIGHT),
             )
         # Move first, so the clamp uses the screen the rect is on.
@@ -2151,7 +1960,7 @@ class MainWindow(QMainWindow):
 
         # The width cap is the page's: the side panel adds its own on top, so
         # opening it never squeezes the page while the screen has the room.
-        limit = config.MAIN_WINDOW_MAX_WIDTH + sidebar_width
+        limit = self._width_limit()
         if limit > self.maximumWidth():
             self.setMaximumWidth(limit)
         wanted = min(limit, base + sidebar_width)
@@ -2215,6 +2024,7 @@ class MainWindow(QMainWindow):
         )
 
     def _on_sidebar_animation_finished(self) -> None:
+        self._sync_rail()
         page = self._current_page()
         if hasattr(page, "scroll_area"):
             page.updateGeometry()
@@ -2271,6 +2081,7 @@ class MainWindow(QMainWindow):
 
     def refresh_history(self):
         self.history_sidebar.refresh()
+        self.quick_record_tab.refresh_recent()
         self._refresh_history_calendar()
 
     def _on_walkthrough_picked(self, folder) -> None:
@@ -2443,8 +2254,8 @@ class MainWindow(QMainWindow):
         """
         self.quick_record_tab.update_hotkeys(record_key, cancel_key, enable_disable_key)
         self.update_screen("walkthrough", "set_hotkeys", walkthrough_key, screenshot_key)
-        self.compact_controller.update_hotkeys(record_key, cancel_key)
-        self.tray_button.set_hotkey(minimize_key)
+        self.compact_controller.update_hotkeys(record_key, cancel_key, minimize_key)
+        self._tray_hint.set_hotkey(minimize_key)
 
     def _get_resize_edge(self, pos) -> tuple:
         """Determine which edge(s) the cursor is near.
@@ -2552,16 +2363,13 @@ class MainWindow(QMainWindow):
         self._resizing = False
         # A width the user drags is their own: nothing is owed back to it.
         self._sidebar_squeeze = 0
+        if self.width() != self._resize_start_geometry.width():
+            self._own_width = None
         if (
             not self._compact_mode and not self._host_mode
-            and self._current_page() is self.quick_record_tab
+            and self.size() != self._resize_start_geometry.size()
         ):
-            if (
-                self.quick_record_tab.fills_height()
-                and self.height() != self._resize_start_geometry.height()
-            ):
-                self._quick_record_height = self.height()
-            self._schedule_page_fit()
+            self._user_height = self.height()
         self._resize_edge = None
         self._resize_start_pos = None
         self._resize_start_geometry = None
@@ -2730,17 +2538,7 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        # Quick Record remembers only an explicit drag (_finish_resize).
-        if (
-            not self._compact_mode
-            and not self._host_mode
-            and hasattr(self, "tabbed_content")
-            and not self._resize_animation_running()
-        ):
-            page = self._current_page()
-            if page is not self.quick_record_tab and self._page_is_elastic(page):
-                self._transcript_height = event.size().height()
-
+        self._sync_rail()
         # A narrower window rewraps a page's text, changing how much height
         # it needs. Height-only changes cannot alter the wrap.
         if event.oldSize().width() != event.size().width():

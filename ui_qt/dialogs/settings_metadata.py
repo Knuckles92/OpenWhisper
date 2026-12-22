@@ -467,8 +467,8 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_view',
                    'and AI write-up model and styles for Walkthroughs.')],
  'cleanup_profiles': [('cleanup_profiles_panel',
                        'Cleanup profiles',
-                       'Named AI cleanup prompt templates with dedicated hotkeys and automatic '
-                       'per-app or website matching.')],
+                       'Named AI cleanup prompt templates with their own tile, colour, icon and '
+                       'hotkey, automatic per-app or website matching, and a place to try them.')],
  'voice_model': [('ondemand_whisper_picker', 'Model', ''),
                  ('api_server',
                   'API server and model',

@@ -2435,6 +2435,25 @@ class TestApplicationController:
         assert controller._pending_source_name == "upload.wav"
         assert len(controller.executor.submissions) == 1
 
+    def test_an_upload_can_use_a_cleanup_profile_and_the_next_one_does_not(self):
+        controller = self._create_controller()
+        clip_path = str(Path(self.temp_dir.name) / "upload.wav")
+        Path(clip_path).write_bytes(b"x" * 256)
+
+        controller.upload_audio_file(clip_path, 3.0, "support-ticket")
+        assert controller.transcription_runtime._recording_profile.id == "support-ticket"
+        assert controller._pending_source_name == "upload.wav"
+
+        controller.transcription_runtime._finish_job()
+        controller.upload_audio_file(clip_path, 3.0)
+        assert controller.transcription_runtime._recording_profile is None
+
+    def test_a_batch_can_use_a_cleanup_profile(self):
+        controller = self._create_controller()
+        request = self._batch_request(["a.wav", "b.wav"], profile_id="support-ticket")
+        controller.upload_audio_files(request)
+        assert controller.transcription_runtime._recording_profile.id == "support-ticket"
+
     def test_second_upload_is_refused_without_overwriting_active_job_metadata(self):
         controller = self._create_controller()
         first = str(Path(self.temp_dir.name) / "first.wav")

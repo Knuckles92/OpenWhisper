@@ -78,8 +78,6 @@ from ui_qt.widgets.no_wheel import NoWheelComboBox
 from ui_qt.widgets.settings_switch import SettingsSwitch
 from ui_qt.widgets.studio import (
     COLUMN_WIDTH,
-    GAP,
-    STAGE_WIDTH,
     Stage,
     StudioSplit,
 )
@@ -1372,14 +1370,6 @@ class WalkthroughTab(QWidget):
         self.walkthrough_shown.emit(review.folder)
         self._show_stage()
         return True
-
-    def fills_height(self) -> bool:
-        """The stage takes whatever height the window is given, whatever it shows."""
-        return True
-
-    def preferred_width(self) -> int:
-        """Room for the column beside a storyboard you can read, at any type size."""
-        return self.split.column_width + GAP + _scaled(STAGE_WIDTH)
 
     def _on_review_changed(self, folder) -> None:
         self.show_walkthrough(folder)

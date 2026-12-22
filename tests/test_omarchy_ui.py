@@ -503,11 +503,11 @@ def test_host_look_returns_when_smaller_text_fits_the_tile(monkeypatch, tmp_path
         assert page.arrangement == "deck"
         content = page.scroll.widget()
         # Near what it needs, where its cards are as narrow as they get.
-        window.resize(content.minimumSizeHint().width() + 60, 1030)
+        window.resize(content.minimumSizeHint().width() + window.rail.width() + 60, 1030)
         _settle()
         assert page.arrangement == "deck"
         # A tile the deck just misses in large text.
-        tile = QSize(content.minimumSizeHint().width() - 20, 1030)
+        tile = QSize(content.minimumSizeHint().width() + window.rail.width() - 20, 1030)
         window.resize(tile)
         _settle()
         assert page.arrangement == "stacked"

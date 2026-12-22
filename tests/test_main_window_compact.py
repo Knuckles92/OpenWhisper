@@ -5,7 +5,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtGui import QCloseEvent
-from PyQt6.QtWidgets import QApplication, QPushButton
+from PyQt6.QtWidgets import QApplication
 
 from config import config
 from services.settings import SettingsKey, settings_manager
@@ -104,21 +104,20 @@ class TestMainWindowCompactMode:
         assert self.window.compact_controller.isVisibleTo(self.window)
         assert not self.window.tabbed_content.isVisibleTo(self.window)
         assert not self.window.history_edge_tab.isVisibleTo(self.window)
-        assert not self.window.stats_button.isVisibleTo(self.window)
-        assert self.window.settings_button.text() == "Settings"
+        assert not self.window.rail.isVisibleTo(self.window)
 
         self.window.set_compact_mode(False)
 
         assert not self.window._compact_mode
         assert self.window.geometry() == full_geometry
         assert self.window.tabbed_content.isVisibleTo(self.window)
-        assert self.window.stats_button.isVisibleTo(self.window)
-        assert self.window.settings_button.text() == "Settings"
+        assert self.window.rail.isVisibleTo(self.window)
 
     def test_missing_system_tray_disables_tray_only_controls(self):
         self.window.set_tray_available(False)
 
-        assert self.window.tray_button.isHidden()
+        assert self.window.rail.tray_button.isHidden()
+        assert self.window.compact_controller.tray_button.isHidden()
         assert not self.window.minimize_to_tray_action.isVisible()
 
         with patch.object(self.window, "showMinimized") as minimize:
@@ -133,34 +132,41 @@ class TestMainWindowCompactMode:
 
         assert event.isAccepted()
 
-    def test_footer_has_one_settings_entry_point(self):
-        """Models and downloads live in Settings, so the footer has no second door."""
-        assert not hasattr(self.window, "models_button")
-        labels = [
-            button.text()
-            for button in self.window.footer.findChildren(QPushButton)
-        ]
-        assert "Model Manager" not in labels
-        assert "Settings" in labels
+    def test_rail_buttons_open_settings_stats_and_the_tray(self):
+        asked = []
+        self.window.settings_requested.connect(lambda: asked.append("settings"))
+        self.window.stats_requested.connect(lambda: asked.append("stats"))
+        self.window.set_tray_available(True)
+        self.window.show()
 
-    def test_footer_settings_button_opens_settings(self):
-        """Footer Settings button uses the existing open signal path."""
-        opened = []
-        self.window.settings_requested.connect(lambda: opened.append(True))
+        self.window.rail.settings_button.click()
+        self.window.rail.stats_button.click()
+        assert asked == ["settings", "stats"]
+        assert self.window.isVisible()
+        self.window.rail.tray_button.click()
+        assert not self.window.isVisible()
 
-        self.window.settings_button.click()
+    def test_compact_mode_keeps_its_own_app_buttons(self):
+        asked = []
+        self.window.settings_requested.connect(lambda: asked.append("settings"))
+        self.window.set_tray_available(True)
+        self.window.set_compact_mode(True)
+        self.window.show()
+        self.app.processEvents()
+        compact = self.window.compact_controller
 
-        assert opened == [True]
-        assert self.window.settings_button.text() == "Settings"
+        buttons = (compact.tray_button, compact.settings_button, compact.quit_button)
+        for left, right in zip(buttons, buttons[1:]):
+            assert left.geometry().right() < right.geometry().left()
+        assert buttons[-1].geometry().right() < compact.width()
 
-    def test_footer_stats_button_opens_stats(self):
-        """Footer Stats button asks for the same Stats window as View → Stats."""
-        opened = []
-        self.window.stats_requested.connect(lambda: opened.append(True))
-
-        self.window.stats_button.click()
-
-        assert opened == [True]
+        compact.settings_button.click()
+        assert asked == ["settings"]
+        compact.tray_button.click()
+        assert not self.window.isVisible()
+        with patch.object(self.window, "quit_application") as leave:
+            compact.quit_button.click()
+        leave.assert_called_once_with()
 
     def test_file_menu_downloads_opens_downloads(self):
         """File → Downloads opens Settings on its Downloads destination."""
@@ -208,7 +214,6 @@ class TestMainWindowCompactMode:
         self.window._restore_compact_mode()
 
         assert self.window._compact_mode
-        assert self.window.settings_button.text() == "Settings"
 
     def test_restore_clamps_short_saved_geometry_to_scroll_free_height(self):
         """An older saved size cannot reopen the full UI with a scrollbar."""
@@ -242,34 +247,9 @@ class TestMainWindowCompactMode:
 
         assert self.window.width() == config.MAIN_WINDOW_DEFAULT_WIDTH
 
-    def test_minimum_full_width_keeps_tabs_and_footer_controls_separate(self):
-        self.window.resize(
-            config.MAIN_WINDOW_MIN_WIDTH,
-            config.MAIN_WINDOW_DEFAULT_HEIGHT,
-        )
-        self.window.show()
-        self.app.processEvents()
-
-        tab_bar = self.window.tabbed_content.tab_bar
-        last_tab = tab_bar.tabRect(tab_bar.count() - 1)
-        assert last_tab.right() < tab_bar.width()
-
-        buttons = (
-            self.window.tray_button,
-            self.window.stats_button,
-            self.window.settings_button,
-            self.window.quit_button,
-        )
-        for left, right in zip(buttons, buttons[1:]):
-            assert left.geometry().right() < right.geometry().left()
-
     def test_quick_record_controls_fit_at_minimum_height(self):
         """Record, Stop and Cancel fit unscrolled at the window's floor height."""
         tab = self.window.quick_record_tab
-        # AI cleanup adds the profile card above the buttons.
-        tab.cleanup_check.setChecked(True)
-        tab.profile_card.setVisible(True)
-
         self.window.resize(
             config.MAIN_WINDOW_DEFAULT_WIDTH,
             config.MAIN_WINDOW_MIN_HEIGHT,
@@ -277,17 +257,19 @@ class TestMainWindowCompactMode:
         self.window.show()
         self.app.processEvents()
 
-        scroll_bar = tab.scroll_area.verticalScrollBar()
-        assert scroll_bar.maximum() == 0
         viewport = tab.scroll_area.viewport()
-        for button in (tab.record_button, tab.stop_button, tab.cancel_button):
-            bottom = button.mapTo(viewport, button.rect().bottomLeft()).y()
-            assert 0 <= bottom < viewport.height()
+        assert tab.scroll_area.verticalScrollBar().value() == 0
+        for recording, buttons in ((False, [tab.record_button]), (True, [tab.stop_button, tab.cancel_button])):
+            tab.is_recording = recording
+            tab._update_recording_state()
+            self.app.processEvents()
+            for button in buttons:
+                assert button.isVisible()
+                bottom = button.mapTo(viewport, button.rect().bottomLeft()).y()
+                assert 0 <= bottom < viewport.height()
 
     @pytest.mark.parametrize("walkthrough", [False, True])
     def test_can_switch_tabs_during_a_recording(self, walkthrough):
-        from PyQt6.QtCore import Qt
-        from PyQt6.QtTest import QTest
         from ui_qt.widgets.tabbed_content import TabbedContentWidget
 
         tabs = self.window.tabbed_content
@@ -308,10 +290,7 @@ class TestMainWindowCompactMode:
             TabbedContentWidget.TAB_QUICK_RECORD,
             TabbedContentWidget.TAB_MEETING_MODE,
         ):
-            QTest.mouseClick(
-                tabs.tab_bar, Qt.MouseButton.LeftButton,
-                pos=tabs.tab_bar.tabRect(index).center(),
-            )
+            tabs.rail.modes[index].click()
             assert tabs.current_index() == tabs.stack.currentIndex() == index
             assert self.window.is_recording
 
@@ -467,35 +446,6 @@ class TestMainWindowCompactMode:
         before = self.window.height()
         self.window._on_sidebar_width_animated(380)
         assert self.window.height() == before
-
-    def test_result_stats_scroll_into_view_when_the_window_cannot_grow(self):
-        """At 1024x640 the window is already screen-tall: the stats sat below the fold."""
-        from PyQt6.QtCore import QRect
-        from PyQt6.QtTest import QTest
-
-        window = self.window
-        window._available_screen_rect = lambda: QRect(0, 0, 1024, 640)
-        window.setGeometry(0, 0, 680, 640)
-        window.show()
-        self.app.processEvents()
-        tab = window.quick_record_tab
-        area = tab.scroll_area
-        tab.set_transcription_collapsed(False)
-        # Content taller than the tab's viewport, as on a short screen; the
-        # open transcript takes the extra, so the stats sit at the bottom.
-        area.widget().setMinimumHeight(area.viewport().height() + 400)
-        self.app.processEvents()
-        assert area.verticalScrollBar().value() == 0
-
-        tab.set_transcription_stats(1.2, 3.4, 56_000)
-        stats = tab.stats_widget
-        for _ in range(150):
-            if area.verticalScrollBar().value() > 0:
-                break
-            QTest.qWait(10)
-
-        top = stats.mapTo(area.viewport(), stats.rect().topLeft()).y()
-        assert 0 <= top and top + stats.height() <= area.viewport().height()
 
     def test_reshow_after_snap_preserves_current_geometry(self):
         from ui_qt.snap.capture import hide_windows, restore_windows
