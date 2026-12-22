@@ -1732,6 +1732,9 @@ class HostDashboard(QWidget):
         self.mcp_card.head_row.setVisible(not wide)
         self.mcp_name.setVisible(wide)
         self.mcp_intro.setVisible(not wide)
+        # The narrowest window has little to spare beside the mode rail.
+        side = 12 if mode == "stacked" else 20
+        self._layout.setContentsMargins(side, 10, side, 14)
         self._refresh_mcp()
         self.decode_meter.setVisible(mode == "flow")
         self._sync_engine_hint()
