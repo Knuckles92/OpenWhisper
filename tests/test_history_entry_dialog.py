@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from services.storage.models import FAILED_RECORDING_KIND, TranscriptionHistory
 from ui_qt.dialogs.history_entry_dialog import HistoryEntryDialog
@@ -94,6 +94,25 @@ class TestHistoryEntryDialog:
         clipboard.clear()
         dialog.copy_raw_button.click()
         assert clipboard.text() == "Only raw"
+
+    def test_open_in_reader_shows_the_version_on_screen(self):
+        from ui_qt.dialogs.transcript_viewer_dialog import TranscriptViewerDialog
+
+        entry = _make_entry(text="Cleaned version", raw_text="Raw ASR version")
+        window = QWidget()
+        dialog = HistoryEntryDialog(entry, window)
+        dialog.raw_btn.click()
+        # Called directly: an exception in a slot aborts instead of failing.
+        dialog._open_in_reader()
+
+        viewer = window.findChild(TranscriptViewerDialog)
+        try:
+            assert viewer.title_label.text() == entry.formatted_timestamp
+            assert viewer.shown_text() == "Raw ASR version"
+            assert dialog.result() == HistoryEntryDialog.DialogCode.Accepted
+        finally:
+            viewer.close()
+            window.deleteLater()
 
     def test_delete_emits_after_confirmation(self):
         entry = _make_entry()
