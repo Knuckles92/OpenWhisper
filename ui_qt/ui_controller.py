@@ -3348,7 +3348,6 @@ class UIController(QObject):
 
     def show_about_dialog(self):
         from services.settings import settings_manager
-        from ui_qt.widgets.hotkey_bindings import hotkey_display_name
 
         channel = channel_label(detect_channel())
         status_line = ""
@@ -3376,11 +3375,11 @@ class UIController(QObject):
                 **config.DEFAULT_HOTKEYS,
                 **settings_manager.load_hotkey_settings(),
             }
-            record_key = hotkey_display_name(
+            record_key = format_hotkey_display(
                 hotkeys.get("record_toggle", config.DEFAULT_HOTKEYS["record_toggle"])
             )
         except Exception:
-            record_key = hotkey_display_name(config.DEFAULT_HOTKEYS["record_toggle"])
+            record_key = format_hotkey_display(config.DEFAULT_HOTKEYS["record_toggle"])
         QMessageBox.about(
             self.main_window,
             "About OpenWhisper",

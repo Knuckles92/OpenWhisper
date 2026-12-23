@@ -466,6 +466,22 @@ def test_speech_engine_status_is_honest_and_links_to_the_model_page(make_setup, 
     assert setup.ready_speech.isHidden() is ready
 
 
+def test_importing_the_speech_model_updates_its_status(make_setup, monkeypatch):
+    setup, _, _ = make_setup()
+    setup.speech["ready"] = False
+    setup.show_page(setup_ui.RECORD)
+
+    def import_model(parent):
+        setup.speech["ready"] = True
+        return ["model"]
+
+    monkeypatch.setattr(
+        "ui_qt.dialogs.import_models_dialog.import_existing_models", import_model
+    )
+    setup.speech_import_button.click()
+    assert "Downloaded and ready" in setup.speech_summary.text()
+
+
 def test_reactivation_projects_changes_from_all_settings(make_setup):
     setup, settings, store = make_setup()
     store.update_settings(
