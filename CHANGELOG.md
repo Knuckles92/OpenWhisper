@@ -7,6 +7,8 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.22] - 2026-12-23
+
 ### Changed
 
 - **An unexpected error no longer closes the app.** When a button or menu item hits an error, OpenWhisper now logs it, says so on the status line and keeps running, so a recording or meeting in progress carries on. Details are in **Help → View Logs…**.
