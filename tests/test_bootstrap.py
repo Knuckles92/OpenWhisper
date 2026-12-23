@@ -1,6 +1,7 @@
 """Unit tests for the extracted Qt bootstrap flow."""
 
 import logging
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -278,8 +279,12 @@ class TestCudaPreloadSummary:
 
 
 
-@pytest.mark.parametrize("readiness_error,acknowledged", [("database unavailable", True), ("", False), ("", True)])
-def test_update_health_requires_database_and_matching_transaction(monkeypatch, readiness_error, acknowledged):
+@pytest.mark.parametrize("readiness_error,acknowledged,slot_error", [
+    ("database unavailable", True, False), ("", False, False), ("", True, False), ("", True, True),
+])
+def test_update_health_requires_database_and_matching_transaction(
+    monkeypatch, readiness_error, acknowledged, slot_error
+):
     from unittest.mock import MagicMock
 
     from PyQt6.QtCore import QTimer
@@ -299,6 +304,9 @@ def test_update_health_requires_database_and_matching_transaction(monkeypatch, r
             self.update_readiness_error = readiness_error
 
     def run(window):
+        if slot_error:
+            # As PyQt reports an error a startup slot raised.
+            sys.excepthook(RuntimeError, RuntimeError("broken build"), None)
         for callback in timers:
             callback()
         return 0
@@ -317,11 +325,11 @@ def test_update_health_requires_database_and_matching_transaction(monkeypatch, r
     assert bootstrap.main() == 0
     assert not ui.apply_error_checked
     assert ui.main_window.setEnabled.call_args_list[0].args == (False,)
-    if readiness_error:
+    if readiness_error or slot_error:
         ack.assert_not_called()
     else:
         ack.assert_called_once_with("b" * 32)
-    if readiness_error or not acknowledged:
+    if readiness_error or slot_error or not acknowledged:
         qt_app.app.exit.assert_called_once_with(1)
         assert ui.main_window.setEnabled.call_count == 1
     else:
