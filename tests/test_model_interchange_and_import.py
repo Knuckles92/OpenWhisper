@@ -433,6 +433,27 @@ def test_import_models_dialog_allows_partial_selection_and_import(tmp_path, qapp
     assert labels == {"One Parakeet"}
 
 
+@pytest.mark.parametrize("accepted", [True, False])
+def test_import_existing_models_returns_what_was_imported(tmp_path, qapp, monkeypatch, accepted):
+    from ui_qt.dialogs import import_models_dialog as module
+
+    item = discovery.DiscoveredModel(
+        id="builtin:parakeet-v3", kind="builtin_speech", backend="parakeet",
+        label="Parakeet TDT 0.6B v3", path=str(tmp_path / "p3.gguf"),
+        source_label="Hugging Face cache", size_bytes=1, builtin_key="parakeet-v3",
+    )
+    monkeypatch.setattr(module, "discover_existing_models", lambda: [])
+
+    def fake_exec(dialog):
+        if not accepted:
+            return module.QDialog.DialogCode.Rejected
+        dialog.import_result = discovery.ImportResult((item,), (), 1)
+        return module.QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(module.ImportModelsDialog, "exec", fake_exec)
+    assert module.import_existing_models(None) == ([item] if accepted else [])
+
+
 def test_downloads_page_shows_first_time_import_banner_and_respects_dismiss(tmp_path, qapp, monkeypatch):
     from ui_qt.dialogs import settings_downloads as downloads_module
 

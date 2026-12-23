@@ -15,6 +15,12 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 - **The Logs window has a new layout.** **Help → View Logs…** lists each day down the left with its warnings and errors. Hold Shift or Ctrl to pick several days, or choose **All days**; this replaces the date buttons and the custom range. Entries are rows with the time, the part of the app and the message, and an error's details sit under it. **Export…** lets you choose what is on screen, only the warnings and errors, or everything kept.
 
+### Fixed
+
+- **Help → About no longer crashes the app.** It opens again and shows your version, install type and record shortcut.
+- **Importing existing speech models no longer crashes.** This fixes **Import…** in Guided setup and **Add custom models…** on the Meeting Mode voice page.
+- **Open in reader no longer crashes from a History entry.** It opens the reading window, titled with the recording's file name or time.
+
 ## [2.9.21] - 2026-12-22
 
 ### Added

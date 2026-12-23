@@ -350,3 +350,31 @@ def test_help_menu_exposes_log_actions(monkeypatch):
     actions["Export Logs…"].trigger()
     actions["Open Logs Folder"].trigger()
     assert fired == ["view", "export", "folder"]
+
+
+def test_help_about_opens_with_the_record_shortcut(monkeypatch):
+    from config import config
+    from services.input.hotkey_manager import format_hotkey_display
+    from ui_qt import ui_controller
+
+    shown = []
+    monkeypatch.setattr(
+        ui_controller.QMessageBox, "about", lambda parent, title, text: shown.append((title, text))
+    )
+    monkeypatch.setattr(
+        "services.settings.settings_manager.load_hotkey_settings",
+        lambda: {"record_toggle": "ctrl+shift+r"},
+    )
+    controller = ui_controller.UIController()
+    try:
+        # Called directly too: an exception in a slot aborts instead of failing.
+        controller.show_about_dialog()
+        controller.main_window.show_about()
+    finally:
+        controller.cleanup()
+
+    assert len(shown) == 2
+    title, text = shown[0]
+    assert title == "About OpenWhisper"
+    assert f"Version {config.VERSION}" in text
+    assert f"record hotkey: {format_hotkey_display('ctrl+shift+r')}" in text

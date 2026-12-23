@@ -812,6 +812,7 @@ class GuidedSetupDialog(QDialog):
 
         if import_existing_models(self):
             self._update_speech_status()
+            self.refresh()
 
     def _clean_up_page(self):
         column, _, _ = self._page(

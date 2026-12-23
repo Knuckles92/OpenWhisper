@@ -347,6 +347,25 @@ class TestRail(_DialogTestCase):
 
         assert opened == [WHISPER_FILTER, ""]
 
+    def test_meeting_custom_models_menu_imports_existing_models(self):
+        dialog, _values = self._make_dialog()
+        shown = []
+
+        def choose_import(menu, _position=None):
+            shown.extend(action.text() for action in menu.actions() if action.text())
+            menu.actions()[0].trigger()
+
+        with patch("PyQt6.QtWidgets.QMenu.exec", choose_import), \
+                patch.object(dialog.meeting_whisper_picker.custom_button, "isVisible",
+                             return_value=True), \
+                patch("ui_qt.dialogs.import_models_dialog.import_existing_models",
+                      return_value=["one", "two"]) as import_models:
+            dialog.meeting_whisper_picker.custom_button.click()
+
+        import_models.assert_called_once()
+        assert shown[0] == "Import existing models…"
+        assert dialog.message_label.text().startswith("Added 2 custom models.")
+
     def test_get_models_filters_downloads_to_the_selected_engine(self):
         dialog, _values = self._make_dialog(
             extra_settings={SettingsKey.SELECTED_MODEL: "parakeet"}

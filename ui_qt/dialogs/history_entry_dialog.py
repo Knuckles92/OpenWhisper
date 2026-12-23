@@ -528,8 +528,7 @@ class HistoryEntryDialog(QDialog):
             or getattr(self.entry, "source_name", None)
             or self.entry.formatted_timestamp
         )
-        viewer.set_source(str(title))
-        viewer.set_transcript(self._fixed_text, raw=self._raw_text)
+        viewer.set_transcript(self._fixed_text, raw=self._raw_text, title=str(title))
         if self._showing_raw and self._raw_text is not None:
             viewer.raw_btn.setChecked(True)
         viewer.show()

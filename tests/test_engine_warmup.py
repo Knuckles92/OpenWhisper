@@ -8,6 +8,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import numpy as np
+# NumPy loads this on first use, which would be inside a timed warmup. On a Mac
+# the first load after an install takes over 2 s while the system checks it.
+import numpy.random  # noqa: F401
 import pytest
 
 from config import config

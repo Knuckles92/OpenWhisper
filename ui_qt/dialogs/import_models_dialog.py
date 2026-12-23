@@ -461,3 +461,14 @@ class ImportModelsDialog(QDialog):
     def done(self, result: int) -> None:
         self._token = next(_tokens)
         super().done(result)
+
+
+def import_existing_models(parent) -> list[DiscoveredModel]:
+    """Offer the speech models already on this computer; return those imported."""
+    dialog = ImportModelsDialog(parent=parent)
+    try:
+        if dialog.exec() != QDialog.DialogCode.Accepted or dialog.import_result is None:
+            return []
+        return list(dialog.import_result.imported)
+    finally:
+        dialog.deleteLater()
