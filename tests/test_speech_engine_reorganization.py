@@ -67,53 +67,55 @@ class TestUnifiedMainEngineCard:
             SettingsKey.SELECTED_MODEL: "parakeet_unified",
             SettingsKey.LOCAL_ASR_MODELS: {"parakeet_unified": "parakeet-unified-en", "qwen_asr": "qwen-0.6b"},
         })
-        tab = QuickRecordTab()
-        try:
-            tab.sync_engine_selection()
-            announced = []
-            tab.model_changed.connect(announced.append)
+        # An Intel Mac has no Qwen3-ASR runtime, so its picker leaves those models out.
+        with patch("services.update.components.current_platform_tag", return_value="win_amd64"):
+            tab = QuickRecordTab()
+            try:
+                tab.sync_engine_selection()
+                announced = []
+                tab.model_changed.connect(announced.append)
 
-            # Starts on Local source with explicit Engine field showing transcribe.cpp
-            # (and duplicate footer runtime_badge hidden while keeping its text synced).
-            assert tab.source_bar.currentIndex() == 0
-            assert tab.local_engine.model_combo.currentData() == "parakeet-unified-en"
-            assert tab.local_engine.engine_combo.currentText() == "transcribe.cpp"
-            assert not tab.local_engine.engine_combo.isEnabled()
-            assert tab.runtime_badge.text() == "transcribe.cpp"
-            assert tab.runtime_badge.isHidden()
+                # Starts on Local source with explicit Engine field showing transcribe.cpp
+                # (and duplicate footer runtime_badge hidden while keeping its text synced).
+                assert tab.source_bar.currentIndex() == 0
+                assert tab.local_engine.model_combo.currentData() == "parakeet-unified-en"
+                assert tab.local_engine.engine_combo.currentText() == "transcribe.cpp"
+                assert not tab.local_engine.engine_combo.isEnabled()
+                assert tab.runtime_badge.text() == "transcribe.cpp"
+                assert tab.runtime_badge.isHidden()
 
-            # Switching to a model from another backend (Qwen3-ASR) inside the unified picker
-            # emits model_changed for that backend and updates the saved model.
-            qwen_idx = tab.local_engine.model_combo.findData("qwen-1.7b")
-            assert qwen_idx >= 0
-            tab.local_engine.model_combo.setCurrentIndex(qwen_idx)
-            assert announced[-1] == "Qwen3-ASR"
-            assert tab.current_backend() == "Qwen3-ASR"
-            assert tab.local_engine.engine_combo.currentText() == catalog.engine_label("qwen-1.7b")
-            assert tab.runtime_badge.text() == catalog.engine_label("qwen-1.7b")
-            assert SettingsKey.LOCAL_ASR_MODELS.read(settings_manager.load_all_settings())["qwen_asr"] == "qwen-1.7b"
+                # Switching to a model from another backend (Qwen3-ASR) inside the unified picker
+                # emits model_changed for that backend and updates the saved model.
+                qwen_idx = tab.local_engine.model_combo.findData("qwen-1.7b")
+                assert qwen_idx >= 0
+                tab.local_engine.model_combo.setCurrentIndex(qwen_idx)
+                assert announced[-1] == "Qwen3-ASR"
+                assert tab.current_backend() == "Qwen3-ASR"
+                assert tab.local_engine.engine_combo.currentText() == catalog.engine_label("qwen-1.7b")
+                assert tab.runtime_badge.text() == catalog.engine_label("qwen-1.7b")
+                assert SettingsKey.LOCAL_ASR_MODELS.read(settings_manager.load_all_settings())["qwen_asr"] == "qwen-1.7b"
 
-            # Switching to a Whisper model inside the same unified picker works too.
-            small_idx = tab.local_engine.model_combo.findData("small")
-            assert small_idx >= 0
-            tab.local_engine.model_combo.setCurrentIndex(small_idx)
-            assert announced[-1] == "Local Whisper"
-            assert tab.local_engine.engine_combo.currentText() == "faster-whisper"
-            assert tab.runtime_badge.text() == "faster-whisper"
-            assert not tab.local_engine.compute_combo.parentWidget().isHidden()
+                # Switching to a Whisper model inside the same unified picker works too.
+                small_idx = tab.local_engine.model_combo.findData("small")
+                assert small_idx >= 0
+                tab.local_engine.model_combo.setCurrentIndex(small_idx)
+                assert announced[-1] == "Local Whisper"
+                assert tab.local_engine.engine_combo.currentText() == "faster-whisper"
+                assert tab.runtime_badge.text() == "faster-whisper"
+                assert not tab.local_engine.compute_combo.parentWidget().isHidden()
 
-            # Source bar switches to Cloud API, then back to Local restoring last local backend.
-            tab.source_bar.buttons[1].click()
-            assert announced[-1] == "API"
-            assert tab.local_engine.isHidden()
-            assert not tab.api_server.isHidden()
-            assert tab.runtime_badge.isHidden()
+                # Source bar switches to Cloud API, then back to Local restoring last local backend.
+                tab.source_bar.buttons[1].click()
+                assert announced[-1] == "API"
+                assert tab.local_engine.isHidden()
+                assert not tab.api_server.isHidden()
+                assert tab.runtime_badge.isHidden()
 
-            tab.source_bar.buttons[0].click()
-            assert announced[-1] == "Local Whisper"
-            assert not tab.local_engine.isHidden()
-        finally:
-            tab.close()
+                tab.source_bar.buttons[0].click()
+                assert announced[-1] == "Local Whisper"
+                assert not tab.local_engine.isHidden()
+            finally:
+                tab.close()
 
     def test_multi_engine_model_deduplicates_and_unlocks_engine_selector_on_apple_silicon(self, qapp):
         from ui_qt.widgets.quick_record_tab import QuickRecordTab

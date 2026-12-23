@@ -21,6 +21,8 @@ from ui_qt.walkthrough_paste import WalkthroughPaste
 def paste_case(tmp_path, _session_qt_application, monkeypatch):
     from services.input import synthetic_keys
     monkeypatch.setattr(synthetic_keys, "modifiers_held", lambda: False)
+    # A Mac grants this per app, so a test run over SSH may not have it.
+    monkeypatch.setattr("services.input.hotkey_manager.is_accessibility_trusted", lambda: True)
     folder = tmp_path / "walkthrough with spaces"
     folder.mkdir()
     pdf = folder / "write-up.pdf"
