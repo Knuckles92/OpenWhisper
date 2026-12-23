@@ -16,6 +16,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 - **Help → About no longer crashes the app.** It opens again and shows your version, install type and record shortcut.
 - **Importing existing speech models no longer crashes.** This fixes **Import…** in Guided setup and **Add custom models…** on the Meeting Mode voice page.
 - **Open in reader no longer crashes from a History entry.** It opens the reading window, titled with the recording's file name or time.
+- **A paired computer now always says when its host switched engines.** It could say the host stopped answering instead, if it checked just as the connection was closing.
 
 ## [2.9.21] - 2026-12-22
 

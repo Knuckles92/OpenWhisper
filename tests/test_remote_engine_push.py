@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from services.remote_asr import protocol
 from services.remote_asr.client import RemoteConnection, RemoteEngineError, pair_with_host
 from services.remote_asr.engines import HostEngine, SpeechWorkerEngine, WhisperEngine
 from tests.fakes.remote import (  # noqa: F401
@@ -78,6 +79,27 @@ def test_an_idle_client_is_told_the_engine_changed(host, engine):
         assert connection.closed_for_engine_change
     finally:
         connection.close()
+
+
+def test_the_reason_is_known_while_the_socket_is_still_closing():
+    """The link check reads the reason as soon as the connection isn't alive,
+    which is before the TCP connection ends and ``close_code`` is set."""
+    from websockets.client import ClientProtocol
+    from websockets.frames import Close, Frame, Opcode
+    from websockets.protocol import State
+    from websockets.uri import parse_uri
+
+    websocket = ClientProtocol(parse_uri("wss://127.0.0.1:47821/"), state=State.OPEN)
+    connection = RemoteConnection("127.0.0.1", 47821, "token", "fingerprint")
+    connection._ws = SimpleNamespace(protocol=websocket)
+    assert connection.alive and not connection.closed_for_engine_change
+
+    reason = Close(protocol.CLOSE_ENGINE_CHANGED, "engine changed").serialize()
+    websocket.receive_data(Frame(Opcode.CLOSE, reason).serialize(mask=False))
+
+    assert websocket.state is State.CLOSING and websocket.close_code is None
+    assert not connection.alive
+    assert connection.closed_for_engine_change
 
 
 @pytest.mark.parametrize("phase", ["before_registration", "before_ready"])
