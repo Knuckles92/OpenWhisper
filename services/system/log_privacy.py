@@ -299,7 +299,7 @@ class LogPrivacy:
         if head is None:
             return
         message = text[head.end():]
-        about_devices = head["logger"].startswith(("services.audio", "meeting.capture"))
+        about_devices = head["logger"].startswith(("services.audio.", "meeting.capture."))
         for patterns, names in (
             (_COMPUTER_MESSAGES, self._computers),
             (_DEVICE_MESSAGES if about_devices else (), self._devices),

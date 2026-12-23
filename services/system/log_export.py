@@ -32,35 +32,36 @@ _ENTRY = re.compile(
     re.DOTALL,
 )
 
-#: Logger names to the part of the app they belong to, most specific first.
+#: Logger name prefixes to the part of the app they belong to, most specific
+#: first. Each ends in a dot so it can't match half a name.
 _AREAS = (
-    ("services.runtime.transcription", "Dictation"),
-    ("services.runtime.meeting", "Meetings"),
-    ("services.runtime.models", "Speech"),
-    ("services.runtime.remote", "Remote"),
-    ("services.speech", "Speech"),
-    ("services.local_asr", "Speech"),
-    ("transcriber", "Speech"),
-    ("services.audio", "Recorder"),
-    ("services.storage", "Storage"),
-    ("services.remote_asr", "Remote"),
-    ("services.remote_history", "Remote"),
-    ("services.remote_records", "Remote"),
-    ("services.update", "Updates"),
-    ("services.ai", "AI"),
-    ("services.cleanup", "Cleanup"),
-    ("services.input", "Shortcuts"),
-    ("services.actions", "Actions"),
-    ("services.automation", "Automation"),
-    ("services.agent_api", "Agents"),
-    ("services.agent_mcp", "Agents"),
-    ("services.plugins", "Plugins"),
-    ("services.walkthrough", "Walkthrough"),
-    ("services", "App"),
-    ("meeting", "Meetings"),
-    ("ui_qt", "Window"),
-    ("root", "App"),
-    ("__main__", "App"),
+    ("services.runtime.transcription.", "Dictation"),
+    ("services.runtime.meeting.", "Meetings"),
+    ("services.runtime.models.", "Speech"),
+    ("services.runtime.remote.", "Remote"),
+    ("services.speech.", "Speech"),
+    ("services.local_asr.", "Speech"),
+    ("transcriber.", "Speech"),
+    ("services.audio.", "Recorder"),
+    ("services.storage.", "Storage"),
+    ("services.remote_asr.", "Remote"),
+    ("services.remote_history.", "Remote"),
+    ("services.remote_records.", "Remote"),
+    ("services.update.", "Updates"),
+    ("services.ai.", "AI"),
+    ("services.cleanup.", "Cleanup"),
+    ("services.input.", "Shortcuts"),
+    ("services.actions.", "Actions"),
+    ("services.automation.", "Automation"),
+    ("services.agent_api.", "Agents"),
+    ("services.agent_mcp.", "Agents"),
+    ("services.plugins.", "Plugins"),
+    ("services.walkthrough.", "Walkthrough"),
+    ("services.", "App"),
+    ("meeting.", "Meetings"),
+    ("ui_qt.", "Window"),
+    ("root.", "App"),
+    ("__main__.", "App"),
 )
 
 
@@ -259,7 +260,7 @@ def _iter_records(
 def area_name(logger_name: str) -> str:
     """The part of the app a logger belongs to; a library keeps its own name."""
     for prefix, area in _AREAS:
-        if logger_name == prefix or logger_name.startswith(prefix + "."):
+        if f"{logger_name}.".startswith(prefix):
             return area
     return logger_name.partition(".")[0]
 
