@@ -1,34 +1,21 @@
-"""Non-modal log viewer and dated log exporter accessible from Help."""
+"""Browse OpenWhisper's logs by day and export a checked copy, from the Help menu."""
 from __future__ import annotations
 
 import logging
-import re
-from datetime import date, timedelta
+from collections.abc import Collection
+from datetime import date
 from pathlib import Path
-from typing import Final
 
 from PyQt6 import sip
-from PyQt6.QtCore import QDate, QEvent, Qt, QTimer
-from PyQt6.QtGui import (
-    QFont,
-    QFontDatabase,
-    QKeySequence,
-    QShortcut,
-    QSyntaxHighlighter,
-    QTextCharFormat,
-    QTextCursor,
-)
+from PyQt6.QtCore import QEvent, Qt, QTimer
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
-    QApplication,
-    QButtonGroup,
-    QCheckBox,
     QDialog,
-    QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QStackedWidget,
@@ -38,83 +25,48 @@ from PyQt6.QtWidgets import (
 
 from config import config
 from services.system.log_export import (
+    CRASH_LOG_HEADING,
     DEFAULT_VIEW_MAX_BYTES,
     LEVEL_ALL,
     LEVEL_ERRORS,
     LEVEL_WARNINGS,
+    LEVEL_WARNINGS_ONLY,
     LogDaySummary,
     LogReadResult,
+    crash_log_path,
+    crash_report_count,
     default_export_filename,
-    export_logs,
     flush_logging_handlers,
     has_crash_log,
     log_day_summaries,
+    matching_text,
+    parse_entries,
     read_crash_log,
     read_logs,
 )
-from ui_qt.utils.error_messages import friendly_error_message
+from services.system.log_privacy import known_names
+from ui_qt.dialogs.log_share_dialog import LogShareDialog
 from ui_qt.utils.file_reveal import open_folder_in_file_manager, reveal_in_file_manager
-from ui_qt.utils.palette import token_color
-from ui_qt.widgets.no_wheel import NoWheelComboBox, NoWheelDateEdit
+from ui_qt.utils.font_scale import current_ui_font_scale
+from ui_qt.widgets.log_days_rail import LogDaysRail, day_name
+from ui_qt.widgets.log_entries_view import LogEntriesView
+from ui_qt.widgets.log_export_menu import ExportScope, LogExportMenu
 
 logger = logging.getLogger(__name__)
 
-PRESET_TODAY: Final[str] = "today"
-PRESET_YESTERDAY: Final[str] = "yesterday"
-PRESET_LAST_7: Final[str] = "last_7"
-PRESET_ALL: Final[str] = "all"
-PRESET_CUSTOM: Final[str] = "custom"
+SCOPE_SHOWN = "shown"
+SCOPE_DAYS = "days"
+SCOPE_PROBLEMS = "problems"
+SCOPE_EVERYTHING = "everything"
+SCOPE_CRASH = "crash"
 
-SOURCE_APP: Final[str] = "app"
-SOURCE_CRASH: Final[str] = "crash"
+_PAGE_ENTRIES, _PAGE_CRASH, _PAGE_EMPTY = range(3)
 
-#: Generous clipboard copy limit (4 MiB) so day copies stay complete and responsive.
-_MAX_COPY_BYTES: Final[int] = 4 * 1024 * 1024
-
-_TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}")
-_ERROR_LINE_RE = re.compile(
-    r"(?: - (?:ERROR|CRITICAL) - |^Traceback \(most recent call last\):)"
-)
-_WARNING_LINE_RE = re.compile(r" - (?:WARNING|WARN) - ")
-
-
-def _to_qdate(value: date) -> QDate:
-    return QDate(value.year, value.month, value.day)
-
-
-def _from_qdate(value: QDate) -> date:
-    return date(value.year(), value.month(), value.day())
-
-
-def _format_day_label(day: date, today: date) -> str:
-    if day == today:
-        return f"Today ({day.isoformat()})"
-    if day == today - timedelta(days=1):
-        return f"Yesterday ({day.isoformat()})"
-    return day.isoformat()
-
-
-def _format_day_combo_item(summary: LogDaySummary, today: date) -> str:
-    parts = [f"{summary.line_count:,} lines"]
-    if summary.error_count:
-        noun = "error" if summary.error_count == 1 else "errors"
-        parts.append(f"{summary.error_count:,} {noun}")
-    elif summary.warning_count:
-        noun = "warning" if summary.warning_count == 1 else "warnings"
-        parts.append(f"{summary.warning_count:,} {noun}")
-    return f"{_format_day_label(summary.day, today)} · {', '.join(parts)}"
-
-
-def _format_retained_span(summaries: list[LogDaySummary]) -> str:
-    if not summaries:
-        return "No retained application logs found yet"
-    first = summaries[0].day
-    last = summaries[-1].day
-    total_days = len(summaries)
-    day_noun = "day" if total_days == 1 else "days"
-    if first == last:
-        return f"Retained logs: {first.isoformat()} (1 day)"
-    return f"Retained logs: {first.isoformat()} to {last.isoformat()} ({total_days} {day_noun})"
+#: Below this window width, at 100% text size, the level filters go under the
+#: search box and the rail gives up some of its room.
+_NARROW = 860
+_RAIL_WIDTH = 232
+_NARROW_RAIL_WIDTH = 196
 
 
 def _default_export_dir() -> Path:
@@ -124,43 +76,8 @@ def _default_export_dir() -> Path:
     return Path.cwd()
 
 
-class _LogHighlighter(QSyntaxHighlighter):
-    """Subtle theme-aware syntax highlighting for timestamped application logs."""
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self._timestamp_fmt = QTextCharFormat()
-        self._warning_fmt = QTextCharFormat()
-        self._error_fmt = QTextCharFormat()
-        self.refresh_palette()
-
-    def refresh_palette(self) -> None:
-        self._timestamp_fmt = QTextCharFormat()
-        self._timestamp_fmt.setForeground(token_color("text-secondary"))
-
-        self._warning_fmt = QTextCharFormat()
-        self._warning_fmt.setForeground(token_color("warning-text"))
-
-        self._error_fmt = QTextCharFormat()
-        self._error_fmt.setForeground(token_color("danger-text"))
-        self._error_fmt.setFontWeight(QFont.Weight.DemiBold)
-
-    def highlightBlock(self, text: str | None) -> None:
-        if not text:
-            return
-        if _ERROR_LINE_RE.search(text):
-            self.setFormat(0, len(text), self._error_fmt)
-            return
-        if _WARNING_LINE_RE.search(text):
-            self.setFormat(0, len(text), self._warning_fmt)
-            return
-        ts = _TIMESTAMP_RE.match(text)
-        if ts is not None:
-            self.setFormat(ts.start(), ts.end() - ts.start(), self._timestamp_fmt)
-
-
 class LogsDialog(QDialog):
-    """Browse, filter, copy, and export OpenWhisper application and crash logs."""
+    """Browse, search, copy, and export OpenWhisper application and crash logs."""
 
     def __init__(
         self,
@@ -176,19 +93,16 @@ class LogsDialog(QDialog):
         self._today_provider = today_provider
         self._summaries: list[LogDaySummary] = []
         self._current_result = LogReadResult("", 0, 0, 0, 0, False, 0)
-        self._preset = PRESET_TODAY
-        self._source = SOURCE_APP
-        self._syncing_dates = False
         self._last_exported_path: Path | None = None
-        self._preset_initialized = False
+        self.share_dialog: LogShareDialog | None = None
 
         self.setObjectName("logsDialog")
         self.setWindowTitle("Application Logs")
         self.setModal(False)
         self.setWindowFlag(Qt.WindowType.MSWindowsFixedSizeDialogHint, False)
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
-        self.setMinimumSize(640, 460)
-        self.resize(940, 680)
+        self.setMinimumSize(600, 420)
+        self.resize(1040, 680)
 
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
@@ -197,12 +111,12 @@ class LogsDialog(QDialog):
 
         self._status_reset_timer = QTimer(self)
         self._status_reset_timer.setSingleShot(True)
-        self._status_reset_timer.setInterval(4000)
+        self._status_reset_timer.setInterval(6000)
         self._status_reset_timer.timeout.connect(self._restore_summary_status)
 
         self._setup_ui()
         self._setup_shortcuts()
-        self.reload(pick_initial_preset=True)
+        self.reload()
 
     @property
     def log_file(self) -> Path:
@@ -214,189 +128,83 @@ class LogsDialog(QDialog):
         return self._today_provider()
 
     def _setup_ui(self) -> None:
-        outer = QVBoxLayout(self)
+        outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
-        outer.addWidget(self._build_header())
-        outer.addWidget(self._build_controls_bar())
-        outer.addWidget(self._build_banner_area())
-        outer.addWidget(self._build_viewer_stack(), stretch=1)
-        outer.addWidget(self._build_footer())
-
-    def _build_header(self) -> QFrame:
-        header = QFrame(self)
-        header.setObjectName("logsHeader")
-        row = QHBoxLayout(header)
-        row.setContentsMargins(20, 14, 20, 12)
-        row.setSpacing(12)
-
-        title_col = QVBoxLayout()
-        title_col.setContentsMargins(0, 0, 0, 0)
-        title_col.setSpacing(2)
-
-        title = QLabel("Application Logs")
-        title.setObjectName("logsTitle")
-        title_col.addWidget(title)
-
-        self.retained_label = QLabel("")
-        self.retained_label.setObjectName("logsSubtitle")
-        title_col.addWidget(self.retained_label)
-        row.addLayout(title_col, stretch=1)
-
-        self.source_switch = self._build_source_switch()
-        row.addWidget(self.source_switch)
-
-        self.refresh_btn = self._tool_button("Refresh", "Reload logs from disk (F5)")
-        self.refresh_btn.clicked.connect(lambda: self.reload(pick_initial_preset=False))
-        row.addWidget(self.refresh_btn)
-
-        self.open_folder_btn = self._tool_button(
-            "Open Folder", "Open the folder containing OpenWhisper's log files"
+        self.rail = LogDaysRail(self)
+        self.rail.changed.connect(self._on_rail_changed)
+        rail_tools = QHBoxLayout()
+        rail_tools.setSpacing(6)
+        self.open_folder_btn = self._button(
+            "Open folder", "logsRailBtn", "Open the folder containing OpenWhisper's log files"
         )
         self.open_folder_btn.clicked.connect(self.open_logs_folder)
-        row.addWidget(self.open_folder_btn)
-        return header
+        self.refresh_btn = self._button("Refresh", "logsRailBtn", "Read the logs again (F5)")
+        self.refresh_btn.clicked.connect(lambda: self.reload())
+        rail_tools.addWidget(self.open_folder_btn)
+        rail_tools.addWidget(self.refresh_btn)
+        rail_tools.addStretch(1)
+        self.rail.layout().addLayout(rail_tools)
+        outer.addWidget(self.rail)
 
-    def _build_source_switch(self) -> QFrame:
-        frame = QFrame(self)
-        frame.setObjectName("logsSegmented")
-        layout = QHBoxLayout(frame)
-        layout.setContentsMargins(2, 2, 2, 2)
-        layout.setSpacing(2)
+        main = QWidget()
+        main.setObjectName("logsMain")
+        column = QVBoxLayout(main)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        column.addWidget(self._build_tools())
+        column.addWidget(self._build_banner())
+        column.addWidget(self._build_viewer(), stretch=1)
+        column.addWidget(self._build_footer())
+        outer.addWidget(main, stretch=1)
 
-        self._source_group = QButtonGroup(self)
-        self.app_log_btn = self._segment_button("App log", SOURCE_APP, self._source_group)
-        self.crash_log_btn = self._segment_button(
-            "Crash log", SOURCE_CRASH, self._source_group
-        )
-        self.app_log_btn.setChecked(True)
-        layout.addWidget(self.app_log_btn)
-        layout.addWidget(self.crash_log_btn)
-        self._source_group.buttonClicked.connect(self._on_source_clicked)
-        frame.hide()
-        return frame
+        self.export_menu = LogExportMenu(self)
+        self.export_menu.accepted.connect(self.start_export)
+        self._fit_tools()
 
-    def _build_controls_bar(self) -> QFrame:
-        bar = QFrame(self)
-        bar.setObjectName("logsControlsBar")
-        col = QVBoxLayout(bar)
-        col.setContentsMargins(20, 10, 20, 10)
-        col.setSpacing(8)
-
-        # Row 1: Date presets + custom range
-        date_row = QHBoxLayout()
-        date_row.setContentsMargins(0, 0, 0, 0)
-        date_row.setSpacing(10)
-
-        date_label = QLabel("Dates")
-        date_label.setObjectName("logsControlLabel")
-        date_row.addWidget(date_label)
-
-        preset_frame = QFrame(bar)
-        preset_frame.setObjectName("logsSegmented")
-        preset_layout = QHBoxLayout(preset_frame)
-        preset_layout.setContentsMargins(2, 2, 2, 2)
-        preset_layout.setSpacing(2)
-
-        self._preset_group = QButtonGroup(self)
-        self._preset_buttons: dict[str, QPushButton] = {}
-        for key, text in (
-            (PRESET_TODAY, "Today"),
-            (PRESET_YESTERDAY, "Yesterday"),
-            (PRESET_LAST_7, "Last 7 days"),
-            (PRESET_ALL, "All"),
-            (PRESET_CUSTOM, "Custom"),
-        ):
-            btn = self._segment_button(text, key, self._preset_group)
-            self._preset_buttons[key] = btn
-            preset_layout.addWidget(btn)
-        self._preset_buttons[PRESET_TODAY].setChecked(True)
-        self._preset_group.buttonClicked.connect(self._on_preset_clicked)
-        self.preset_frame = preset_frame
-        date_row.addWidget(preset_frame)
-        date_row.addStretch()
-        col.addLayout(date_row)
-
-        self.custom_range_widget = self._build_custom_range_controls()
-        col.addWidget(self.custom_range_widget)
-
-        # Row 2: Search, level filter, wrap toggle
-        filter_row = QHBoxLayout()
-        filter_row.setContentsMargins(0, 0, 0, 0)
-        filter_row.setSpacing(10)
+    def _build_tools(self) -> QFrame:
+        bar = QFrame()
+        bar.setObjectName("logsTools")
+        self._tools_grid = QGridLayout(bar)
+        self._tools_grid.setContentsMargins(20, 12, 20, 12)
+        self._tools_grid.setSpacing(8)
+        self._tools_grid.setColumnStretch(0, 1)
+        self._narrow: bool | None = None
 
         self.search_input = QLineEdit()
         self.search_input.setObjectName("logsSearchInput")
-        find_key = QKeySequence(QKeySequence.StandardKey.Find).toString(
-            QKeySequence.SequenceFormat.NativeText
-        ) or "Ctrl+F"
-        self.search_input.setPlaceholderText(f"Filter logs ({find_key})…")
+        self.search_input.setMinimumHeight(34)
         self.search_input.setClearButtonEnabled(True)
-        self.search_input.textChanged.connect(self._on_search_changed)
-        filter_row.addWidget(self.search_input, stretch=1)
+        self.search_input.setAccessibleName("Search these logs")
+        self.search_input.textChanged.connect(lambda _text: self._search_timer.start())
 
-        self.level_combo = NoWheelComboBox()
-        self.level_combo.setObjectName("logsLevelCombo")
-        self.level_combo.addItem("All levels", LEVEL_ALL)
-        self.level_combo.addItem("Warnings & Errors", LEVEL_WARNINGS)
-        self.level_combo.addItem("Errors only", LEVEL_ERRORS)
-        self.level_combo.currentIndexChanged.connect(self._refresh_view)
-        filter_row.addWidget(self.level_combo)
-
-        self.wrap_check = QCheckBox("Wrap lines")
-        self.wrap_check.setObjectName("logsCheckBox")
-        self.wrap_check.setChecked(True)
-        self.wrap_check.toggled.connect(self._on_wrap_toggled)
-        filter_row.addWidget(self.wrap_check)
-        col.addLayout(filter_row)
+        self._chips = QWidget()
+        self._chips.setObjectName("logsMain")
+        buttons = QHBoxLayout(self._chips)
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.setSpacing(8)
+        self.all_chip = self._chip("All")
+        self.warnings_chip = self._chip("Warnings")
+        self.errors_chip = self._chip("Errors")
+        self.all_chip.setChecked(True)
+        self.all_chip.clicked.connect(self._on_all_chip)
+        # Warnings and errors turn on one by one, so both can show together.
+        self.warnings_chip.clicked.connect(self._on_level_chip)
+        self.errors_chip.clicked.connect(self._on_level_chip)
+        for chip in (self.all_chip, self.warnings_chip, self.errors_chip):
+            buttons.addWidget(chip)
+        buttons.addStretch(1)
+        self.export_btn = self._button("Export…", "logsExportBtn", "Choose what to export (Ctrl+S)")
+        self.export_btn.setMinimumHeight(34)
+        self.export_btn.clicked.connect(lambda: self.toggle_export_menu())
         return bar
 
-    def _build_custom_range_controls(self) -> QWidget:
-        widget = QWidget(self)
-        widget.setObjectName("logsTransparentPane")
-        row = QHBoxLayout(widget)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
-
-        from_lbl = QLabel("From")
-        from_lbl.setObjectName("logsControlLabel")
-        self.from_date = NoWheelDateEdit()
-        self.from_date.setDisplayFormat("yyyy-MM-dd")
-        self.from_date.setMinimumWidth(134)
-        self.from_date.setDate(_to_qdate(self._today()))
-        self.from_date.dateChanged.connect(self._on_from_date_changed)
-
-        to_lbl = QLabel("to")
-        to_lbl.setObjectName("logsControlLabel")
-        self.to_date = NoWheelDateEdit()
-        self.to_date.setDisplayFormat("yyyy-MM-dd")
-        self.to_date.setMinimumWidth(134)
-        self.to_date.setDate(_to_qdate(self._today()))
-        self.to_date.dateChanged.connect(self._on_to_date_changed)
-
-        self.available_day_combo = NoWheelComboBox()
-        self.available_day_combo.setObjectName("logsDayCombo")
-        self.available_day_combo.setMinimumWidth(220)
-        self.available_day_combo.setToolTip("Jump to a specific retained log day")
-        self.available_day_combo.activated.connect(self._on_available_day_picked)
-
-        row.addWidget(from_lbl)
-        row.addWidget(self.from_date)
-        row.addWidget(to_lbl)
-        row.addWidget(self.to_date)
-        row.addSpacing(8)
-        row.addWidget(self.available_day_combo)
-        row.addStretch()
-        widget.setVisible(False)
-        return widget
-
-    def _build_banner_area(self) -> QFrame:
-        self.notice_banner = QFrame(self)
+    def _build_banner(self) -> QFrame:
+        self.notice_banner = QFrame()
         self.notice_banner.setObjectName("logsNoticeBanner")
         row = QHBoxLayout(self.notice_banner)
         row.setContentsMargins(20, 7, 20, 7)
-        row.setSpacing(8)
         self.notice_label = QLabel("")
         self.notice_label.setObjectName("logsNoticeText")
         self.notice_label.setWordWrap(True)
@@ -404,547 +212,432 @@ class LogsDialog(QDialog):
         self.notice_banner.hide()
         return self.notice_banner
 
-    def _build_viewer_stack(self) -> QStackedWidget:
-        self.viewer_stack = QStackedWidget(self)
+    def _build_viewer(self) -> QStackedWidget:
+        self.viewer_stack = QStackedWidget()
         self.viewer_stack.setObjectName("logsViewerStack")
 
-        self.log_view = QPlainTextEdit()
-        self.log_view.setObjectName("logsTextView")
-        self.log_view.setReadOnly(True)
-        self.log_view.setFrameShape(QFrame.Shape.NoFrame)
-        fixed_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-        fixed_font.setPointSize(max(9, fixed_font.pointSize()))
-        self.log_view.setFont(fixed_font)
-        self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
-        self._highlighter = _LogHighlighter(self.log_view.document())
-        self.viewer_stack.addWidget(self.log_view)
+        self.entries_view = LogEntriesView()
+        self.viewer_stack.addWidget(self.entries_view)
 
-        empty_page = QWidget(self)
+        self.crash_view = QPlainTextEdit()
+        self.crash_view.setObjectName("logsTextView")
+        self.crash_view.setAccessibleName("Crash log")
+        self.crash_view.setReadOnly(True)
+        self.crash_view.setFrameShape(QFrame.Shape.NoFrame)
+        self.viewer_stack.addWidget(self.crash_view)
+
+        empty_page = QWidget()
         empty_page.setObjectName("logsEmptyState")
         empty_col = QVBoxLayout(empty_page)
         empty_col.setContentsMargins(32, 32, 32, 32)
         empty_col.setSpacing(10)
         empty_col.addStretch()
-
-        self.empty_title = QLabel("No matching log entries")
+        self.empty_title = QLabel("")
         self.empty_title.setObjectName("logsEmptyTitle")
-        self.empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_col.addWidget(self.empty_title)
-
         self.empty_detail = QLabel("")
         self.empty_detail.setObjectName("logsEmptyDetail")
-        self.empty_detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_detail.setWordWrap(True)
-        empty_col.addWidget(self.empty_detail)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        self.empty_action_btn = self._tool_button("Show all retained logs", "")
-        self.empty_action_btn.clicked.connect(self._on_empty_action_clicked)
-        btn_row.addWidget(self.empty_action_btn)
-        btn_row.addStretch()
-        empty_col.addLayout(btn_row)
+        for label in (self.empty_title, self.empty_detail):
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setWordWrap(True)
+            empty_col.addWidget(label)
+        self.empty_action_btn = self._button("Clear search and filters", "logsToolBtn")
+        self.empty_action_btn.clicked.connect(self.clear_filters)
+        empty_col.addWidget(self.empty_action_btn, alignment=Qt.AlignmentFlag.AlignHCenter)
         empty_col.addStretch()
         self.viewer_stack.addWidget(empty_page)
         return self.viewer_stack
 
     def _build_footer(self) -> QFrame:
-        footer = QFrame(self)
+        footer = QFrame()
         footer.setObjectName("logsFooter")
         row = QHBoxLayout(footer)
-        row.setContentsMargins(20, 12, 20, 14)
+        row.setContentsMargins(20, 6, 20, 6)
         row.setSpacing(10)
-
         self.status_label = QLabel("")
         self.status_label.setObjectName("logsStatusLabel")
+        self.status_label.setWordWrap(True)
         row.addWidget(self.status_label, stretch=1)
-
-        self.show_exported_btn = self._tool_button(
-            "Show file", "Reveal the exported log file in your file manager"
+        self.show_exported_btn = self._button(
+            "Show file", "logsRailBtn", "Show the exported file in your file manager"
         )
         self.show_exported_btn.clicked.connect(self._reveal_last_export)
         self.show_exported_btn.hide()
         row.addWidget(self.show_exported_btn)
-
-        self.include_crash_check = QCheckBox("Include crash log")
-        self.include_crash_check.setObjectName("logsCheckBox")
-        self.include_crash_check.setChecked(True)
-        self.include_crash_check.setToolTip(
-            "Append openwhisper.crash.log when exporting"
-        )
-        self.include_crash_check.toggled.connect(self._update_action_buttons)
-        self.include_crash_check.hide()
-        row.addWidget(self.include_crash_check)
-
-        self.copy_btn = QPushButton("Copy Logs")
-        self.copy_btn.setObjectName("logsSecondaryBtn")
-        self.copy_btn.setMinimumHeight(34)
-        self.copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.copy_btn.clicked.connect(self.copy_logs)
-        row.addWidget(self.copy_btn)
-
-        self.export_btn = QPushButton("Export Logs…")
-        self.export_btn.setObjectName("logsExportBtn")
-        self.export_btn.setMinimumHeight(34)
-        self.export_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        # clicked(bool) would pass the checked state as the destination path.
-        self.export_btn.clicked.connect(lambda: self.export_logs_to_file())
-        row.addWidget(self.export_btn)
         return footer
 
     @staticmethod
-    def _tool_button(text: str, tooltip: str) -> QPushButton:
-        btn = QPushButton(text)
-        btn.setObjectName("logsToolBtn")
-        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    def _button(text: str, name: str, tooltip: str = "") -> QPushButton:
+        button = QPushButton(text)
+        button.setObjectName(name)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        # Enter in the search box must not press the window's first button.
+        button.setAutoDefault(False)
         if tooltip:
-            btn.setToolTip(tooltip)
-        return btn
+            button.setToolTip(tooltip)
+        return button
 
-    @staticmethod
-    def _segment_button(text: str, value: str, group: QButtonGroup) -> QPushButton:
-        btn = QPushButton(text)
-        btn.setObjectName("logsSegmentBtn")
-        btn.setCheckable(True)
-        btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.setProperty("segmentValue", value)
-        group.addButton(btn)
-        return btn
+    def _chip(self, text: str) -> QPushButton:
+        chip = self._button(text, "logsChip")
+        chip.setCheckable(True)
+        chip.setMinimumHeight(34)
+        return chip
 
     def _setup_shortcuts(self) -> None:
-        find_shortcut = QShortcut(QKeySequence.StandardKey.Find, self)
-        find_shortcut.activated.connect(self._focus_search)
-
-        refresh_f5 = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
-        refresh_f5.activated.connect(lambda: self.reload(pick_initial_preset=False))
-
-        refresh_ctrl_r = QShortcut(QKeySequence("Ctrl+R"), self)
-        refresh_ctrl_r.activated.connect(lambda: self.reload(pick_initial_preset=False))
-
-        save_shortcut = QShortcut(QKeySequence.StandardKey.Save, self)
-        save_shortcut.activated.connect(self.export_logs_to_file)
+        for keys, action in (
+            (QKeySequence.StandardKey.Find, self._focus_search),
+            (QKeySequence(Qt.Key.Key_F5), self.reload),
+            (QKeySequence("Ctrl+R"), self.reload),
+            (QKeySequence.StandardKey.Save, self.open_export_menu),
+        ):
+            shortcut = QShortcut(keys, self)
+            shortcut.activated.connect(lambda act=action: act())
 
     def _focus_search(self) -> None:
-        if self._source == SOURCE_APP:
+        if self.search_input.isEnabled():
             self.search_input.setFocus()
             self.search_input.selectAll()
 
     def keyPressEvent(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape:
-            if self.search_input.hasFocus() and self.search_input.text():
+            if self.export_menu.isVisible():
+                self.export_menu.hide()
+                self.export_btn.setFocus()
+            elif self.search_input.hasFocus() and self.search_input.text():
                 self.search_input.clear()
-                event.accept()
-                return
-            self.close()
+            else:
+                self.close()
             event.accept()
             return
         super().keyPressEvent(event)
 
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._fit_tools()
+        if self.export_menu.isVisible():
+            self.export_menu.place()
+
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
-        if event.type() in (
-            QEvent.Type.PaletteChange,
+        if hasattr(self, "export_menu") and event.type() in (
+            QEvent.Type.FontChange,
             QEvent.Type.StyleChange,
         ):
-            if hasattr(self, "_highlighter"):
-                self._highlighter.refresh_palette()
-                self._highlighter.rehighlight()
+            self._fit_tools()
 
-    def focus_export_controls(self) -> None:
-        """Highlight the date range and Export button when opened from Help -> Export Logs."""
-        self.export_btn.setDefault(True)
-        self.export_btn.setFocus()
+    def _fit_tools(self) -> None:
+        scale = current_ui_font_scale()
+        narrow = self.width() < _NARROW * scale
+        self.rail.setFixedWidth(round((_NARROW_RAIL_WIDTH if narrow else _RAIL_WIDTH) * scale))
+        if narrow == self._narrow:
+            return
+        self._narrow = narrow
+        grid = self._tools_grid
+        for widget in (self.search_input, self._chips, self.export_btn):
+            grid.removeWidget(widget)
+        grid.addWidget(self.search_input, 0, 0)
+        if narrow:
+            grid.addWidget(self.export_btn, 0, 1)
+            grid.addWidget(self._chips, 1, 0, 1, 2)
+        else:
+            grid.addWidget(self._chips, 0, 1)
+            grid.addWidget(self.export_btn, 0, 2)
 
-    def reload(self, *, pick_initial_preset: bool = False) -> None:
-        """Flush live handlers, re-scan retained dates/crash logs, and refresh the view."""
+    # What is picked
+
+    @property
+    def crash_shown(self) -> bool:
+        return self.rail.crash_shown
+
+    def selected_days(self) -> set[date] | None:
+        """The days on screen, or None for everything kept."""
+        return self.rail.selected_days()
+
+    def select_days(self, days: Collection[date] | None) -> None:
+        """Show ``days``, or everything kept with None."""
+        self.rail.select_days(None if days is None else list(days))
+
+    def level_filter(self) -> str:
+        warnings, errors = self.warnings_chip.isChecked(), self.errors_chip.isChecked()
+        if warnings and errors:
+            return LEVEL_WARNINGS
+        if warnings:
+            return LEVEL_WARNINGS_ONLY
+        return LEVEL_ERRORS if errors else LEVEL_ALL
+
+    def set_levels(self, *, warnings: bool = False, errors: bool = False) -> None:
+        self.warnings_chip.setChecked(warnings)
+        self.errors_chip.setChecked(errors)
+        self.all_chip.setChecked(not (warnings or errors))
+        self._refresh_view()
+
+    def clear_filters(self) -> None:
+        self.search_input.clear()
+        self.set_levels()
+
+    def _filtered(self) -> bool:
+        return self.level_filter() != LEVEL_ALL or bool(self.search_input.text().strip())
+
+    def _shown_summaries(self) -> list[LogDaySummary]:
+        days = self.selected_days()
+        return [s for s in self._summaries if days is None or s.day in days]
+
+    def _days_title(self) -> str:
+        days = self.selected_days()
+        if days is None:
+            return "All days"
+        if len(days) == 1:
+            return day_name(next(iter(days)), self._today())
+        return f"{len(days)} days"
+
+    def _on_all_chip(self) -> None:
+        self.set_levels()
+
+    def _on_level_chip(self) -> None:
+        self.set_levels(
+            warnings=self.warnings_chip.isChecked(), errors=self.errors_chip.isChecked()
+        )
+
+    def _on_rail_changed(self) -> None:
+        self.export_menu.hide()
+        self._refresh_view()
+
+    # Reading
+
+    def reload(self) -> None:
+        """Flush live handlers, re-read which days are kept, and refresh the view."""
         flush_logging_handlers()
         self._summaries = log_day_summaries(self.log_file)
-        self.retained_label.setText(_format_retained_span(self._summaries))
-
-        crash_available = has_crash_log(self.log_file)
-        self.source_switch.setVisible(crash_available)
-        if not crash_available and self._source == SOURCE_CRASH:
-            self._source = SOURCE_APP
-            self.app_log_btn.setChecked(True)
-        self._sync_crash_checkbox_visibility(crash_available)
-        self._populate_available_days()
-
-        if pick_initial_preset or not self._preset_initialized:
-            self._select_initial_preset()
-            self._preset_initialized = True
-        self._refresh_view()
-
-    def _sync_crash_checkbox_visibility(self, crash_available: bool) -> None:
-        self.include_crash_check.setVisible(
-            crash_available and self._source == SOURCE_APP
+        self.rail.set_crash_reports(
+            has_crash_log(self.log_file), crash_report_count(self.log_file)
         )
-
-    def _populate_available_days(self) -> None:
-        today = self._today()
-        self.available_day_combo.blockSignals(True)
-        try:
-            self.available_day_combo.clear()
-            self.available_day_combo.addItem("Pick a day…", None)
-            for summary in reversed(self._summaries):
-                self.available_day_combo.addItem(
-                    _format_day_combo_item(summary, today), summary.day
-                )
-            self.available_day_combo.setVisible(bool(self._summaries))
-        finally:
-            self.available_day_combo.blockSignals(False)
-
-    def _select_initial_preset(self) -> None:
-        today = self._today()
-        yesterday = today - timedelta(days=1)
-        available = {s.day for s in self._summaries}
-        if today in available:
-            chosen = PRESET_TODAY
-        elif yesterday in available:
-            chosen = PRESET_YESTERDAY
-        elif available:
-            chosen = PRESET_ALL
-        else:
-            chosen = PRESET_TODAY
-        self.set_preset(chosen, refresh=False)
-
-    def set_preset(self, preset: str, *, refresh: bool = True) -> None:
-        """Select a date preset and keep the custom From/To pickers aligned."""
-        self._preset = preset
-        btn = self._preset_buttons.get(preset)
-        if btn is not None:
-            btn.setChecked(True)
-        self.custom_range_widget.setVisible(preset == PRESET_CUSTOM)
-
-        start, end = self._preset_dates(preset)
-        if start is not None and end is not None:
-            self._set_custom_dates(start, end)
-        elif self._summaries:
-            self._set_custom_dates(self._summaries[0].day, self._summaries[-1].day)
-
-        if refresh:
-            self._refresh_view()
-
-    def _set_custom_dates(self, start: date, end: date) -> None:
-        self._syncing_dates = True
-        try:
-            self.from_date.setDate(_to_qdate(start))
-            self.to_date.setDate(_to_qdate(end))
-        finally:
-            self._syncing_dates = False
-
-    def _preset_dates(self, preset: str) -> tuple[date | None, date | None]:
-        today = self._today()
-        if preset == PRESET_TODAY:
-            return today, today
-        if preset == PRESET_YESTERDAY:
-            y = today - timedelta(days=1)
-            return y, y
-        if preset == PRESET_LAST_7:
-            return today - timedelta(days=6), today
-        if preset == PRESET_ALL:
-            return None, None
-        start = _from_qdate(self.from_date.date())
-        end = _from_qdate(self.to_date.date())
-        if start > end:
-            start, end = end, start
-        return start, end
-
-    def selected_date_range(self) -> tuple[date | None, date | None]:
-        """Return the active ``(start, end)`` local date filter (None means unbounded)."""
-        return self._preset_dates(self._preset)
-
-    def selected_level_filter(self) -> str:
-        data = self.level_combo.currentData()
-        return str(data) if data else LEVEL_ALL
-
-    def _on_source_clicked(self, button: QPushButton) -> None:
-        value = str(button.property("segmentValue") or SOURCE_APP)
-        if value == self._source:
-            return
-        self._source = value
-        is_app = value == SOURCE_APP
-        self.preset_frame.setEnabled(is_app)
-        self.custom_range_widget.setEnabled(is_app)
-        self.search_input.setEnabled(is_app)
-        self.level_combo.setEnabled(is_app)
-        self._sync_crash_checkbox_visibility(has_crash_log(self.log_file))
+        self.rail.set_days(self._summaries, self._today())
         self._refresh_view()
-
-    def _on_preset_clicked(self, button: QPushButton) -> None:
-        preset = str(button.property("segmentValue") or PRESET_TODAY)
-        self.set_preset(preset, refresh=True)
-
-    def _on_from_date_changed(self, qdate: QDate) -> None:
-        if self._syncing_dates:
-            return
-        if qdate > self.to_date.date():
-            self._syncing_dates = True
-            try:
-                self.to_date.setDate(qdate)
-            finally:
-                self._syncing_dates = False
-        if self._preset == PRESET_CUSTOM:
-            self._refresh_view()
-
-    def _on_to_date_changed(self, qdate: QDate) -> None:
-        if self._syncing_dates:
-            return
-        if qdate < self.from_date.date():
-            self._syncing_dates = True
-            try:
-                self.from_date.setDate(qdate)
-            finally:
-                self._syncing_dates = False
-        if self._preset == PRESET_CUSTOM:
-            self._refresh_view()
-
-    def _on_available_day_picked(self, index: int) -> None:
-        picked = self.available_day_combo.itemData(index)
-        if not isinstance(picked, date):
-            return
-        self._set_custom_dates(picked, picked)
-        self.available_day_combo.blockSignals(True)
-        try:
-            self.available_day_combo.setCurrentIndex(0)
-        finally:
-            self.available_day_combo.blockSignals(False)
-        if self._preset != PRESET_CUSTOM:
-            self.set_preset(PRESET_CUSTOM, refresh=False)
-        self._refresh_view()
-
-    def _on_search_changed(self, _text: str) -> None:
-        self._search_timer.start()
-
-    def _on_wrap_toggled(self, checked: bool) -> None:
-        mode = (
-            QPlainTextEdit.LineWrapMode.WidgetWidth
-            if checked
-            else QPlainTextEdit.LineWrapMode.NoWrap
-        )
-        self.log_view.setLineWrapMode(mode)
 
     def _refresh_view(self) -> None:
         self._search_timer.stop()
-        if self._source == SOURCE_CRASH:
+        crash = self.crash_shown
+        if crash:
             result = read_crash_log(self.log_file, max_bytes=self._view_max_bytes)
         else:
-            start, end = self.selected_date_range()
             result = read_logs(
                 self.log_file,
-                start=start,
-                end=end,
-                level_filter=self.selected_level_filter(),
+                days=self.selected_days(),
+                level_filter=self.level_filter(),
                 search=self.search_input.text(),
                 max_bytes=self._view_max_bytes,
             )
         self._current_result = result
+        for widget in (self.search_input, self.all_chip, self.warnings_chip, self.errors_chip):
+            widget.setEnabled(not crash)
+        self._update_chips()
         self._update_banner(result)
-        self._update_viewer_content(result)
+        if crash:
+            self.crash_view.setPlainText(result.text)
+            self.viewer_stack.setCurrentIndex(_PAGE_CRASH)
+        elif result.text:
+            self.entries_view.set_entries(parse_entries(result.text))
+            self.viewer_stack.setCurrentIndex(_PAGE_ENTRIES)
+        else:
+            self.entries_view.set_entries([])
+            self._describe_empty()
+            self.viewer_stack.setCurrentIndex(_PAGE_EMPTY)
+        self.export_btn.setEnabled(bool(self._summaries) or has_crash_log(self.log_file))
         self._restore_summary_status()
-        self._update_action_buttons()
 
-    def _update_action_buttons(self) -> None:
-        has_content = bool(self._current_result.text)
-        can_export = has_content or (
-            self._source == SOURCE_APP
-            and not self.include_crash_check.isHidden()
-            and self.include_crash_check.isChecked()
+    def _update_chips(self) -> None:
+        shown = self._shown_summaries()
+        for chip, name, count in (
+            (self.all_chip, "All", sum(s.record_count for s in shown)),
+            (self.warnings_chip, "Warnings", sum(s.warning_count for s in shown)),
+            (self.errors_chip, "Errors", sum(s.error_count for s in shown)),
+        ):
+            chip.setText(name if self.crash_shown else f"{name}  {count:,}")
+        find_key = QKeySequence(QKeySequence.StandardKey.Find).toString(
+            QKeySequence.SequenceFormat.NativeText
+        ) or "Ctrl+F"
+        title = self._days_title()
+        if title in ("Today", "Yesterday", "All days"):
+            title = title.lower()
+        self.search_input.setPlaceholderText(
+            "Search" if self.crash_shown else f"Search {title} ({find_key})"
         )
-        self.copy_btn.setEnabled(has_content)
-        self.export_btn.setEnabled(can_export)
 
     def _update_banner(self, result: LogReadResult) -> None:
         messages: list[str] = []
-        if self._source == SOURCE_CRASH:
+        if self.crash_shown:
             messages.append(
-                "Crash dumps from openwhisper.crash.log are undated and may span multiple sessions."
+                "The crash log carries no dates, and can hold crashes from several "
+                "times OpenWhisper was open."
             )
-        if result.truncated:
+            if result.truncated:
+                messages.append(
+                    f"Showing the latest {result.shown_lines:,} of {result.total_lines:,} "
+                    "lines. An export has all of them."
+                )
+        elif result.truncated:
             messages.append(
-                f"Showing the latest {result.shown_lines:,} of {result.total_lines:,} lines. "
-                "Export saves all matching lines."
+                f"Showing the latest {result.shown_records:,} of {result.total_records:,} "
+                "entries. An export has all of them."
             )
-        if messages:
-            self.notice_label.setText(" ".join(messages))
-            self.notice_banner.show()
-        else:
-            self.notice_banner.hide()
+        self.notice_label.setText(" ".join(messages))
+        self.notice_banner.setVisible(bool(messages))
 
-    def _update_viewer_content(self, result: LogReadResult) -> None:
-        if result.text:
-            self.log_view.setPlainText(result.text)
-            cursor = self.log_view.textCursor()
-            cursor.movePosition(QTextCursor.MoveOperation.End)
-            self.log_view.setTextCursor(cursor)
-            self.log_view.ensureCursorVisible()
-            self.viewer_stack.setCurrentIndex(0)
-            return
-
-        self.log_view.clear()
-        self._configure_empty_state()
-        self.viewer_stack.setCurrentIndex(1)
-
-    def _configure_empty_state(self) -> None:
-        if self._source == SOURCE_CRASH:
-            self.empty_title.setText("Crash log is empty")
-            self.empty_detail.setText("No native crash dumps have been recorded.")
-            self.empty_action_btn.hide()
-            return
-
-        has_filter = bool(self.search_input.text().strip()) or (
-            self.selected_level_filter() != LEVEL_ALL
-        )
+    def _describe_empty(self) -> None:
+        self.empty_action_btn.setVisible(bool(self._summaries) and self._filtered())
         if not self._summaries:
-            self.empty_title.setText("No log files found yet")
-            self.empty_detail.setText(
-                f"OpenWhisper writes logs to {self.log_file}."
-            )
-            self.empty_action_btn.hide()
-            return
-
-        if has_filter:
-            self.empty_title.setText("No log entries match your filter")
-            self.empty_detail.setText(
-                "Try clearing the search text or switching back to All levels."
-            )
-            self.empty_action_btn.setText("Clear filter")
-            self.empty_action_btn.setProperty("emptyAction", "clear_filter")
-            self.empty_action_btn.show()
-            return
-
-        start, end = self.selected_date_range()
-        if start is not None and end is not None:
-            if start == end:
-                label = _format_day_label(start, self._today())
-            else:
-                label = f"{start.isoformat()} to {end.isoformat()}"
-            self.empty_title.setText(f"No retained log entries for {label}")
+            self.empty_title.setText("No logs yet")
+            self.empty_detail.setText(f"OpenWhisper writes its log to {self.log_file}.")
+        elif self._filtered():
+            self.empty_title.setText("No entries match")
+            self.empty_detail.setText("Try another day, or clear the search and filters.")
         else:
-            self.empty_title.setText("No retained log entries")
-        self.empty_detail.setText(_format_retained_span(self._summaries))
-        self.empty_action_btn.setText("Show all retained logs")
-        self.empty_action_btn.setProperty("emptyAction", "show_all")
-        self.empty_action_btn.show()
-
-    def _on_empty_action_clicked(self) -> None:
-        action = self.empty_action_btn.property("emptyAction")
-        if action == "clear_filter":
-            self.search_input.clear()
-            self.level_combo.setCurrentIndex(0)
-            self._refresh_view()
-        elif action == "show_all":
-            self.set_preset(PRESET_ALL, refresh=True)
+            self.empty_title.setText("No entries")
+            self.empty_detail.setText("Pick another day on the left.")
 
     def _restore_summary_status(self) -> None:
         result = self._current_result
-        if not result.total_lines:
-            self.status_label.setText("Raw logs stay local — review before sharing.")
+        if self.crash_shown or not result.total_records:
+            self.status_label.setText("Logs stay on this computer until you share them.")
             return
-        line_noun = "line" if result.total_lines == 1 else "lines"
-        size_kb = result.total_bytes / 1024.0
-        size_text = (
-            f"{size_kb / 1024.0:.1f} MB" if size_kb >= 1024 else f"{size_kb:.1f} KB"
+        total = sum(s.record_count for s in self._shown_summaries())
+        noun = "entry" if total == 1 else "entries"
+        shown = (
+            f"{result.total_records:,} of {total:,} {noun}"
+            if self._filtered()
+            else f"{result.total_records:,} {noun}"
         )
-        self.status_label.setText(
-            f"{result.total_lines:,} {line_noun} ({size_text}) · Raw logs stay local."
-        )
+        self.status_label.setText(f"{shown}. Logs stay on this computer until you share them.")
 
     def _set_transient_status(self, message: str) -> None:
         self.status_label.setText(message)
         self._status_reset_timer.start()
 
-    def copy_logs(self) -> bool:
-        """Copy all matching logs (up to the clipboard safety cap) to the clipboard."""
-        flush_logging_handlers()
-        if self._source == SOURCE_CRASH:
-            result = read_crash_log(self.log_file, max_bytes=_MAX_COPY_BYTES)
+    # Exporting
+
+    def export_scopes(self) -> list[ExportScope]:
+        """What the Export menu offers for what is on screen now."""
+        if self.crash_shown:
+            return []
+        scopes = []
+        shown = self._shown_summaries()
+        title = self._days_title()
+        result = self._current_result
+        if self._filtered() and result.total_records:
+            scopes.append(ExportScope(
+                SCOPE_SHOWN, "What's shown now", result.total_records, result.total_bytes
+            ))
+        if shown:
+            scopes.append(ExportScope(
+                SCOPE_DAYS,
+                "Everything kept" if self.selected_days() is None else title,
+                sum(s.record_count for s in shown),
+                sum(s.byte_count for s in shown),
+            ))
+        problems = sum(s.warning_count + s.error_count for s in shown)
+        if problems and not (self._filtered() and self.level_filter() == LEVEL_WARNINGS):
+            scopes.append(ExportScope(
+                SCOPE_PROBLEMS,
+                f"{title}, warnings and errors",
+                problems,
+                sum(s.problem_bytes for s in shown),
+            ))
+        if len(shown) < len(self._summaries):
+            scopes.append(ExportScope(
+                SCOPE_EVERYTHING,
+                f"Everything kept ({len(self._summaries)} days)",
+                sum(s.record_count for s in self._summaries),
+                sum(s.byte_count for s in self._summaries),
+            ))
+        return scopes
+
+    def toggle_export_menu(self) -> None:
+        if self.export_menu.isVisible():
+            self.export_menu.hide()
         else:
-            start, end = self.selected_date_range()
-            result = read_logs(
-                self.log_file,
-                start=start,
-                end=end,
-                level_filter=self.selected_level_filter(),
-                search=self.search_input.text(),
-                max_bytes=_MAX_COPY_BYTES,
-            )
-        if not result.text:
-            self._set_transient_status("No matching logs to copy.")
-            return False
+            self.open_export_menu()
 
-        clipboard = QApplication.clipboard()
-        if clipboard is None:
-            return False
-        clipboard.setText(result.text)
-        noun = "line" if result.shown_lines == 1 else "lines"
-        suffix = (
-            f" (latest of {result.total_lines:,}; use Export for full log)"
-            if result.truncated
-            else ""
-        )
-        self._set_transient_status(
-            f"Copied {result.shown_lines:,} {noun} to clipboard{suffix}."
-        )
-        return True
+    def open_export_menu(self) -> None:
+        """Offer what can be exported; the crash log on its own needs no choice."""
+        if not self.export_btn.isEnabled():
+            return
+        scopes = self.export_scopes()
+        if not scopes:
+            self.start_export(SCOPE_CRASH, True)
+            return
+        crash = crash_log_path(self.log_file)
+        size = crash.stat().st_size if has_crash_log(self.log_file) else 0
+        self.export_menu.set_scopes(scopes, size)
+        self.export_menu.open_under(self.export_btn)
 
-    def export_logs_to_file(self, destination: Path | None = None) -> Path | None:
-        """Prompt for a save path (unless given) and write full untruncated logs."""
+    def export_texts(self, scope: str, include_crash: bool) -> list[str]:
+        """The records a scope covers, whole, then the crash log line by line."""
         flush_logging_handlers()
-        crash_only = self._source == SOURCE_CRASH
-        start, end = (None, None) if crash_only else self.selected_date_range()
-        include_crash = (
-            not crash_only
-            and not self.include_crash_check.isHidden()
-            and self.include_crash_check.isChecked()
-        )
-
-        target = destination
-        if target is None:
-            suggested = _default_export_dir() / default_export_filename(
-                start, end, crash_only=crash_only
-            )
-            chosen, _ = QFileDialog.getSaveFileName(
-                self,
-                "Export OpenWhisper Logs",
-                str(suggested),
-                "Text files (*.txt);;Log files (*.log);;All files (*)",
-            )
-            if not chosen:
-                return None
-            target = Path(chosen)
-
-        try:
-            outcome = export_logs(
+        texts: list[str] = []
+        if scope == SCOPE_SHOWN:
+            texts = matching_text(
                 self.log_file,
-                target,
-                start=start,
-                end=end,
-                level_filter=LEVEL_ALL if crash_only else self.selected_level_filter(),
-                search="" if crash_only else self.search_input.text(),
-                include_crash_log=include_crash,
-                crash_only=crash_only,
-                overwrite=True,
+                days=self.selected_days(),
+                level_filter=self.level_filter(),
+                search=self.search_input.text(),
             )
-        except ValueError as exc:
-            QMessageBox.information(self, "Export Logs", str(exc))
-            return None
-        except OSError as exc:
-            logger.warning("Failed to export logs to %s: %s", target, exc, exc_info=True)
-            QMessageBox.warning(
-                self,
-                "Export Logs",
-                f"Could not save logs:\n{friendly_error_message(exc)}",
+        elif scope in (SCOPE_DAYS, SCOPE_PROBLEMS):
+            texts = matching_text(
+                self.log_file,
+                days=self.selected_days(),
+                level_filter=LEVEL_WARNINGS if scope == SCOPE_PROBLEMS else LEVEL_ALL,
             )
-            return None
+        elif scope == SCOPE_EVERYTHING:
+            texts = matching_text(self.log_file)
+        if include_crash or scope == SCOPE_CRASH:
+            crash = read_crash_log(self.log_file, max_bytes=None).text
+            if crash:
+                if texts and not texts[-1].endswith("\n"):
+                    texts[-1] += "\n"
+                texts.append(("\n" if texts else "") + CRASH_LOG_HEADING + "\n")
+                texts += crash.splitlines(keepends=True)
+        return texts
 
-        self._last_exported_path = outcome.path
-        self.show_exported_btn.show()
-        noun = "line" if outcome.line_count == 1 else "lines"
-        extra = " + crash log" if outcome.included_crash_log and not crash_only else ""
-        self._set_transient_status(
-            f"Exported {outcome.line_count:,} {noun}{extra} to {outcome.path.name}."
+    def _suggested_name(self, scope: str) -> str:
+        if scope == SCOPE_CRASH:
+            return default_export_filename(None, None, crash_only=True)
+        days = None if scope == SCOPE_EVERYTHING else self.selected_days()
+        if days is None:
+            return default_export_filename(None, None)
+        return default_export_filename(min(days), max(days))
+
+    def start_export(self, scope: str, include_crash: bool) -> LogShareDialog | None:
+        """Open the check step on a snapshot of what was chosen."""
+        try:
+            texts = self.export_texts(scope, include_crash)
+        except OSError:
+            logger.warning("Could not read the logs to export", exc_info=True)
+            texts = []
+        if not texts:
+            self._set_transient_status("There is nothing left to export. Refresh and try again.")
+            return None
+        dialog = LogShareDialog(
+            texts,
+            log_file=self.log_file,
+            suggested=_default_export_dir() / self._suggested_name(scope),
+            known=known_names(),
+            parent=self,
         )
-        return outcome.path
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.saved.connect(self._on_saved)
+        dialog.copied.connect(lambda: self._set_transient_status("Copied to the clipboard."))
+        dialog.destroyed.connect(self._forget_share_dialog)
+        self.share_dialog = dialog
+        dialog.open()
+        return dialog
+
+    def _forget_share_dialog(self) -> None:
+        if self.share_dialog is not None and sip.isdeleted(self.share_dialog):
+            self.share_dialog = None
+
+    def _on_saved(self, path: Path) -> None:
+        self._last_exported_path = path
+        self.show_exported_btn.show()
+        self._set_transient_status(f"Saved {path.name}.")
 
     def open_logs_folder(self) -> bool:
         """Reveal the active log file in the desktop file manager, or open its folder."""
@@ -988,10 +681,10 @@ def show_logs_dialog(
     ):
         dialog = _window = LogsDialog(parent, log_file=log_file)
     else:
-        dialog.reload(pick_initial_preset=False)
+        dialog.reload()
     dialog.show()
     dialog.raise_()
     dialog.activateWindow()
     if focus_export:
-        dialog.focus_export_controls()
+        dialog.open_export_menu()
     return dialog

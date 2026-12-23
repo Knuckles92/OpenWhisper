@@ -1,22 +1,43 @@
-"""Tests for the Help menu log actions and the Logs viewer/exporter dialog."""
+"""Tests for the Help menu log actions, the Logs window and its export check."""
 import os
 from datetime import date
 
+import pytest
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QDate
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction
-from PyQt6.QtWidgets import QApplication, QPlainTextEdit
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
 
-from services.system.log_export import LEVEL_ERRORS, crash_log_path
+from services.system.log_export import crash_log_path
+from services.system.log_privacy import CUSTOM, FILE, USER, KnownNames
+from ui_qt.dialogs import logs_dialog
 from ui_qt.dialogs.logs_dialog import (
-    PRESET_ALL,
-    PRESET_CUSTOM,
-    PRESET_TODAY,
-    PRESET_YESTERDAY,
+    SCOPE_CRASH,
+    SCOPE_DAYS,
+    SCOPE_EVERYTHING,
+    SCOPE_PROBLEMS,
+    SCOPE_SHOWN,
     LogsDialog,
     open_logs_directory,
 )
+
+TODAY = date(2026, 12, 1)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_names(monkeypatch):
+    monkeypatch.setattr(logs_dialog, "known_names", lambda: KnownNames(users=["dana"]))
+
+
+def _open(log, today=TODAY, **kwargs):
+    return LogsDialog(log_file=log, today_provider=lambda: today, **kwargs)
+
+
+def _messages(dialog):
+    return [entry.message for entry in dialog.entries_view.entries]
 
 
 def _seed_logs(tmp_path):
@@ -38,157 +59,252 @@ def _seed_logs(tmp_path):
 
 
 class TestLogsDialog:
-    def test_defaults_to_today_and_switches_presets(self, tmp_path):
+    def test_opens_on_the_newest_day_and_switches(self, tmp_path):
+        dialog = _open(_seed_logs(tmp_path))
+        assert dialog.selected_days() == {TODAY}
+        assert _messages(dialog) == ["started today", "ready"]
+
+        dialog.select_days([date(2026, 11, 30)])
+        assert _messages(dialog) == ["buffer drop", "crash during snap"]
+        assert "RuntimeError: boom" in dialog.entries_view.entries[1].detail
+
+        dialog.select_days(None)
+        assert _messages(dialog)[0] == "older boot"
+        assert dialog.entries_view.dated
+
+    def test_opens_on_the_last_day_with_entries_when_today_has_none(self, tmp_path):
+        dialog = _open(_seed_logs(tmp_path), today=date(2026, 12, 5))
+        assert dialog.selected_days() == {TODAY}
+
+    def test_several_days_and_refresh_keeps_them(self, tmp_path):
         log = _seed_logs(tmp_path)
-        dialog = LogsDialog(log_file=log, today_provider=lambda: date(2026, 12, 1))
+        dialog = _open(log)
+        picked = {date(2026, 11, 29), TODAY}
+        dialog.select_days(picked)
+        assert _messages(dialog) == ["older boot", "started today", "ready"]
 
-        assert "2026-11-29 to 2026-12-01 (3 days)" in dialog.retained_label.text()
-        assert "started today" in dialog.log_view.toPlainText()
-        assert "crash during snap" not in dialog.log_view.toPlainText()
+        with log.open("a", encoding="utf-8") as handle:
+            handle.write("2026-12-01 09:06:00,000 - INFO - ui - later\n")
+        dialog.reload()
+        assert dialog.selected_days() == picked
+        assert _messages(dialog)[-1] == "later"
 
-        dialog.set_preset(PRESET_YESTERDAY)
-        text = dialog.log_view.toPlainText()
-        assert "crash during snap" in text
-        assert "RuntimeError: boom" in text
-        assert "started today" not in text
+    def test_levels_turn_on_apart_and_together(self, tmp_path):
+        dialog = _open(_seed_logs(tmp_path))
+        dialog.select_days(None)
+        assert dialog.warnings_chip.text().endswith("1")
+        assert dialog.errors_chip.text().endswith("1")
 
-        dialog.set_preset(PRESET_ALL)
-        all_text = dialog.log_view.toPlainText()
-        assert "older boot" in all_text
-        assert "crash during snap" in all_text
-        assert "started today" in all_text
+        dialog.errors_chip.click()
+        assert _messages(dialog) == ["crash during snap"]
+        assert not dialog.all_chip.isChecked()
+        dialog.warnings_chip.click()
+        assert _messages(dialog) == ["buffer drop", "crash during snap"]
+        dialog.errors_chip.click()
+        assert _messages(dialog) == ["buffer drop"]
+        dialog.warnings_chip.click()
+        assert dialog.all_chip.isChecked()
+        assert len(_messages(dialog)) == 5
 
-    def test_custom_date_range_and_available_day_picker(self, tmp_path):
-        log = _seed_logs(tmp_path)
-        dialog = LogsDialog(log_file=log, today_provider=lambda: date(2026, 12, 1))
-
-        dialog.set_preset(PRESET_CUSTOM)
-        assert not dialog.custom_range_widget.isHidden()
-
-        dialog.from_date.setDate(QDate(2026, 11, 29))
-        dialog.to_date.setDate(QDate(2026, 11, 30))
-        text = dialog.log_view.toPlainText()
-        assert "older boot" in text
-        assert "crash during snap" in text
-        assert "started today" not in text
-
-        # Picking a single retained day from the dropdown narrows From/To to that day.
-        idx = next(
-            i
-            for i in range(dialog.available_day_combo.count())
-            if dialog.available_day_combo.itemData(i) == date(2026, 11, 29)
-        )
-        dialog._on_available_day_picked(idx)
-        assert dialog.selected_date_range() == (date(2026, 11, 29), date(2026, 11, 29))
-        assert "older boot" in dialog.log_view.toPlainText()
-        assert "crash during snap" not in dialog.log_view.toPlainText()
-
-    def test_level_filter_search_and_wrap_toggle(self, tmp_path):
-        log = _seed_logs(tmp_path)
-        dialog = LogsDialog(log_file=log, today_provider=lambda: date(2026, 12, 1))
-        dialog.set_preset(PRESET_ALL)
-
-        err_idx = dialog.level_combo.findData(LEVEL_ERRORS)
-        dialog.level_combo.setCurrentIndex(err_idx)
-        text = dialog.log_view.toPlainText()
-        assert "crash during snap" in text
-        assert "RuntimeError: boom" in text
-        assert "buffer drop" not in text
-        assert "started today" not in text
-
-        dialog.level_combo.setCurrentIndex(0)
+    def test_search_and_an_empty_result(self, tmp_path):
+        dialog = _open(_seed_logs(tmp_path))
+        dialog.select_days(None)
         dialog.search_input.setText("boom")
         dialog._refresh_view()
-        searched = dialog.log_view.toPlainText()
-        assert "crash during snap" in searched
-        assert "RuntimeError: boom" in searched
-        assert "older boot" not in searched
+        assert _messages(dialog) == ["crash during snap"]
 
-        dialog.wrap_check.setChecked(False)
-        assert dialog.log_view.lineWrapMode() == QPlainTextEdit.LineWrapMode.NoWrap
+        dialog.search_input.setText("no such thing")
+        dialog._refresh_view()
+        assert dialog.viewer_stack.currentIndex() == 2
+        dialog.empty_action_btn.click()
+        assert dialog.viewer_stack.currentIndex() == 0
+        assert len(_messages(dialog)) == 5
 
-    def test_copy_and_full_untruncated_export(self, tmp_path):
+    def test_copy_gives_the_lines_as_written(self, tmp_path):
+        dialog = _open(_seed_logs(tmp_path))
+        dialog.select_days([date(2026, 11, 30)])
+        dialog.entries_view.selectAll()
+        assert dialog.entries_view.copy_selected()
+        assert QApplication.clipboard().text() == (tmp_path / "openwhisper.log.1").read_text(
+            encoding="utf-8"
+        ).split("\n", 1)[1]
+
+    def test_no_logs(self, tmp_path):
+        dialog = _open(tmp_path / "openwhisper.log")
+        assert dialog.viewer_stack.currentIndex() == 2
+        assert not dialog.export_btn.isEnabled()
+
+    def test_long_logs_show_the_end_and_export_whole(self, tmp_path):
         log = tmp_path / "openwhisper.log"
         lines = [
             f"2026-12-01 10:00:{i:02d},000 - INFO - app - entry {i:02d} abcdefghij\n"
             for i in range(30)
         ]
         log.write_text("".join(lines), encoding="utf-8")
+        dialog = _open(log, view_max_bytes=250)
+        assert "An export has all of them" in dialog.notice_label.text()
+        assert "entry 29 abcdefghij" in _messages(dialog)
+        assert "entry 00 abcdefghij" not in _messages(dialog)
+        assert "".join(dialog.export_texts(SCOPE_DAYS, False)) == "".join(lines)
 
-        dialog = LogsDialog(
-            log_file=log,
-            view_max_bytes=250,
-            today_provider=lambda: date(2026, 12, 1),
+    def test_crash_log_has_its_own_place(self, tmp_path):
+        log = _seed_logs(tmp_path)
+        dialog = _open(log)
+        assert dialog.rail.crash_btn.isHidden()
+        crash_log_path(log).write_text("Fatal Python error: Aborted\n", encoding="utf-8")
+        dialog.reload()
+        assert "1 crash report" in dialog.rail.crash_btn.text()
+
+        dialog.rail.crash_btn.click()
+        assert "Fatal Python error" in dialog.crash_view.toPlainText()
+        assert not dialog.search_input.isEnabled()
+        assert dialog.export_scopes() == []
+        assert dialog.export_texts(SCOPE_CRASH, True)[-1] == "Fatal Python error: Aborted\n"
+
+        dialog.select_days([TODAY])
+        assert not dialog.crash_shown
+        assert _messages(dialog) == ["started today", "ready"]
+
+    @pytest.mark.parametrize("width", [600, 760, 1040])
+    def test_tools_fit_the_window(self, tmp_path, width):
+        dialog = _open(_seed_logs(tmp_path))
+        dialog.resize(width, 480)
+        dialog.show()
+        QApplication.processEvents()
+        for button in (dialog.warnings_chip, dialog.export_btn, dialog.open_folder_btn):
+            assert button.width() >= button.minimumSizeHint().width()
+            assert dialog.rect().contains(button.mapTo(dialog, button.rect().bottomRight()))
+
+
+class TestExport:
+    def test_menu_offers_what_is_on_screen(self, tmp_path):
+        log = _seed_logs(tmp_path)
+        dialog = _open(log)
+        # Nothing went wrong today, so there are no warnings to offer.
+        assert [s.key for s in dialog.export_scopes()] == [SCOPE_DAYS, SCOPE_EVERYTHING]
+
+        dialog.select_days([date(2026, 11, 30)])
+        dialog.errors_chip.click()
+        scopes = {s.key: s for s in dialog.export_scopes()}
+        assert list(scopes) == [SCOPE_SHOWN, SCOPE_DAYS, SCOPE_PROBLEMS, SCOPE_EVERYTHING]
+        for key, scope in scopes.items():
+            texts = dialog.export_texts(key, False)
+            assert (len(texts), len("".join(texts))) == (scope.records, scope.size)
+
+    def test_menu_opens_and_closes(self, tmp_path):
+        dialog = _open(_seed_logs(tmp_path))
+        dialog.show()
+        dialog.export_btn.click()
+        assert dialog.export_menu.isVisible()
+        assert dialog.export_menu.crash_check.isHidden()
+        dialog.export_btn.click()
+        assert not dialog.export_menu.isVisible()
+
+        dialog.open_export_menu()
+        QTest.mouseClick(dialog.entries_view.viewport(), Qt.MouseButton.LeftButton)
+        assert not dialog.export_menu.isVisible()
+
+        dialog.open_export_menu()
+        QTest.keyClick(dialog, Qt.Key.Key_Escape)
+        assert not dialog.export_menu.isVisible()
+        assert dialog.isVisible()
+
+    def test_help_export_opens_the_menu_under_its_button(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(logs_dialog, "_window", None)
+        dialog = logs_dialog.show_logs_dialog(log_file=_seed_logs(tmp_path), focus_export=True)
+        QApplication.processEvents()
+        menu, button = dialog.export_menu, dialog.export_btn
+        assert menu.isVisible()
+        right = button.mapTo(dialog, button.rect().bottomRight())
+        assert abs(menu.geometry().right() - right.x()) <= 1
+        assert menu.y() > right.y()
+
+    def test_check_hides_by_default_and_saves_what_was_reviewed(self, tmp_path):
+        log = tmp_path / "openwhisper.log"
+        line = "2026-12-01 09:00:00,000 - INFO - app - Re-transcribing audio file: /home/dana/a b.mp3\n"
+        log.write_text(line, encoding="utf-8")
+        crash_log_path(log).write_text("Fatal Python error: Aborted\n", encoding="utf-8")
+        dialog = _open(log)
+        share = dialog.start_export(SCOPE_DAYS, True)
+        assert not share.rows[USER].isHidden() and not share.rows[FILE].isHidden()
+        assert share.rows[CUSTOM].isHidden()
+        assert "/home/[user]/[file]" in share.preview.toPlainText()
+
+        # The app goes on logging; none of it was reviewed.
+        with log.open("a", encoding="utf-8") as handle:
+            handle.write("2026-12-01 09:01:00,000 - INFO - app - unseen\n")
+        out = tmp_path / "share.txt"
+        assert share.save_to_file(out) == out
+        assert out.read_text(encoding="utf-8") == (
+            line.replace("dana/a b.mp3", "[user]/[file]")
+            + "\n=== Crash log (openwhisper.crash.log) ===\nFatal Python error: Aborted\n"
         )
-        assert not dialog.notice_banner.isHidden()
-        assert "Export saves all" in dialog.notice_label.text()
-        assert "entry 29" in dialog.log_view.toPlainText()
-        assert "entry 00" not in dialog.log_view.toPlainText()
-
-        assert dialog.copy_logs() is True
-        clipboard = QApplication.clipboard()
-        assert clipboard is not None
-        assert "entry 00" in clipboard.text()
-        assert "entry 29" in clipboard.text()
-
-        out = tmp_path / "exported.txt"
-        saved = dialog.export_logs_to_file(destination=out)
-        assert saved == out
-        assert out.read_text(encoding="utf-8") == "".join(lines)
+        assert "dana" in log.read_text(encoding="utf-8")
         assert not dialog.show_exported_btn.isHidden()
 
-    def test_export_button_prompts_for_path_and_handles_cancel(self, tmp_path, monkeypatch):
+    def test_showing_everything_saves_the_exact_bytes(self, tmp_path):
+        log = tmp_path / "openwhisper.log"
+        raw = b"2026-12-01 09:00:00,000 - INFO - app - /home/dana/x \xff caf\xc3\xa9\r\n"
+        log.write_bytes(raw)
+        share = _open(log).start_export(SCOPE_DAYS, False)
+        share.all_btn.click()
+        assert share.save_btn.text() == "Save…"
+        share.save_to_file(tmp_path / "raw.txt")
+        assert (tmp_path / "raw.txt").read_bytes() == raw
+
+    def test_words_of_your_own(self, tmp_path):
+        log = tmp_path / "openwhisper.log"
+        log.write_text("2026-12-01 09:00:00,000 - INFO - app - about Acme\n", encoding="utf-8")
+        share = _open(log).start_export(SCOPE_DAYS, False)
+        assert "Nothing private" in share.summary.text()
+        assert "about Acme" in share.preview.toPlainText()
+
+        share.word_input.setText("zebra")
+        QTest.keyClick(share.word_input, Qt.Key.Key_Return)
+        assert "isn't in this file" in share.word_note.text()
+        assert share.privacy.words == ()
+
+        share.word_input.setText("acme")
+        QTest.keyClick(share.word_input, Qt.Key.Key_Return)
+        assert "about [hidden]" in share.output_text()
+        share.remove_word("acme")
+        assert "about Acme" in share.output_text()
+
+    def test_marks_line_up_past_wide_characters(self, tmp_path):
+        log = tmp_path / "openwhisper.log"
+        log.write_text(
+            "2026-12-01 09:00:00,000 - INFO - app - \U0001f600 /home/dana/x\n", encoding="utf-8"
+        )
+        share = _open(log).start_export(SCOPE_DAYS, False)
+        (start, length, hidden), = share._highlighter.marks[0]
+        cursor = share.preview.textCursor()
+        cursor.setPosition(start)
+        cursor.setPosition(start + length, cursor.MoveMode.KeepAnchor)
+        assert (cursor.selectedText(), hidden) == ("[user]", True)
+
+    def test_save_can_be_canceled_and_never_replaces_the_log(self, tmp_path, monkeypatch):
         log = _seed_logs(tmp_path)
-        dialog = LogsDialog(log_file=log, today_provider=lambda: date(2026, 12, 1))
-        out = tmp_path / "exported.txt"
-        choices = iter(["", str(out)])
+        before = log.read_bytes()
+        shown = []
+        choices = iter(["", str(log), str(tmp_path / "out.txt")])
         monkeypatch.setattr(
-            "ui_qt.dialogs.logs_dialog.QFileDialog.getSaveFileName",
+            "ui_qt.dialogs.log_share_dialog.QFileDialog.getSaveFileName",
             lambda *args: (next(choices), ""),
         )
+        monkeypatch.setattr(
+            "ui_qt.dialogs.log_share_dialog.QMessageBox.information",
+            lambda *args: shown.append(args[-1]),
+        )
+        share = _open(log).start_export(SCOPE_DAYS, False)
+        share.save_btn.click()
+        share.save_btn.click()
+        assert "own log files" in shown[0]
+        assert log.read_bytes() == before
+        share.save_btn.click()
+        assert (tmp_path / "out.txt").read_bytes() == before
 
-        dialog.export_btn.click()
-        assert not out.exists()
-        assert dialog.show_exported_btn.isHidden()
 
-        dialog.export_btn.click()
-        assert out.read_bytes() == log.read_bytes()
-        assert not dialog.show_exported_btn.isHidden()
-
-    def test_crash_log_toggle_and_export_bundle(self, tmp_path):
-        log = _seed_logs(tmp_path)
-        dialog = LogsDialog(log_file=log, today_provider=lambda: date(2026, 12, 1))
-        assert dialog.source_switch.isHidden()
-        assert dialog.include_crash_check.isHidden()
-
-        crash_log_path(log).write_text("Fatal Python error: Aborted\n", encoding="utf-8")
-        dialog.reload(pick_initial_preset=False)
-        assert not dialog.source_switch.isHidden()
-        assert not dialog.include_crash_check.isHidden()
-        assert dialog.include_crash_check.isChecked()
-
-        out = tmp_path / "with-crash.txt"
-        dialog.export_logs_to_file(destination=out)
-        exported_text = out.read_text(encoding="utf-8")
-        assert "started today" in exported_text
-        assert "Fatal Python error: Aborted" in exported_text
-
-        dialog.crash_log_btn.click()
-        assert "Fatal Python error: Aborted" in dialog.log_view.toPlainText()
-        assert not dialog.notice_banner.isHidden()
-
-    def test_empty_date_state_offers_show_all(self, tmp_path):
-        log = _seed_logs(tmp_path)
-        dialog = LogsDialog(log_file=log, today_provider=lambda: date(2026, 12, 5))
-        dialog.set_preset(PRESET_TODAY)
-        assert dialog.viewer_stack.currentIndex() == 1
-        assert not dialog.empty_action_btn.isHidden()
-        assert not dialog.copy_btn.isEnabled()
-
-        dialog.empty_action_btn.click()
-        assert dialog.viewer_stack.currentIndex() == 0
-        assert "started today" in dialog.log_view.toPlainText()
-
+class TestOpenFolder:
     def test_open_logs_directory_reveals_log_or_opens_folder(self, tmp_path, monkeypatch):
         revealed = []
         opened = []
