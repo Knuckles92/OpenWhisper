@@ -56,11 +56,14 @@ def test_pyqt_still_aborts_without_the_guard():
         "app = QCoreApplication([])\n"
         "QTimer.singleShot(0, lambda: 1 / 0)\n"
         "QTimer.singleShot(50, app.quit)\n"
+        "print('started', flush=True)\n"
         "app.exec()\n"
+        "print('survived', flush=True)\n"
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=60)
+    # Not stderr: on Windows the abort comes before the traceback is written.
     assert done.returncode != 0
-    assert b"ZeroDivisionError" in done.stderr
+    assert done.stdout.split() == [b"started"]
 
 
 def test_a_repeating_error_is_logged_once_a_minute(qapp, guard, caplog, monkeypatch):
