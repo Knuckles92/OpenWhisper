@@ -164,3 +164,22 @@ def test_default_export_filename():
     assert default_export_filename(None, None, crash_only=True) == (
         "openwhisper-crash-log.txt"
     )
+
+
+def test_parse_entries_splits_columns_and_keeps_raw_text():
+    from services.system.log_export import parse_entries
+
+    text = (
+        "cut tail of a record\n"
+        "2026-12-01 09:00:00,000 - ERROR - services.audio.recorder - a - b failed\n"
+        "Traceback (most recent call last):\n"
+        "  boom\n"
+        "2026-12-01 09:00:01,000 - INFO - httpx - ok\n"
+    )
+    tail, error, info = parse_entries(text)
+    assert (tail.message, tail.time) == ("cut tail of a record", "")
+    assert (error.time, error.area, error.message) == ("09:00:00", "Recorder", "a - b failed")
+    assert error.detail == "Traceback (most recent call last):\n  boom"
+    assert (info.area, info.is_error) == ("httpx", False)
+    assert tail.raw + error.raw + info.raw == text
+    assert parse_entries("") == []

@@ -4925,8 +4925,7 @@ QListWidget#historyExportList::indicator:checked {
 }
 
 QDialog#meetingExportDialog QDateEdit,
-QDialog#historyExportDialog QDateEdit,
-QDialog#logsDialog QDateEdit {
+QDialog#historyExportDialog QDateEdit {
     background-color: @slate-field;
     color: @slate-text;
     border: 1px solid @slate-border;
@@ -4937,16 +4936,14 @@ QDialog#logsDialog QDateEdit {
 }
 
 QDialog#meetingExportDialog QDateEdit::drop-down,
-QDialog#historyExportDialog QDateEdit::drop-down,
-QDialog#logsDialog QDateEdit::drop-down {
+QDialog#historyExportDialog QDateEdit::drop-down {
     border: none;
     background-color: transparent;
     width: 24px;
 }
 
 QDialog#meetingExportDialog QDateEdit::down-arrow,
-QDialog#historyExportDialog QDateEdit::down-arrow,
-QDialog#logsDialog QDateEdit::down-arrow {
+QDialog#historyExportDialog QDateEdit::down-arrow {
     image: url(ui_qt/assets/tabler/chevron-down-slate@icon-suffix.svg);
     border: none;
     width: 16px;
@@ -4955,8 +4952,7 @@ QDialog#logsDialog QDateEdit::down-arrow {
 }
 
 QDialog#meetingExportDialog QCalendarWidget,
-QDialog#historyExportDialog QCalendarWidget,
-QDialog#logsDialog QCalendarWidget {
+QDialog#historyExportDialog QCalendarWidget {
     background-color: @slate-raised;
     color: @text;
 }
@@ -7927,48 +7923,246 @@ QPushButton#hooksLink:focus {
 /* automation:H end */
 
 /* Application logs viewer and exporter */
-QDialog#logsDialog {
+QDialog#logsDialog,
+QDialog#logShareDialog,
+QWidget#logsMain,
+QWidget#logsShareMain {
     background-color: @bg;
 }
 
-QDialog#logsDialog QDateEdit {
-    min-width: 132px;
+QFrame#logsRail,
+QFrame#logsShareSide {
+    background-color: @slate-rail;
+    border: none;
+    border-right: 1px solid @border;
 }
 
-QFrame#logsHeader {
+QScrollArea#logsShareScroll,
+QWidget#logsShareBody {
+    background-color: transparent;
+    border: none;
+}
+
+QListWidget#logsDays {
+    background-color: transparent;
+    border: none;
+    outline: none;
+    padding: 0;
+    font-size: 12px;
+}
+
+QListView#logsEntries {
     background-color: @bg;
     border: none;
-    border-bottom: 1px solid @border-subtle;
+    outline: none;
+    padding: 0;
+    font-size: 13px;
 }
 
-QLabel#logsTitle {
+QPushButton#logsCrashBtn {
+    background-color: transparent;
+    color: @text-body;
+    border: 1px solid @border;
+    border-radius: 9px;
+    padding: 8px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: left;
+}
+
+QPushButton#logsCrashBtn:hover:!checked {
+    background-color: @surface;
+}
+
+QPushButton#logsCrashBtn:checked {
+    background-color: @accent-tint-strong;
+    border-color: @accent-tint-border-strong;
+    color: @text-heading;
+}
+
+QPushButton#logsRailBtn {
+    background-color: transparent;
+    color: @text-secondary-strong;
+    border: none;
+    border-radius: 6px;
+    padding: 5px 6px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QPushButton#logsRailBtn:hover,
+QPushButton#logsRailBtn:focus {
     color: @text;
-    background-color: transparent;
-    font-size: 15px;
-    font-weight: 600;
+    background-color: rgba(@overlay-rgb, 0.06);
 }
 
-QLabel#logsSubtitle {
-    color: @text-secondary;
-    background-color: transparent;
-    font-size: 12px;
-}
-
-QFrame#logsControlsBar {
-    background-color: @surface-sunken;
+QFrame#logsTools {
+    background-color: @bg;
     border: none;
-    border-bottom: 1px solid @border-subtle;
+    border-bottom: 1px solid @border;
 }
 
-QWidget#logsTransparentPane {
+QPushButton#logsChip {
+    background-color: transparent;
+    color: @text-body;
+    border: 1px solid @border-strong;
+    border-radius: 9px;
+    padding: 4px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QPushButton#logsChip:hover:!checked {
+    background-color: @surface;
+}
+
+QPushButton#logsChip:focus {
+    border-color: @accent-soft;
+}
+
+QPushButton#logsChip:checked {
+    background-color: @accent-tint-strong;
+    border-color: @accent-tint-border-strong;
+    color: @text-heading;
+}
+
+QPushButton#logsChip:disabled {
+    background-color: transparent;
+    border-color: @border;
+    color: @text-muted;
+}
+
+QFrame#logsExportMenu {
+    background-color: @surface-hover;
+    border: 1px solid @border-hover;
+    border-radius: 12px;
+}
+
+QFrame#logsScope {
+    background-color: transparent;
+    border: none;
+}
+
+QFrame#logsMenuRule {
+    background-color: @border-hover;
+    border: none;
+}
+
+QRadioButton#logsScopeRadio {
+    color: @text-heading;
+    background-color: transparent;
+    font-size: 13px;
+    font-weight: 600;
+    spacing: 8px;
+}
+
+QLabel#logsScopeNote {
+    color: @text-body;
+    background-color: transparent;
+    font-size: 12px;
+}
+
+/* Both states total 18px, as in the export dialogs. */
+QRadioButton#logsScopeRadio::indicator {
+    width: 16px;
+    height: 16px;
+    border: 1px solid @text-secondary-strong;
+    border-radius: 9px;
     background-color: transparent;
 }
 
-QLabel#logsControlLabel {
-    color: @text-secondary;
+QRadioButton#logsScopeRadio::indicator:checked {
+    width: 8px;
+    height: 8px;
+    border: 5px solid @accent;
+    background-color: @on-accent;
+}
+
+QRadioButton#logsScopeRadio:focus {
+    text-decoration: underline;
+}
+
+QLabel#logsShareTitle {
+    color: @text-heading;
+    background-color: transparent;
+    font-size: 20px;
+    font-weight: 700;
+}
+
+QLabel#logsShareText {
+    color: @text-body;
+    background-color: transparent;
+    font-size: 13px;
+}
+
+QLabel#logsShareSummary {
+    color: @text-heading;
+    background-color: transparent;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+QLabel#logsShareWarning {
+    color: @text-body;
+    background-color: @warning-tint;
+    border: 1px solid @warning-tint-border;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+}
+
+QFrame#logsKind {
+    background-color: @surface;
+    border: 1px solid @border;
+    border-radius: 10px;
+}
+
+QLabel#logsKindTitle {
+    color: @text-heading;
+    background-color: transparent;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+QLabel#logsKindNote {
+    color: @text-secondary-strong;
+    background-color: transparent;
+    font-size: 12px;
+}
+
+QLabel#logsKindState {
+    color: @text-body;
     background-color: transparent;
     font-size: 12px;
     font-weight: 600;
+}
+
+QLabel#logsKindState[shown="true"] {
+    color: @warning-text;
+}
+
+QPushButton#logsWordChip {
+    background-color: @surface;
+    color: @text;
+    border: 1px solid @border-strong;
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+}
+
+QPushButton#logsWordChip:hover {
+    background-color: @surface-hover;
+}
+
+QPlainTextEdit#logsPreview {
+    background-color: @surface-sunken;
+    color: @text-body;
+    border: 1px solid @border-subtle;
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-family: "Cascadia Mono", "Consolas", "SF Mono", "Menlo", monospace;
+    font-size: 12px;
+    selection-background-color: @accent;
 }
 
 QFrame#logsSegmented {
@@ -8033,23 +8227,6 @@ QLineEdit#logsSearchInput {
 
 QLineEdit#logsSearchInput:focus {
     border-color: @accent;
-}
-
-QComboBox#logsLevelCombo,
-QComboBox#logsDayCombo {
-    background-color: @slate-field;
-    color: @slate-text;
-    border: 1px solid @slate-border;
-    border-radius: 8px;
-    padding: 4px 10px;
-    font-size: 12px;
-}
-
-QComboBox#logsLevelCombo::down-arrow,
-QComboBox#logsDayCombo::down-arrow {
-    image: url(ui_qt/assets/tabler/chevron-down-slate@icon-suffix.svg);
-    width: 14px;
-    height: 14px;
 }
 
 QCheckBox#logsCheckBox {

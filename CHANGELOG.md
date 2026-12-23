@@ -9,9 +9,14 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [2.9.22] - 2026-12-23
 
+### Added
+
+- **Check a log before you share it.** Exporting logs now shows the private details it recognizes: your user name, file names, computer names, microphones and speakers, email and network addresses, and keys. They are replaced in the copy unless you choose to show them, and you can add words of your own. The logs on your computer don't change. The check can miss things, so read through the file before you send it.
+
 ### Changed
 
 - **An unexpected error no longer closes the app.** When a button or menu item hits an error, OpenWhisper now logs it, says so on the status line and keeps running, so a recording or meeting in progress carries on. Details are in **Help → View Logs…**.
+- **The Logs window has a new layout.** **Help → View Logs…** lists each day down the left with its warnings and errors. Hold Shift or Ctrl to pick several days, or choose **All days**; this replaces the date buttons and the custom range. Entries are rows with the time, the part of the app and the message, and an error's details sit under it. **Export…** lets you choose what is on screen, only the warnings and errors, or everything kept.
 
 ### Fixed
 
