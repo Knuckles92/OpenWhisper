@@ -53,7 +53,7 @@ class Signal:
 class FakeUI:
     def __init__(self):
         self.statuses, self.notices = [], []
-        self.main_window = SimpleNamespace(clear_partial_transcription=lambda: None)
+        self.main_window = SimpleNamespace()
 
     def set_status(self, text):
         self.statuses.append(text)

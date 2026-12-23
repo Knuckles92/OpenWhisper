@@ -7,6 +7,13 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.23] - 2026-12-23
+
+### Fixed
+
+- **Recording again with the shortcut no longer crashes the app.** In 2.9.21 and 2.9.22, the first recording worked and the next one started with a keyboard shortcut could close OpenWhisper.
+- **Canceling Retry all in History can no longer crash the app.** It updated the window in the same unsafe way.
+
 ## [2.9.22] - 2026-12-23
 
 ### Added

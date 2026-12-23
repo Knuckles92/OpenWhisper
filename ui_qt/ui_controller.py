@@ -141,6 +141,8 @@ class UIController(QObject):
     transcription_received = pyqtSignal(str, object)  # fixed text, optional raw
     transcription_error_received = pyqtSignal(str)
     status_changed = pyqtSignal(str)
+    _last_recording_cleared = pyqtSignal()
+    _retry_progress_changed = pyqtSignal(int, int)
     audio_levels_updated = pyqtSignal(list)
     agent_data_changed = pyqtSignal(str, dict)
     _check_in_setting_changed = pyqtSignal()
@@ -465,6 +467,8 @@ class UIController(QObject):
         self.transcription_received.connect(self._display_transcript)
         self.transcription_error_received.connect(self._display_transcription_error)
         self.status_changed.connect(self._apply_status_to_main_window)
+        self._last_recording_cleared.connect(self._clear_last_recording)
+        self._retry_progress_changed.connect(self._show_retry_progress)
         self.audio_levels_updated.connect(self._apply_audio_levels_to_overlay)
         self.agent_data_changed.connect(self._apply_agent_changes)
 
@@ -887,7 +891,12 @@ class UIController(QObject):
             )
 
     def clear_transcription_stats(self):
+        """Drop the last recording's stats and live words. Any thread."""
+        self._last_recording_cleared.emit()
+
+    def _clear_last_recording(self) -> None:
         self.main_window.clear_transcription_stats()
+        self.main_window.clear_partial_transcription()
         self.main_window.quick_record_tab.file_info_card.clear_result()
 
     def set_status(self, status: str):
@@ -3417,6 +3426,10 @@ class UIController(QObject):
             self.on_cancel_retries()
 
     def set_retry_progress(self, position: int, total: int) -> None:
+        """Show which recording a History retry is on. Any thread."""
+        self._retry_progress_changed.emit(position, total)
+
+    def _show_retry_progress(self, position: int, total: int) -> None:
         self.main_window.history_sidebar.set_retry_progress(position, total)
 
     def _request_retranscription(self, audio_path: str):

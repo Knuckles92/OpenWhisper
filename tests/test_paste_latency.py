@@ -75,7 +75,7 @@ class FakeUI:
     def __init__(self, events):
         self.events = events
         self.statuses = []
-        self.main_window = SimpleNamespace(clear_partial_transcription=lambda: None)
+        self.main_window = SimpleNamespace()
         self.stage_error = None
 
     def set_transcript(self, text, raw=None):

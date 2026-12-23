@@ -35,7 +35,7 @@ class FakeUI:
         self.statuses = []
         self.stages = []
         self.copied = []
-        self.main_window = SimpleNamespace(clear_partial_transcription=lambda: None)
+        self.main_window = SimpleNamespace()
 
     def set_transcript(self, text, raw=None):
         pass

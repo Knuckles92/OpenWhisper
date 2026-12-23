@@ -887,7 +887,6 @@ class TranscriptionRuntime:
         self.controller.recording_destination_changed.emit(destination)
         logger.info("Recording started")
         self.controller.ui_controller.clear_transcription_stats()
-        self.controller.ui_controller.main_window.clear_partial_transcription()
         # Only the meeting owns a live decoder while sharing its microphone.
         if not meeting_mode:
             # Keep buffering the opening words for preview while the host replies.

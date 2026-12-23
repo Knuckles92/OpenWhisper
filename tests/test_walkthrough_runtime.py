@@ -48,7 +48,7 @@ class FakeUI:
         self.pasted_walkthroughs = []
         self.transcripts = []
         self.prefetches = 0
-        self.main_window = SimpleNamespace(clear_partial_transcription=lambda: None)
+        self.main_window = SimpleNamespace()
 
     def set_transcript(self, text, raw=None):
         self.transcripts.append((text, raw))

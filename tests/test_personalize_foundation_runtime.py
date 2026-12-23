@@ -46,7 +46,7 @@ class FakeUI:
         self.scratchpad = []
         self.scratchpad_focused = False
         self.prefetches = 0
-        self.main_window = SimpleNamespace(clear_partial_transcription=lambda: None)
+        self.main_window = SimpleNamespace()
 
     def set_transcript(self, text, raw=None):
         pass
