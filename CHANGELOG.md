@@ -7,6 +7,8 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.21] - 2026-12-22
+
 ### Added
 
 - **Record with a cleanup profile in one click.** Quick Record now shows a tile for each profile. Click one to record with it, or drop an audio file on it to transcribe the file in that format.

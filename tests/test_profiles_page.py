@@ -380,10 +380,17 @@ def test_an_answer_below_the_fold_scrolls_into_view():
     with patch.object(profile_parts, "restyle", return_value="Line\n" * 5):
         panel.try_card.run()
         _wait_for(panel.try_card)
-    QTest.qWait(80)
     result = panel.try_card.result
-    bottom = result.mapTo(area.viewport(), result.rect().bottomLeft()).y()
-    assert 0 < bottom <= area.viewport().height()
+
+    def bottom():
+        return result.mapTo(area.viewport(), result.rect().bottomLeft()).y()
+
+    # The scroll runs on a timer, which a busy machine can deliver late.
+    for _ in range(100):
+        if area.verticalScrollBar().value():
+            break
+        QTest.qWait(10)
+    assert 0 < bottom() <= area.viewport().height()
     area.close()
 
 

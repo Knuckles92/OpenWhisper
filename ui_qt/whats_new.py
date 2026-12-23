@@ -31,12 +31,12 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-21",
+    updated="2026-12-22",
     text=(
-        "Stats now has a responsive sidebar for jumping between sections in "
-        "This computer and Host, a unified comparison table for paired "
-        "computers, and light/dark theme support. Quick Record transcription "
-        "expand and collapse animations are also smoother."
+        "The main window has a new look: modes sit in a side rail and share "
+        "one window size. Quick Record shows a tile for each cleanup profile, "
+        "so one click records with it, and you can try another style on "
+        "words you've already dictated."
     ),
 )
 
