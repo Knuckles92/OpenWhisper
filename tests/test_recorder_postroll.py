@@ -52,6 +52,17 @@ def recorder(tmp_path):
         rec.cleanup()
 
 
+@pytest.fixture
+def long_post_roll(monkeypatch):
+    """A post-roll cap, in seconds, that no slow runner reaches by accident.
+
+    Finishing well inside it shows the tail was cut short. Against the real
+    1.2 s cap, saving the file on a busy Windows runner took longer than that.
+    """
+    monkeypatch.setattr(config, "POST_ROLL_MS", 60_000)
+    return 60.0
+
+
 def _feed(rec, levels, seed=0):
     for i, level in enumerate(levels):
         rec._audio_callback(_block(level, seed + i), BLOCK, None, None)
@@ -66,10 +77,9 @@ def _feed_until_end(rec, levels, seed=10_000):
     return None
 
 
-def test_speech_then_silence_ends_after_the_quiet_window(recorder, caplog):
+def test_speech_then_silence_ends_after_the_quiet_window(recorder, caplog, long_post_roll):
     assert recorder.start_recording()
     _feed(recorder, _dictation(4.0))
-    started = time.monotonic()
     assert recorder.stop_recording()
 
     # The last word runs 150 ms past the press, then the room goes quiet.
@@ -78,9 +88,7 @@ def test_speech_then_silence_ends_after_the_quiet_window(recorder, caplog):
     assert ended == 6 + QUIET_BLOCKS
     assert recorder._post_roll_end_reason == "quiet"
     with caplog.at_level(logging.INFO, logger="services.audio.recorder"):
-        assert recorder.wait_for_stop_completion()
-    elapsed = time.monotonic() - started
-    assert elapsed < config.POST_ROLL_MS / 1000.0 / 2
+        assert recorder.wait_for_stop_completion(timeout=long_post_roll / 2)
     assert not recorder.is_recording
     # abort(), not stop(): the buffered remainder is post-roll anyway.
     stream = recorder._stream_cls.return_value
@@ -297,17 +305,15 @@ def test_blocks_still_arriving_while_paused_keep_the_microphone_alive(recorder):
     assert recorder._last_callback_at > before
 
 
-def test_done_while_paused_stops_without_waiting_for_a_tail(recorder):
+def test_done_while_paused_stops_without_waiting_for_a_tail(recorder, long_post_roll):
     assert recorder.start_recording()
     _feed(recorder, [-25.0] * 10)
     recorder.pause()
-    started = time.monotonic()
 
     assert recorder.stop_recording()
-    assert recorder.wait_for_stop_completion()
+    assert recorder.wait_for_stop_completion(timeout=long_post_roll / 2)
 
     assert recorder._post_roll_end_reason == "paused"
-    assert time.monotonic() - started < config.POST_ROLL_MS / 1000.0 / 2
 
 
 def test_only_a_recording_can_pause_and_the_next_one_starts_unpaused(recorder):

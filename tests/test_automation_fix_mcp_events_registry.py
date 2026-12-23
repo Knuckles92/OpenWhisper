@@ -12,6 +12,7 @@ import os
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -203,12 +204,18 @@ def test_counting_forgets_expired_subscriptions(bus, monkeypatch):
     assert credentials.store().get(events_ext.secret_name(live.id)) == SECRET
 
 
-def test_a_subscription_that_expires_while_running_is_forgotten_when_counted(bus, settings):
+def test_a_subscription_that_expires_while_running_is_forgotten_when_counted(
+    bus, settings, monkeypatch
+):
     events_ext.start_delivery(settings=settings)
     registry = events_ext._registry()
-    soon = subscription(3, expires_in=1.2)  # whole seconds: expires 0.2 to 1.2 s from now
+    soon = subscription(3)
     registry.upsert(soon, SECRET)
     assert events_ext.subscription_count() == 1
-    time.sleep(max(0.0, soon.refresh_before - time.time()) + 0.05)
+    # Move this module's wall clock past the expiry instead of sleeping up to
+    # a real one, which a busy runner can reach before the count above.
+    monkeypatch.setattr(events_ext, "time", SimpleNamespace(
+        time=lambda: soon.refresh_before + 1.0, monotonic=time.monotonic, sleep=time.sleep,
+    ))
     assert events_ext.subscription_count() == 0
     assert eventually(lambda: forgotten(soon.id))

@@ -11,6 +11,8 @@ from pathlib import Path
 
 from config import config, data_root
 from ui_qt.startup_profiler import StartupProfiler
+from ui_qt.unhandled_errors import NOTICE as UNHANDLED_ERROR_NOTICE
+from ui_qt.unhandled_errors import ErrorGuard
 
 _CRASH_LOG_FILE = None
 _QT_MESSAGE_HANDLER_INSTALLED = False
@@ -265,6 +267,8 @@ def main(*, on_qt_app_ready=None, on_main_window_shown=None) -> int:
     loading_screen = None
     ui_controller = None
     app_controller = None
+    error_guard = ErrorGuard()
+    error_guard.install()
     try:
         logging.info("=" * 60)
         logging.info("Starting OpenWhisper")
@@ -335,6 +339,9 @@ def main(*, on_qt_app_ready=None, on_main_window_shown=None) -> int:
             qt_thread_callback(ui_controller.main_window.restore_from_tray)
         )
         profiler.mark("main_window_shown")
+        error_guard.on_slot_error(qt_thread_callback(
+            lambda: ui_controller.set_ambient_status(UNHANDLED_ERROR_NOTICE)
+        ))
         from services.storage.credentials import (
             UNRESPONSIVE_KEYRING_STATUS,
             keyring_did_not_respond,
@@ -383,6 +390,7 @@ def main(*, on_qt_app_ready=None, on_main_window_shown=None) -> int:
                 app_controller,
                 health_token,
                 write_health_acknowledgement,
+                error_guard,
             )
 
         profiler.log_summary()
@@ -399,6 +407,7 @@ def main(*, on_qt_app_ready=None, on_main_window_shown=None) -> int:
     finally:
         release_ui_instance()
         _shut_down(loading_screen, ui_controller, app_controller)
+        error_guard.restore()
 
 
 def _log_hf_hub_offline() -> None:
@@ -413,7 +422,8 @@ def _log_hf_hub_offline() -> None:
 
 
 def _schedule_update_acknowledgement(
-    qt_app, ui_controller, app_controller, health_token, write_health_acknowledgement
+    qt_app, ui_controller, app_controller, health_token, write_health_acknowledgement,
+    error_guard,
 ) -> None:
     """Confirm a just-applied update once startup has settled, or exit with 1."""
     from PyQt6.QtCore import QTimer
@@ -423,6 +433,12 @@ def _schedule_update_acknowledgement(
     def acknowledge_update():
         if app_controller.update_readiness_error:
             logging.error("Update readiness failed: %s", app_controller.update_readiness_error)
+            qt_app.app.exit(1)
+            return
+        # Without the guard this error would have ended the new version, and
+        # the updater would have put the old one back. It still should.
+        if error_guard.slot_errors:
+            logging.error("Update readiness failed: an unhandled error during startup")
             qt_app.app.exit(1)
             return
         if write_health_acknowledgement(health_token):

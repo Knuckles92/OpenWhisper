@@ -477,10 +477,16 @@ class RemoteConnection:
 
     @property
     def closed_for_engine_change(self) -> bool:
-        """The host closed this connection because it switched engines."""
+        """The host closed this connection because it switched engines.
+
+        Reads the close frame itself. ``ws.close_code`` stays None until the
+        socket is fully closed, but ``alive`` is already False while it is
+        closing, and check_link asks for the reason right then.
+        """
         ws = self._ws
         try:
-            return ws is not None and ws.close_code == protocol.CLOSE_ENGINE_CHANGED
+            frame = ws.protocol.close_rcvd if ws is not None else None
+            return frame is not None and frame.code == protocol.CLOSE_ENGINE_CHANGED
         except Exception:  # a socket that can't say why it closed: not an engine change
             return False
 

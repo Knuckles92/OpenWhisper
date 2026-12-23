@@ -50,6 +50,8 @@ jobs:
         run: uv run --no-sync ruff check --select F .
       - name: Type-check the settings layer and the modules that read it
         run: uv run --no-sync mypy
+      - name: Check all app code for calls to names that don't exist
+        run: uv run --no-sync python scripts/check_missing_names.py
 
   python-shard:
     name: Python and Qt tests (shard ${{ matrix.shard }}/3)
