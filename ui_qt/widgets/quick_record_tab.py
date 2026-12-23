@@ -1,7 +1,7 @@
 """Quick Record: what to record with on the left, and a stage for the words on the right.
 
-The stage opens on a tile per cleanup profile. Clicking one records with it:
-the tile fills the stage, the words show there as they are heard, and the
+The stage opens on plain dictation and the cleanup profiles. Start records
+with the selected output. Words show there as they are heard, and the
 finished text stays there until it is closed. The column keeps Start, Stop,
 the engine and the settings in one place throughout.
 """
@@ -11,14 +11,15 @@ import itertools
 import logging
 import threading
 
-from PyQt6.QtCore import QEvent, QObject, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QIcon
+from PyQt6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QIcon, QPainter, QPen
 from PyQt6.QtWidgets import (
     QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -42,11 +43,13 @@ from services.input.hotkey_manager import format_hotkey_display
 from services.runtime.transcription import EMPTY_ASR_MESSAGE
 from services.settings import RecordingTriggerMode, SettingsKey, settings_manager
 from ui_qt.overlay_state import OverlayState
+from ui_qt.utils.font_scale import scaled_font
 from ui_qt.utils.icons import tinted_pixmap
 from ui_qt.utils.palette import token_color
 from ui_qt.widgets.buttons import DangerButton, SuccessButton, WarningButton
 from ui_qt.widgets.context_menu import context_menu
 from ui_qt.widgets.profile_tile import PLAIN, Look, TileGrowth
+from ui_qt.widgets.quick_record_engine import RemoteDetails, divider, icon_label
 from ui_qt.widgets.quick_record_stage import (
     FitScroll,
     IdlePane,
@@ -57,6 +60,7 @@ from ui_qt.widgets.quick_record_stage import (
     link_button,
     text_label,
 )
+from ui_qt.widgets.recording_inputs import LanguagePicker, MicrophonePicker
 from ui_qt.widgets.stats_display import remote_timing_text
 from ui_qt.widgets.studio import COLUMN_WIDTH, Stage, StudioSplit, scaled
 from ui_qt.widgets.switch_option import SwitchOption
@@ -96,6 +100,31 @@ def _relay() -> _RestyleRelay:
     if _relay_instance is None:
         _relay_instance = _RestyleRelay()
     return _relay_instance
+
+
+class _StartButton(SuccessButton):
+    """Keep short shortcuts beside the label. All shortcuts are also on hover."""
+
+    shortcut_label = ""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.shortcut_label or self.property("inactive"):
+            return
+        painter = QPainter(self)
+        x = (self.width() + self.fontMetrics().horizontalAdvance(self.text())) / 2 + scaled(10)
+        painter.setFont(scaled_font(9))
+        width = painter.fontMetrics().horizontalAdvance(self.shortcut_label) + scaled(14)
+        if x + width > self.width() - scaled(6):
+            return
+        h = painter.fontMetrics().height() + scaled(4)
+        box = QRectF(x, (self.height() - h) / 2, width, h)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(token_color("on-accent", 110), 1))
+        painter.setBrush(token_color("bg", 40))
+        painter.drawRoundedRect(box, 5, 5)
+        painter.setPen(token_color("on-accent"))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, self.shortcut_label)
 
 
 class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
@@ -198,8 +227,28 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         options = self.options_card = QFrame()
         options.setObjectName("quickCard")
         rows = QVBoxLayout(options)
-        rows.setContentsMargins(14, 8, 14, 8)
-        rows.setSpacing(2)
+        rows.setContentsMargins(16, 11, 16, 11)
+        rows.setSpacing(7)
+        self.inputs = QWidget()
+        self.inputs.setObjectName("quickPlain")
+        inputs = QVBoxLayout(self.inputs)
+        inputs.setContentsMargins(0, 0, 0, 0)
+        inputs.setSpacing(rows.spacing())
+        rows.addWidget(self.inputs)
+        self.microphone_combo = MicrophonePicker()
+        self.language_combo = LanguagePicker()
+        for combo, icon in ((self.microphone_combo, "microphone-blue.svg"),
+                            (self.language_combo, "world-blue.svg")):
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            row.addWidget(icon_label(icon, 16))
+            label = text_label(combo.accessibleName(), "quickValue")
+            label.setBuddy(combo)
+            row.addWidget(label)
+            row.addWidget(combo, 1)
+            combo.failed.connect(self.set_status)
+            inputs.addLayout(row)
+        rows.addWidget(divider())
         for check in (self.live_preview_check, self.echo_cancel_check):
             rows.addWidget(check)
         body.addWidget(options)
@@ -219,7 +268,9 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         body.addWidget(self.meeting_row)
 
         self.drop_zone = DropZoneWidget(compact=True)
-        body.addWidget(self.drop_zone, 1)
+        self.drop_zone.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        body.addWidget(self.drop_zone)
+        body.addStretch(1)
         return column
 
     def _build_start(self) -> QWidget:
@@ -228,9 +279,9 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         slot.setObjectName("quickPlain")
         body = QVBoxLayout(slot)
         body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(8)
+        body.setSpacing(12)
 
-        self.record_button = SuccessButton("Start Recording")
+        self.record_button = _StartButton("Start Recording")
         body.addWidget(self.record_button)
         self.stop_row = QWidget()
         self.stop_row.setObjectName("quickPlain")
@@ -249,43 +300,52 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         hint.setContentsMargins(0, 0, 0, 0)
         hint.setSpacing(6)
         hint.addStretch(1)
-        self.start_hint = eliding_label("quickNote")
+        self.mode_icon = icon_label("waveform-blue.svg", 16, "accent-soft")
+        self.start_hint = eliding_label("quickCardTitle")
+        self.cleanup_hint = text_label("", "quickMode")
+        hint.addWidget(self.mode_icon)
+        hint.addWidget(self.start_hint)
+        hint.addWidget(self.cleanup_hint)
         self.key_hint = QLabel()
         self.key_hint.setObjectName("quickKey")
         self.key_hint.setTextFormat(Qt.TextFormat.PlainText)
         self.key_hint_after = QLabel("to stop")
         self.key_hint_after.setObjectName("quickNote")
-        for label in (self.start_hint, self.key_hint, self.key_hint_after):
+        for label in (self.key_hint, self.key_hint_after):
             hint.addWidget(label)
         hint.addStretch(1)
         body.addLayout(hint)
 
-        self.go_back_link = link_button("")
-        self.go_back_link.clicked.connect(
-            lambda: self.set_default_profile(self.idle_pane.go_back(self._default_profile_id)[1]))
-        self.go_back_link.hide()
-        body.addWidget(self.go_back_link, 0, Qt.AlignmentFlag.AlignHCenter)
         return slot
 
     def _build_engine_summary(self) -> QWidget:
-        """The engine in two lines; its settings open on the stage."""
+        """The model and its live status. Change opens the full controls on the stage."""
         card = QFrame()
         card.setObjectName("quickCard")
         body = QVBoxLayout(card)
-        body.setContentsMargins(14, 12, 14, 12)
-        body.setSpacing(4)
+        body.setContentsMargins(18, 15, 18, 15)
+        body.setSpacing(8)
         top = QHBoxLayout()
         top.setSpacing(8)
-        top.addWidget(self.status_dot)
-        top.addWidget(self.link_glyph)
-        self.engine_name = eliding_label("quickCardTitle")
-        top.addWidget(self.engine_name, 1)
+        top.addWidget(icon_label("waveform-blue.svg", 18, "accent-soft"))
+        top.addWidget(text_label("Transcription model", "quickMode"), 1)
         self.engine_button = link_button("Change")
         self.engine_button.setAccessibleName("Change the speech engine")
         self.engine_button.clicked.connect(self._toggle_engine)
         top.addWidget(self.engine_button)
         body.addLayout(top)
-        body.addWidget(self.resolved_label)
+        self.engine_name = eliding_label("quickModelName")
+        body.addWidget(self.engine_name)
+        self.remote_details = RemoteDetails()
+        body.addWidget(self.remote_details)
+        self.engine_status_row = QWidget()
+        self.engine_status_row.setObjectName("quickPlain")
+        status = QHBoxLayout(self.engine_status_row)
+        status.setContentsMargins(0, 0, 0, 0)
+        status.addWidget(self.status_dot)
+        status.addWidget(self.link_glyph)
+        status.addWidget(self.resolved_label, 1)
+        body.addWidget(self.engine_status_row)
         body.addWidget(self._build_serving_row())
         return card
 
@@ -320,6 +380,8 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
 
     def _apply_sizes(self) -> None:
         self.split.set_column_width(scaled(COLUMN_WIDTH))
+        self.remote_details.apply_sizes()
+        self.drop_zone.setMinimumHeight(scaled(80))
         for button in (self.record_button, self.stop_button):
             button.set_base_minimum_size(0, scaled(START_HEIGHT))
         self.cancel_button.set_base_minimum_size(scaled(88), scaled(START_HEIGHT))
@@ -506,6 +568,21 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
     def _refresh_engine_status(self) -> None:
         super()._refresh_engine_status()
         self._show_engine_name()
+        link = self._remote_link
+        connected = (self._remote_shown and not self._showing_remote_discovery()
+                     and link is not None and link.state == "connected")
+        if connected:
+            self.link_glyph.hide()
+            self.remote_details.show_link(link)
+            self.remote_details.setToolTip(self._link_tooltip())
+        else:
+            self.remote_details.hide()
+        # Keep errors, retry countdowns and activity messages visible.
+        self.engine_status_row.setVisible(not connected or self.resolved_label.text() != self._link_text())
+
+    def set_remote_models(self, choices) -> None:
+        super().set_remote_models(choices)
+        self.language_combo.refresh()
 
     def _show_remote_models(self) -> None:
         super()._show_remote_models()
@@ -515,7 +592,10 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         backend = config.MODEL_VALUE_MAP.get(self.current_model)
         if backend == "remote":
             models = self._current_remote_models()
-            name = models.current.label if models.current is not None else models.host
+            name = models.current.label if models.current is not None else ""
+            if not name and self._connected_host():
+                name = self._remote_link.engine_label
+            name = name or models.host
             name = name or "Remote computer"
         elif backend == "api":
             name = self.api_server.model_combo.currentText() or "Cloud API"
@@ -535,10 +615,16 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
 
     def set_default_profile(self, profile_id: str) -> None:
         """Have Start and the record shortcut use a profile; "" is plain dictation."""
-        settings_manager.mutate_settings(
-            lambda settings: choose_start_profile(settings, profile_id))
+        if profile_id == self._default_profile_id:
+            return
+        was_on = self.cleanup_check.isChecked()
+        try:
+            settings_manager.mutate_settings(lambda settings: choose_start_profile(settings, profile_id))
+        except Exception:
+            logger.exception("Could not save Quick Record selection")
+            self.idle_pane.show_notice("Couldn’t save the recording format. Try again.")
         self.refresh_cleanup_profiles()
-        if profile_id == STANDARD_CLEANUP.id:
+        if self.cleanup_check.isChecked() != was_on:
             self.cleanup_toggled.emit()
 
     def refresh_cleanup_profiles(self) -> None:
@@ -576,21 +662,23 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
                 key = format_hotkey_display(active.hotkey)
             words = ("let go of" if hold else "or press") if key else ""
         else:
-            if is_standard_cleanup(profile):
-                # Short enough to leave room for the key beside it.
-                words = profile.name
-            else:
-                words = f"Records as {profile.name}" if profile else "Plain dictation"
-            if key:
-                words += ", or hold" if hold else ", or press"
-            elif not keys_on:
+            words = profile.name if profile else "Plain dictation"
+            if not keys_on:
                 words += " · shortcuts are off"
+        if profile:
+            look = self._look(profile)
+            self.mode_icon.set_icon(look.icon, look.tint.ink)
+        else:
+            self.mode_icon.set_icon("waveform-blue.svg", "accent-soft")
+        self.mode_icon.setVisible(not self.is_recording)
         self.start_hint.setText(words)
+        self.cleanup_hint.setText("·  AI cleanup on" if profile else "·  AI cleanup off")
+        self.cleanup_hint.setVisible(not self.is_recording)
         self.key_hint.setText(key)
-        self.key_hint.setVisible(bool(key))
+        self.key_hint.setVisible(bool(key) and self.is_recording)
         self.key_hint_after.setVisible(bool(key) and self.is_recording)
-        self.go_back_link.setText(self.idle_pane.go_back(self._default_profile_id)[0])
-        self.go_back_link.setVisible(profile is not None and not self.is_recording)
+        self.record_button.shortcut_label = f"Hold {key}" if hold and key else key
+        self.record_button.update()
         self.record_button.set_hotkey(key)
         self.stop_button.set_hotkey(key)
 
@@ -651,6 +739,9 @@ class QuickRecordTab(FileUploadMixin, TranscriptionTabBase):
         self.record_button.setText(self._phase or "Start Recording")
         self.record_button.set_active(self._can_start())
         self.engine_button.setEnabled(self._can_start())
+        # The recorder cannot be rebuilt while the previous job is finishing.
+        # Live preview and echo cancellation keep their own capture locks.
+        self.inputs.setEnabled(self._can_start() and not self._meeting_active and not self._recording_active)
 
     def hear(self, level: float) -> None:
         """Take the microphone's level (0-1 of full scale) while it records."""

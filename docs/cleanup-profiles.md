@@ -3,12 +3,12 @@
 Profiles turn dictated speech into a reusable output format. **Support ticket**
 and **Email** are included as editable starters.
 
-**Standard cleanup** is the first tile. It fixes punctuation and removes filler
-words, using the level, prompt and learned rules in **Settings → AI cleanup**, so
-it has no editor of its own and can't be deleted. Click it to record with it,
-whatever Start uses.
+Select **Plain dictation** for a transcript without AI cleanup. To fix
+punctuation and remove filler words, select **Standard cleanup**. It uses the
+level, prompt and learned rules in **Settings → AI cleanup**, so it has no editor
+of its own and can't be deleted. Click **Start Recording** to begin.
 
-1. On **Quick Record**, click the **New profile** tile. To change a profile you
+1. On **Quick Record**, click **+ New profile**. To change a profile you
    have, right-click its tile and choose **Edit this profile…**, or click **Edit
    profiles** to see them all in **Settings → Profiles**.
 2. Give it a name, then say what should come back: the structure, headings, tone
@@ -24,9 +24,9 @@ whatever Start uses.
    then release them. Escape cancels; **Clear** removes the shortcut. A shortcut
    already used by another profile or a standard action can't be saved. Turn off
    **Also follow my learned rules** to leave those out.
-6. Click **Save**. Click its tile on Quick Record to record with it, or press its
-   shortcut from another app. Press the shortcut again to stop. **Settings →
-   Hotkeys** lists every profile too: set or clear its shortcut there.
+6. Click **Save**. Select the profile on Quick Record, then click **Start Recording**.
+   You can also press its dedicated shortcut from another app. Press the shortcut
+   again to stop. Manage these shortcuts in **Settings → Hotkeys**.
 
 Right-click one of your own tiles in **Settings → Profiles** to duplicate or delete it.
 
@@ -74,14 +74,14 @@ Meetings use their existing settings.
 To transcribe a recording you already have in a profile's format, drop the audio
 file on that profile's tile.
 
-The tile marked **Default** is what **Start Recording** and the standard shortcut
-use. With none marked they give you plain dictation: your words, with no AI. To
-choose one, right-click its tile and pick **Use for Start and the record
-shortcut**, or turn on **For Start and the record shortcut** in its editor. The
-link under the button goes back. Making **Standard cleanup** the default is the
-same as turning on AI cleanup in Settings, and going back to plain dictation turns
-it off. Audio files dropped outside a tile follow that setting too. The app
-remembers this choice. Editing or deleting a profile does
+The checkmark shows what **Start Recording** and the standard shortcut will use.
+Select **Plain dictation** to turn off AI cleanup or **Standard cleanup** to turn
+it on. The line below Start confirms your choice. Files dropped outside a tile
+follow the standard cleanup setting.
+
+Selecting a saved profile makes it the default for Start and the standard
+shortcut. To use a profile just once, right-click its tile and choose **Record
+once with this profile**. Editing or deleting a profile does
 not change a recording already in progress. Duplicates start without a shortcut;
 deleting a profile removes its shortcut. Deleting the default profile returns
 Start to Standard cleanup, or to plain dictation when AI cleanup is off.

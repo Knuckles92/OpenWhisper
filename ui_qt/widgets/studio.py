@@ -6,10 +6,14 @@ modes resizes the window: every mode asks for the same page size.
 """
 from __future__ import annotations
 
+from typing import TypeVar
+
 from PyQt6.QtCore import QSize
 from PyQt6.QtWidgets import QBoxLayout, QSizePolicy, QWidget
 
 from ui_qt.utils.font_scale import current_ui_font_scale
+
+_Pane = TypeVar("_Pane", bound=QWidget)
 
 # Sizes at 100% type; each grows with the font scale.
 #: The control column.
@@ -52,7 +56,7 @@ class Stage(QWidget):
         self._panes: list[QWidget] = []
         self.current: QWidget | None = None
 
-    def add(self, pane: QWidget) -> QWidget:
+    def add(self, pane: _Pane) -> _Pane:
         pane.setParent(self)
         pane.hide()
         self._panes.append(pane)

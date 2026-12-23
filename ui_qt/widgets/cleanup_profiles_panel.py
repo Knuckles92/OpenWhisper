@@ -194,7 +194,7 @@ class CleanupProfilesPanel(QWidget):
         column.setContentsMargins(0, 4, 0, 8)
         column.setSpacing(0)
         column.addWidget(text_label(
-            "Click a profile to change it. The same tile records with it on Quick Record.",
+            "Click a profile to edit it. Select its tile on Quick Record to use it for Start.",
             "quickNote", wrap=True))
         column.addSpacing(12)
         self.grid = _Grid()

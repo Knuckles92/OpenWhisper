@@ -232,14 +232,14 @@ def test_quick_record_selection_persists_without_changing_standard_cleanup():
     tab.set_default_profile("email")
     assert tab.idle_pane.tiles["email"].is_default
     assert "Email" in tab.start_hint.text()
-    assert tab.go_back_link.text() == "Go back to plain dictation"
-    assert not tab.go_back_link.isHidden()
+    assert not tab.idle_pane.plain_tile.isChecked()
+    assert not tab.idle_pane.plain_tile.isHidden()
     assert not settings_manager.get(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED)
     second = QuickRecordTab()
     assert second.selected_cleanup_profile_id() == "email"
-    second.go_back_link.click()
+    second.idle_pane.plain_tile.click()
     assert second.selected_cleanup_profile_id() == ""
-    assert second.go_back_link.isHidden()
+    assert second.idle_pane.plain_tile.isChecked()
     assert "Plain dictation" in second.start_hint.text()
 
 
@@ -250,15 +250,15 @@ def test_start_uses_standard_cleanup_while_cleanup_is_on():
     assert tile.is_default and "Standard cleanup" in tab.start_hint.text()
     # Start still asks for no profile, so an app's own one can take the words.
     assert tab.selected_cleanup_profile_id() == ""
-    # Leaving another profile goes back to it, and leaving it turns cleanup off.
+    # Plain dictation turns off cleanup in one click, even from a named profile.
     tab.set_default_profile("email")
     assert not tile.is_default
     assert settings_manager.get(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED)
-    assert tab.go_back_link.text() == "Go back to Standard cleanup"
-    tab.go_back_link.click()
-    assert tile.is_default
-    tab.go_back_link.click()
-    assert not tile.is_default and tab.go_back_link.isHidden()
+    tab.idle_pane.plain_tile.click()
+    assert not tile.is_default and tab.idle_pane.plain_tile.isChecked()
+    assert tab.cleanup_hint.text().endswith("AI cleanup off")
+    assert not tab.selected_cleanup_profile_id()
+    assert not tab._upload_uses_cleanup()
     assert not settings_manager.get(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED)
 
 
@@ -268,7 +268,7 @@ def test_choosing_standard_cleanup_turns_cleanup_on():
     tab.cleanup_toggled.connect(lambda: turned_on.append(True))
     menu = tab.idle_pane._tile_menu(tab.idle_pane.tiles[STANDARD_CLEANUP.id])
     assert [action.text() for action in menu.actions()] == [
-        "Use for Start and the record shortcut", "Cleanup settings…"]
+        "Use for Start and the record shortcut", "Cleanup settings…", "Record once with this profile"]
     menu.actions()[0].trigger()
     assert settings_manager.get(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED)
     assert settings_manager.get(SettingsKey.QUICK_RECORD_PROFILE) == ""

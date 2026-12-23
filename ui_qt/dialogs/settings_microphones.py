@@ -9,7 +9,6 @@ shift whenever PortAudio re-reads its devices.
 from __future__ import annotations
 
 import itertools
-import json
 import logging
 import threading
 from typing import Callable, List, Optional
@@ -27,12 +26,23 @@ from PyQt6.QtWidgets import (
 )
 
 from services.audio import audio_devices
-from services.audio.audio_devices import InputDevice, display_name, hostapi_label, match_entry, short_name
+from services.audio.audio_devices import InputDevice, match_entry, short_name
 from services.settings import SettingsKey
 from ui_qt.dialogs.settings_fields import settings_caption
 from ui_qt.utils.font_scale import current_ui_font_scale
 from ui_qt.utils.icons import design_icon
 from ui_qt.utils.list_reconcile import HistoryDelivery
+from ui_qt.utils.microphones import (
+    SYSTEM_DEFAULT as SYSTEM_DEFAULT,
+    device_label,
+    entry_token,
+    fill_preferred,
+    listed,
+    preference_update,
+    preferred_token as preferred_token,
+    saved_priority,
+    token_entry,
+)
 from ui_qt.utils.restyle import set_style_property
 from ui_qt.widgets.buttons import Button, neutral_button
 from ui_qt.widgets.eliding_label import ElidingLabel
@@ -42,35 +52,11 @@ from ui_qt.widgets.wrapped_label import WrappedLabel
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_DEFAULT = ""
 OUTCOME_REFRESHED = "refreshed"
 OUTCOME_BUSY = "busy"
 IN_USE = "Microphones are in use. Refresh when recording or the meeting ends."
 _device_tokens = itertools.count(1)
 _device_delivery: HistoryDelivery | None = None
-
-
-def entry_token(entry: dict) -> str:
-    return json.dumps([entry["hostapi"], entry["name"]])
-
-
-def token_entry(token) -> Optional[dict]:
-    try:
-        hostapi, name = json.loads(token)
-    except (TypeError, ValueError):
-        return None
-    if not isinstance(hostapi, str) or not isinstance(name, str) or not name:
-        return None
-    return {"name": name, "hostapi": hostapi}
-
-
-def saved_priority(settings: dict) -> List[dict]:
-    return audio_devices.normalize_priority(SettingsKey.AUDIO_INPUT_PRIORITY.read(settings))
-
-
-def preferred_token(settings: dict) -> str:
-    priority = saved_priority(settings)
-    return entry_token(priority[0]) if priority else SYSTEM_DEFAULT
 
 
 def rail_value(settings: dict) -> str:
@@ -115,12 +101,6 @@ class _PreferredRow(QWidget):
 
 def _row_button(row: QWidget, kind: str) -> Optional[QPushButton]:
     return next((button for button in row.findChildren(QPushButton) if button.property("kind") == kind), None)
-
-
-def _listed(device: InputDevice) -> bool:
-    # One row per microphone: Windows lists each under MME, DirectSound,
-    # WASAPI and WDM-KS, and the default host API opens all of them.
-    return device.default_api and not audio_devices.is_system_alias(device)
 
 
 class MicrophoneSection:
@@ -231,24 +211,10 @@ class MicrophoneSection:
         self.enumerate(refresh=True)
 
     def choose_preferred(self, token) -> None:
-        if token == SYSTEM_DEFAULT:
-            priority = []
-        else:
-            entry = token_entry(token)
-            if entry is None:
-                return
-            priority = [entry] + [saved for saved in self.priority if saved != entry]
-        updates = {SettingsKey.AUDIO_INPUT_PRIORITY: priority}
-        drops = ()
-        # The old index key is what an older version reads after a
-        # downgrade. Keep it on the preferred microphone where that version
-        # could open it (it knows no WASAPI conversion), else the default.
-        device = self._match(priority[0]) if priority else None
-        if device is not None and device.default_api:
-            updates[SettingsKey.AUDIO_INPUT_DEVICE] = device.index
-        else:
-            drops = (SettingsKey.AUDIO_INPUT_DEVICE,)
-        self._save(priority, updates, drops)
+        change = preference_update(token, self.priority, self.devices)
+        if change is not None:
+            updates, drops = change
+            self._save(updates[SettingsKey.AUDIO_INPUT_PRIORITY], updates, drops)
 
     def _move(self, index: int, offset: int) -> None:
         target = index + offset
@@ -288,16 +254,6 @@ class MicrophoneSection:
         self.status.setText(text)
         self.status.setVisible(bool(text))
 
-    def _label(self, entry: dict) -> tuple[str, bool]:
-        """What to call a saved entry, and whether it may be connected."""
-        device = self._match(entry)
-        if device is None:
-            return display_name(entry["name"]), self.devices is None
-        label = device.display
-        if not device.default_api:
-            label = f"{label} · {hostapi_label(device.hostapi)}"
-        return label, True
-
     def _render(self) -> None:
         held = self._held_focus()
         self.dialog.audio_device_tile.set_description(
@@ -305,7 +261,7 @@ class MicrophoneSection:
             if self.priority else
             "Used for dictation and meetings. Choose one to set backups for when it's unplugged."
         )
-        self._fill_preferred()
+        fill_preferred(self.dialog.audio_device_combo, self.priority, self.devices)
         old_rows = self._fill_rows()
         self._fill_add_combo()
         # Focus moves to the new rows before the old ones hide: hiding the
@@ -352,30 +308,6 @@ class MicrophoneSection:
             None,
         )
 
-    def _fill_preferred(self) -> None:
-        combo = self.dialog.audio_device_combo
-        blocker = combo.blockSignals(True)
-        combo.clear()
-        combo.addItem("System default", SYSTEM_DEFAULT)
-        tokens = {SYSTEM_DEFAULT}
-        for device in self.devices or ():
-            if not _listed(device):
-                continue
-            saved = next((entry for entry in self.priority if self._match(entry) == device), None)
-            token = entry_token(saved or device.key)
-            if token not in tokens:
-                combo.addItem(device.display, token)
-                tokens.add(token)
-        for entry in self.priority:
-            token = entry_token(entry)
-            if token not in tokens:
-                label, connected = self._label(entry)
-                combo.addItem(label if connected else f"{label} · Not connected", token)
-                tokens.add(token)
-        wanted = entry_token(self.priority[0]) if self.priority else SYSTEM_DEFAULT
-        combo.setCurrentIndex(max(0, combo.findData(wanted)))
-        combo.blockSignals(blocker)
-
     def _fill_rows(self) -> List[QWidget]:
         """Lay out fresh rows; returns the old ones, still shown, for the caller to drop."""
         old_rows = []
@@ -388,7 +320,7 @@ class MicrophoneSection:
         buttons = []
         for offset, entry in enumerate(backups):
             index = offset + 1
-            label, connected = self._label(entry)
+            label, connected = device_label(entry, self.devices)
             row = self._row(
                 label,
                 "" if connected else "Not connected",
@@ -477,7 +409,7 @@ class MicrophoneSection:
             combo.addItem("Looking for microphones…", None)
         else:
             taken = {self._match(entry) for entry in self.priority} - {None}
-            choices = [device for device in self.devices if _listed(device) and device not in taken]
+            choices = [device for device in self.devices if listed(device) and device not in taken]
             combo.addItem("Add a microphone…" if choices else "No other microphones found", None)
             for device in choices:
                 combo.addItem(device.display, entry_token(device.key))
