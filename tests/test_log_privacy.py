@@ -85,6 +85,19 @@ def test_learns_computers_and_devices_from_the_apps_own_messages():
     assert all(line.startswith("2026-12-22 16:07:33,845 - INFO - ") for line in cleaned.splitlines())
 
 
+def test_windows_line_endings_are_not_part_of_a_name():
+    texts = [
+        _line("Installing CUDA for paired computer Kitchen iMac").replace("\n", "\r\n"),
+        _line("Uploaded audio file not found: D:/board call.mp3").replace("\n", "\r\n"),
+        _line("Kitchen iMac is back"),
+    ]
+    assert _clean(*texts) == (
+        _line("Installing CUDA for paired computer [computer]").replace("\n", "\r\n")
+        + _line("Uploaded audio file not found: [file]").replace("\n", "\r\n")
+        + _line("[computer] is back")
+    )
+
+
 def test_the_default_input_is_not_a_device_name():
     line = _line("the default input stopped delivering audio; recording continues on input device 3")
     assert _clean(line) == line

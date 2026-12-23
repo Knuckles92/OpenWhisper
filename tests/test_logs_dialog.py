@@ -145,7 +145,8 @@ class TestLogsDialog:
         assert "An export has all of them" in dialog.notice_label.text()
         assert "entry 29 abcdefghij" in _messages(dialog)
         assert "entry 00 abcdefghij" not in _messages(dialog)
-        assert "".join(dialog.export_texts(SCOPE_DAYS, False)) == "".join(lines)
+        exported = "".join(dialog.export_texts(SCOPE_DAYS, False))
+        assert exported.encode("utf-8") == log.read_bytes()
 
     def test_crash_log_has_its_own_place(self, tmp_path):
         log = _seed_logs(tmp_path)
@@ -159,7 +160,7 @@ class TestLogsDialog:
         assert "Fatal Python error" in dialog.crash_view.toPlainText()
         assert not dialog.search_input.isEnabled()
         assert dialog.export_scopes() == []
-        assert dialog.export_texts(SCOPE_CRASH, True)[-1] == "Fatal Python error: Aborted\n"
+        assert dialog.export_texts(SCOPE_CRASH, True)[-1].rstrip() == "Fatal Python error: Aborted"
 
         dialog.select_days([TODAY])
         assert not dialog.crash_shown
