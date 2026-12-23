@@ -137,18 +137,26 @@ drivers or filesystems.
 
 ## Retrieving logs after a crash
 
-In the desktop app, open **Help → View Logs…** or **Help → Export Logs…** to
-pick a preset (**Today**, **Yesterday**, **Last 7 days**, **All**) or a custom
-date range, search or filter by level, view or copy retained entries, and
-export a full text file (optionally including `openwhisper.crash.log`). Use
-**Help → Open Logs Folder** to jump straight to the folder containing the log
-files.
+In the desktop app, open **Help → View Logs…**. Pick a day on the left (hold
+Shift or Ctrl for several, or choose **All days**), then search or show only
+warnings and errors. Copying selected entries gives the lines exactly as they
+were written. **Crash log** appears on the left when
+`openwhisper.crash.log` has entries. **Open folder** or **Help → Open Logs
+Folder** shows the files themselves.
 
-On Windows, you can also press **Ctrl+S** in the log viewer to open the save
-dialog. If you missed a meeting warning, search for `Meeting error` to see
-when the engine reported a problem and what failed. For a saved audio segment
-that couldn't be transcribed, Meeting Mode keeps the latest warning visible
-after recording ends.
+**Export…** (or **Help → Export Logs…**, or Ctrl+S) offers what is on screen,
+the warnings and errors alone, or everything kept, with the crash log if there
+is one. **Check before you share** then lists the private details it
+recognized: keys and passwords, your user name, file names, computer names,
+microphones and speakers, and email and network addresses. All are replaced
+with markers such as `[user]` unless you switch them off, and you can add words
+of your own. The logs on the computer are never changed. The check looks for
+what OpenWhisper is known to write, so read through the file before sending it.
+
+If you missed a meeting warning, search for `Meeting error` to see when the
+engine reported a problem and what failed. For a saved audio segment that
+couldn't be transcribed, Meeting Mode keeps the latest warning visible after
+recording ends.
 
 From a terminal, you can also retrieve a day's **raw application log** without
 opening the GUI by running `OpenWhisper --export-log yesterday yesterday.txt`
@@ -161,8 +169,8 @@ three 5 MiB backups, so the time covered depends on log volume.
 For a hard crash, also look for `openwhisper.crash.log` beside
 `openwhisper.log` in the app's data folder (on installed Windows builds,
 `%LOCALAPPDATA%\OpenWhisper` by default). The crash file can contain
-undated native stack dumps from several sessions. Raw logs can contain
-private information. Review them before sharing.
+undated native stack dumps from several sessions. `--export-log` and the files
+themselves are raw: nothing is hidden in them. Review them before sharing.
 
 ## Safe support reports
 

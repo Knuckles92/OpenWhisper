@@ -21,9 +21,48 @@ DEFAULT_VIEW_MAX_BYTES = 512 * 1024
 LEVEL_ALL = "all"
 LEVEL_WARNINGS = "warnings"
 LEVEL_ERRORS = "errors"
+#: Warnings without the errors, for a filter that counts the two apart.
+LEVEL_WARNINGS_ONLY = "warnings_only"
 
 _WARNING_LEVELS = frozenset({"WARNING", "WARN", "ERROR", "CRITICAL"})
 _ERROR_LEVELS = frozenset({"ERROR", "CRITICAL"})
+
+_ENTRY = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}),\d{3} - ([A-Z]+) - (.*?) - (.*)$",
+    re.DOTALL,
+)
+
+#: Logger name prefixes to the part of the app they belong to, most specific
+#: first. Each ends in a dot so it can't match half a name.
+_AREAS = (
+    ("services.runtime.transcription.", "Dictation"),
+    ("services.runtime.meeting.", "Meetings"),
+    ("services.runtime.models.", "Speech"),
+    ("services.runtime.remote.", "Remote"),
+    ("services.speech.", "Speech"),
+    ("services.local_asr.", "Speech"),
+    ("transcriber.", "Speech"),
+    ("services.audio.", "Recorder"),
+    ("services.storage.", "Storage"),
+    ("services.remote_asr.", "Remote"),
+    ("services.remote_history.", "Remote"),
+    ("services.remote_records.", "Remote"),
+    ("services.update.", "Updates"),
+    ("services.ai.", "AI"),
+    ("services.cleanup.", "Cleanup"),
+    ("services.input.", "Shortcuts"),
+    ("services.actions.", "Actions"),
+    ("services.automation.", "Automation"),
+    ("services.agent_api.", "Agents"),
+    ("services.agent_mcp.", "Agents"),
+    ("services.plugins.", "Plugins"),
+    ("services.walkthrough.", "Walkthrough"),
+    ("services.", "App"),
+    ("meeting.", "Meetings"),
+    ("ui_qt.", "Window"),
+    ("root.", "App"),
+    ("__main__.", "App"),
+)
 
 
 @dataclass(frozen=True)
@@ -35,6 +74,31 @@ class LogDaySummary:
     line_count: int
     warning_count: int
     error_count: int
+    byte_count: int = 0
+    #: Size of the warning and error records alone.
+    problem_bytes: int = 0
+
+
+@dataclass(frozen=True)
+class LogEntry:
+    """One record split into the parts a list shows. ``raw`` is the text as written."""
+
+    raw: str
+    day: str
+    time: str
+    level: str
+    area: str
+    message: str
+    #: Continuation lines, usually a traceback.
+    detail: str
+
+    @property
+    def is_error(self) -> bool:
+        return self.level in {"ERROR", "CRITICAL"}
+
+    @property
+    def is_warning(self) -> bool:
+        return self.level in {"WARNING", "WARN"}
 
 
 @dataclass(frozen=True)
@@ -103,6 +167,18 @@ def has_crash_log(log_file: Path) -> bool:
         return False
 
 
+def crash_report_count(log_file: Path) -> int:
+    """How many crash dumps the crash log holds; it stamps none of them with a date."""
+    try:
+        raw = crash_log_path(log_file).read_bytes()
+    except OSError:
+        return 0
+    return len(re.findall(rb"^(?:Windows fatal exception|Fatal Python error):", raw, re.M))
+
+
+CRASH_LOG_HEADING = "=== Crash log (openwhisper.crash.log) ==="
+
+
 def _parse_header(line: bytes) -> tuple[date, str] | None:
     """Extract ``(local_date, level)`` from a timestamped log record header."""
     level_match = _RECORD_LEVEL.match(line)
@@ -149,6 +225,8 @@ def _level_matches(level: str, level_filter: str) -> bool:
         return level in _WARNING_LEVELS
     if level_filter == LEVEL_ERRORS:
         return level in _ERROR_LEVELS
+    if level_filter == LEVEL_WARNINGS_ONLY:
+        return level in _WARNING_LEVELS - _ERROR_LEVELS
     return True
 
 
@@ -177,6 +255,79 @@ def _iter_records(
                     current_lines.append(line)
     if current_lines:
         yield current_day, current_level, current_lines
+
+
+def area_name(logger_name: str) -> str:
+    """The part of the app a logger belongs to; a library keeps its own name."""
+    for prefix, area in _AREAS:
+        if f"{logger_name}.".startswith(prefix):
+            return area
+    return logger_name.partition(".")[0]
+
+
+def parse_entries(text: str) -> list[LogEntry]:
+    """Split log text, such as ``LogReadResult.text``, into its records.
+
+    Lines before the first timestamp, as when a long record was cut to fit,
+    become an entry of their own with no time or level.
+    """
+    entries: list[LogEntry] = []
+    lines: list[str] = []
+
+    def close() -> None:
+        if not lines:
+            return
+        raw = "\n".join(lines) + "\n"
+        head = _ENTRY.match(lines[0])
+        detail = "\n".join(lines[1:]).rstrip()
+        if head is None:
+            entries.append(LogEntry(raw, "", "", "", "", lines[0], detail))
+        else:
+            day, clock, level, name, message = head.groups()
+            entries.append(
+                LogEntry(raw, day, clock, level, area_name(name), message, detail)
+            )
+        lines.clear()
+
+    # Not splitlines(): a message may hold separators only that would break on.
+    for line in text.removesuffix("\n").split("\n") if text else ():
+        line = line.removesuffix("\r")
+        if _ENTRY.match(line):
+            close()
+        lines.append(line)
+    close()
+    return entries
+
+
+def matching_text(
+    log_file: Path,
+    *,
+    start: date | None = None,
+    end: date | None = None,
+    days: Collection[date] | None = None,
+    level_filter: str = LEVEL_ALL,
+    search: str = "",
+) -> list[str]:
+    """Every matching record's text, oldest first and never cut.
+
+    Bytes that aren't UTF-8 survive a round trip through ``encode_log_text``.
+    """
+    return [
+        b"".join(lines).decode("utf-8", errors="surrogateescape")
+        for lines in _iter_matching_records(
+            log_file,
+            start=start,
+            end=end,
+            days=days,
+            level_filter=level_filter,
+            search=search,
+        )
+    ]
+
+
+def encode_log_text(text: str) -> bytes:
+    """Undo the decoding of ``matching_text``."""
+    return text.encode("utf-8", errors="surrogateescape")
 
 
 def _iter_matching_records(
@@ -208,10 +359,14 @@ def log_day_summaries(log_file: Path) -> list[LogDaySummary]:
             continue
         bucket = counts.get(record_day)
         if bucket is None:
-            bucket = [0, 0, 0, 0]
+            bucket = [0, 0, 0, 0, 0, 0]
             counts[record_day] = bucket
+        size = sum(map(len, lines))
         bucket[0] += 1
         bucket[1] += len(lines)
+        bucket[4] += size
+        if level in _WARNING_LEVELS:
+            bucket[5] += size
         if level in {"WARNING", "WARN"}:
             bucket[2] += 1
         elif level in _ERROR_LEVELS:
@@ -223,6 +378,8 @@ def log_day_summaries(log_file: Path) -> list[LogDaySummary]:
             line_count=vals[1],
             warning_count=vals[2],
             error_count=vals[3],
+            byte_count=vals[4],
+            problem_bytes=vals[5],
         )
         for day, vals in sorted(counts.items())
     ]
@@ -370,6 +527,26 @@ def default_export_filename(
     return "openwhisper-logs-all.txt"
 
 
+def write_log_text(output: Path, text: str, *, log_file: Path) -> ExportLogsResult:
+    """Save text that was already read and checked, replacing ``output``.
+
+    Raises:
+        ValueError: ``output`` is one of the logs the text came from.
+    """
+    kept = [*iter_log_files(log_file), log_file, crash_log_path(log_file)]
+    if output.resolve() in {path.resolve() for path in kept}:
+        raise ValueError("That is one of OpenWhisper's own log files. Choose another name.")
+    data = encode_log_text(text)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(data)
+    return ExportLogsResult(
+        path=output,
+        line_count=text.count("\n") + (0 if not text or text.endswith("\n") else 1),
+        byte_count=len(data),
+        included_crash_log=CRASH_LOG_HEADING in text,
+    )
+
+
 def export_logs(
     log_file: Path,
     output: Path,
@@ -429,9 +606,9 @@ def export_logs(
                         line_count += 1
                         byte_count += len(line)
             if crash_bytes:
-                header = b"\n=== Crash log (openwhisper.crash.log) ===\n"
-                if byte_count == 0:
-                    header = b"=== Crash log (openwhisper.crash.log) ===\n"
+                header = f"{CRASH_LOG_HEADING}\n".encode("ascii")
+                if byte_count:
+                    header = b"\n" + header
                 destination.write(header)
                 destination.write(crash_bytes)
                 byte_count += len(header) + len(crash_bytes)
