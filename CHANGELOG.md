@@ -7,6 +7,8 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.24] - 2026-12-23
+
 ### Changed
 
 - **Choose Plain dictation or an AI cleanup profile on Quick Record.** Select a tile, then click **Start Recording**. The checkmark and the line below Start show what the next recording will use. Right-click a profile to record with it just once.

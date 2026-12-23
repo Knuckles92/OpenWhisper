@@ -31,12 +31,11 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-22",
+    updated="2026-12-23",
     text=(
-        "The main window has a new look: modes sit in a side rail and share "
-        "one window size. Quick Record shows a tile for each cleanup profile, "
-        "so one click records with it, and you can try another style on "
-        "words you've already dictated."
+        "In Quick Record, choose Plain dictation for a transcript without AI "
+        "cleanup or select a profile, then click Start Recording. You can also "
+        "change your microphone and dictation language right there."
     ),
 )
 
