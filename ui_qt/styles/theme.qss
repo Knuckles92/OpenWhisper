@@ -2427,6 +2427,49 @@ QLabel#quickCardTitle {
     background: transparent;
 }
 
+QLabel#quickModelName {
+    color: @text-heading;
+    font-size: 17px;
+    font-weight: 600;
+    background: transparent;
+}
+
+QLabel#quickMode, QLabel#quickValue, QLabel#quickConnected {
+    font-size: 13px;
+    color: @text-body;
+    background: transparent;
+}
+
+QLabel#quickValue {
+    color: @text;
+}
+
+QLabel#quickConnected {
+    color: @success-text;
+    font-size: 12px;
+}
+
+QFrame#quickDivider {
+    background: @border-strong;
+    border: none;
+}
+
+QComboBox#quickInput {
+    background: transparent;
+    border: 1px solid transparent;
+    padding: 4px 2px;
+    font-size: 12px;
+}
+
+QComboBox#quickInput:hover, QComboBox#quickInput:focus {
+    background: @surface-hover;
+    border-color: @border-strong;
+}
+
+QComboBox#quickInput::down-arrow {
+    margin-right: 0;
+}
+
 QLabel#quickNote {
     color: @text-secondary;
     font-size: 12px;

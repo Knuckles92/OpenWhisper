@@ -50,10 +50,14 @@ class RemoteLinkGlyph(QWidget):
 
     clicked = pyqtSignal()
 
-    def __init__(self, parent=None, *, mirrored: bool = False):
+    def __init__(self, parent=None, *, mirrored: bool = False, wire_only: bool = False):
         super().__init__(parent)
         self.setObjectName("remoteLinkGlyph")
-        self.setFixedSize(GLYPH_WIDTH, GLYPH_HEIGHT)
+        self._wire_only = wire_only
+        if wire_only:
+            self.setFixedHeight(GLYPH_HEIGHT)
+        else:
+            self.setFixedSize(GLYPH_WIDTH, GLYPH_HEIGHT)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self._mirrored = mirrored
         self._state = "unpaired"
@@ -85,7 +89,8 @@ class RemoteLinkGlyph(QWidget):
             # The first answer this glyph has seen: draw the wire across.
             self._greeted = True
             self._drawn_at = now
-        elif connected and self._state == "connected":
+        elif connected and self._state == "connected" and self.isVisible():
+            # Only the visible link runs a timer to retire these animations.
             if replies > self._replies:
                 self._flights.append((now, _REPLY_MS, "reply"))
             if beat > self._beat and not busy:
@@ -153,10 +158,21 @@ class RemoteLinkGlyph(QWidget):
             painter.translate(self.width(), 0)
             painter.scale(-1, 1)
         now = self._clock.elapsed()
+        if self._wire_only:
+            # The large Quick Record view supplies its own labelled endpoints.
+            left, right = 4.0, self.width() - 4.0
+            painter.setPen(QPen(self._wire_color(), 1.5))
+            painter.drawLine(QPointF(left, _WIRE_Y), QPointF(right, _WIRE_Y))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self._wire_color())
+            for fraction in (0, 1 / 3, 2 / 3, 1):
+                painter.drawEllipse(QPointF(left + fraction * (right - left), _WIRE_Y), 3, 3)
+            self._paint_motion(painter, now, left, right)
+            return
         self._paint_devices(painter)
         self._paint_wire(painter, now)
         self._paint_light(painter, now)
-        self._paint_motion(painter, now)
+        self._paint_motion(painter, now, _WIRE_START, _WIRE_END)
 
     def _paint_devices(self, painter: QPainter) -> None:
         pen = QPen(token_color("text-secondary"), 1.4)
@@ -209,14 +225,14 @@ class RemoteLinkGlyph(QWidget):
             painter.setBrush(token_color("warning"))
             painter.drawEllipse(center, 1.3, 1.3)
 
-    def _paint_motion(self, painter: QPainter, now: int) -> None:
+    def _paint_motion(self, painter: QPainter, now: int, left: float, right: float) -> None:
         painter.setPen(Qt.PenStyle.NoPen)
-        span = _WIRE_END - _WIRE_START
+        span = right - left
         if self._state == "connecting":
             for index in range(3):
                 phase = ((now / _SEARCH_PERIOD_MS) + index / 3) % 1.0
                 painter.setBrush(token_color("accent", int(230 * sin(phase * pi))))
-                painter.drawEllipse(QPointF(_WIRE_START + span * phase, _WIRE_Y), 1.5, 1.5)
+                painter.drawEllipse(QPointF(left + span * phase, _WIRE_Y), 1.5, 1.5)
             return
         if self._busy:
             # Audio on its way out.
@@ -224,10 +240,10 @@ class RemoteLinkGlyph(QWidget):
             for index in range(2):
                 phase = ((elapsed / _SEND_PERIOD_MS) + index / 2) % 1.0
                 painter.setBrush(token_color("accent-cyan", int(255 * sin(phase * pi))))
-                painter.drawEllipse(QPointF(_WIRE_START + span * _ease(phase), _WIRE_Y), 1.8, 1.8)
+                painter.drawEllipse(QPointF(left + span * _ease(phase), _WIRE_Y), 1.8, 1.8)
         for start, duration, kind in self._flights:
             progress = min(1.0, (now - start) / duration)
-            x = _WIRE_END - span * _ease(progress)
+            x = right - span * _ease(progress)
             fade = sin(progress * pi)
             if kind == "reply":
                 painter.setBrush(token_color("success", int(255 * fade)))

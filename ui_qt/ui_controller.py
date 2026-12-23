@@ -355,6 +355,7 @@ class UIController(QObject):
         self.main_window.quick_record_tab.profile_record_requested.connect(
             lambda profile_id: self.start_recording(profile_id)
         )
+        self.main_window.quick_record_tab.microphone_combo.selected.connect(self._on_quick_microphone_changed)
         self.main_window.quick_record_tab.meeting_settings_requested.connect(
             lambda: self.open_settings_destination(MEETING_VOICE)
         )
@@ -635,6 +636,12 @@ class UIController(QObject):
         if self.on_whisper_settings_changed:
             self.on_whisper_settings_changed()
 
+    def _on_quick_microphone_changed(self, priority):
+        if self.on_audio_device_changed:
+            self.on_audio_device_changed(priority)
+        if self._settings_dialog is not None and self._settings_dialog.isVisible():
+            self._settings_dialog.refresh()
+
     def _on_live_preview_changed(self):
         """A tab footer toggled Live preview; reuse the Settings dialog hook."""
         logger.info("Live preview toggled via main GUI")
@@ -819,13 +826,13 @@ class UIController(QObject):
         """Show the paired computer's models, and which one it runs now."""
         if self.get_remote_models is not None:
             models = self.get_remote_models()
-            self.main_window.set_remote_models(models)
             from services.speech import dictation_language
 
             # Dictation language choices follow what the host's engine takes.
             dictation_language.note_remote_runtime(
                 getattr(models, "runtime", None), getattr(models, "engine", None)
             )
+            self.main_window.set_remote_models(models)
 
     def _on_remote_model_selected(self, family: str, model: str) -> None:
         logger.info("Remote model chosen: %s/%s", family, model)

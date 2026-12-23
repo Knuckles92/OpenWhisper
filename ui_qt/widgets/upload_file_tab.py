@@ -230,26 +230,49 @@ class DropZoneWidget(QFrame):
             icon_label.setFixedSize(52, 52)
             icon_label.setPixmap(_tabler_pixmap("cloud-upload-blue.svg", 26))
         icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(icon_label, alignment=Qt.AlignmentFlag.AlignHCenter)
+        if compact:
+            line = QHBoxLayout()
+            line.setSpacing(12)
+            line.addStretch()
+            line.addWidget(icon_label)
+            words = QVBoxLayout()
+            words.setSpacing(3)
+            line.addLayout(words)
+            line.addStretch()
+            layout.addLayout(line)
+        else:
+            layout.addWidget(icon_label, alignment=Qt.AlignmentFlag.AlignHCenter)
+            layout.addSpacing(8)
+            words = layout
 
-        layout.addSpacing(4 if compact else 8)
-
-        title = QLabel("Drop audio, or browse" if compact else "Drop audio files here")
-        apply_scaled_font(title, 12 if compact else 13, QFont.Weight.DemiBold)
+        title = QLabel("Drop audio here or" if compact else "Drop audio files here")
+        apply_scaled_font(title, 11 if compact else 13, QFont.Weight.DemiBold)
         title.setStyleSheet("color: @text;")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(title)
+        if compact:
+            title_line = QHBoxLayout()
+            title_line.setSpacing(4)
+            title_line.addWidget(title)
+            browse = QLabel("browse")
+            apply_scaled_font(browse, 11, QFont.Weight.DemiBold)
+            browse.setStyleSheet("color: @accent-soft;")
+            title_line.addWidget(browse)
+            title_line.addStretch()
+            words.addLayout(title_line)
+        else:
+            title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            words.addWidget(title)
 
         subtitle = WrappedLabel(
-            "Drop it on a tile to use that profile"
+            "Drop on a profile to use it"
             if compact
             else "or click to browse  ·  several files become a queue"
         )
         subtitle.setTextFormat(Qt.TextFormat.PlainText)
-        apply_scaled_font(subtitle, 10 if compact else 11)
+        apply_scaled_font(subtitle, 9 if compact else 11)
         subtitle.setStyleSheet("color: @text-secondary;")
-        subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(subtitle)
+        if not compact:
+            subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        words.addWidget(subtitle)
 
         if not compact:
             layout.addSpacing(8)

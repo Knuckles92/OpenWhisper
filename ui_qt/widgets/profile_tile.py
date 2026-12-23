@@ -1,4 +1,4 @@
-"""Cleanup profiles as tiles: click one to record with it, or drop audio on it."""
+"""Cleanup profiles as tiles: select one for Start, or drop audio on it."""
 from __future__ import annotations
 
 import re
@@ -18,7 +18,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen, QTextLayout, QTextOption
 from PyQt6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
-from services.cleanup.cleanup_profiles import CleanupProfile
+from services.cleanup.cleanup_profiles import STARTER_PROFILES, CleanupProfile
 from ui_qt.utils.font_scale import scaled_font
 from ui_qt.utils.icons import tinted_pixmap
 from ui_qt.utils.palette import current_palette, token_color
@@ -116,8 +116,17 @@ def profile_look(profile: CleanupProfile, place: int) -> Look:
     return Look(tint, ICONS.get(profile.icon) or profile_icon(profile.name))
 
 
+_STARTER_SUMMARIES = {
+    "support-ticket": "Creates a ticket with a title and steps to reproduce.",
+    "email": "Writes a professional email with a subject line.",
+}
+
+
 def profile_summary(instructions: str) -> str:
-    """What a profile makes, from its instructions: the first sentence, minus the lead-in."""
+    """Use the compact starter copy only until its instructions are edited."""
+    for starter in STARTER_PROFILES:
+        if instructions == starter.instructions and starter.id in _STARTER_SUMMARIES:
+            return _STARTER_SUMMARIES[starter.id]
     text = " ".join(instructions.split())
     text = _BOILERPLATE.sub("", text)
     text = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0].rstrip(".")
@@ -207,9 +216,60 @@ class Tile(QAbstractButton):
             painter.setPen(QPen(token_color("accent-soft"), 2))
             painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), TILE_RADIUS, TILE_RADIUS)
 
+    def _paint_selection(self, painter: QPainter, *, centered: bool = False) -> None:
+        """A single choice, distinguished by both a check and an outline."""
+        size = scaled(18)
+        y = (self.height() - size) / 2 if centered else scaled(_PAD)
+        box = QRectF(self.width() - scaled(_PAD) - size, y, size, size)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        if self.isChecked():
+            accent = token_color("accent-soft")
+            painter.setPen(QPen(accent, 2))
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), TILE_RADIUS, TILE_RADIUS)
+            painter.setBrush(accent)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(box)
+            painter.drawPixmap(box.topLeft() + QPointF(scaled(2), scaled(2)), tinted_pixmap(
+                "check-green.svg", token_color("bg"), scaled(14), self.devicePixelRatioF()))
+        else:
+            painter.setPen(QPen(token_color("text-secondary", 150), 1))
+            painter.drawEllipse(box)
+
+
+class PlainDictationTile(Tile):
+    """The always-visible choice above Quick Record's cleanup profiles."""
+
+    def __init__(self):
+        super().__init__("Plain dictation", "Transcription only. No AI cleanup.", "waveform-blue.svg")
+        self.tile_height = 66
+        self.setCheckable(True)
+        self.setAccessibleDescription(self.summary)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(blend(TINTS[0], TINT_HOVER if self.underMouse() else TINT_REST, "surface")
+                         if self.isChecked() else token_color("surface-hover" if self.underMouse() else "surface"))
+        painter.drawRoundedRect(rect, TILE_RADIUS, TILE_RADIUS)
+        painter.drawPixmap(QPointF(scaled(_PAD), (self.height() - scaled(24)) / 2),
+                           tinted_pixmap(self.icon_file, token_color("accent-soft"), scaled(24),
+                                         self.devicePixelRatioF()))
+        left = scaled(_PAD + 36)
+        width = self.width() - left - scaled(_PAD + 26)
+        for words, title in ((self.text(), True), (self.summary, False)):
+            painter.setFont(scaled_font(11, QFont.Weight.DemiBold) if title else scaled_font(9))
+            painter.setPen(token_color("text" if title else "text-body"))
+            box = QRect(left, 0 if title else self.height() // 2, width, self.height() // 2)
+            painter.drawText(box, Qt.AlignmentFlag.AlignBottom if title else Qt.AlignmentFlag.AlignTop,
+                             painter.fontMetrics().elidedText(words, Qt.TextElideMode.ElideRight, width))
+        self._paint_selection(painter, centered=True)
+        self._paint_focus(painter, rect)
+
 
 class ProfileTile(Tile):
-    """One profile. ``clicked`` records with it."""
+    """One profile, also used in the Settings library."""
 
     #: (audio paths in drop order, count of dropped items that were not audio)
     files_dropped = pyqtSignal(list, int)
@@ -223,12 +283,14 @@ class ProfileTile(Tile):
         self.is_default = False
         self._dropping = False
         self.setAcceptDrops(True)
-        self.setAccessibleName(f"Record with {profile.name}")
+        self.setAccessibleName(profile.name)
         self.setAccessibleDescription(self.summary)
-        self.setToolTip(f"Record with {profile.name}\nRight-click for more")
+        self.setToolTip(f"Use {profile.name} for Start and the record shortcut\nRight-click for more")
 
     def set_default(self, default: bool) -> None:
         self.is_default = default
+        if self.isCheckable():
+            self.setChecked(default)
         self.update()
 
     def dragEnterEvent(self, event) -> None:
@@ -272,20 +334,23 @@ class ProfileTile(Tile):
             painter.setPen(QPen(token_color(self.tint.ink), 2))
             painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), TILE_RADIUS, TILE_RADIUS)
         self._paint_words(painter)
+        if self.isCheckable():
+            self._paint_selection(painter)
         self._paint_chip(painter)
         self._paint_focus(painter, rect)
 
     def _paint_chip(self, painter: QPainter) -> None:
         """Top right: the profile's own shortcut, or that Start uses it."""
-        text = "Default" if self.is_default else self.shortcut
+        text = "Default" if self.is_default and not self.isCheckable() else self.shortcut
         if not text:
             return
         painter.setFont(scaled_font(8, QFont.Weight.DemiBold))
         metrics = painter.fontMetrics()
-        room = self.width() - 2 * scaled(_PAD) - scaled(34)
+        edge = self.width() - scaled(_PAD) - (scaled(26) if self.isCheckable() else 0)
+        room = edge - scaled(_PAD) - scaled(34)
         text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, room - scaled(14))
         width = metrics.horizontalAdvance(text) + scaled(14)
-        chip = QRectF(self.width() - scaled(_PAD) - width, scaled(_PAD), width, scaled(21))
+        chip = QRectF(edge - width, scaled(_PAD), width, scaled(21))
         painter.setPen(QPen(token_color("overlay-rgb", 46), 1))
         painter.setBrush(token_color("bg", 90) if current_palette().is_dark else token_color("surface", 170))
         painter.drawRoundedRect(chip, 5, 5)

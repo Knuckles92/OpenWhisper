@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from PyQt6.QtCore import QEvent, QObject, QRect, QRectF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPainter, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import (
+    QButtonGroup,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -39,7 +40,7 @@ from ui_qt.widgets.live_dot import LiveDot
 from ui_qt.widgets.profile_tile import (
     PLAIN,
     Look,
-    NewProfileTile,
+    PlainDictationTile,
     ProfileTile,
     Tint,
     profile_look,
@@ -307,13 +308,26 @@ class IdlePane(StagePane):
         heading.addWidget(self.manage_button)
         body.addLayout(heading)
 
+        self.choices = QButtonGroup(self)
+        self.plain_tile = PlainDictationTile()
+        self.choices.addButton(self.plain_tile)
+        self.plain_tile.clicked.connect(lambda: self.default_chosen.emit(""))
+        body.addWidget(self.plain_tile)
+
+        profiles = QHBoxLayout()
+        profiles.setContentsMargins(0, 12, 0, 8)
+        profiles.addWidget(text_label("AI cleanup profiles", "quickCardTitle"))
+        profiles.addStretch(1)
+        self.new_tile = link_button("+ New profile")
+        self.new_tile.clicked.connect(lambda: self.edit_requested.emit(""))
+        profiles.addWidget(self.new_tile)
+        body.addLayout(profiles)
+
         host = QWidget()
         host.setObjectName("quickPlain")
         self._grid = QGridLayout(host)
         self._grid.setContentsMargins(0, 0, 0, 0)
         self._grid.setSpacing(12)
-        self.new_tile = NewProfileTile()
-        self.new_tile.clicked.connect(lambda: self.edit_requested.emit(""))
         self.tile_scroll = FitScroll(host)
         # No stretch: Qt may shrink a stretched item under its size hint.
         body.addWidget(self.tile_scroll)
@@ -344,6 +358,7 @@ class IdlePane(StagePane):
         if wanted != self._profiles or not self._columns:
             self._profiles = wanted
             self._make_tiles()
+        self.plain_tile.setChecked(not default_id)
         for tile in self.tiles.values():
             tile.set_default(tile.profile.id == default_id)
 
@@ -355,6 +370,7 @@ class IdlePane(StagePane):
 
     def _make_tiles(self) -> None:
         for tile in self.tiles.values():
+            self.choices.removeButton(tile)
             tile.hide()
             tile.setParent(None)
             tile.deleteLater()
@@ -362,7 +378,9 @@ class IdlePane(StagePane):
         # Standard cleanup stays out of ``_profiles``, whose order picks the colours.
         for profile, shortcut in ((STANDARD_CLEANUP, ""), *self._profiles):
             tile = ProfileTile(profile, self.look_for(profile), shortcut)
-            tile.clicked.connect(lambda _checked=False, pid=profile.id: self.profile_clicked.emit(pid))
+            tile.setCheckable(True)
+            self.choices.addButton(tile)
+            tile.clicked.connect(lambda _checked=False, pid=profile.id: self.default_chosen.emit(pid))
             tile.files_dropped.connect(
                 lambda paths, skipped, pid=profile.id: self.files_dropped.emit(pid, paths, skipped))
             tile.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -390,6 +408,8 @@ class IdlePane(StagePane):
         edit = "Cleanup settings…" if is_standard_cleanup(tile.profile) else "Edit this profile…"
         menu.addAction(edit).triggered.connect(
             lambda: self.edit_requested.emit(tile.profile.id))
+        menu.addAction("Record once with this profile").triggered.connect(
+            lambda: self.profile_clicked.emit(tile.profile.id))
         return menu
 
     def _place_tiles(self) -> None:
@@ -401,7 +421,7 @@ class IdlePane(StagePane):
         self._columns = columns
         while self._grid.count():
             self._grid.takeAt(0)
-        for index, tile in enumerate([*self.tiles.values(), self.new_tile]):
+        for index, tile in enumerate(self.tiles.values()):
             self._grid.addWidget(tile, index // columns, index % columns)
         for column in range(TILE_COLUMNS):
             self._grid.setColumnStretch(column, 1 if column < columns else 0)
@@ -467,7 +487,11 @@ class IdlePane(StagePane):
     def _fit_recent(self) -> None:
         """Show as many rows as the space under the tiles holds."""
         margins = self._body.contentsMargins()
-        used = (margins.top() + margins.bottom() + self._body.itemAt(1).sizeHint().height()
+        headers = sum(
+            self._body.itemAt(i).sizeHint().height()
+            for i in range(self._body.indexOf(self.notice) + 1, self._body.indexOf(self.tile_scroll))
+        )
+        used = (margins.top() + margins.bottom() + headers
                 + self.tile_scroll.content_height() + self.recent_label.sizeHint().height())
         if self.notice.text():
             used += self.notice.heightForWidth(max(1, self.width() - margins.left() - margins.right()))
