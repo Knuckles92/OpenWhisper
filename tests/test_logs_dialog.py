@@ -256,7 +256,8 @@ class TestExport:
     def test_copy_puts_the_reviewed_text_on_the_clipboard(self, tmp_path):
         log = tmp_path / "openwhisper.log"
         line = "2026-12-01 09:00:00,000 - INFO - app - Re-transcribing audio file: /home/dana/a.mp3\n"
-        log.write_text(line, encoding="utf-8")
+        # Bytes, so Windows doesn't turn the newline into \r\n.
+        log.write_bytes(line.encode("utf-8"))
         dialog = _open(log)
         assert dialog.export_menu.go_btn.text() == "Check, then copy or save…"
         share = dialog.start_export(SCOPE_DAYS, False)
