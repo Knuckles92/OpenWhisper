@@ -10,7 +10,6 @@ from PyQt6.QtGui import QFont, QIcon, QPainter, QPen
 from PyQt6.QtWidgets import (
     QAbstractButton,
     QButtonGroup,
-    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -29,7 +28,13 @@ from ui_qt.utils.font_scale import scaled_font
 from ui_qt.utils.icons import tinted_pixmap
 from ui_qt.utils.palette import token_color
 from ui_qt.utils.restyle import set_style_property
-from ui_qt.widgets.buttons import Button, compact_primary_button, fit_compact_button
+from ui_qt.widgets.app_picker import AppPicker
+from ui_qt.widgets.buttons import (
+    Button,
+    compact_primary_button,
+    fit_compact_button,
+    literal_ampersands,
+)
 from ui_qt.widgets.context_menu import context_menu
 from ui_qt.widgets.flow_layout import FlowLayout
 from ui_qt.widgets.profile_tile import (
@@ -47,7 +52,6 @@ from ui_qt.widgets.profile_tile import (
     profile_summary,
 )
 from ui_qt.widgets.quick_record_stage import link_button, text_label
-from ui_qt.widgets.searchable_combo import SearchableComboBox
 from ui_qt.widgets.studio import scaled
 
 logger = logging.getLogger(__name__)
@@ -55,6 +59,8 @@ logger = logging.getLogger(__name__)
 #: What a tile grows by when some profile says where it is used automatically.
 FOOTER_HEIGHT = 26
 IDEA_HEIGHT = 64
+#: How many recent apps a profile offers to add with a click.
+RECENT_SHOWN = 5
 
 #: Something to try a new format on: spoken, untidy, and with a bit of everything.
 SAMPLE_WORDS = (
@@ -303,7 +309,10 @@ class ColorDots(QWidget):
 
 
 class TargetChips(QWidget):
-    """The apps and sites a profile is used in: a chip each, and a box to add one."""
+    """The apps and sites a profile is used in: a chip each, and ways to add one.
+
+    Under the box, the apps used lately are one click away.
+    """
 
     changed = pyqtSignal()
 
@@ -314,25 +323,21 @@ class TargetChips(QWidget):
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(8)
-        self._chip_host = QWidget()
-        self._chip_host.setObjectName("quickPlain")
-        policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        policy.setHeightForWidth(True)
-        self._chip_host.setSizePolicy(policy)
-        self._flow = FlowLayout(self._chip_host, spacing=6)
         self.chips: dict[str, QPushButton] = {}
+        self._chip_host = _chip_row()
         column.addWidget(self._chip_host)
-        self.picker = SearchableComboBox()
+        self.picker = AppPicker("Add Gmail, Slack, notepad.exe…")
         self.picker.setAccessibleName("Add an app or website")
-        self.picker.addItems(catalog.known_names())
-        self.picker.setMinimumContentsLength(10)
-        self.picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.picker.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.picker.lineEdit().setPlaceholderText("Add Gmail, Slack, notepad.exe…")
         self.picker.lineEdit().returnPressed.connect(self.add_typed)
         self.picker.textActivated.connect(lambda _text: self.add_typed())
         self.picker.lineEdit().textChanged.connect(self.changed)
+        self.picker.recent_changed.connect(self._show_recent)
         column.addWidget(self.picker)
+        #: Apps used lately that the profile does not have yet.
+        self.recent_chips: dict[str, QPushButton] = {}
+        self._recent_host = _chip_row()
+        self._recent_host.layout().addWidget(text_label("Used recently", "quickNote"))
+        column.addWidget(self._recent_host)
         self.set_names(())
 
     def names(self) -> tuple[str, ...]:
@@ -342,34 +347,46 @@ class TargetChips(QWidget):
     def set_names(self, names) -> None:
         """Show exactly ``names``, with nothing typed."""
         self._names = tuple(names)
-        self.picker.blockSignals(True)
-        self.picker.setCurrentIndex(-1)
-        self.picker.setEditText("")
-        self.picker.blockSignals(False)
-        for chip in self.chips.values():
-            self._flow.removeWidget(chip)
-            chip.hide()
-            chip.deleteLater()
-        self.chips = {}
+        self.picker.set_text("")
+        _clear_chips(self._chip_host, self.chips)
         for name in self._names:
-            chip = QPushButton(name.replace("&", "&&"))
-            chip.setObjectName("profileChip")
+            chip = _chip(name, "x-gray.svg", self)
             chip.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
-            chip.setIcon(_remove_icon(self))
-            chip.setIconSize(QSize(scaled(12), scaled(12)))
-            chip.setCursor(Qt.CursorShape.PointingHandCursor)
             chip.setAccessibleName(f"Remove {name}")
             chip.setToolTip(f"Stop using it automatically in {name}")
             chip.clicked.connect(lambda _checked=False, gone=name: self._remove(gone))
-            self._flow.addWidget(chip)
+            self._chip_host.layout().addWidget(chip)
             chip.show()
             self.chips[name] = chip
         self._chip_host.setVisible(bool(self._names))
         self._chip_host.updateGeometry()
+        self._show_recent()
         self.changed.emit()
 
     def add_typed(self) -> None:
         self.set_names(self.names())
+        self.picker.setFocus()
+
+    def _show_recent(self) -> None:
+        _clear_chips(self._recent_host, self.recent_chips)
+        # A chip may name the same app another way, like slack.exe for Slack.
+        fresh = [name for name in self.picker.recent
+                 if not catalog.overlapping_targets([name], self._names)]
+        for name in fresh[:RECENT_SHOWN]:
+            chip = _chip(name, "plus-blue.svg", self)
+            chip.setProperty("suggestion", True)
+            chip.setAccessibleName(f"Add {name}")
+            chip.setToolTip(f"Use it automatically in {name}")
+            chip.clicked.connect(lambda _checked=False, added=name: self._add(added))
+            self._recent_host.layout().addWidget(chip)
+            chip.show()
+            self.recent_chips[name] = chip
+        self._recent_host.setVisible(bool(self.recent_chips))
+        self._recent_host.updateGeometry()
+
+    def _add(self, name: str) -> None:
+        # In place of what is typed: that was the search for this app.
+        self.set_names(profile_targets([*self._names, name]))
         self.picker.setFocus()
 
     def _remove(self, name: str) -> None:
@@ -377,8 +394,33 @@ class TargetChips(QWidget):
         self.picker.setFocus()
 
 
-def _remove_icon(widget: QWidget) -> QIcon:
-    return QIcon(tinted_pixmap("x-gray.svg", token_color("text-body"), scaled(12), widget.devicePixelRatioF()))
+def _chip_row() -> QWidget:
+    """A row of chips that wraps to the width it is given."""
+    host = QWidget()
+    host.setObjectName("quickPlain")
+    policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+    policy.setHeightForWidth(True)
+    host.setSizePolicy(policy)
+    FlowLayout(host, spacing=6)
+    return host
+
+
+def _chip(name: str, icon: str, widget: QWidget) -> QPushButton:
+    chip = QPushButton(literal_ampersands(name))
+    chip.setObjectName("profileChip")
+    size = scaled(12)
+    chip.setIcon(QIcon(tinted_pixmap(icon, token_color("text-body"), size, widget.devicePixelRatioF())))
+    chip.setIconSize(QSize(size, size))
+    chip.setCursor(Qt.CursorShape.PointingHandCursor)
+    return chip
+
+
+def _clear_chips(host: QWidget, chips: dict[str, QPushButton]) -> None:
+    for chip in chips.values():
+        host.layout().removeWidget(chip)
+        chip.hide()
+        chip.deleteLater()
+    chips.clear()
 
 
 class _TryRelay(QObject):

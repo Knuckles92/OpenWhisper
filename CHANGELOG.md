@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Changed
+
+- **Add the apps you just used to a cleanup profile.** Under **Automatically, in these apps and sites**, the apps and sites you used recently are one click away, and they come first in the list. This works while **Know which app I'm dictating into** is on, and starts fresh each time OpenWhisper opens.
+
 ## [2.9.24] - 2026-12-23
 
 ### Changed

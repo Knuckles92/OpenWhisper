@@ -33,7 +33,9 @@ Right-click one of your own tiles in **Settings → Profiles** to duplicate or d
 ## Automatic profiles
 
 In **Settings → Personalize → Profiles**, open a profile and add names under
-**Automatically, in these apps and sites**. Pick one from the list, or type an app or
+**Automatically, in these apps and sites**. Click one under **Used recently**, which
+shows apps and sites OpenWhisper has seen you use since it opened, pick one from the
+list, or type an app or
 executable name, such as `notepad.exe`, and press Enter. For websites, use a
 recognized site name such as `Gmail` from the list. OpenWhisper uses
 the existing window-title recognition, so a browser tab has to identify the

@@ -4,20 +4,18 @@ Settings imports this module when it registers its pages, before the page is
 built, so it imports only modules Settings has already loaded.
 """
 
-from PyQt6.QtCore import QSignalBlocker, Qt
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QApplication,
     QBoxLayout,
-    QComboBox,
     QHBoxLayout,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from services.cleanup import app_styles
 from services.cleanup.app_styles import AppCategory, Tone
-from services.focus_context import catalog, recent_apps, text_reading_supported
+from services.focus_context import catalog, text_reading_supported
 from services.settings import (
     SettingsKey,
     resolve_app_context_enabled,
@@ -30,9 +28,9 @@ from ui_qt.dialogs.settings_destinations import STYLES
 from ui_qt.dialogs.settings_fields import settings_caption
 from ui_qt.utils.font_scale import current_ui_font_scale
 from ui_qt.utils.icons import design_icon
+from ui_qt.widgets.app_picker import AppPicker
 from ui_qt.widgets.buttons import Button, fit_compact_button, neutral_button
 from ui_qt.widgets.no_wheel import ElidingComboBox
-from ui_qt.widgets.searchable_combo import SearchableComboBox
 from ui_qt.widgets.segmented_bar import SegmentedBar
 from ui_qt.widgets.setting_tile import InfoTile, SettingTile
 from ui_qt.widgets.settings_switch import SettingsSwitch
@@ -219,22 +217,6 @@ def privacy_note(settings: dict) -> str:
             "Never saved, and never sent to a speech engine.")
 
 
-def _choices() -> list[str]:
-    """Names for the app pickers: this session's apps first, then the catalogue."""
-    names, seen = [], set()
-    for identity in recent_apps():
-        kind = catalog.classify(identity)
-        name = kind.name if kind is not None else identity.name
-        if name and name.casefold() not in seen:
-            seen.add(name.casefold())
-            names.append(name)
-    for name in catalog.known_names():
-        if name.casefold() not in seen:
-            seen.add(name.casefold())
-            names.append(name)
-    return names
-
-
 def _excluded(settings: dict) -> list[str]:
     values, seen = [], set()
     for value in SettingsKey.APP_CONTEXT_EXCLUDED_APPS.read(settings):
@@ -276,27 +258,6 @@ def _small_button(text: str) -> Button:
     button = neutral_button(Button(text))
     fit_compact_button(button)
     return button
-
-
-def _picker(placeholder: str) -> SearchableComboBox:
-    picker = SearchableComboBox()
-    picker.setAccessibleName(placeholder)
-    picker.lineEdit().setPlaceholderText(placeholder)
-    # Sized for a name, not for the longest catalogue entry.
-    picker.setMinimumContentsLength(10)
-    picker.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-    picker.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-    return picker
-
-
-def _fill_picker(picker: SearchableComboBox, names: list[str]) -> None:
-    if [picker.itemText(index) for index in range(picker.count())] == names:
-        return
-    text = picker.currentText()
-    with QSignalBlocker(picker):
-        picker.clear()
-        picker.addItems(names)
-        picker.setEditText(text)
 
 
 class _FitRow(QWidget):
@@ -476,7 +437,7 @@ class _Page:
 
         dialog.excluded_apps_tile = InfoTile(
             "Never read from", _EXCLUDED_COPY, design_icon("info-blue.svg"))
-        self.excluded_picker = _picker("App to skip")
+        self.excluded_picker = AppPicker("App to skip")
         self.excluded_rows = _Rows("No apps excluded.", self._remove_excluded, self.excluded_picker)
         dialog.excluded_apps_tile.add_body(self.excluded_rows)
         self.excluded_add = _small_button("Add")
@@ -523,7 +484,7 @@ class _Page:
 
         dialog.style_overrides_tile = InfoTile(
             "Choose apps for each style", _OVERRIDES_COPY, design_icon("wand-purple.svg"))
-        self.override_picker = _picker("App or website")
+        self.override_picker = AppPicker("App or website")
         self.override_rows = _Rows("No apps moved yet.", self._remove_override, self.override_picker)
         dialog.style_overrides_tile.add_body(self.override_rows)
         self.override_category = ElidingComboBox()
@@ -579,9 +540,8 @@ class _Page:
             (match, f"{match}  →  {CATEGORY_LABELS[category]}")
             for match, category in overrides
         ])
-        names = _choices()
-        _fill_picker(self.excluded_picker, names)
-        _fill_picker(self.override_picker, names)
+        self.excluded_picker.refresh()
+        self.override_picker.refresh()
 
     def _saved(self, key: str, value) -> None:
         if self.dialog._persist(key, value):

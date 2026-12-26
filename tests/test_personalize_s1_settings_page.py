@@ -15,6 +15,7 @@ from services.settings import SettingsKey
 from ui_qt.dialogs import settings_metadata
 from ui_qt.dialogs import settings_styles
 from ui_qt.dialogs.settings_destinations import OVERVIEW, STYLES
+from ui_qt.widgets import app_picker
 from ui_qt.widgets.setting_tile import TileBase
 from tests.fakes.personalize import assert_page_ends_in_view, assert_wrapped_labels_fit, large_fonts, settings_dialogs
 
@@ -169,7 +170,7 @@ def test_excluded_apps_add_and_remove(make_dialog):
 def test_pickers_offer_this_sessions_apps_first(make_dialog, monkeypatch):
     seen = (AppIdentity("chrome.exe", "Chrome", title_hint="Gmail"),
             AppIdentity("foo_tool.exe", "Foo Tool"))
-    monkeypatch.setattr(settings_styles, "recent_apps", lambda: seen)
+    monkeypatch.setattr(app_picker, "recent_apps", lambda: seen)
     dialog, _store = make_dialog()
     page = _page(dialog)
 

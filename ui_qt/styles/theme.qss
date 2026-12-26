@@ -1989,6 +1989,11 @@ QPushButton#profileChip {
     font-weight: 600;
 }
 
+QPushButton#profileChip[suggestion="true"] {
+    background-color: transparent;
+    border-style: dashed;
+}
+
 QPushButton#profileChip:hover, QPushButton#profileChip:focus {
     background-color: rgba(@overlay-rgb, 0.14);
     border-color: @border-hover;

@@ -18,11 +18,12 @@ from services.cleanup.cleanup_profiles import (
     save_cleanup_profile,
 )
 from services.cleanup.restyle import RestyleError
+from services.focus_context import AppIdentity
 from services.settings import SettingsKey, settings_manager
 from ui_qt.dialogs.settings_destinations import CLEANUP, STYLES
 from ui_qt.dialogs.settings_dialog import CLEANUP_PROFILES, SettingsDialog
 from ui_qt.ui_controller import UIController
-from ui_qt.widgets import profile_parts
+from ui_qt.widgets import app_picker, profile_parts
 from ui_qt.widgets.cleanup_profiles_panel import CleanupProfilesPanel, automatic_blocker
 from ui_qt.widgets.profile_tile import ICONS, TINTS, profile_look
 from ui_qt.widgets.quick_record_tab import QuickRecordTab
@@ -309,6 +310,65 @@ def test_picking_an_app_adds_a_chip_and_clicking_it_removes_it(panel):
     assert panel.targets.names() == ()
 
 
+GMAIL = AppIdentity("chrome.exe", "Chrome", title_hint="Gmail")
+SLACK = AppIdentity("slack.exe", "Slack")
+TOOL = AppIdentity("foo_tool.exe", "Foo Tool")
+
+
+@pytest.fixture
+def seen(monkeypatch):
+    apps = [GMAIL, TOOL]
+    monkeypatch.setattr(app_picker, "recent_apps", lambda: tuple(apps))
+    return apps
+
+
+def _offered(picker):
+    return [picker.itemText(index) for index in range(picker.count())]
+
+
+def test_a_recent_app_is_added_with_one_click(seen, panel):
+    panel.open_profile("email")
+    panel.targets.set_names([])
+    assert list(panel.targets.recent_chips) == ["Gmail", "Foo Tool"]
+    assert _offered(panel.targets.picker)[:2] == ["Gmail", "Foo Tool"]
+    assert _offered(panel.targets.picker).count("Gmail") == 1
+
+    panel.targets.picker.setEditText("fo")
+    panel.targets.recent_chips["Foo Tool"].click()
+    assert panel.targets.names() == ("Foo Tool",)
+    assert list(panel.targets.recent_chips) == ["Gmail"]
+    assert panel.save_profile()
+    assert _saved("email").targets == ("Foo Tool",)
+
+    panel.targets.chips["Foo Tool"].click()
+    assert list(panel.targets.recent_chips) == ["Gmail", "Foo Tool"]
+
+
+def test_a_recent_app_the_profile_names_another_way_is_not_offered(seen, panel):
+    seen.append(SLACK)
+    panel.open_profile("email")
+    panel.targets.set_names(["slack.exe"])
+    panel.targets.picker.refresh()
+    assert "Slack" not in panel.targets.recent_chips
+
+
+def test_new_recent_apps_keep_what_is_typed(seen, panel):
+    panel.open_profile("email")
+    panel.targets.set_names([])
+    panel.targets.picker.setEditText("note")
+    seen.insert(0, SLACK)
+    panel.targets.picker.refresh()
+    assert next(iter(panel.targets.recent_chips)) == "Slack"
+    assert panel.targets.picker.currentText() == "note"
+
+
+def test_no_recent_apps_shows_no_row(seen, panel):
+    seen.clear()
+    panel.targets.picker.refresh()
+    assert not panel.targets.recent_chips
+    assert panel.targets._recent_host.isHidden()
+
+
 def test_apps_say_why_nothing_is_automatic_yet(panel):
     save = settings_manager.save_setting
     read = settings_manager.load_all_settings
@@ -468,7 +528,8 @@ def test_settings_opens_on_a_profile_a_new_one_or_all_of_them():
 
 
 @pytest.mark.parametrize("width", [330, 640, 980])
-def test_the_editor_fits_a_narrow_window(width):
+def test_the_editor_fits_a_narrow_window(width, seen):
+    seen.append(AppIdentity("long.exe", "Another tool with a long name"))
     panel = CleanupProfilesPanel()
     area = QScrollArea()
     area.setWidgetResizable(True)
@@ -481,7 +542,8 @@ def test_the_editor_fits_a_narrow_window(width):
     assert area.horizontalScrollBar().maximum() == 0
     width = panel.width()
     for widget in (panel.save_button, panel.colors, panel.name_edit, panel.targets.picker,
-                   panel.default_check, panel.try_card.model_button, *panel.targets.chips.values()):
+                   panel.default_check, panel.try_card.model_button, *panel.targets.chips.values(),
+                   *panel.targets.recent_chips.values()):
         right = widget.mapTo(panel, widget.rect().topRight()).x()
         assert right <= width, widget.objectName() or widget
     area.close()
