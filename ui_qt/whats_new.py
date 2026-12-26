@@ -31,11 +31,11 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-23",
+    updated="2026-12-26",
     text=(
-        "In Quick Record, choose Plain dictation for a transcript without AI "
-        "cleanup or select a profile, then click Start Recording. You can also "
-        "change your microphone and dictation language right there."
+        "Open Stats → Connected host to see how much work your host handles "
+        "across all paired computers. Device names appear by default, and "
+        "you can hide them in Host Mode settings on the host."
     ),
 )
 

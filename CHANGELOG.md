@@ -7,6 +7,18 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.25] - 2026-12-26
+
+### Added
+
+- **View host-wide stats from any paired computer.** Open **Stats → Connected host** to see requests, words, decode speed, and activity across all clients. Choose Week, Month, or All time. Update both the host and client to use this view.
+- **Choose whether to share device names.** Paired computers see names by default. To show numbered labels instead, turn on **Hide device names in shared stats** under **Settings → Models & storage → Host Mode** on the host.
+
+### Changed
+
+- **The Host tab is now Hosting.** It shows work this computer handles for paired devices. **This computer** still shows personal usage.
+- **Copy reviewed logs to the clipboard.** The Export menu makes the copy option easier to find, and the button confirms when the text has been copied.
+
 ## [2.9.24] - 2026-12-23
 
 ### Changed
