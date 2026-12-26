@@ -1,6 +1,7 @@
 """Stats layout, section navigation and live changes to the app theme."""
 
 from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
 from PyQt6.QtCore import QPoint
@@ -69,7 +70,7 @@ def test_sidebar_tracks_both_scopes_through_theme_changes(dashboard, qapp):
         assert dialog.nav_buttons["activity"].isChecked()
         assert dialog.period_bar.isVisible()
 
-        dialog.scope_bar.buttons[1].click()
+        dialog.scope_bar.buttons[2].click()
         settle(qapp)
         assert bar.value() == 0
         assert dialog.nav_buttons["overview"].isChecked()
@@ -123,7 +124,91 @@ def test_client_only_cannot_navigate_to_host(dashboard, monkeypatch, qapp):
         settle(qapp)
         dialog.set_scope("host")
         assert dialog.scope_key == "local"
-        assert not dialog.scope_bar.isVisible()
+        assert dialog.scope_bar.isVisible()
+        assert [b.text() for b in dialog.scope_bar.buttons] == ["This computer", "Connected host"]
         assert not dialog.primary_host_switch.isVisible()
         assert dialog.period_bar.isVisible()
+        dialog.scope_bar.buttons[1].click()
+        assert dialog.scope_key == "connected"
+        assert "Pair with a host" in dialog.empty_text.text()
+        dialog.scope_bar.buttons[0].click()
+    dialog.close()
+
+
+def test_connected_host_is_read_only_and_never_uses_local_telemetry(dashboard, qapp, monkeypatch):
+    service = Mock()
+    week = host.HostPeriodStats(
+        words=240, requests=3,
+        top_clients=(host.ClientUsage("This computer", words=240, requests=3),),
+        services=(host.HostServiceStats("transcribe", count=3),),
+    )
+    report = host.HostStatsSummary(
+        entries=6, periods=(week, replace(week, key="month", words=320),
+                            replace(week, key="all", words=480)),
+    )
+    service.remote_host_stats.return_value = ("Studio", report)
+    dialog = stats.StatsDialog(initial_scope="host", remote_service=service)
+    dialog.show()
+    settle(qapp)
+    assert dialog.host_live_section.isVisible()
+    service.remote_host_stats.assert_not_called()
+    assert [b.text() for b in dialog.scope_bar.buttons] == ["This computer", "Connected host", "Hosting"]
+    dialog.scope_bar.buttons[1].click()
+    settle(qapp)
+    assert "Studio" in dialog.connected_label.text()
+    assert dialog.hero_value.text() == "240 words"
+    assert dialog.app_rows == [("This computer", 240)]
+    assert dialog.apps_grid.itemAtPosition(1, 6) is None
+    assert dialog.feature_rows[0][0] == "host:transcribe"
+    assert dialog.client_telemetry_title.text() == "Client performance"
+    assert not dialog.host_live_section.isVisible()
+    assert not dialog.primary_host_switch.isVisible()
+    assert not dialog.reset_button.isVisible()
+    prompt = Mock()
+    monkeypatch.setattr(stats.QMessageBox, "question", prompt)
+    dialog.confirm_reset()
+    prompt.assert_not_called()
+    dialog.period_bar.buttons[1].click()
+    assert dialog.hero_value.text() == "320 words"
+    dialog.period_bar.buttons[2].click()
+    assert dialog.hero_value.text() == "480 words"
+    service.remote_host_stats.assert_called_once()
+    dialog.set_scope("host")
+    settle(qapp)
+    assert dialog.hero_value.text() == "60 words"
+    assert dialog.host_live_section.isVisible()
+    assert dialog.primary_host_switch.isVisible()
+    assert dialog.reset_button.isVisible()
+    assert not dialog.refresh_button.isVisible()
+    dialog.close()
+    service.remove_listener.assert_called_once_with(service.add_listener.call_args.args[0])
+
+
+def test_connected_host_can_refresh_after_failure_and_drops_late_results(dashboard, qapp, monkeypatch):
+    from services.remote_asr.client import RemoteEngineError
+
+    service = Mock()
+    service.remote_host_stats.side_effect = [
+        RemoteEngineError("Host is offline."), ("Studio", host.HostStatsSummary()),
+    ]
+    dialog = stats.StatsDialog(initial_scope="connected", remote_service=service)
+    dialog.show()
+    settle(qapp)
+    assert dialog.pages.currentIndex() == 1
+    assert dialog.empty_text.text() == "Host is offline."
+    assert not dialog.empty_action_button.isVisible()
+    dialog.refresh_button.click()
+    assert dialog.empty_title.text() == "No requests yet"
+    assert dialog.connected_label.isVisible()
+    pending = []
+    monkeypatch.setattr(stats, "_run", lambda work, token: pending.append(token))
+    dialog.refresh_button.click()
+    assert not dialog.refresh_button.isEnabled()
+    assert dialog.pages.currentIndex() == 0
+    dialog.set_scope("local")
+    stats._relay().loaded.emit(pending[1], stats._load_all(service), "")
+    stats._relay().loaded.emit(pending[0], ("Studio", host.HostStatsSummary(), ""), "")
+    assert dialog.hero_value.text() == "100 words"
+    assert dialog.pages.currentIndex() == 2
+    assert not dialog.connected_label.isVisible()
     dialog.close()

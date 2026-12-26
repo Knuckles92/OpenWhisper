@@ -584,8 +584,9 @@ def _known_device_names() -> dict[str, str]:
     return names
 
 
-def _rows(tz: Optional[tzinfo]) -> list[_Row]:
-    device_names = _known_device_names()
+def _rows(tz: tzinfo | None, *, anonymize_for: str | None = None) -> list[_Row]:
+    device_names = _known_device_names() if anonymize_for is None else {}
+    aliases: dict[tuple[str, str], str] = {}
     with db.get_session() as session:
         found = session.query(HostStat).filter(HostStat.kind.in_(SERVICE_KEYS)).all()
         rows: list[_Row] = []
@@ -595,6 +596,14 @@ def _rows(tz: Optional[tzinfo]) -> list[_Row]:
                 continue
             dev_id = stat.device_id or ""
             resolved_name = device_names.get(dev_id) or stat.device_name or "Paired computer"
+            if anonymize_for is not None:
+                # Group before ranking so two devices with the same name stay distinct.
+                if dev_id and dev_id == anonymize_for:
+                    resolved_name = "This computer"
+                else:
+                    key = ("id", dev_id) if dev_id else ("name", resolved_name)
+                    resolved_name = aliases.setdefault(key, f"Computer {len(aliases) + 1}")
+                dev_id = ""
             rows.append(_Row(
                 moment=moment,
                 kind=stat.kind,
@@ -829,10 +838,11 @@ def _period(
     )
 
 
-def load_summary(today: date | None = None, tz: tzinfo | None = None) -> HostStatsSummary:
-    """Load persisted host statistics; blocking, so call off the UI thread."""
+def load_summary(today: date | None = None, tz: tzinfo | None = None, *,
+                 anonymize_for: str | None = None) -> HostStatsSummary:
+    """Read saved stats off the UI thread. Pass a caller ID to hide client names."""
     _ensure_backfilled()
-    rows = _rows(tz)
+    rows = _rows(tz, anonymize_for=anonymize_for)
     if today is None:
         today = datetime.now(tz).date() if tz is not None else date.today()
 

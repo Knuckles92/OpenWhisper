@@ -827,6 +827,9 @@ class SettingsKey:
     REMOTE_HOST_ENABLED: Final = BoolSetting(
         "remote_host_enabled", False, in_table=False,
     )
+    REMOTE_HOST_HIDE_STATS_NAMES: Final = BoolSetting(
+        "remote_host_hide_stats_names", False, in_table=False,
+    )
     # Explicit host opt-in for catalog access and model downloads by paired devices.
     REMOTE_HOST_MODEL_MANAGEMENT: Final = BoolSetting(
         "remote_host_model_management", False, in_table=False,

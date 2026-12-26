@@ -795,7 +795,7 @@ class HostDashboard(QWidget):
     model_requested = pyqtSignal(str, str)
     #: Open Settings on a destination key.
     settings_requested = pyqtSignal(str)
-    #: Open the full Stats window on the Host tab.
+    #: Open the full Stats window on the Hosting tab.
     stats_requested = pyqtSignal()
     #: A look was picked here (``choose_view``): its key from ``HOST_VIEWS``.
     view_changed = pyqtSignal(str)

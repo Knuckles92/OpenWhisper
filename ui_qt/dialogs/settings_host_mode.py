@@ -1221,10 +1221,24 @@ class HostModeSettingsPage(QWidget):
             _HostControlRow(
                 "Primarily use this computer as a host",
                 "Launch directly into the Host dashboard instead of recording tabs, "
-                "and open Stats on the Host tab by default.",
+                "and open Stats on the Hosting tab by default.",
                 self.primary_host_switch,
                 switch=self.primary_host_switch,
                 first=True,
+            )
+        )
+        privacy_title = "Hide device names in shared stats"
+        self.hide_stats_names_switch = SettingsSwitch()
+        self.hide_stats_names_switch.setObjectName("hostHideStatsNamesSwitch")
+        self.hide_stats_names_switch.setAccessibleName(privacy_title)
+        self.hide_stats_names_switch.toggled.connect(self._on_hide_stats_names_toggled)
+        primary_col.addWidget(
+            _HostControlRow(
+                privacy_title,
+                "Show numbered labels for other devices in Connected host stats. "
+                "Names stay visible on this host.",
+                self.hide_stats_names_switch,
+                switch=self.hide_stats_names_switch,
                 last=True,
             )
         )
@@ -1716,10 +1730,14 @@ class HostModeSettingsPage(QWidget):
             try:
                 from services.settings import SettingsKey, settings_manager
 
-                host_mode = bool(SettingsKey.HOST_MODE.read(settings_manager.load_all_settings()))
+                settings = settings_manager.load_all_settings()
+                host_mode = bool(SettingsKey.HOST_MODE.read(settings))
+                hide_names = SettingsKey.REMOTE_HOST_HIDE_STATS_NAMES.read(settings)
             except Exception:
                 host_mode = False
+                hide_names = False
             self.primary_host_switch.setChecked(host_mode)
+            self.hide_stats_names_switch.setChecked(hide_names)
         finally:
             self._syncing_controls = False
 
@@ -2051,6 +2069,20 @@ class HostModeSettingsPage(QWidget):
                 settings_manager.save_setting(SettingsKey.HOST_MODE, bool(checked))
             except Exception:
                 logger.warning("Could not save host mode preference", exc_info=True)
+        self.state_refreshed.emit()
+
+    def _on_hide_stats_names_toggled(self, checked: bool) -> None:
+        if self._syncing_controls:
+            return
+        from services.settings import SettingsKey, settings_manager
+
+        try:
+            settings_manager.save_setting(SettingsKey.REMOTE_HOST_HIDE_STATS_NAMES, checked)
+        except Exception:
+            logger.warning("Could not save host stats privacy preference", exc_info=True)
+            self._sync_controls_from_settings()
+            self._show_action_status("Couldn’t save the device name preference. Try again.")
+            return
         self.state_refreshed.emit()
 
     def _on_keep_records_toggled(self, checked: bool) -> None:

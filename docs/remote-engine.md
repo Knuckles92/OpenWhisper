@@ -12,6 +12,18 @@ Run speech transcription (and optional AI features) on one computer—such as a 
 
 The host's selected engine handles transcription. Traffic is encrypted and limited to paired computers; revoke access any time under **Paired computers**.
 
+## Viewing stats across computers
+
+Open **Stats** and choose a source.
+
+- **This computer** shows personal usage saved on this device.
+- **Connected host** shows work your paired host has handled for all its clients. Choose **Week**, **Month**, or **All time**. The charts use the host’s local time. Open this view again or click **Refresh** for new totals.
+- **Hosting** shows work this computer has handled for other devices. This view includes local host controls and is available on computers that support hosting.
+
+Both computers need a version of OpenWhisper that supports **Connected host**, and the host must be sharing. Any paired device can read the report. The totals include all clients, even when only the busiest six appear in the breakdown. Transcripts, device IDs, and storage details stay out of the report. Only the host can reset its counts.
+
+By default, paired devices see the same computer names as the host. To hide names, turn on **Settings → Models & storage → Host Mode → Hide device names in shared stats** on the host. The next time a client opens or refreshes **Connected host**, it sees **This computer** for itself and numbered labels for other devices. **Hosting** on the host still shows the names.
+
 ## Host Mode
 
 Choose **View → Host Mode** on a computer that mainly serves others to show a dedicated host dashboard with sharing status, address, served engine, connected computers, and recent requests.

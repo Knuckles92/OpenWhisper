@@ -468,6 +468,7 @@ class RemoteEngineService:
                 file_decode_handler=self.file_decode_request,
                 record_kinds=self.record_kinds,
                 on_stat=self._record_host_stat,
+                stats_snapshot=self._host_stats_snapshot,
             )
         return self._host
 
@@ -476,6 +477,12 @@ class RemoteEngineService:
         from services.storage.host_stats import record_event
 
         record_event(payload)
+
+    @staticmethod
+    def _host_stats_snapshot(device_id: str) -> dict:
+        from services.remote_asr.stats import snapshot
+
+        return snapshot(device_id)
 
     # ---- host-facilitated AI & pluggable Phase 2/4 slots ----
 
@@ -1697,6 +1704,39 @@ class RemoteEngineService:
                 raise ValueError("Connect to a computer before retrying key storage.")
             store().request_access(remote_settings.token_credential())
             return self._paired(*pending)
+
+    def remote_host_stats(self):
+        """Fetch a host-wide snapshot off the UI thread, independently of dictation."""
+        from services.remote_asr.client import (
+            RemoteConnection,
+            RemoteEngineError,
+            RemoteRequestError,
+        )
+        from services.remote_asr.stats import read_snapshot
+
+        pairing = self.client_pairing()
+        if pairing is None:
+            raise RemoteEngineError("Pair with a host in Settings → Remote engine to see its stats.")
+        token = remote_settings.load_client_token()
+        if not token:
+            raise RemoteEngineError("Pair with the host again in Settings → Remote engine.")
+        connection = RemoteConnection(
+            pairing.host, pairing.port, token, pairing.fingerprint, alternates=pairing.alternates,
+        )
+        try:
+            ready = connection.connect()
+            capabilities = ready.get("capabilities")
+            if not isinstance(capabilities, dict) or capabilities.get("host_stats") is not True:
+                raise RemoteEngineError("Update OpenWhisper on the host to view its stats here.")
+            try:
+                summary = read_snapshot(connection.request("host_stats", timeout=20))
+            except (ValueError, RemoteRequestError) as exc:
+                raise RemoteEngineError("Couldn’t read the host’s stats. Try refreshing.") from exc
+            if pairing != self.client_pairing():
+                raise RemoteEngineError("The paired host changed. Refresh to see its stats.")
+            return pairing.name_for(ready.get("host", {}).get("name")), summary
+        finally:
+            connection.close()
 
     def remote_model_request(self, op: str, *, expected_pairing=None, **fields) -> dict:
         """One off-UI-thread management request, separate from dictation.

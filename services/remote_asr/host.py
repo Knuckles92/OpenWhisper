@@ -401,6 +401,7 @@ class SpeechHost:
         file_decode_handler: Optional[Callable[[str, dict, bytes, dict], dict]] = None,
         record_kinds: Optional[Callable[[], Iterable[str]]] = None,
         on_stat: Optional[Callable[[dict], None]] = None,
+        stats_snapshot: Callable[[str], dict] | None = None,
         max_connections: int = MAX_CLIENT_CONNECTIONS,
         max_handshakes: int = MAX_PENDING_HANDSHAKES,
         max_active_jobs: int = MAX_ACTIVE_JOBS,
@@ -435,6 +436,8 @@ class SpeechHost:
         self._file_decode_handler = file_decode_handler
         self._record_kinds = record_kinds
         self._on_stat = on_stat
+        self._stats_snapshot = stats_snapshot
+        self._stats_lock = threading.Lock()
         from services.remote_history.channel import HistoryBroker
 
         self.history = history if history is not None else HistoryBroker(registry)
@@ -1277,7 +1280,8 @@ class SpeechHost:
                              "runtime_installation": self._can_manage_models(),
                              "engine_controls": self._configure_runtime is not None,
                              "recognition_hints": getattr(engine, "accepts_phrases", False) is True,
-                             "recording_activity": True},
+                             "recording_activity": True,
+                             "host_stats": self._stats_snapshot is not None},
         }
         maintenance = self.update_active()
         if maintenance or not self._engine_settled():
@@ -1407,6 +1411,21 @@ class SpeechHost:
                            device_name: str, device_id: str, ws=None) -> dict:
         request_id = header.get("id")
         op = header.get("op")
+        if op == "host_stats":
+            if payload or set(header) != {"id", "op"} or not device_id:
+                return {"id": request_id, "code": "bad_request", "error": "Invalid stats request."}
+            if self._stats_snapshot is None:
+                return {"id": request_id, "code": "unsupported", "error": "Host stats unavailable."}
+            # A summary scans the saved history. Bound concurrent reads separately from speech.
+            if not self._stats_lock.acquire(blocking=False):
+                return {"id": request_id, "code": "busy", "error": "Host stats are busy. Try again."}
+            try:
+                return {"id": request_id, "result": self._stats_snapshot(device_id)}
+            except Exception:
+                logger.exception("Could not load host stats")
+                return {"id": request_id, "code": "error", "error": "Could not load host stats."}
+            finally:
+                self._stats_lock.release()
         if isinstance(op, str) and op.startswith("records_"):
             return self._records_request(request_id, header, payload,
                                          {"id": device_id, "name": device_name})

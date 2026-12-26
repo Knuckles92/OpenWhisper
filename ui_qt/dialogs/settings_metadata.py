@@ -492,7 +492,7 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_view',
  'host_mode': [('host_overview_tile',
                 'Host overview',
                 'Live sharing status, network addresses, active capabilities, paired clients, '
-                'and remote engine host telemetry.'),
+                'remote engine host telemetry, and privacy options to hide device names in shared stats.'),
                ('host_storage_tile',
                 'Disk fullness & storage limits',
                 'Disk fullness bar, client storage limit quota, per-client storage limit, '

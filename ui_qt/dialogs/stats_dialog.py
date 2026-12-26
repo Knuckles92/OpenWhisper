@@ -1,4 +1,4 @@
-"""The non-modal Stats window: what you dictate locally, and what this computer serves as a host."""
+"""Personal stats, the connected host's report and this computer's hosting activity."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ _WIDE_WIDTH = 720
 _SIDEBAR_WIDTH = 172
 
 #: Source switch in the sidebar, or above the report on compact windows.
-_SCOPES = (("local", "This computer"), ("host", "Host"))
+_SCOPES = {"local": "This computer", "connected": "Connected host", "host": "Hosting"}
 
 #: Names for the breakdown keys the local stats rows carry; "" is a row without one.
 _CATEGORY_TEXT = {"email": "Email", "work": "Work", "personal": "Personal",
@@ -149,6 +149,18 @@ def _load_all(remote_service=None) -> _StatsBundle:
         host=hs.load_summary(),
         telemetry=hs.load_live_telemetry(remote_service) if remote_service is not None else None,
     )
+
+
+def _load_connected(service):
+    from services.remote_asr.client import RemoteEngineError
+
+    if service is None:
+        return "", None, "Pair with a host in Settings → Remote engine to see its stats."
+    try:
+        name, summary = service.remote_host_stats()
+        return name, summary, ""
+    except RemoteEngineError as exc:
+        return "", None, str(exc)
 
 
 def _last_active_text(moment: datetime | None) -> str:
@@ -504,13 +516,14 @@ class FeatureRow(QFrame):
 
     clicked = pyqtSignal()
 
-    def __init__(self, key: str, name: str, detail: str, parent=None):
+    def __init__(self, key: str, name: str, detail: str, parent=None, *, interactive=True):
         super().__init__(parent)
         self.key = key
         self.setObjectName("statsFeatureRow")
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        opens_text = _OPENS_TEXT.get(key, "")
+        if interactive:
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        opens_text = _OPENS_TEXT.get(key, "") if interactive else ""
         self.setToolTip(opens_text)
         self.setAccessibleName(f"{name}: {detail}")
         self.setAccessibleDescription(opens_text)
@@ -548,12 +561,13 @@ class ClientTelemetryRow(QFrame):
     clicked = pyqtSignal()
 
     def __init__(self, name: str, detail: str, *, connected: bool = False,
-                 last_active: str = "", parent=None):
+                 last_active: str = "", parent=None, interactive=True):
         super().__init__(parent)
         self.setObjectName("statsFeatureRow")
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Open Host Mode client storage & folders in Settings")
+        if interactive:
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setToolTip("Open Host Mode client storage & folders in Settings")
         self.setAccessibleName(f"{name}: {detail}")
         column = QVBoxLayout(self)
         column.setContentsMargins(8, 6, 8, 6)
@@ -563,6 +577,7 @@ class ClientTelemetryRow(QFrame):
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(8)
         name_lbl = _label(name, "statsAppName")
+        name_lbl.setTextFormat(Qt.TextFormat.PlainText)
         name_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         top.addWidget(name_lbl)
         if connected:
@@ -607,6 +622,7 @@ class _Breakdown:
         self.caption_label = _label(caption, "statsInsight")
         lines.addWidget(self.caption_label)
         self.legend = WrappedLabel("")
+        self.legend.setTextFormat(Qt.TextFormat.PlainText)
         self.legend.setObjectName("statsMuted")
         lines.addWidget(self.legend)
         self.bar = SplitBar()
@@ -635,12 +651,13 @@ class _Breakdown:
 
 
 class StatsDialog(QDialog):
-    """Words dictated locally and work served as a host, over a chosen span."""
+    """Personal usage or work served by either host, over a chosen span."""
 
     #: A feature or host service row was activated.
     feature_requested = pyqtSignal(str)
     #: The user flipped the "Primarily use as a host" toggle inside Stats.
     host_mode_toggled = pyqtSignal(bool)
+    _remote_changed = pyqtSignal(str)
 
     def __init__(self, parent=None, *, initial_scope: str | None = None,
                  remote_service=None):
@@ -661,8 +678,9 @@ class StatsDialog(QDialog):
         self._client_columns: list[QLabel] = []
         self._remote_service = remote_service
         self._client_only = _is_client_only()
-        self._user_picked_scope = initial_scope in ("local", "host")
-        if initial_scope in ("local", "host") and not (self._client_only and initial_scope == "host"):
+        self._scopes = [key for key in _SCOPES if key != "host" or not self._client_only]
+        self._user_picked_scope = initial_scope in self._scopes
+        if initial_scope in self._scopes:
             self.scope_key = initial_scope
         elif not self._client_only and _is_host_mode_setting():
             self.scope_key = "host"
@@ -672,6 +690,10 @@ class StatsDialog(QDialog):
         self.summary = None
         self.host_summary = None
         self.host_telemetry = None
+        self.connected_summary = None
+        self._connected_error = ""
+        self._remote_listener = self._remote_changed.emit
+        self._remote_changed.connect(self._on_remote_changed)
         self.app_rows: list[tuple[str, int]] = []
         #: ``(key, name, detail)`` of the feature/service rows on show.
         self.feature_rows: list[tuple[str, str, str]] = []
@@ -737,13 +759,13 @@ class StatsDialog(QDialog):
         report.addLayout(header)
 
         self.scope_bar = SegmentedBar(
-            [(label, "") for _key, label in _SCOPES], compact=True
+            [(_SCOPES[key], "") for key in self._scopes], compact=True
         )
         self.scope_bar.setAccessibleName("Stats source")
         for button in self.scope_bar.buttons:
             button.setAutoDefault(False)
+            button.layout().setContentsMargins(5, 4, 5, 4)
         self.scope_bar.activated.connect(self._choose_scope)
-        self.scope_bar.setVisible(not self._client_only)
         rail.addWidget(self.scope_bar)
         self.navigation = QWidget()
         self.navigation.setObjectName("statsNavigation")
@@ -773,6 +795,10 @@ class StatsDialog(QDialog):
 
         self.host_mode_bar = self._build_host_mode_bar()
         column.addWidget(self.host_mode_bar)
+        self.connected_label = WrappedLabel(break_long_words=True)
+        self.connected_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.connected_label.setObjectName("statsInsight")
+        column.addWidget(self.connected_label)
 
         self.pages = QStackedWidget()
         self.pages.setObjectName("statsPages")
@@ -803,6 +829,10 @@ class StatsDialog(QDialog):
         self.reset_button.clicked.connect(self.confirm_reset)
         self.reset_button.setEnabled(False)
         row.addWidget(self.reset_button)
+        self.refresh_button = neutral_button(Button("Refresh"))
+        self.refresh_button.setAutoDefault(False)
+        self.refresh_button.clicked.connect(self.reload)
+        row.addWidget(self.refresh_button)
         row.addStretch()
         close = compact_primary_button(Button("Close"))
         close.clicked.connect(self.close)
@@ -816,8 +846,8 @@ class StatsDialog(QDialog):
         self._place_host_switch()
         populated = self.pages.currentIndex() == 2
         self.period_bar.setVisible(populated)
-        self.nav_buttons["apps"].setText("Clients" if self.scope_key == "host" else "Top apps")
-        self.nav_buttons["features"].setText("Services" if self.scope_key == "host" else "Features")
+        self.nav_buttons["apps"].setText("Top apps" if self.scope_key == "local" else "Clients")
+        self.nav_buttons["features"].setText("Features" if self.scope_key == "local" else "Services")
         for key, section in self._sections.items():
             self.nav_buttons[key].setVisible(populated and not section.isHidden())
         self._track_scroll()
@@ -862,7 +892,7 @@ class StatsDialog(QDialog):
         self.host_bar_title = WrappedLabel("Primarily use this computer as a host")
         self.host_bar_title.setObjectName("statsHostBarTitle")
         self.host_bar_detail = WrappedLabel(
-            "Open the Host dashboard by default and show Host stats first."
+            "Open the Host dashboard by default and show Hosting first in Stats."
         )
         self.host_bar_detail.setObjectName("statsHostBarDetail")
         text_col.addWidget(self.host_bar_title)
@@ -891,7 +921,7 @@ class StatsDialog(QDialog):
         set_style_property(frame, "inline", inline)
         self.host_bar_detail.setVisible(not inline)
         if inline:
-            self.host_bar_title.setText("Open Host by default")
+            self.host_bar_title.setText("Open Hosting by default")
             frame.layout().setContentsMargins(0, 0, 0, 0)
             frame.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
             self._live_head_row.addWidget(frame)
@@ -925,14 +955,13 @@ class StatsDialog(QDialog):
         column.addStretch()
         self.empty_icon = _glyph("microphone-blue.svg", "blue", 40, 22)
         column.addWidget(self.empty_icon, 0, Qt.AlignmentFlag.AlignHCenter)
-        self.empty_title = QLabel("Nothing to count yet")
+        self.empty_title = WrappedLabel("Nothing to count yet")
         self.empty_title.setObjectName("statsEmptyTitle")
         self.empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         column.addWidget(self.empty_title)
-        self.empty_text = WrappedLabel(
-            "Dictate something, record a meeting or transcribe a file, and it shows up here."
-        )
+        self.empty_text = WrappedLabel(break_long_words=True)
         self.empty_text.setObjectName("statsMuted")
+        self.empty_text.setTextFormat(Qt.TextFormat.PlainText)
         self.empty_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
         column.addWidget(self.empty_text)
         self.empty_action_button = neutral_button(Button("Open Host Mode"))
@@ -1215,7 +1244,7 @@ class StatsDialog(QDialog):
         grid = self._pair_grid
         while grid.count():
             grid.takeAt(0)
-        host = self.scope_key == "host"
+        host = self.scope_key != "local"
         if self._wide and not host:
             if self.features_section.isHidden():
                 grid.addWidget(self.apps_section, 0, 0)
@@ -1241,7 +1270,6 @@ class StatsDialog(QDialog):
         self._shell.setDirection(QBoxLayout.Direction.LeftToRight if sidebar
                                  else QBoxLayout.Direction.TopToBottom)
         self.navigation.setVisible(sidebar)
-        self.sidebar.setVisible(sidebar or not self._client_only)
         rail_width = round(_SIDEBAR_WIDTH * scale)
         if sidebar:
             self.sidebar.setFixedWidth(rail_width)
@@ -1271,25 +1299,43 @@ class StatsDialog(QDialog):
             self._reflow()
 
     def bind_remote_service(self, service) -> None:
+        if service is self._remote_service:
+            return
+        if self.isVisible():
+            self._listen(False)
         self._remote_service = service
+        if self.isVisible():
+            self._listen(True)
+
+    def _listen(self, enabled: bool) -> None:
+        method = "add_listener" if enabled else "remove_listener"
+        listen = getattr(self._remote_service, method, None)
+        if listen:
+            listen(self._remote_listener)
+
+    def _on_remote_changed(self, kind: str) -> None:
+        if kind in ("client", "host_renamed") and self.scope_key == "connected" and self.isVisible():
+            self.reload()
 
     # ---- scope & host mode toggle ----
 
     def set_scope(self, scope: str, *, user_initiated: bool = True) -> None:
-        if scope not in ("local", "host"):
-            return
-        if self._client_only and scope == "host":
+        if scope not in self._scopes:
             return
         if user_initiated:
             self._user_picked_scope = True
+        was_connected = self.scope_key == "connected"
         self.scope_key = scope
         self._sync_scope_chrome()
-        self._render_active_scope()
+        if scope != "connected":
+            self._render_active_scope()
+        if was_connected != (scope == "connected") and self.isVisible():
+            self.reload()
         self._jump_to("overview")
 
     def _choose_scope(self, index: int) -> None:
-        if 0 <= index < len(_SCOPES):
-            self.set_scope(_SCOPES[index][0], user_initiated=True)
+        if 0 <= index < len(self._scopes):
+            self.set_scope(self._scopes[index], user_initiated=True)
 
     def _sync_primary_host_switch(self) -> None:
         enabled = _is_host_mode_setting()
@@ -1301,10 +1347,15 @@ class StatsDialog(QDialog):
         set_style_property(self.host_mode_bar, "active", enabled)
 
     def _sync_scope_chrome(self) -> None:
-        index = 1 if self.scope_key == "host" else 0
-        self.scope_bar.setCurrentIndex(index)
+        self.scope_bar.setCurrentIndex(self._scopes.index(self.scope_key))
         is_host = self.scope_key == "host"
-        if is_host:
+        connected = self.scope_key == "connected"
+        self.reset_button.setVisible(not connected)
+        self.refresh_button.setVisible(connected)
+        self.connected_label.setVisible(connected and self.connected_summary is not None)
+        if connected:
+            self.title.setToolTip("Work the paired host has served across all its clients.")
+        elif is_host:
             self.title.setToolTip(
                 "What this computer has served to paired computers, kept across restarts."
             )
@@ -1325,12 +1376,19 @@ class StatsDialog(QDialog):
         self._sync_empty_page()
 
     def _sync_empty_page(self) -> None:
-        if self.scope_key == "host":
+        if self.scope_key == "connected":
+            self.empty_icon.setPixmap(design_icon("server-blue.svg").pixmap(22, 22))
+            self.empty_title.setText("Host stats unavailable" if self._connected_error else "No requests yet")
+            self.empty_text.setText(
+                self._connected_error or "Requests from all paired computers will appear here."
+            )
+            self.empty_action_button.hide()
+        elif self.scope_key == "host":
             self.empty_icon.setPixmap(design_icon("server-blue.svg").pixmap(22, 22))
             self.empty_title.setText("No host activity counted yet")
             self.empty_text.setText(
-                "Turn on sharing in Host Mode or Settings → Remote engine. "
-                "Requests and stored records from paired computers show up here and stay saved across restarts."
+                "Hosting counts requests this computer handles for paired devices. "
+                "Choose Connected host to see work handled by your remote host."
             )
             self.empty_action_button.setVisible(not self._client_only)
         else:
@@ -1360,23 +1418,55 @@ class StatsDialog(QDialog):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         if not event.spontaneous():
+            self._listen(True)
             self._sync_primary_host_switch()
             self.reload()
 
+    def hideEvent(self, event) -> None:
+        if not event.spontaneous():
+            self._listen(False)
+            self._refresh.stop()
+        super().hideEvent(event)
+
     def _on_recorded(self) -> None:
-        if self.isVisible():
+        if self.isVisible() and self.scope_key != "connected":
             self._refresh.start()
 
     def reload(self) -> None:
         """Count again on a worker; an older count that finishes later is dropped."""
         self._token = next(_tokens)
+        service = self._remote_service
+        if self.scope_key == "connected":
+            self._refresh.stop()
+            self.connected_summary = None
+            self._connected_error = ""
+            self.connected_label.hide()
+            self.refresh_button.setEnabled(False)
+            self.reset_button.setEnabled(False)
+            self.loading_label.setText("Loading host stats…")
+            self.pages.setCurrentIndex(0)
+            _run(lambda: _load_connected(service), self._token)
+            return
+        self.loading_label.setText("Counting your words…")
         if self.summary is None and self.host_summary is None:
             self.pages.setCurrentIndex(0)
-        service = self._remote_service
         _run(lambda: _load_all(service), self._token)
 
     def _apply(self, token: int, payload, error: str) -> None:
         if token != self._token:
+            return
+        if self.scope_key == "connected":
+            self.refresh_button.setEnabled(True)
+            if error:
+                self._connected_error = "Couldn’t load host stats. Check the connection and refresh."
+            else:
+                name, self.connected_summary, self._connected_error = payload
+                if self.connected_summary is not None:
+                    self.connected_label.setText(
+                        f"{name} · All paired computers · Host local time"
+                    )
+                    self.connected_label.show()
+            self._render_active_scope()
             return
         if error:
             self.loading_label.setText("Stats couldn't be counted right now.")
@@ -1411,21 +1501,27 @@ class StatsDialog(QDialog):
         self._render_active_scope()
 
     def _active_summary(self):
+        if self.scope_key == "connected":
+            return self.connected_summary
         return self.host_summary if self.scope_key == "host" else self.summary
 
     def _render_active_scope(self) -> None:
         self._set_wide(self._wide)
         active = self._active_summary()
+        if self.scope_key == "connected" and self._connected_error:
+            self._sync_empty_page()
+            self.pages.setCurrentIndex(1)
+            return
         if active is None:
             self.reset_button.setEnabled(False)
             self.pages.setCurrentIndex(0)
             return
-        self.reset_button.setEnabled(bool(active.entries))
+        self.reset_button.setEnabled(self.scope_key != "connected" and bool(active.entries))
         if not active.entries:
             self._sync_empty_page()
             self.pages.setCurrentIndex(1)
             return
-        if self.scope_key == "host":
+        if self.scope_key != "local":
             self._show_host(active)
         else:
             self._show(active)
@@ -1538,14 +1634,16 @@ class StatsDialog(QDialog):
         _clear(self.features_grid)
         self._feature_widgets.clear()
         self.feature_rows = []
-        host = self.scope_key == "host"
+        host = self.scope_key != "local"
+        interactive = self.scope_key != "connected"
         for item in items:
             name, detail = _host_service_text(item) if host else _feature_text(item)
             if not item.count:
                 detail = "None in this span"
             key = f"host:{item.key}" if host else item.key
-            opener = FeatureRow(key, name, detail)
-            opener.clicked.connect(lambda key=key: self.feature_requested.emit(key))
+            opener = FeatureRow(key, name, detail, interactive=interactive)
+            if interactive:
+                opener.clicked.connect(lambda key=key: self.feature_requested.emit(key))
             trend = BarChart(22, tone="accent", value_text=_TREND_TEXT.get(item.key, _requests_text))
             trend.setFixedWidth(round(58 * current_ui_font_scale()))
             trend.set_bars(
@@ -1564,7 +1662,7 @@ class StatsDialog(QDialog):
         grid = self.features_grid
         while grid.count():
             grid.takeAt(0)
-        paired = self._wide and self.scope_key == "host" and len(self._feature_widgets) > 1
+        paired = self._wide and self.scope_key != "local" and len(self._feature_widgets) > 1
         grid.setColumnStretch(2, int(paired))
         for index, (opener, trend) in enumerate(self._feature_widgets):
             row, col = divmod(index, 2 if paired else 1)
@@ -1646,19 +1744,19 @@ class StatsDialog(QDialog):
         use_words = period.bars_unit == "words"
         formatter = words_text if use_words else _requests_text
 
-        self._show_host_live()
+        telemetry = self.host_telemetry if self.scope_key == "host" else None
+        self._show_host_live(telemetry)
         self._show_host_hero(summary, period, use_words, formatter)
         self._show_host_cards(summary, period)
         bars = self._show_host_chart(period, use_words, formatter)
         self._show_host_services(summary, period, bars)
         self._show_host_rhythm(period, formatter)
-        self._show_host_clients(period)
-        self._show_host_client_telemetry(period)
+        self._show_host_clients(period, telemetry)
+        self._show_host_client_telemetry(period, telemetry)
         self._show_host_breakdown(period)
         self._show_host_activity(summary)
 
-    def _show_host_live(self) -> None:
-        tel = self.host_telemetry
+    def _show_host_live(self, tel) -> None:
         if tel is None:
             self.host_live_section.hide()
             return
@@ -1748,14 +1846,13 @@ class StatsDialog(QDialog):
         else:
             self.live_disk_card.set_values("—", "Host drive capacity")
 
-    def _show_host_client_telemetry(self, period) -> None:
+    def _show_host_client_telemetry(self, period, tel) -> None:
         _clear(self.client_telemetry_grid)
         self.client_telemetry_rows = []
         clients = period.top_clients
         if not clients:
             self.client_telemetry_section.hide()
             return
-        tel = self.host_telemetry
         has_storage = tel is not None
         self.client_telemetry_title.setText(
             "Client performance & storage" if has_storage else "Client performance"
@@ -1789,14 +1886,17 @@ class StatsDialog(QDialog):
                 detail,
                 connected=is_connected,
                 last_active=last_text,
+                interactive=self.scope_key == "host",
             )
-            item.clicked.connect(lambda: self.feature_requested.emit("host:record_stored"))
+            if self.scope_key == "host":
+                item.clicked.connect(lambda: self.feature_requested.emit("host:record_stored"))
             self.client_telemetry_grid.addWidget(item, row_idx, 0)
             self.client_telemetry_rows.append((client.name, detail))
         self.client_telemetry_section.setVisible(bool(self.client_telemetry_rows))
 
     def _show_host_hero(self, summary, period, use_words: bool, formatter) -> None:
-        self.hero_caption.setText(f"Served as host · {_PERIOD_TEXT[period.key][1].lower()}")
+        source = "Served by host" if self.scope_key == "connected" else "Served as host"
+        self.hero_caption.setText(f"{source} · {_PERIOD_TEXT[period.key][1].lower()}")
         headline = period.words if use_words else period.requests
         prev = period.previous_words if use_words else period.previous_requests
         self.hero_value.setText(formatter(headline))
@@ -1919,7 +2019,7 @@ class StatsDialog(QDialog):
         weekday, hour = peak
         self.hour_label.setText(f"Busiest on {WEEKDAYS[weekday]:%A}s around {hour_text(hour)}")
 
-    def _show_host_clients(self, period) -> None:
+    def _show_host_clients(self, period, tel) -> None:
         _clear(self.apps_grid)
         self._client_columns.clear()
         clients = period.top_clients
@@ -1929,7 +2029,6 @@ class StatsDialog(QDialog):
         ]
         total = period.words if use_words else period.requests
         peak = max((val for _name, val in self.app_rows), default=0)
-        tel = self.host_telemetry
         connected = {name.casefold() for name in tel.connected_names} if tel else set()
         if clients:
             headings = ["Computer", "", "Words" if use_words else "Requests", "Share",
@@ -1941,6 +2040,7 @@ class StatsDialog(QDialog):
         for row, client in enumerate(clients, start=1):
             value = client.words if use_words else client.requests
             label = _label(client.name, "statsAppName")
+            label.setTextFormat(Qt.TextFormat.PlainText)
             label.setMinimumWidth(50)
             tip_parts = [_requests_text(client.requests)]
             if client.words:
@@ -2020,6 +2120,8 @@ class StatsDialog(QDialog):
     # ---- reset ----
 
     def confirm_reset(self) -> None:
+        if self.scope_key == "connected":
+            return
         is_host = self.scope_key == "host"
         if is_host:
             title = "Reset host stats"
@@ -2105,11 +2207,12 @@ def show_stats(ui, *, scope: str | None = None) -> None:
     else:
         if remote_service is not None:
             dialog.bind_remote_service(remote_service)
-        if effective_scope in ("local", "host"):
+        previous_token = dialog._token
+        if effective_scope in _SCOPES:
             dialog.set_scope(effective_scope, user_initiated=bool(scope))
-    if dialog.isVisible():
-        dialog._sync_primary_host_switch()
-        dialog.reload()
+        if dialog.isVisible() and dialog._token == previous_token:
+            dialog._sync_primary_host_switch()
+            dialog.reload()
     dialog.show()
     dialog.raise_()
     dialog.activateWindow()

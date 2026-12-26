@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import sqlite3
 import time
@@ -434,6 +435,103 @@ def test_speech_host_persists_transcriptions_and_ai_stats_over_tls(tmp_path):
     assert dict(week.engine_shares) == {"Fake Parakeet": 1}
 
 
+def test_connected_stats_over_tls_use_host_names_unless_host_hides_them(tmp_path, monkeypatch):
+    from services.remote_asr import client, settings
+    from services.remote_asr.host import DeviceRegistry, SpeechHost
+    from services.remote_asr.service import RemoteEngineService
+    from services.remote_asr.tls import ensure_host_identity
+    from tests.fakes.remote import FakeEngine
+
+    hs = _host_stats()
+    hs.reset()
+    devices = []
+    engine = FakeEngine()
+    host = SpeechHost(
+        engine_provider=lambda: engine, host_name="Studio",
+        registry=DeviceRegistry(lambda: list(devices), lambda items: devices.__setitem__(slice(None), items)),
+        identity=ensure_host_identity(str(tmp_path / "tls")),
+        stats_snapshot=RemoteEngineService._host_stats_snapshot,
+    )
+    host.start(port=0, bind="127.0.0.1", discovery_port=None)
+    service = RemoteEngineService(lambda: None)
+    try:
+        paired = client.pair_with_host("127.0.0.1", host.port, host.open_pairing(), device_name="Notebook")
+        pairing = settings.ClientPairing("127.0.0.1", host.port, paired.fingerprint, device_id=paired.device_id)
+        monkeypatch.setattr(service, "client_pairing", lambda: pairing)
+        monkeypatch.setattr(settings, "load_client_token", lambda: paired.token)
+        hs.record(kind=hs.TRANSCRIBE_KIND, device_id=paired.device_id, device_name="Notebook",
+                  text="private dictation", audio_seconds=5, host_seconds=1)
+        hs.record(kind=hs.TRANSCRIBE_KIND, device_id="other-id", device_name="Office",
+                  text="another three words", audio_seconds=10, host_seconds=1)
+        hs.record(kind=hs.TEXT_CLEANUP_KIND, device_id="other-id", device_name="Office",
+                  timestamp=_now_offset(15))
+        name, report = service.remote_host_stats()
+        assert name == "Studio"
+        assert report.entries == 3
+        assert report.words_all_time == 5
+        assert report.client_count == 2
+        assert report.period("week").requests == 2
+        assert report.period("month").ai_requests == 1
+        assert report.period("all").speed_ratio == 7.5
+        assert [c.name for c in report.period("week").top_clients] == ["Office", "Notebook"]
+        local = hs.load_summary()
+        assert report.activity == local.activity
+        for period in local.periods:
+            assert report.period(period.key).bars == period.bars
+            assert report.period(period.key).grid == period.grid
+            assert report.period(period.key).services == period.services
+
+        conn = client.RemoteConnection("127.0.0.1", host.port, paired.token, paired.fingerprint)
+        try:
+            assert conn.connect()["capabilities"]["host_stats"] is True
+            wire = json.dumps(conn.request("host_stats"))
+            assert "Notebook" in wire and "Office" in wire
+            for private in ("private dictation", "other-id", paired.device_id, "device_id", "last_active"):
+                assert private not in wire
+            settings_manager.save_setting(SettingsKey.REMOTE_HOST_HIDE_STATS_NAMES, True)
+            hidden = conn.request("host_stats")
+            assert hidden["words_all_time"] == report.words_all_time
+            assert [c["name"] for c in hidden["periods"][0]["top_clients"]] == ["Computer 1", "This computer"]
+            assert "Notebook" not in json.dumps(hidden) and "Office" not in json.dumps(hidden)
+            assert hs.load_summary().period("week").top_clients == local.period("week").top_clients
+            settings_manager.save_setting(SettingsKey.REMOTE_HOST_HIDE_STATS_NAMES, False)
+            assert [c["name"] for c in conn.request("host_stats")["periods"][0]["top_clients"]] == [
+                "Office", "Notebook",
+            ]
+            with pytest.raises(client.RemoteRequestError, match="Invalid stats request"):
+                conn.request("host_stats", device_id="other-id")
+            assert hs.load_summary().entries == 3
+        finally:
+            conn.close()
+    finally:
+        service.shutdown()
+        host.stop()
+
+
+def test_connected_stats_distinguish_older_host_from_empty_report(monkeypatch):
+    from services.remote_asr import client, settings
+    from services.remote_asr.service import RemoteEngineService
+
+    service = RemoteEngineService(lambda: None)
+    pairing = settings.ClientPairing("studio", 47821, "fingerprint")
+    monkeypatch.setattr(service, "client_pairing", lambda: pairing)
+    monkeypatch.setattr(settings, "load_client_token", lambda: "token")
+    try:
+        with patch.object(client, "RemoteConnection") as connection:
+            conn = connection.return_value
+            conn.connect.return_value = {"capabilities": {}}
+            with pytest.raises(client.RemoteEngineError, match="Update OpenWhisper"):
+                service.remote_host_stats()
+            conn.request.assert_not_called()
+            conn.close.assert_called_once()
+            conn.connect.return_value = {"capabilities": {"host_stats": True}}
+            conn.request.return_value = {}
+            with pytest.raises(client.RemoteEngineError, match="read the host"):
+                service.remote_host_stats()
+    finally:
+        service.shutdown()
+
+
 # ---- StatsDialog Host integration ----
 
 
@@ -489,7 +587,7 @@ def test_stats_dialog_auto_opens_host_scope_when_only_host_has_data(synchronous)
     dialog.show()
     try:
         assert dialog.scope_key == "host"
-        assert dialog.scope_bar.currentIndex() == 1
+        assert dialog.scope_bar.currentIndex() == 2
         assert dialog.pages.currentIndex() == 2
         assert dialog.hero_caption.text() == "Served as host · last 7 days"
         assert dialog.hero_value.text() == "180 words"
@@ -774,6 +872,21 @@ def test_settings_host_mode_page_has_primary_host_switch_and_stats_button():
     page.host_stats_button.click()
     assert stats_opened == [True]
     page.close()
+
+
+def test_host_stats_name_privacy_defaults_off_and_persists():
+    from ui_qt.dialogs.settings_host_mode import HostModeSettingsPage
+
+    page = HostModeSettingsPage()
+    assert not page.hide_stats_names_switch.isChecked()
+    page.hide_stats_names_switch.click()
+    assert SettingsKey.REMOTE_HOST_HIDE_STATS_NAMES.read() is True
+    page.close()
+    reopened = HostModeSettingsPage()
+    assert reopened.hide_stats_names_switch.isChecked()
+    reopened.hide_stats_names_switch.click()
+    assert SettingsKey.REMOTE_HOST_HIDE_STATS_NAMES.read() is False
+    reopened.close()
 
 
 def test_system_tray_has_checkable_host_mode_action():
