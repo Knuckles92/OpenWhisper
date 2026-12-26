@@ -62,6 +62,9 @@ _TITLES = {
 _SIDE_WIDTH = 330
 _SIDE_BY_SIDE = 780
 
+#: How long the Copy button says "Copied" before it reads as a button again.
+_COPIED_MS = 1800
+
 #: Characters of the file the preview shows, from its end. The saved file is whole.
 _PREVIEW_CHARS = 400_000
 
@@ -295,8 +298,13 @@ class LogShareDialog(QDialog):
         self.size_label.setObjectName("logsStatusLabel")
         self.size_label.setWordWrap(True)
         foot.addWidget(self.size_label, stretch=1)
-        self.copy_btn = self._button("Copy", "logsSecondaryBtn")
+        self.copy_btn = self._button("Copy to clipboard", "logsSecondaryBtn")
+        self.copy_btn.setToolTip("Copy the text as it will be shared, with what you hide replaced")
         self.copy_btn.clicked.connect(self.copy_text)
+        self._copied_timer = QTimer(self)
+        self._copied_timer.setSingleShot(True)
+        self._copied_timer.setInterval(_COPIED_MS)
+        self._copied_timer.timeout.connect(self._refresh_copy_label)
         foot.addWidget(self.copy_btn)
         self.save_btn = self._button("Save clean copy…", "logsExportBtn")
         self.save_btn.clicked.connect(lambda: self.save_to_file())
@@ -438,6 +446,16 @@ class LogShareDialog(QDialog):
         if not total:
             self.whole_btn.setChecked(True)
         self.save_btn.setText("Save clean copy…" if total and gone == total else "Save…")
+        # What was copied no longer matches what would be copied now.
+        self._copied_timer.stop()
+        self._refresh_copy_label()
+
+    def _refresh_copy_label(self) -> None:
+        counts = self.privacy.counts()
+        hidden = self.hidden_kinds()
+        total = sum(counts.values())
+        clean = bool(total) and all(kind in hidden for kind, n in counts.items() if n)
+        self.copy_btn.setText("Copy clean text" if clean else "Copy to clipboard")
 
     def _refresh_preview(self, *, to_end: bool = False) -> None:
         hidden = self.hidden_kinds()
@@ -499,7 +517,8 @@ class LogShareDialog(QDialog):
         clipboard.setText(self.output_text().translate({
             code: "\ufffd" for code in range(0xDC80, 0xDD00)
         }))
-        self.size_label.setText("Copied")
+        self.copy_btn.setText("Copied")
+        self._copied_timer.start()
         self.copied.emit()
         return True
 

@@ -1,4 +1,4 @@
-"""The small menu under the Logs window's Export button: what goes in the file."""
+"""The small menu under the Logs window's Export button: what goes in the export."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -67,7 +67,7 @@ class LogExportMenu(QFrame):
         self.crash_check.setChecked(True)
         column.addWidget(self.crash_check)
 
-        self.go_btn = QPushButton("Check and save…")
+        self.go_btn = QPushButton("Check, then copy or save…")
         self.go_btn.setObjectName("logsExportBtn")
         self.go_btn.setMinimumHeight(34)
         self.go_btn.setCursor(Qt.CursorShape.PointingHandCursor)

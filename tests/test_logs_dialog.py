@@ -253,6 +253,28 @@ class TestExport:
         share.save_to_file(tmp_path / "raw.txt")
         assert (tmp_path / "raw.txt").read_bytes() == raw
 
+    def test_copy_puts_the_reviewed_text_on_the_clipboard(self, tmp_path):
+        log = tmp_path / "openwhisper.log"
+        line = "2026-12-01 09:00:00,000 - INFO - app - Re-transcribing audio file: /home/dana/a.mp3\n"
+        # Bytes, so Windows doesn't turn the newline into \r\n.
+        log.write_bytes(line.encode("utf-8"))
+        dialog = _open(log)
+        assert dialog.export_menu.go_btn.text() == "Check, then copy or save…"
+        share = dialog.start_export(SCOPE_DAYS, False)
+        assert share.copy_btn.text() == "Copy clean text"
+
+        share.copy_btn.click()
+        assert QApplication.clipboard().text() == share.output_text()
+        assert "dana" not in QApplication.clipboard().text()
+        assert share.copy_btn.text() == "Copied"
+        assert share.isVisible()
+
+        # Changing what is hidden makes the copy stale, so the button says copy again.
+        share.all_btn.click()
+        assert share.copy_btn.text() == "Copy to clipboard"
+        share.copy_btn.click()
+        assert QApplication.clipboard().text() == line
+
     def test_words_of_your_own(self, tmp_path):
         log = tmp_path / "openwhisper.log"
         log.write_text("2026-12-01 09:00:00,000 - INFO - app - about Acme\n", encoding="utf-8")
