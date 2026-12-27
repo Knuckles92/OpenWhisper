@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Remote engine redesign</title>
+<meta name="claude:search" content="Clickable mockups of four new layouts for the Remote engine page in OpenWhisper's Settings window: Routing board, Computers, Tidy list and Patch bay. Each can be switched between the computer that uses a host, the host itself, and the pairing steps. Dark desktop app window with working switches, menus and cables.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark;--bg:#1c1c1e;--rail:#161618;--surface:#2c2c2e;--hover:#3a3a3c;--sunk:#232326;--field:#1c1c1e;--border:#3a3a3c;--strong:#48484a;--text:#f5f5f7;--body:#d1d1d6;--sec:#a1a1a6;--accent:#0a84ff;--soft:#6fb1ff;--cyan:#64d2ff;--tint:#17345a;--tintb:#2a5382;--ok:#30d158;--warn:#ff9f0a;--bad:#ff6961;--purple:#bf5af2;--amber:#e0a052}
+*{box-sizing:border-box}
+body{margin:0;background:#0d0d0f;color:var(--text);font:13px/1.4 Inter,'Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0;padding:0}
+:focus-visible{outline:2px solid var(--soft);outline-offset:2px}
+h1,h2,h3,p{margin:0}
+/* ---- around the window ---- */
+.top{max-width:1040px;margin:0 auto;padding:28px 16px 18px}
+.top h1{font-size:28px;line-height:1.1;letter-spacing:-.02em}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.tabs button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--border);font-weight:600;font-size:14px;color:var(--body)}
+.tabs button[aria-pressed=true]{background:var(--text);color:#111;border-color:var(--text)}
+.tabs.v{margin-top:8px}.tabs.v button{border-color:transparent;color:var(--sec)}
+.tabs.v button[aria-pressed=true]{background:var(--surface);color:var(--text)}
+#why{font-size:16px;line-height:1.5;color:var(--body);max-width:68ch;margin-top:14px;min-height:3em}
+#fit{margin:0 auto 48px;width:1040px;max-width:100%}
+.bare .top{display:none}.bare #fit{margin:0}
+/* ---- the settings window ---- */
+.win{width:1040px;height:760px;background:var(--bg);display:grid;grid:64px 1fr/258px 1fr;overflow:hidden;position:relative;border-radius:12px}
+.bare .win{border-radius:0}
+.head{grid-column:1/3;background:var(--rail);border-bottom:1px solid var(--surface);display:flex;align-items:center;gap:12px;padding:0 20px}
+.logo{width:32px;height:32px;border-radius:8px;background:linear-gradient(145deg,#0a84ff,#64d2ff);display:grid;place-items:center}
+.head b{font-size:18px}.head span{color:var(--sec);font-size:14px;margin-left:13px}
+.search{margin-left:auto;width:420px;height:36px;border:1px solid var(--border);border-radius:9px;display:flex;align-items:center;gap:10px;padding:0 0 0 12px;color:var(--sec);overflow:hidden}
+.search i{margin-left:auto;font-style:normal;font-size:11px;background:var(--hover);height:36px;display:grid;place-items:center;padding:0 10px}
+.rail{background:var(--rail);border-right:1px solid var(--surface);padding:12px 11px;font-weight:600;color:var(--body)}
+.rail>div{height:36px;display:flex;align-items:center;gap:13px;padding:0 11px;font-size:13.5px}
+.rail>.on{background:#142130;border:1px solid var(--accent);border-radius:9px;color:#fff;padding:0 10px}
+.rail svg:last-child:not(:first-child){margin-left:auto;opacity:.6}
+.rail ul{list-style:none;margin:0 0 0 18px;padding:0;border-left:2px solid var(--border)}
+.rail li{height:46px;padding:6px 0 0 17px;line-height:1.25;color:#fff}.rail li small{display:block;font-weight:400;font-size:11.5px;color:var(--sec);margin-top:2px}
+.rail li.on{color:var(--soft);border-left:2px solid var(--accent);margin-left:-2px}
+.main{padding:20px 28px 0 34px;display:flex;flex-direction:column;min-width:0;min-height:0}
+.ttl{display:flex;align-items:flex-end;gap:16px;height:44px;flex:none}
+.ttl small{display:block;font-size:11px;font-weight:700;letter-spacing:.07em;color:var(--sec)}
+.ttl h2{font-size:20px;line-height:1.25}
+.ttl>.seg{margin-left:auto}
+.bodyx{flex:1;min-height:0;margin-top:14px;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--strong) transparent;position:relative}
+.foot{height:62px;flex:none;display:flex;align-items:center;justify-content:space-between;color:var(--sec);font-size:12px}
+/* ---- kit ---- */
+.btn{height:32px;padding:0 13px;border:1px solid var(--strong);border-radius:8px;font-weight:600;white-space:nowrap;display:inline-flex;align-items:center;gap:7px;transition:background .15s}
+.btn:hover{background:var(--hover)}.btn.p{background:var(--accent);border-color:#318dff;color:#fff}.btn.p:hover{background:#007aff}
+.btn.done{height:38px;padding:0 32px}
+.ic{width:32px;height:32px;border-radius:8px;display:inline-grid;place-items:center;color:var(--sec);flex:none}.ic:hover{background:var(--hover);color:#fff}
+.lnk{color:var(--soft);font-weight:600}.lnk:hover{text-decoration:underline}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px}
+.row{display:flex;align-items:center;gap:12px}.col{display:flex;flex-direction:column}
+.g{flex:1;min-width:0}.ml{margin-left:auto}
+.s{color:var(--sec);font-size:12px}.b{font-weight:600}.big{font-size:15px;font-weight:700}
+.ok{color:var(--ok)}.el{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lab{font-size:12px;font-weight:600;color:var(--sec);margin:0 0 6px 2px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block;flex:none}.dot.off{background:#757579}
+.seg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--field);border:1px solid var(--border);border-radius:9px;padding:2px;position:relative;flex:none}
+.seg::before{content:'';position:absolute;top:2px;bottom:2px;left:2px;width:calc((100% - 4px)/var(--n));transform:translateX(calc(100%*var(--v)));background:var(--hover);border-radius:7px;transition:transform .28s cubic-bezier(.3,.9,.3,1),background .28s}
+.seg.hot::before{background:var(--accent)}
+.seg button{position:relative;height:26px;padding:0 12px;font-size:12px;font-weight:600;color:var(--sec);white-space:nowrap;transition:color .2s}
+.seg button[aria-pressed=true]{color:#fff}
+.sw{width:38px;height:22px;border-radius:11px;background:var(--strong);position:relative;flex:none;transition:background .2s}
+.sw::after{content:'';position:absolute;width:18px;height:18px;left:2px;top:2px;border-radius:50%;background:#fff;transition:transform .22s cubic-bezier(.3,.9,.3,1)}
+.sw[aria-checked=true]{background:var(--accent)}.sw[aria-checked=true]::after{transform:translateX(16px)}
+.sw:disabled{opacity:.4;cursor:default}
+.list>*{padding:0 14px;min-height:48px;border-top:1px solid var(--border)}.list>*:first-child{border-top:0}
+.av{width:34px;height:34px;border-radius:10px;background:var(--hover);display:grid;place-items:center;flex:none;color:var(--body)}
+.av.live{background:rgba(48,209,88,.14);color:var(--ok)}.av.use{background:rgba(10,132,255,.18);color:var(--soft)}
+.chip{font-size:12px;font-weight:600;border:1px solid var(--border);background:var(--sunk);border-radius:7px;padding:3px 9px;color:var(--body);display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
+.menu{position:absolute;z-index:9;background:#323234;border:1px solid var(--strong);border-radius:10px;padding:5px;min-width:206px;box-shadow:0 14px 34px rgba(0,0,0,.5);animation:pop .14s ease-out}
+.menu button{display:flex;align-items:center;gap:10px;width:100%;height:32px;padding:0 10px;border-radius:6px;text-align:left}.menu button:hover{background:var(--accent)}
+.menu hr{border:0;border-top:1px solid var(--strong);margin:5px}.menu .bad{color:var(--bad)}.menu .bad:hover{color:#fff;background:#c9342b}
+@keyframes pop{from{opacity:0;transform:translateY(-4px)}}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+.rise{animation:rise .34s cubic-bezier(.2,.8,.2,1) backwards}
+/* the wire */
+.wire{position:relative;height:16px;flex:1;min-width:60px}
+.wire::before{content:'';position:absolute;left:0;right:0;top:7px;height:2px;border-radius:1px;background:var(--ok);transform-origin:left}
+.wire.draw::before{animation:draw .7s cubic-bezier(.4,0,.2,1) backwards}
+@keyframes draw{from{transform:scaleX(0)}}
+.wire i{position:absolute;top:4px;left:0;width:8px;height:8px;border-radius:50%;background:var(--cyan);opacity:0;animation:pk 2.6s ease-in-out infinite}
+.wire i:nth-child(2){animation-delay:.45s}.wire i:nth-child(3){background:var(--ok);animation:pkb 2.6s 1.3s ease-in-out infinite}
+.wire.idle::before{background:var(--strong)}.wire.idle i{display:none}
+.wire.seek::before{background:repeating-linear-gradient(90deg,var(--strong) 0 6px,transparent 6px 12px)}.wire.seek i{background:var(--soft);animation-duration:1.5s}.wire.seek i:nth-child(3){background:var(--soft);animation:pk 1.5s .9s ease-in-out infinite}
+@keyframes pk{0%{left:0;opacity:0}15%,80%{opacity:1}100%{left:calc(100% - 8px);opacity:0}}
+@keyframes pkb{0%{left:calc(100% - 8px);opacity:0}15%,80%{opacity:1}100%{left:0;opacity:0}}
+/* A */
+.hero{padding:16px 18px;display:grid;grid-template-columns:auto 1fr auto auto;gap:16px;align-items:center}
+.dev{display:flex;gap:11px;align-items:center}
+.mid{text-align:center;font-size:12px;color:var(--sec)}
+.jobs .row{min-height:51px}
+.jobs .seg button{width:112px;padding:0;overflow:hidden;text-overflow:ellipsis}
+.jobs .seg.three button{width:auto;padding:0;}
+.jobs .seg{width:230px}.jobs .seg.three button{font-size:12px}
+.perm{display:grid;grid-template-columns:1fr 1fr;gap:0 26px;padding:4px 16px}.perm label{display:flex;align-items:center;gap:11px;height:39px;cursor:pointer}.perm label+label+label{border-top:1px solid var(--border)}
+.acc>button{width:100%;display:flex;align-items:center;gap:10px;height:44px;padding:0 16px;text-align:left}
+.acc .in{padding:2px 16px 14px;display:none}.acc.open .in{display:block;animation:rise .25s ease-out}
+.acc .cv{transition:transform .2s}.acc.open .cv{transform:rotate(180deg)}
+.add{display:none;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--border)}.add.open{display:grid;animation:rise .25s ease-out}
+.add>div{padding:13px 16px}.add>div+div{border-left:1px solid var(--border)}
+.code{font-size:28px;font-weight:700;letter-spacing:.1em;line-height:1.2;color:#fff}
+/* pairing */
+.pairbox{padding:42px 40px 30px;text-align:center}
+.pairbox .code{font-size:54px;margin:28px 0 8px}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--strong);border-top-color:var(--soft);animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+/* B */
+.two{display:grid;grid-template-columns:236px 1fr;height:100%;gap:14px}
+.side{padding:8px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.side .lab{margin:12px 0 4px 8px}
+.pc{display:flex;gap:10px;align-items:center;padding:8px;border-radius:9px;text-align:left;width:100%;border:1px solid transparent}
+.pc:hover{background:var(--hover)}.pc[aria-current=true]{background:var(--tint);border-color:var(--tintb)}
+.det{display:flex;flex-direction:column;gap:12px;overflow:auto;min-width:0}
+.det .list{background:var(--surface)}
+/* D */
+.bay{position:relative;height:100%;min-height:520px}
+.bay svg.cab{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.cab path{fill:none;stroke-width:3;stroke-linecap:round;transition:d .5s cubic-bezier(.3,1.25,.4,1),stroke .3s,opacity .3s}
+.cab .fl{stroke:#fff;stroke-width:3;stroke-dasharray:1 46;opacity:.75;animation:fl 1.5s linear infinite}
+@keyframes fl{to{stroke-dashoffset:-47}}
+.nd{position:absolute;left:0;width:232px;height:58px;display:flex;align-items:center;gap:11px;padding:0 13px;cursor:grab;touch-action:none;text-align:left}
+.nd:hover{border-color:var(--strong)}
+.jack{position:absolute;right:-7px;top:50%;margin-top:-7px;width:14px;height:14px;border-radius:50%;border:3px solid var(--c,#757579);background:var(--bg)}
+.box{position:absolute;right:0;width:262px;padding:15px 16px 15px 24px;transition:border-color .2s,box-shadow .2s}
+.box.hit{border-color:var(--accent);box-shadow:0 0 0 3px rgba(10,132,255,.25)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="top">
+<h1>Remote engine, four ways</h1>
+<div class="tabs" id="opts"></div>
+<div class="tabs v" id="views"></div>
+<p id="why"></p>
+</div>
+<div id="fit"><div class="win" id="win"></div></div>
+<script>
+{
+const P={
+home:'<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM10 20v-6h4v6"/>',
+mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+wand:'<path d="m5 19 11-11 2 2L7 21zM14 4v3M12.500 5.500h3M19 13v3M17.500 14.500h3M7 6v2M6 7h2"/>',
+bolt:'<path d="M13 3 5 13h6l-1 8 8-10h-6z"/>',users:'<circle cx="9" cy="8" r="3.500"/><path d="M3 20c0-3.500 2.500-6 6-6s6 2.500 6 6M16 4.500a3.500 3.500 0 0 1 0 7M18 14.500c2 .8 3 2.800 3 5.500"/>',
+down:'<path d="M12 4v11m-4-4 4 4 4-4M5 20h14"/>',sl:'<path d="M4 7h9m4 0h3M4 17h3m4 0h9M4 12h3m4 0h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="9" cy="17" r="2"/>',
+srv:'<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.500h.01M7 16.500h.01"/>',
+lap:'<path d="M5 6.500A1.500 1.500 0 0 1 6.500 5h11A1.500 1.500 0 0 1 19 6.500V15H5zM3 18.500h18"/>',desk:'<rect x="3" y="4" width="18" height="12" rx="1.500"/><path d="M8 20h8M12 16v4"/>',
+box:'<path d="m12 3 8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/>',file:'<path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6M9 8h2"/>',cpu:'<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/>',
+chat:'<path d="M4 5h16v11h-8l-5 4v-4H4zM8 9h8M8 12h5"/>',
+key:'<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3"/>',cv:'<path d="m6 9 6 6 6-6"/>',cr:'<path d="m9 6 6 6-6 6"/>',plus:'<path d="M12 5v14M5 12h14"/>',dots:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',find:'<circle cx="11" cy="11" r="6"/><path d="m20 20-4.500-4.500"/>',globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',link:'<path d="M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1"/>',shield:'<path d="M12 3 5 6v5c0 4.500 3 8 7 10 4-2 7-5.500 7-10V6z"/>',check:'<path d="m5 12 5 5 9-10"/>',qr:'<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2"/>',edit:'<path d="m5 19 1-4L16 5l3 3L9 18z"/>',trash:'<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',ref:'<path d="M20 11a8 8 0 0 0-14-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14 4l2-2M20 20v-5h-5"/>'};
+const I=(n,s=18,c='currentColor')=>`<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="${c}" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round" style="flex:none">${P[n]}</svg>`;
+const T='studio-tower';
+// Each job: name, icon, colour, what does it here, what does it on the host.
+const J={dict:['Dictation','mic','#6fb1ff','Parakeet Unified EN 0.6B','Parakeet TDT v3 on CUDA'],
+meet:['Meetings','users','#e0a052','Parakeet Unified EN 0.6B','Parakeet TDT v3 on CUDA'],
+clean:['AI cleanup','wand','#d29bf5','Off on this computer','Claude Haiku, no key needed here'],
+mai:['Meeting AI and speaker ID','chat','#ff9f0a','Your own AI provider',"The host's AI provider"],
+rec:['Records','box','#64d2ff','Stay on this computer','']};
+const recSub=['Stay on this computer',`Move to ${T} once checked`,`Stay here, with a copy on ${T}`];
+const PERM=[['Engine models: download and switch','models','down',1],['AI cleanup and rewrites','clean','wand',1],['Keep their records here','rec','box',1],['Meeting AI and speaker ID','mai','chat',1],['Fast judgments','fast','bolt',0],['Walkthrough write-ups','walk','file',0],['Agent Ask','ask','cpu',0],['MCP server and its token','mcp','key',0]];
+const PCS=[['dana',"Dana's MacBook Air",'lap','Transcribing now','Tailscale · paired Sep 26','412 dictations and 9 meetings, 305 MB',1],['desk','Front-desk PC','desk','Connected','Your network · paired Nov 2','120 dictations, 2 MB',1],['imac','Kitchen iMac','desk','Seen Dec 4','Your network · paired Nov 18','Nothing kept here',0]];
+const OPT={a:['A. Routing board','One question per row: which computer does this job? The same two-way switch replaces the Use buttons, the capability toggles, the badges and the records picker.'],
+b:['B. Computers','No roles or tabs. Every computer is in one list, including this one and any found nearby. Pick one to see what it does for you, or what it may use.'],
+c:['C. Tidy list',"The smallest change. The same tiles and order as today's page, cut to one line per setting, with rarely used settings folded away."],
+d:['D. Patch bay','The boldest one. Jobs are plugs and computers are sockets: drag a cable, or click a job, to move it to the other computer.']};
+const VW=[['find','Find a host'],['pair','Compare codes'],['client','Using a host'],['host','Being the host']];
+const S={o:'a',v:'client',r:{dict:1,meet:1,clean:1,mai:0,rec:2},p:Object.fromEntries(PERM.map(p=>[p[1],p[3]])),sel:{client:'tower',host:'this'},share:1,open:{},add:0,fresh:0,ts:1};
+const $=q=>document.querySelector(q);
+let timer;
+const seg=(id,labels,v,cls='')=>`<div class="seg ${cls} ${id!=='role'&&v?'hot':''}" role="group" data-seg="${id}" style="--n:${labels.length};--v:${v}">${labels.map((l,i)=>`<button data-i="${i}" aria-pressed="${i===v}">${l}</button>`).join('')}</div>`;
+const sw=(id,on,label,dis)=>`<button class="sw" role="switch" id="sw-${id}" data-sw="${id}" aria-checked="${!!on}" aria-label="${label}" ${dis?'disabled':''}></button>`;
+const wire=c=>`<div class="wire ${c}"><i></i><i></i><i></i></div>`;
+const more=(m,l)=>`<button class="ic" data-menu="${m}" aria-label="${l}">${I('dots')}</button>`;
+const role=()=>seg('role',['Use another computer','Share this computer'],S.v==='host'?1:0);
+const jsub=k=>k==='rec'?recSub[S.r.rec]:J[k][S.r[k]?4:3];
+const away=`<div class="row s" style="padding:0 4px;gap:8px">${I('globe',15)}<span class="g">Works on this network. To use ${T} away from home, <button class="lnk">set up Tailscale</button>.</span></div>`;
+const notOff=`<span>${T} isn't offering <b style="color:var(--body)">Fast judgments</b>, <b style="color:var(--body)">Walkthrough write-ups</b> or <b style="color:var(--body)">Agent Ask</b>. Turn them on there to use them.</span>`;
+
+// ---- shared: find and pair ----
+const NEAR=[[T,'srv','Parakeet TDT v3 on CUDA','Your network and Tailscale'],['den-pc','desk','Whisper large-v3 turbo on CUDA','Your network']];
+const find=()=>`<div class="col" style="gap:14px">
+<div class="card"><div class="row" style="padding:14px 16px;border-bottom:1px solid var(--border)"><div class="spin"></div><div class="g"><div class="big">Computers you can use</div><div class="s">Searching your network and Tailscale</div></div><button class="btn">${I('ref',15)}Search again</button></div>
+<div class="list">${NEAR.map((n,i)=>`<div class="row rise" style="min-height:66px;animation-delay:${.5+i*.45}s"><div class="av use">${I(n[1])}</div><div class="g"><div class="b" style="font-size:14px">${n[0]}</div><div class="s">${n[2]} · ${n[3]}</div></div><button class="btn ${i?'':'p'}" data-go="pair">Connect</button></div>`).join('')}</div></div>
+<div class="card"><div class="lab" style="margin:13px 16px 4px">Not listed?</div><div class="list">${[['link','I have an invite link','Paste the link the host sent you'],['key','I have an address and code','The host shows both under Share this computer'],['find','Check every address on this network','For routers that hide computers from a search. Takes longer']].map(x=>`<button class="row" style="width:100%;text-align:left;min-height:54px">${I(x[0],18,'var(--soft)')}<span class="g"><span class="b">${x[1]}</span><br><span class="s">${x[2]}</span></span>${I('cr',15)}</button>`).join('')}</div></div>
+<div class="s" style="padding:0 4px">On the faster computer, open this page, choose <b style="color:var(--body)">Share this computer</b> and turn sharing on. It shows up here by itself.</div></div>`;
+const pairIn=()=>`<div class="row" style="gap:18px;justify-content:center"><div class="col" style="align-items:center;gap:7px;width:110px"><div class="av" style="width:56px;height:56px;border-radius:15px">${I('lap',30)}</div><b>This computer</b></div><div style="width:170px;margin-top:-26px;display:flex">${wire('seek')}</div><div class="col" style="align-items:center;gap:7px;width:110px"><div class="av use" style="width:56px;height:56px;border-radius:15px">${I('srv',30)}</div><b>${T}</b></div></div>
+<div class="code">482 913</div><h3 style="font-size:17px">Does ${T} show the same number?</h3><p class="s" style="font-size:13px;margin:6px auto 22px;max-width:420px">If it does, click Allow on ${T}. If the numbers differ, cancel: something else on the network answered.</p>
+<div class="row" style="justify-content:center;gap:14px"><span class="row s" style="gap:9px"><span class="spin"></span>Waiting for ${T}</span><button class="btn" data-go="find">Cancel</button></div>`;
+const pair=()=>`<div class="card pairbox rise">${pairIn()}</div>`;
+
+// ---- A ----
+const A={client:()=>{const n=['dict','meet','clean','mai'].filter(k=>S.r[k]).length;return `<div class="col" style="gap:12px">
+<div class="card hero"><div class="dev"><div class="av">${I('lap')}</div><div><div class="big">This computer</div><div class="s">Dana's MacBook Air</div></div></div>
+<div class="mid"><div data-t="n">${n?`${n} of 4 jobs sent over`:'Nothing sent over'}</div><div data-t="w" style="display:flex">${wire((n?'':'idle ')+(S.fresh?'draw':''))}</div><div>4 ms · your network</div></div>
+<div class="dev"><div class="av live">${I('srv')}</div><div><div class="big">${T}</div><div class="s"><span class="ok b">Connected</span> · Parakeet TDT v3</div></div></div>${more('host','More for '+T)}</div>
+<div class="card jobs"><div class="row" style="padding:11px 14px 9px 16px"><div class="g big" style="font-size:14px">Which computer does each job?</div><button class="lnk" data-all>Send all to ${T}</button></div>
+<div class="list" style="border-top:1px solid var(--border)">${Object.keys(J).map(k=>`<div class="row">${I(J[k][1],18,J[k][2])}<div class="g"><div class="b">${J[k][0]}</div><div class="s el" data-sub="${k}">${jsub(k)}</div></div>${k==='rec'?`<button class="lnk s" style="color:var(--soft)" data-menu="rec">Existing records</button>`+seg(k,['Here','Host','Both'],S.r[k],'three'):seg(k,['This computer',T],S.r[k])}</div>`).join('')}</div>
+<div class="s" style="padding:11px 16px;border-top:1px solid var(--border)">${notOff}</div></div>${away}</div>`},
+host:()=>`<div class="col" style="gap:12px">${shareBar()}
+<div class="card"><div class="row" style="padding:10px 12px 10px 16px;border-bottom:1px solid var(--border)"><div class="g big" style="font-size:14px">Paired computers</div><button class="btn p" data-add>${I('plus',15)}Add a computer</button></div>${addBox()}
+<div class="list">${PCS.map(pcRow).join('')}</div></div>
+<div class="card"><div class="big" style="font-size:14px;padding:11px 16px 5px">What they can use, besides speech</div><div class="perm">${PERM.map(p=>`<label>${I(p[2],17,S.p[p[1]]?'var(--soft)':'var(--sec)')}<span class="g">${p[0]}</span>${sw('p-'+p[1],S.p[p[1]],p[0])}</label>`).join('')}</div></div>
+${conn()}</div>`};
+const shareBar=()=>`<div class="card row" style="padding:13px 16px"><div class="av ${S.share?'live':''}">${I('srv')}</div><div class="g"><div class="big">${S.share?'Sharing Parakeet TDT v3':'Sharing is off'}</div><div class="s">${S.share?'On CUDA · 2 of 3 computers connected':'Paired computers can’t reach this one'}</div></div>${S.share?`<button class="chip">192.168.1.24:47821 ${I('copy',13)}</button>`:''}${sw('share',S.share,'Share this computer')}</div>`;
+const addBox=()=>`<div class="add ${S.add?'open':''}"><div><div class="s">Type this code on the other computer</div><div class="code">482 913</div><div class="s">For 192.168.1.24 · expires in 1:58</div></div><div><div class="s">Or send a link that installs and pairs</div><div class="row" style="gap:8px;margin:9px 0 8px"><button class="btn">${I('link',15)}Copy link</button><button class="btn">${I('qr',15)}Show QR</button></div><div class="s">Works for 15 minutes on your network</div></div></div>`;
+const pcRow=p=>`<div class="row" style="min-height:50px"><div class="av ${p[6]?'live':''}" style="width:30px;height:30px">${I(p[2],16)}</div><div class="g"><div class="b el">${p[1]}</div><div class="s el">${p[4]}${p[0]==='imac'?'':' · keeps '+p[5].split(',')[0]}</div></div><span class="s row" style="gap:7px;${p[0]==='dana'?'color:var(--cyan)':''}"><span class="dot ${p[6]?'':'off'}" ${p[0]==='dana'?'style="background:var(--cyan)"':''}></span>${p[3]}</span>${more('pc','More for '+p[1])}</div>`;
+const connIn=`<div class="list" style="margin:0 -16px -14px"><div class="row"><div class="g"><b>Pair my Tailscale computers without a code</b><div class="s">Anyone else on your tailnet still asks first</div></div>${sw('ts',1,'Pair Tailscale computers without a code')}</div><div class="row"><div class="g"><b>Port</b></div><span class="chip">47821</span></div><div class="row"><div class="g"><b>Identity</b><div class="s">A computer that pairs should show the same</div></div><span class="chip">7C4A-91E2-B05D-38F6</span></div><div class="row"><div class="g"><b>Keep installers on this computer</b><div class="s">Invite links download from here instead of GitHub</div></div>${sw('cache',0,'Keep installers here')}</div></div>`;
+const acc=(id,t,sub,inner,ic)=>`<div class="card acc ${S.open[id]?'open':''}"><button data-acc="${id}" aria-expanded="${!!S.open[id]}">${ic||''}<b>${t}</b><span class="s g el">${sub}</span><span class="cv" style="display:flex">${I('cv',16)}</span></button><div class="in">${inner}</div></div>`;
+const conn=()=>acc('conn','Connection','Port 47821 · Tailscale pairs without a code',connIn);
+
+// ---- B ----
+const pcBtn=(id,ic,cls,n,s)=>`<button class="pc" data-sel="${id}" aria-current="${S.sel[S.bv]===id}"><span class="av ${cls}" style="width:32px;height:32px">${I(ic,17)}</span><span class="g"><span class="b el" style="display:block">${n}</span><span class="s el" style="display:block">${s}</span></span></button>`;
+const dhead=(ic,cls,n,s,r='')=>`<div class="row" style="padding:4px 2px 0"><div class="av ${cls}" style="width:46px;height:46px;border-radius:13px">${I(ic,25)}</div><div class="g"><div style="font-size:18px;font-weight:700;line-height:1.25">${n}</div><div class="s">${s}</div></div>${r}</div>`;
+const tog=(k)=>`<div class="row">${I(J[k][1],18,J[k][2])}<div class="g"><div class="b">${J[k][0]}</div><div class="s el" data-sub="${k}">${jsub(k)}</div></div>${sw('r-'+k,S.r[k],J[k][0])}</div>`;
+const B=()=>{const h=S.v==='host';S.bv=h?'host':'client';const id=S.v==='find'||S.v==='pair'?'tower':S.sel[S.bv];
+const paired=h||S.v==='client';
+const side=`<div class="card side">${pcBtn('this',h?'srv':'lap',h&&S.share?'live':'','This computer',h&&S.share?'Sharing with 3':'Not sharing')}
+${h?`<div class="lab">Can use this computer</div>${PCS.map(p=>pcBtn(p[0],p[2],p[6]?'live':'',p[1],p[3])).join('')}`:`${paired?`<div class="lab">Using</div>${pcBtn('tower','srv','live',T,'Connected · 4 ms')}`:''}<div class="lab row" style="gap:8px">Nearby ${paired?'':'<span class="spin" style="width:11px;height:11px"></span>'}</div>${paired?'':pcBtn('tower','srv','use',T,'Parakeet TDT v3')}${pcBtn('den','desk','','den-pc','Whisper large-v3 turbo')}`}
+<button class="btn" style="margin-top:auto;justify-content:center" data-menu="${h?'addh':'add'}">${I('plus',15)}Add a computer</button></div>`;
+let d='';
+if(S.v==='pair')d=`<div class="card pairbox rise" style="padding:44px 18px 30px">${pairIn()}</div>`;
+else if(S.v==='find'&&id==='tower')d=dhead('srv','use',T,'Found on your network and Tailscale')+`<div class="card" style="padding:18px"><div class="big">Use ${T} from here</div><p class="s" style="font-size:13px;margin:5px 0 15px">It runs Parakeet TDT v3 on CUDA. Your audio is encrypted on the way there, and ${T} has to allow this computer first.</p><button class="btn p" data-go="pair">Connect</button></div>`;
+else if(id==='den')d=dhead('desk','','den-pc','Found on your network')+`<div class="card" style="padding:18px"><div class="big">Switch to den-pc</div><p class="s" style="font-size:13px;margin:5px 0 15px">It runs Whisper large-v3 turbo on CUDA. This computer uses one host at a time, so connecting replaces ${T}.</p><button class="btn p" data-go="pair">Connect</button></div>`;
+else if(id==='tower')d=dhead('srv','live',T,'<span class="ok b">Connected</span> · your network · 4 ms',more('host','More for '+T))+`<div><div class="lab">What ${T} does for this computer</div><div class="card list">${['dict','meet','clean','mai'].map(tog).join('')}</div></div>
+<div><div class="lab">Where records are kept</div><div class="card row" style="padding:11px 14px"><div class="g s" data-sub="rec">${jsub('rec')}</div>${seg('rec',['Here','Host','Both'],S.r.rec)}</div></div><div class="s" style="padding:0 4px">${notOff}</div>${away}`;
+else if(id==='this'&&!h)d=dhead('lap','','This computer',"Dana's MacBook Air")+`<div class="card row" style="padding:14px 16px"><div class="g"><div class="big">Share this computer</div><div class="s">Let other computers use its engine, Parakeet Unified EN 0.6B. Only ones you pair can.</div></div>${sw('nope',0,'Share this computer')}</div>`;
+else if(id==='this')d=dhead('srv',S.share?'live':'','This computer',S.share?'Sharing Parakeet TDT v3 on CUDA at 192.168.1.24':'Not sharing',sw('share',S.share,'Share this computer'))+`<div><div class="lab">What paired computers can use, besides speech</div><div class="card list">${PERM.map(p=>`<div class="row" style="min-height:41px">${I(p[2],17,S.p[p[1]]?'var(--soft)':'var(--sec)')}<span class="g b">${p[0]}</span>${sw('p-'+p[1],S.p[p[1]],p[0])}</div>`).join('')}</div></div>${conn()}`;
+else{const p=PCS.find(x=>x[0]===id);d=dhead(p[2],p[6]?'live':'',p[1],p[4],more('pc','More for '+p[1]))+`<div class="card list"><div class="row"><span class="g">Status</span><b>${p[3]}</b></div><div class="row"><span class="g">Kept here</span><b>${p[5]}</b></div><div class="row"><span class="g">Its folder and storage limit</span><button class="lnk">Open Host Mode</button></div></div><div class="row"><button class="btn">${I('edit',15)}Rename</button><button class="btn" style="color:var(--bad)">${I('trash',15)}Remove</button></div>`}
+return `<div class="two">${side}<div class="det rise">${d}</div></div>`};
+
+// ---- C ----
+const crow=(ic,c,t,s,r)=>`<div class="row" style="min-height:46px">${I(ic,18,c)}<div class="g"><span class="b">${t}</span>${s?`<span class="s" style="margin-left:9px" ${s[0]==='#'?`data-sub="${s.slice(1)}">${jsub(s.slice(1))}`:'>'+s}</span>`:''}</div>${r}</div>`;
+const C={client:()=>`<div class="col" style="gap:14px">
+<div class="card row" style="padding:12px 12px 12px 16px"><div class="av live">${I('srv')}</div><div class="g"><div class="big">${T}</div><div class="s"><span class="ok b">Connected</span> · Parakeet TDT v3 on CUDA · your network, 4 ms</div></div><button class="btn">Manage models</button>${more('host2','More for '+T)}</div>
+<div><div class="lab">Use ${T} for</div><div class="card list">${['dict','meet','clean','mai'].map(k=>crow(J[k][1],J[k][2],J[k][0],'#'+k,sw('r-'+k,S.r[k],J[k][0]))).join('')}</div></div>
+<div><div class="lab">Records</div><div class="card list">${crow('box','#64d2ff','Keep records','#rec',seg('rec',['Here','Host','Both'],S.r.rec))}<div class="row" style="min-height:46px;padding-left:44px"><span class="g s">On ${T}: 412 dictations and 9 meetings, 305 MB</span><button class="lnk" data-menu="rec">Move or bring back</button></div></div></div>
+${acc('no','3 more services','Not offered by '+T,`<div class="s">${notOff}</div>`)}${away}</div>`,
+host:()=>{const n=k=>k.filter(x=>S.p[x]).length;const g=(ks)=>`<div class="list" style="margin:0 -16px -14px">${PERM.filter(p=>ks.includes(p[1])).map(p=>crow(p[2],S.p[p[1]]?'var(--soft)':'var(--sec)',p[0],'',sw('p-'+p[1],S.p[p[1]],p[0]))).join('')}</div>`;const ai=['clean','mai','fast','walk','ask'],ac=['models','rec','mcp'];
+return `<div class="col" style="gap:12px">${shareBar()}
+<div><div class="row" style="margin-bottom:6px"><div class="lab g" style="margin-bottom:0">Paired computers</div><button class="lnk" data-add>Add a computer</button></div><div class="card">${addBox()}<div class="list">${PCS.map(pcRow).join('')}</div></div></div>
+<div><div class="lab">What they can use</div><div class="col" style="gap:8px">${acc('ai','AI features',`<span data-c="ai">${n(ai)} of 5 on</span>`,g(ai),I('wand',18,'#d29bf5'))}${acc('ac','Models, records and MCP',`<span data-c="ac">${n(ac)} of 3 on</span>`,g(ac),I('box',18,'#64d2ff'))}</div></div>${conn()}</div>`}};
+
+// ---- D ----
+const K=Object.keys(J),NY=k=>4+K.indexOf(k)*72,H=[{t:0,h:262},{t:290,h:190}];
+const cable=(k,to,i)=>{const x0=236,y0=NY(k)+29,x1=458,idx=K.indexOf(k),b=H[to?0:1],y1=b.t+b.h*(.2+.15*idx);return `M${x0} ${y0} C${x0+110} ${y0} ${x1-110} ${y1} ${x1} ${y1}`};
+const ends=k=>k==='rec'?[S.r.rec!==0,S.r.rec===1?true:false]:[!!S.r[k]];
+const pth=(k,to,i)=>`<path data-k="${k}" data-i="${i}" d="${cable(k,to)}" style="stroke:${to?J[k][2]:'#757579'}"/><path class="fl" data-k="${k}" data-i="${i}" d="${cable(k,to)}" style="animation-duration:${1.3+K.indexOf(k)*.17}s;opacity:${to?.75:0}"/>`;
+const D={client:()=>`<div class="bay"><svg class="cab">${K.map(k=>ends(k).map((to,i)=>pth(k,to,i)).join('')).join('')}</svg>
+${K.map(k=>`<button class="card nd" data-job="${k}" style="top:${NY(k)}px;--c:${J[k][2]}" aria-label="${J[k][0]}: move to the other computer">${I(J[k][1],19,J[k][2])}<span class="g"><span class="b el" style="display:block">${J[k][0]}</span><span class="s el" style="display:block" data-w="${k}"></span></span><span class="jack"></span></button>`).join('')}
+<div class="card box" data-to="1" style="top:${H[0].t}px;height:${H[0].h}px"><div class="row"><div class="av live">${I('srv')}</div><div class="g"><div class="big">${T}</div><div class="s ok b">Connected</div></div>${more('host','More for '+T)}</div><div class="col" style="gap:9px;margin-top:18px"><div><div class="s">Speech</div><b>Parakeet TDT v3 on CUDA</b></div><div><div class="s">AI</div><b>Claude Haiku, no key needed here</b></div><div><div class="s">Link</div><b>4 ms, your network</b></div></div></div>
+<div class="card box" data-to="0" style="top:${H[1].t}px;height:${H[1].h}px"><div class="row"><div class="av">${I('lap')}</div><div class="g"><div class="big">This computer</div><div class="s">Dana's MacBook Air</div></div></div><div class="col" style="gap:9px;margin-top:16px"><div><div class="s">Speech</div><b>Parakeet Unified EN 0.6B</b></div><div><div class="s">AI</div><b>Your own AI provider</b></div></div></div>
+<div class="s" style="position:absolute;left:2px;top:376px;width:232px">Drag a cable, or click a job to move it. Records can go to both.</div>
+<div class="s" style="position:absolute;left:0;right:0;top:494px">${notOff}</div></div>`,
+host:()=>{const ys=[12,96,180],m=[60,130,200];return `<div class="bay"><svg class="cab">${PCS.map((p,i)=>{const c=p[0]==='dana'?'#64d2ff':p[6]?'#30d158':'#636366',d=`M222 ${ys[i]+34} C292 ${ys[i]+34} 270 ${m[i]} 342 ${m[i]}`;return `<path d="${d}" style="stroke:${c};${p[6]?'':'stroke-dasharray:2 8'}"/>${p[0]==='dana'?`<path class="fl" d="${d}"/>`:''}`}).join('')}</svg>
+${PCS.map((p,i)=>`<div class="card nd" style="top:${ys[i]}px;width:218px;height:68px;cursor:default;padding-right:16px;--c:${p[0]==='dana'?'#64d2ff':p[6]?'#30d158':'#636366'}"><span class="av ${p[6]?'live':''}" style="width:32px;height:32px">${I(p[2],17)}</span><span class="g"><span class="b el" style="display:block">${p[1]}</span><span class="s el" style="display:block">${p[3]}</span></span><span class="jack"></span></div>`).join('')}
+<button class="btn" style="position:absolute;top:264px;left:0;width:218px;height:44px;justify-content:center;border-style:dashed" data-add>${I('plus',15)}Add a computer</button>
+<div class="card" style="position:absolute;left:0;top:318px;width:218px;${S.add?'':'display:none'}" id="dadd"><div style="padding:12px 14px"><div class="s">Type this code on it</div><div class="code">482 913</div><div class="row" style="gap:6px;margin-top:8px"><button class="btn" style="padding:0 10px">Copy link</button><button class="btn" style="padding:0 10px">QR</button></div></div></div>
+<div class="card" style="position:absolute;left:342px;right:0;top:0"><div class="row" style="padding:14px 16px;border-bottom:1px solid var(--border)"><div class="av ${S.share?'live':''}">${I('srv')}</div><div class="g"><div class="big">This computer</div><div class="s">${S.share?'Sharing at 192.168.1.24':'Not sharing'}</div></div>${sw('share',S.share,'Share this computer')}</div>
+<div class="list"><div class="row" style="min-height:44px;background:rgba(48,209,88,.08)">${I('mic',18,'var(--ok)')}<b class="g">Speech</b><span class="s">Parakeet TDT v3 on CUDA</span></div>${PERM.map(p=>`<div class="row" style="min-height:40px">${I(p[2],17,S.p[p[1]]?'var(--soft)':'var(--sec)')}<span class="g">${p[0]}</span>${sw('p-'+p[1],S.p[p[1]],p[0])}</div>`).join('')}</div></div>
+<div style="position:absolute;left:0;right:0;top:474px">${conn()}</div></div>`}};
+const paintD=()=>{for(const k of K){ends(k).forEach((to,i)=>document.querySelectorAll(`.cab path[data-k=${k}][data-i="${i}"]`).forEach((p,j)=>{p.style.d=`path("${cable(k,to)}")`;if(j)p.style.opacity=to?.75:0;else p.style.stroke=to?J[k][2]:'#757579'}));const w=$(`[data-w=${k}]`);if(w)w.textContent=k==='rec'?['Kept here','Kept on '+T,'Kept on both'][S.r.rec]:S.r[k]?T:'This computer'}};
+
+const MENUS={host:[['down','Manage models'],['edit','Rename'],['ref','Check its services again'],0,['trash','Forget '+T,1]],host2:[['edit','Rename'],['ref','Check its services again'],0,['trash','Forget '+T,1]],pc:[['edit','Rename'],['box','Storage and folder'],['ref','Recover its older records'],0,['trash','Remove',1]],addh:[['key','Show a pairing code'],['link','Copy an invite link'],['qr','Show invite QR']],rec:[['box','Copy existing records over'],['down','Bring records back here']],add:[['key','Pair with a code'],['link','Use an invite link'],['globe','Enter an address'],['find','Check every address']]};
+
+function draw(){
+clearTimeout(timer);$('.menu')?.remove();
+const o=OPT[S.o],h=S.v==='host';
+$('#opts').innerHTML=Object.entries(OPT).map(([k,v])=>`<button data-o="${k}" aria-pressed="${k===S.o}">${v[0]}</button>`).join('');
+$('#views').innerHTML=VW.map(v=>`<button data-go="${v[0]}" aria-pressed="${v[0]===S.v}">${v[1]}</button>`).join('');
+$('#why').textContent=o[1];
+const rs=h?(S.share?'Sharing · 3 paired':'Off'):S.v==='client'?'Paired · '+T:'Off';
+const R=(i,c,t)=>`<div>${I(i,18,c)}${t}${t==='Home'?'':I('cr',14)}</div>`;
+const body=S.o==='b'?B():S.v==='find'?find():S.v==='pair'?pair():({a:A,c:C,d:D})[S.o][S.v]();
+$('#win').innerHTML=`<div class="head"><div class="logo">${I('mic',22,'#fff')}</div><b>OpenWhisper</b><span>Settings</span><div class="search">${I('find',16)}Search every setting, model and help note<i>Ctrl+K</i></div></div>
+<div class="rail">${R('home','#6fb1ff','Home')}<div class="on">${I('mic',18,'#6fb1ff')}Dictation${I('cv',14)}</div><ul><li>Recording<small>System default</small></li><li>Voice model<small>${h?'Parakeet TDT v3':'Parakeet Unified EN 0.6B'}</small></li><li>AI cleanup<small id="rc">${h||S.r.clean&&S.v==='client'?'Claude Haiku':'Off'}</small></li><li class="on">Remote engine<small>${rs}</small></li><li>Walkthroughs<small>As spoken</small></li></ul>${R('wand','#a58bff','Personalize')}${R('bolt','#30d158','Automate')}${R('users','#e0a052','Meeting Mode')}${R('down','#6fb1ff','Models &amp; storage')}${R('sl','#a1a1a6','App')}</div>
+<div class="main"><div class="ttl"><div><small>DICTATION</small><h2>${S.o==='b'?'Your computers':'Remote engine'}</h2></div>${S.o==='b'?'':role()}</div><div class="bodyx">${body}</div><div class="foot">Changes save automatically<button class="btn done">Done</button></div></div>`;
+if(S.o==='d'&&S.v==='client')paintD();
+S.fresh=0;
+if(S.v==='pair'&&!S.hold)timer=setTimeout(()=>{S.fresh=1;S.sel.client='tower';go('client')},3600);
+}
+function go(v){S.v=v;S.add=0;draw();try{history.replaceState(null,'','#'+S.o+'-'+v)}catch{}}
+function subs(){document.querySelectorAll('[data-sub]').forEach(e=>e.textContent=jsub(e.dataset.sub));
+const n=['dict','meet','clean','mai'].filter(k=>S.r[k]).length,t=$('[data-t=n]');if(t){t.textContent=n?`${n} of 4 jobs sent over`:'Nothing sent over';$('[data-t=w] .wire').classList.toggle('idle',!n)}
+document.querySelectorAll('.seg').forEach(s=>{const k=s.dataset.seg;if(k==='role')return;s.style.setProperty('--v',S.r[k]);s.classList.toggle('hot',!!S.r[k]);[...s.children].forEach((b,i)=>b.setAttribute('aria-pressed',i===S.r[k]))});
+document.querySelectorAll('[data-sw^="r-"]').forEach(b=>b.setAttribute('aria-checked',!!S.r[b.dataset.sw.slice(2)]));
+if(S.o==='d')paintD();const c=$('#rc');if(c&&S.v==='client')c.textContent=S.r.clean?'Claude Haiku':'Off'}
+document.addEventListener('click',e=>{
+const q=s=>e.target.closest(s);let b;
+if(!q('.menu')&&!q('[data-menu]'))$('.menu')?.remove();
+if(b=q('[data-o]')){S.o=b.dataset.o;go(S.v)}
+else if(b=q('[data-go]'))go(b.dataset.go);
+else if(b=q('.seg button')){const k=b.parentNode.dataset.seg,i=+b.dataset.i;if(k==='role'){b.parentNode.style.setProperty('--v',i);setTimeout(()=>go(i?'host':'client'),S.hold?0:180)}else{S.r[k]=i;subs()}}
+else if(b=q('[data-sw]')){const id=b.dataset.sw,on=b.getAttribute('aria-checked')!=='true';b.setAttribute('aria-checked',on);
+if(id.startsWith('r-')){S.r[id.slice(2)]=+on;subs()}else if(id.startsWith('p-')){S.p[id.slice(2)]=+on;const c=b.closest('.in')?.parentNode.querySelector('[data-c]');if(c){const a=b.closest('.in').querySelectorAll('.sw');c.textContent=[...a].filter(x=>x.getAttribute('aria-checked')==='true').length+` of ${a.length} on`}b.parentNode.querySelector('svg').setAttribute('stroke',on?'var(--soft)':'var(--sec)')}else if(id==='share'){S.share=+on;setTimeout(draw,230)}}
+else if(q('[data-all]')){let d=0;for(const k of['dict','meet','clean','mai'])if(!S.r[k])setTimeout(()=>{S.r[k]=1;subs()},d++*90)}
+else if(b=q('[data-add]')){S.add=+!S.add;$('.add')?.classList.toggle('open',!!S.add);const d=$('#dadd');if(d)d.style.display=S.add?'':'none'}
+else if(b=q('[data-acc]')){const k=b.dataset.acc;S.open[k]=!S.open[k];b.parentNode.classList.toggle('open',S.open[k]);b.setAttribute('aria-expanded',S.open[k]);if(S.open[k])b.parentNode.scrollIntoView({block:'nearest'})}
+else if(b=q('[data-sel]')){S.sel[S.bv]=b.dataset.sel;draw()}
+else if(b=q('[data-menu]')){const was=$('.menu');was?.remove();if(was?.dataset.m===b.dataset.menu)return;const m=document.createElement('div');m.className='menu';m.dataset.m=b.dataset.menu;m.innerHTML=MENUS[b.dataset.menu].map(x=>x?`<button class="${x[2]?'bad':''}">${I(x[0],16)}${x[1]}</button>`:'<hr>').join('');$('#win').append(m);
+const z=$('#win').getBoundingClientRect(),r=b.getBoundingClientRect(),f=z.width/1040,x=(r.right-z.left)/f-m.offsetWidth,y=(r.bottom-z.top)/f+4;m.style.left=Math.max(8,x)+'px';m.style.top=(y+m.offsetHeight>750?(r.top-z.top)/f-m.offsetHeight-4:y)+'px'}
+else if(q('.menu button'))$('.menu').remove();
+else if((b=q('[data-job]'))&&!moved){const k=b.dataset.job;S.r[k]=k==='rec'?(S.r[k]+1)%3:+!S.r[k];subs()}
+moved=0});
+// Drag a cable from a job to a computer.
+let drag,moved=0;
+document.addEventListener('pointerdown',e=>{const b=e.target.closest('[data-job]');if(b)drag={k:b.dataset.job,x:e.clientX,y:e.clientY}});
+document.addEventListener('pointermove',e=>{if(!drag)return;if(!moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6)return;moved=1;
+const z=$('.bay').getBoundingClientRect(),f=$('#win').getBoundingClientRect().width/1040,x=(e.clientX-z.left)/f,y=(e.clientY-z.top)/f,y0=NY(drag.k)+29;
+document.querySelectorAll(`.cab path[data-k=${drag.k}]`).forEach(p=>{p.style.transition='none';p.style.d=`path("M236 ${y0} C${236+Math.abs(x-236)/2} ${y0} ${x-Math.abs(x-236)/2} ${y} ${x} ${y}")`;if(!p.classList.contains('fl'))p.style.stroke=J[drag.k][2]});
+const t=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-to]');document.querySelectorAll('.box').forEach(b=>b.classList.toggle('hit',b===t))});
+document.addEventListener('pointerup',e=>{if(!drag)return;if(moved){const t=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-to]');if(t)S.r[drag.k]=+t.dataset.to;document.querySelectorAll('.cab path').forEach(p=>p.style.transition='');document.querySelectorAll('.box').forEach(b=>b.classList.remove('hit'));requestAnimationFrame(subs);setTimeout(()=>moved=0)}drag=null});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('.menu')?.remove()});
+const fit=()=>{$('#win').style.zoom=Math.min(1,$('#fit').clientWidth/1040)};addEventListener('resize',fit);
+const read=()=>{const m=location.hash.match(/^#([a-d])-(find|pair|client|host)$/);if(m){S.o=m[1];S.v=m[2]}draw();fit()};
+addEventListener('hashchange',read);window.S=S;read();
+}
+</script>
+</body>
+</html>
