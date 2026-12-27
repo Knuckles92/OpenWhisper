@@ -909,8 +909,7 @@ class SettingsDialog(QDialog):
             (
                 "Connect to an OpenWhisper Host over your network or Tailscale."
                 if _is_client_only_edition()
-                else "Transcribe dictation and meetings with another computer's engine over your network or "
-                "Tailscale, or share this computer's engine with computers you pair."
+                else "Let a faster computer do the work, or share this one with computers you pair."
             ),
             lambda layout: self.remote_section.build(self, layout, design_icon),
         )
@@ -3464,7 +3463,8 @@ class SettingsDialog(QDialog):
                 area.ensureWidgetVisible(target, 0, 40)
             card = target
             while card is not None and card.objectName() not in (
-                "settingsTile", "textModelFootnoteCard", "homeCard"
+                "settingsTile", "textModelFootnoteCard", "homeCard",
+                "remoteRouteRow", "remoteSwitchRow",
             ):
                 card = card.parentWidget()
             self._clear_search_flash()

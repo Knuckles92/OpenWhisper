@@ -6,11 +6,23 @@ Run speech transcription (and optional AI features) on one computer—such as a 
 
 1. **On the host:** Open **Settings → Dictation → Remote engine**, choose **Share this computer**, and turn on **Share this computer's engine**. Allow OpenWhisper through the firewall if Windows asks.
 2. **On the client:** Open the same page, choose **Use another computer**, find the host on your network or tailnet, and click **Connect**. Compare the six-digit code on both screens, then click **Allow** on the host only if they match.
-   - If the host isn't listed automatically, choose **Enter an address** on the client and **Show a pairing code** on the host.
+   - If the host isn't listed automatically, choose **Enter an address** on the client and **Add a computer** on the host, which shows a pairing code.
    - You can also pair directly from Quick Record by selecting **Remote computer** before pairing.
-3. **Start using it:** Click **Use for dictation**, or select **Remote computer** as your recording engine.
+3. **Start using it:** Under **Which computer does each job?**, switch Dictation, Meetings or an AI feature to the host, or click **Send all**. You can also select **Remote computer** as your recording engine on Quick Record.
 
 The host's selected engine handles transcription. Traffic is encrypted and limited to paired computers; revoke access any time under **Paired computers**.
+
+## Choosing which computer does each job
+
+Each row on the client's page is one job, with a switch between **This computer** and the host. The line under its name is the engine or provider doing it now.
+
+- **Meetings** use the same engine as dictation until you switch them separately.
+- **AI features** appear when the host offers them. The end of the list names the ones it doesn't. If the host stops offering one you send there, the row stays with a warning so you can move it back.
+- **Records** can stay here, move to the host, or be kept on both.
+
+Switching a job back to **This computer** restores what it used before: the same dictation engine, or the same AI provider. If the feature was off, it goes back to off.
+
+The wire at the top shows the connection. If the host can't be reached, click the wire to try again. **⋯** has the host's models, its name, a connection check, and **Forget host**.
 
 ## Viewing stats across computers
 
@@ -38,11 +50,11 @@ Switch layouts at the top of the page or under **View → Host View**:
 
 A computer that always transcribes through a host can install the lighter **Client** edition (`OpenWhisper-Client-*`), which downloads no local speech models.
 
-On the host, click **Generate invite link** under **Share Client Invite Link** to create a 15-minute link that downloads the Client and pairs it.
+On the host, click **Add a computer → Generate invite link** to create a 15-minute link that downloads the Client and pairs it.
 
 ## Sharing AI features
 
-A host can also share its AI cleanup, Fast judgments, walkthrough write-ups, and meeting AI with paired computers. Each service stays off until you enable it under **Share this computer**.
+A host can also share its AI cleanup, Fast judgments, walkthrough write-ups, and meeting AI with paired computers. Each service stays off until you enable it under **What they can use, besides speech**.
 
 ## Meetings over a remote engine
 
@@ -50,7 +62,7 @@ Select **Remote computer** in **Settings → Meeting Mode → Voice & speakers �
 
 ## Managing host models from a client
 
-Once the host enables **Allow paired computers to manage models**, open **Manage host models** or select the host in **Settings → Models & storage → Models & engines**:
+Once the host turns on **Manage models**, open **⋯ → Manage host models** or select the host in **Settings → Models & storage → Models & engines**:
 
 - Browse **By Model** or **By Engine**, choose a device, and install or update the host's runtime.
 - If a model requires a newer runtime, choose **Update engine** first. If the host's selected model couldn't load because its runtime was missing or outdated, the host retries it automatically once the runtime is ready.

@@ -1315,18 +1315,14 @@ QWidget#remotePairRow,
 QWidget#remotePairedRow,
 QWidget#remotePairingBox,
 QWidget#remoteFindList,
-QWidget#remoteFindRow,
 QWidget#remoteWaitBox,
 QWidget#remoteCredentialRecovery,
 QWidget#remoteCredentialActions,
 QWidget#remoteHostNotes,
 QWidget#remoteHostNoteRow,
 QWidget#remoteDevicesList,
-QWidget#remoteDeviceRow,
 QLabel#remoteClientMessage,
-QLabel#remoteTailscaleHint,
 QLabel#remoteFindMessage,
-QLabel#remoteFindLabel,
 QLabel#remoteFindNote,
 QLabel#remoteWaitLabel,
 QLabel#remoteWaitCode,
@@ -1334,21 +1330,14 @@ QLabel#remoteCredentialHelp,
 QLabel#remotePairingCode,
 QLabel#remotePairingExpiry,
 QLabel#remoteHostStatus,
-QLabel#remoteHostIdentity,
 QLabel#remoteHostNote,
-QLabel#remoteDeviceLabel,
 QWidget#remoteStorageProgressBox,
 QLabel#remoteStorageProgressTitle,
 QLabel#remoteStorageProgressMeta,
 QLabel#remoteStorageProgressDetail,
 QLabel#remoteStorageStatus,
 QWidget#remoteInviteLinkRow,
-QLabel#remoteInviteUrlLabel,
-QLabel#remoteCapabilitiesStatus,
-QWidget#remoteCapText,
-QLabel#remoteCapIcon,
-QLabel#remoteCapName,
-QLabel#remoteCapState {
+QLabel#remoteInviteUrlLabel {
     background-color: transparent;
 }
 
@@ -2577,7 +2566,7 @@ QPushButton#recordsLocationBtn {
     color: @text-secondary;
     border: none;
     border-radius: 7px;
-    padding: 0 16px;
+    padding: 0 12px;
     font-size: 12px;
     font-weight: 600;
 }
@@ -2614,97 +2603,193 @@ QLabel#remoteStorageProgressDetail {
 }
 
 QLabel#remoteStorageStatus,
-QLabel#remoteCapabilitiesStatus,
 QLabel#remoteInviteUrlLabel {
     color: @slate-text-2;
     font-size: 12px;
 }
 
-/* Settings → Remote engine: paired host services & AI capabilities list. */
-QFrame#remoteCapabilitiesList {
-    background-color: @slate-field;
-    border: 1px solid @slate-border;
-    border-radius: 10px;
-}
-
-QFrame#remoteCapRow {
+/* Settings → Remote engine (ui_qt/widgets/remote_routing.py): cards whose
+   rows run edge to edge, split by one hairline. */
+QWidget#remotePlain,
+QLabel#remoteRowIcon {
     background-color: transparent;
     border: none;
-    border-bottom: 1px solid @slate-border;
+}
+
+QFrame#remoteRouteRow,
+QFrame#remoteFindRow,
+QFrame#remoteDeviceRow,
+QWidget#remoteAddPanel,
+QWidget#remoteCardFooter {
+    background-color: transparent;
+    border: none;
+    border-top: 1px solid @slate-border;
     border-radius: 0;
 }
 
-QFrame#remoteCapRow[last="true"] {
-    border-bottom: none;
-}
-
-QFrame#remoteCapRow[clickable="true"]:hover {
-    background-color: rgba(@overlay-rgb, 0.04);
-}
-
-QFrame#remoteCapRow[first="true"][clickable="true"]:hover {
-    border-top-left-radius: 9px;
-    border-top-right-radius: 9px;
-}
-
-QFrame#remoteCapRow[last="true"][clickable="true"]:hover {
-    border-bottom-left-radius: 9px;
-    border-bottom-right-radius: 9px;
-}
-
-QLabel#remoteCapIcon {
+QFrame#remoteSwitchRow {
+    background-color: transparent;
     border: none;
 }
 
-QLabel#remoteCapName {
+QFrame#remoteRouteRow[searchHit="true"],
+QFrame#remoteSwitchRow[searchHit="true"] {
+    background-color: rgba(@accent-rgb, 0.18);
+}
+
+QLabel#remoteCardTitle {
     color: @slate-text;
+    background-color: transparent;
+    border: none;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+QLabel#remoteWaitCode {
+    color: @slate-text;
+    font-size: 40px;
+    font-weight: 700;
+}
+
+QLabel#remotePairingCode {
+    color: @slate-text;
+    font-size: 26px;
+    font-weight: 700;
+}
+
+QLabel#remoteWaitLabel,
+QLabel#remoteHostStatus,
+QLabel#remoteClientMessage,
+QLabel#remoteFindMessage,
+QLabel#remotePairingExpiry {
+    color: @slate-text-2;
+    font-size: 12px;
+}
+
+QLabel#remoteEndName {
+    color: @slate-text;
+    background-color: transparent;
+    border: none;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+QLabel#remoteRowTitle {
+    color: @slate-text;
+    background-color: transparent;
     border: none;
     font-size: 13px;
     font-weight: 600;
 }
 
-QLabel#remoteCapName[state="off"] {
-    color: @slate-text-2;
-}
-
-QLabel#remoteCapState {
+QLabel#remoteRowDetail,
+QLabel#remoteFindLabel,
+QLabel#remoteDeviceLabel,
+QLabel#remoteLinkState,
+QLabel#remoteCapabilitiesStatus,
+QLabel#remoteTailscaleHint,
+QLabel#remoteHostIdentity {
     color: @slate-text-3;
+    background-color: transparent;
     border: none;
     font-size: 12px;
 }
 
-QLabel#remoteCapState[state="active"] {
-    color: @accent-soft;
-}
-
-QLabel#remoteCapState[state="available"] {
-    color: @success-text;
-}
-
-QLabel#remoteCapState[state="warning"] {
+QLabel#remoteRowDetail[tone="warning"],
+QLabel#remoteLinkState[state="offline"] {
     color: @warning-text;
 }
 
-QLabel#remoteCapBadge {
-    border-radius: 7px;
-    padding: 3px 9px;
-    font-size: 11px;
+QLabel#remoteLinkState[state="connected"] {
+    color: @success-text;
+}
+
+QLabel#remoteRowTitle:disabled,
+QLabel#remoteRowDetail:disabled {
+    color: @slate-text-disabled;
+}
+
+QPushButton#remoteMoreButton {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 0;
+}
+
+QPushButton#remoteMoreButton:hover,
+QPushButton#remoteMoreButton:open {
+    background-color: @slate-raised;
+}
+
+QPushButton#remoteMoreButton:focus {
+    border-color: @accent;
+}
+
+QPushButton#remoteMoreButton::menu-indicator {
+    image: none;
+    width: 0;
+}
+
+QPushButton#remoteLinkButton {
+    color: @accent-soft;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 3px 0;
+    margin: 0 8px 0 0;
+    font-size: 12px;
     font-weight: 600;
-    color: @slate-text-3;
-    background-color: rgba(@slate-text-3-rgb, 0.12);
-    border: 1px solid @slate-border;
+    text-align: left;
+    min-width: 0;
 }
 
-QLabel#remoteCapBadge[tone="available"] {
-    color: @success-text-strong;
-    background-color: rgba(@success-rgb, 0.12);
-    border: 1px solid rgba(@success-rgb, 0.28);
+QPushButton#remoteLinkButton:disabled {
+    color: @slate-text-disabled;
 }
 
-QLabel#remoteCapBadge[tone="off"] {
-    color: @slate-text-3;
-    background-color: rgba(@slate-text-3-rgb, 0.10);
-    border: 1px solid @slate-border;
+QPushButton#remoteLinkButton:hover {
+    text-decoration: underline;
+}
+
+QPushButton#remoteLinkButton:focus {
+    border-color: @accent;
+}
+
+QPushButton#remoteFoldHeader,
+QPushButton#remoteChoiceRow {
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    text-align: left;
+}
+
+QPushButton#remoteChoiceRow {
+    border-top: 1px solid @slate-border;
+}
+
+QPushButton#remoteFoldHeader {
+    border-radius: 11px;
+}
+
+QPushButton#remoteFoldHeader:hover,
+QPushButton#remoteChoiceRow:hover {
+    background-color: rgba(@overlay-rgb, 0.04);
+}
+
+QPushButton#remoteFoldHeader:focus,
+QPushButton#remoteChoiceRow:focus {
+    background-color: rgba(@accent-rgb, 0.12);
+}
+
+QPushButton#recordsLocationBtn[side="here"]:checked {
+    background-color: @slate-raised;
+    color: @slate-text;
+}
+
+QPushButton#recordsLocationBtn:checked:disabled {
+    background-color: @accent-muted;
+    color: @on-accent;
 }
 
 QPushButton#transcriptExpandButton,

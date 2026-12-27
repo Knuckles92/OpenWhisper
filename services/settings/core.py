@@ -500,6 +500,8 @@ _LEGACY_BACKENDS: Final[Dict[str, str]] = {name: "api" for name in LEGACY_API_MO
 #: The servers' own defaults, repeated here because their modules import this one.
 MCP_DEFAULT_PORT: Final[int] = 8767
 REMOTE_HOST_DEFAULT_PORT: Final[int] = 47821
+#: The saved engine id for a paired computer's engine (``config.MODEL_VALUE_MAP``).
+REMOTE_ENGINE_ID: Final[str] = "remote"
 REMOTE_HOST_INVITE_DEFAULT_PORT: Final[int] = 47822
 WALKTHROUGH_CAPTURE_DELAYS: Final[Tuple[int, ...]] = (0, 1, 2, 3, 5, 10)
 
@@ -824,6 +826,9 @@ class SettingsKey:
     # credential store). Host: sharing switch, port, and paired devices,
     # stored as token digests.
     REMOTE_ENGINE_CLIENT: Final = OptionalDictSetting("remote_engine_client")
+    # What this computer used for a job before the paired host took it over, by
+    # job, so moving it back restores that (services/remote_asr/routes.py).
+    REMOTE_ROUTE_PREVIOUS: Final = DictSetting("remote_route_previous", in_table=False)
     REMOTE_HOST_ENABLED: Final = BoolSetting(
         "remote_host_enabled", False, in_table=False,
     )
@@ -1497,8 +1502,17 @@ class SettingsManager:
             valid_models = list(config.MODEL_VALUE_MAP.values())
             raise ValueError(f"Invalid model '{model_value}'. Valid models: {valid_models}")
 
+        def change(settings: Dict[str, Any]) -> None:
+            engine = SettingsKey.SELECTED_MODEL.read(settings)
+            if model_value == REMOTE_ENGINE_ID and engine != REMOTE_ENGINE_ID:
+                # Where dictation goes when it comes back from the host.
+                settings[SettingsKey.REMOTE_ROUTE_PREVIOUS] = {
+                    **SettingsKey.REMOTE_ROUTE_PREVIOUS.read(settings), "dictation": engine,
+                }
+            settings[SettingsKey.SELECTED_MODEL] = model_value
+
         try:
-            self.save_setting(SettingsKey.SELECTED_MODEL, model_value)
+            self.mutate_settings(change)
             logger.info(f"Model selection saved: {model_value}")
         except Exception as e:
             logger.error(f"Failed to save model selection: {e}")

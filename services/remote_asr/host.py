@@ -1603,7 +1603,7 @@ class SpeechHost:
         if not self._controls_mcp():
             return {"id": request_id, "code": "forbidden", "error": (
                 f"{self.host_name} isn't letting paired computers manage its MCP server. "
-                "Turn on \"Allow paired computers to manage MCP\" in Settings → Remote engine there."
+                "Turn on \"Manage MCP\" in Settings → Remote engine there."
             )}
         op = header["op"]
         allowed = {"id", "op"} | ({"settings"} if op == "mcp_configure" else set())

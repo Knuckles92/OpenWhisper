@@ -1501,13 +1501,13 @@ def test_settings_page_pairs_with_a_host_and_lists_the_device(tmp_path, engine):
         assert section.paired_row.isVisibleTo(section.client_tile)
         assert section.find_tile.isHidden() and not section.client_tile.isHidden()
         labels = section.devices_list.findChildren(WrappedLabel)
-        assert any("paired" in label.text() for label in labels)
+        assert any(label.text().startswith("Paired ") for label in labels)
 
-        section.use_button.click()
+        section.route_switches["dictation"].host_button.click()
         assert selected == [REMOTE_ENGINE_DISPLAY]
         assert dialog.rail.value(REMOTE_ENGINE).startswith("Sharing · 1 paired")
 
-        section.forget_button.click()
+        section.forget_action.trigger()
         assert service.client_pairing() is None
         section.share_tile.checkbox.setChecked(False)
         assert _wait_for(lambda: not service.host_state()["running"])
@@ -1896,9 +1896,9 @@ def test_settings_page_connects_to_a_tailnet_computer_without_a_code(tmp_path, e
         dialog.select_destination(REMOTE_ENGINE)
         assert pump_until(lambda: section._scan is not None and not section._scan_busy)
         assert not section.find_tile.isHidden()
-        assert "Signed in to Tailscale as owner@example.com" in section.find_tile.description_label.text()
+        assert "Signed in to Tailscale as owner@example.com" in section.find_description.text()
         rows = [label.text() for label in section.find_list.findChildren(WrappedLabel)]
-        assert rows == ["devbox · Fake Parakeet on cuda · your computer"]
+        assert rows == ["devbox", "Fake Parakeet on cuda · your computer"]
         assert not section.tailscale_tile.isHidden()
         assert section.tailscale_tile.checkbox.isChecked()
         assert "and on Tailscale as laptop (100.64.0.1)" in section.host_status.text()
@@ -1941,7 +1941,7 @@ def test_settings_page_explains_how_to_get_tailscale(tmp_path):
         dialog.select_destination(REMOTE_ENGINE)
         assert _wait_for(lambda: (QApplication.processEvents() or True)
                          and section._scan is not None and not section._scan_busy, 10)
-        assert section.find_tile.description_label.text() == (
+        assert section.find_description.text() == (
             "Computers on this network that share their engine."
         )
         notes = [label.text() for label in section.find_list.findChildren(WrappedLabel)]

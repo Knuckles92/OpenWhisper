@@ -1829,8 +1829,8 @@ class McpSettingsView(QWidget):
         if availability == mcp_link.FORBIDDEN:
             self.gate.show_message(
                 f"{host} hasn't allowed this yet",
-                "To manage its MCP server from here, turn on “Allow paired computers "
-                f"to manage MCP” in Settings → Remote engine on {host}. It's off by "
+                "To manage its MCP server from here, turn on “Manage MCP” in "
+                f"Settings → Remote engine on {host}. It's off by "
                 "default because it lets paired computers turn MCP on and read its access token.",
                 can_retry=True,
             )
@@ -1839,7 +1839,7 @@ class McpSettingsView(QWidget):
                 f"{host} needs an update",
                 f"{host} is running a version of OpenWhisper from before this feature, so "
                 "there's nothing to switch on there yet. Update and restart OpenWhisper on "
-                f"{host}, then turn on “Allow paired computers to manage MCP” in Settings → "
+                f"{host}, then turn on “Manage MCP” in Settings → "
                 "Remote engine on it.",
                 can_retry=True,
             )
