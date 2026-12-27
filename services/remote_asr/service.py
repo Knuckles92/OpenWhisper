@@ -1823,7 +1823,7 @@ class RemoteEngineService:
             if capabilities.get("mcp_control") is not True:
                 raise RemoteRequestError(
                     f"{pairing.host_name} isn't letting paired computers manage its MCP server. "
-                    "Turn on \"Allow paired computers to manage MCP\" in Settings → Remote engine there.",
+                    "Turn on \"Manage MCP\" in Settings → Remote engine there.",
                     code="forbidden",
                 )
             return connection.request(op, timeout=30, **fields)

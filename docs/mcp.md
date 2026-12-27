@@ -193,7 +193,7 @@ keyed to OpenWhisper's immutable record IDs.
 On each client, enable **Settings → API & MCP → Share this computer's history through
 the paired host's MCP**. This control stays available on either MCP tab, including
 when remote MCP administration is disabled. It is off by default and is independent
-of the storage choice and **Allow paired computers to manage MCP**. Existing history
+of the storage choice and **Manage MCP**. Existing history
 sharing preferences are preserved. Both the host and client need a version with this feature.
 The client opens a separate, authenticated connection to its paired host, so
 history queries can run alongside dictation and meetings without opening an
@@ -233,7 +233,7 @@ the host and the paired client (toggleable directly from the client's **Meeting
 Mode → My own agent** card or **Settings → API & MCP**).
 
 Direct queries need the client app to be running and reachable. Choose **Both**
-under **Where records are kept**, and **Copy existing records** for earlier
+on the **Records** row, and **Copy existing records** for earlier
 history, to keep copies searchable when the client is offline. Live queries
 read transcripts and saved insights; they do not transfer audio or save records
 to the host's database. Federated cursors retain their original client set,

@@ -196,14 +196,14 @@ Share one computer's OpenWhisper engine (for example, a desktop with a GPU) with
 
 1. **On the host:** Open **Settings → Dictation → Remote engine**, choose **Share this computer**, and turn on **Share this computer's engine** (allow through Windows Firewall if prompted).
 2. **On the client:** Open the same page, choose **Use another computer**, find the host on your network or tailnet, and click **Connect**. Verify the six-digit code on both screens, then click **Allow** on the host. (Or pair directly from Quick Record by selecting **Remote computer**.)
-3. **Start using it:** Click **Use for dictation**, or pick **Remote computer** as your recording engine.
+3. **Start using it:** Switch **Dictation** to the host under **Which computer does each job?**, or pick **Remote computer** as your recording engine.
 
 Traffic is encrypted and restricted to paired computers (manage access under **Paired computers**).
 
 - **Host Mode:** Open **View → Host Mode** for a dedicated host dashboard with **Signal flow**, **Bento deck**, and **Constellation** views.
 - **Client edition & invite links:** Computers that always use a host can install the lightweight `OpenWhisper-Client-*` build (no local models). Generate a 15-minute download-and-pair link from **Share Client Invite Link** on the host.
 - **Meetings & shared AI:** Choose **Remote computer** under **Settings → Meeting Mode → Voice & speakers** to transcribe meetings on the host (recordings and transcripts stay local). Hosts can also share AI cleanup, Fast judgments, walkthrough write-ups, and meeting AI under **Share this computer**.
-- **Remote model management & history:** Enable **Allow paired computers to manage models** on the host so clients can update runtimes or switch host models, or enable **Share this computer's history through the paired host's MCP** on a client for [MCP queries](docs/mcp.md#query-paired-clients-directly).
+- **Remote model management & history:** Turn on **Manage models** on the host so clients can update runtimes or switch host models, or enable **Share this computer's history through the paired host's MCP** on a client for [MCP queries](docs/mcp.md#query-paired-clients-directly).
 - **Away from home:** Install [Tailscale](https://tailscale.com/download) on both computers to discover and connect to hosts over your tailnet.
 
 See the [Remote engine guide](docs/remote-engine.md) for manual address pairing, connection retries, host reservations, Omarchy unattended updates, and macOS Keychain troubleshooting.

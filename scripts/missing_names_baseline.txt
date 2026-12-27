@@ -113,8 +113,6 @@
 1	ui_qt/dialogs/settings_models.py	"QWidget" has no attribute "focus_api_keys"  [attr-defined]
 1	ui_qt/dialogs/settings_models.py	"QWidget" has no attribute "select_destination"  [attr-defined]
 1	ui_qt/dialogs/settings_remote.py	"QWidget" has no attribute "add_tile_grid"  [attr-defined]
-1	ui_qt/dialogs/settings_remote.py	"str" has no attribute "font"  [attr-defined]
-1	ui_qt/dialogs/settings_remote.py	"str" has no attribute "setFont"  [attr-defined]
 1	ui_qt/dialogs/settings_search.py	"QEvent" has no attribute "key"  [attr-defined]
 2	ui_qt/dialogs/stats_dialog.py	overloaded function has no attribute "verticalScrollBar"  [attr-defined]
 1	ui_qt/dialogs/stats_dialog.py	overloaded function has no attribute "viewport"  [attr-defined]

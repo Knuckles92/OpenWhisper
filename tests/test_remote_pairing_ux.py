@@ -627,8 +627,10 @@ def client_page(tmp_path):
 def _rows(section):
     from ui_qt.widgets import WrappedLabel
 
-    return [label.text() for label in section.find_list.findChildren(WrappedLabel)
-            if label.objectName() == "remoteFindLabel"]
+    labels = section.find_list.findChildren(WrappedLabel)
+    names = [label.text() for label in labels if label.objectName() == "remoteRowTitle"]
+    details = [label.text() for label in labels if label.objectName() == "remoteFindLabel"]
+    return [f"{name} · {detail}" for name, detail in zip(names, details, strict=True)]
 
 
 def test_page_pairs_with_a_computer_on_this_network_once_it_is_allowed(client_page, lan_host, monkeypatch):
@@ -652,7 +654,7 @@ def test_page_pairs_with_a_computer_on_this_network_once_it_is_allowed(client_pa
     pairing = service.client_pairing()
     assert pairing is not None and pairing.via == "approval"
     assert section.client_message.text() == (
-        "Paired with devbox. Click \"Use for dictation\" to start using it."
+        "Paired with devbox. Choose what it does for this computer below."
     )
     assert section.find_tile.isHidden() and section.wait_box.isHidden()
     # Paired on this network only: Tailscale is how it works away from home.

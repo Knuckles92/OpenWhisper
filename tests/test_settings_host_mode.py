@@ -274,7 +274,7 @@ def test_settings_dialog_host_mode_routing_search_and_cross_links(qapp, host_env
         assert dialog.remote_section.tabs.currentIndex() == 1
 
         # Cross-link back: RemoteEngineSection's "Host storage & folders…" jumps to HOST_MODE.
-        dialog.remote_section.open_host_mode_button.click()
+        dialog.remote_section.open_host_mode_action.trigger()
         _pump(qapp)
         assert dialog.rail.current_key() == HOST_MODE
 

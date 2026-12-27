@@ -204,6 +204,8 @@ class UIController(QObject):
         self.on_cancel_try_runs: Optional[Callable[[], None]] = None
         # RemoteEngineService, set by the application controller.
         self._remote_engine = None
+        # The last RemoteLink, for a Settings window built after it arrived.
+        self._remote_link = None
         self.on_model_download_requested: Optional[Callable] = None
         self.on_model_delete_requested: Optional[Callable] = None
         self.on_model_batch_download: Optional[Callable] = None
@@ -855,6 +857,9 @@ class UIController(QObject):
     def set_remote_link(self, link) -> None:
         """The Remote engine's connection (a RemoteLink), for the engine card."""
         self.main_window.set_remote_link(link)
+        self._remote_link = link
+        if self._settings_dialog is not None:
+            self._settings_dialog.remote_section.set_link(link)
 
     def set_remote_clients(self, clients) -> None:
         """Host: the paired computers connected to this one's engine now."""
@@ -1765,6 +1770,7 @@ class UIController(QObject):
         dialog.on_open_host_stats = lambda: self.show_stats(scope="host")
         dialog.on_host_mode_toggled = self.set_host_mode
         dialog.remote_section.bind(self.remote_engine, self.select_transcription_backend)
+        dialog.remote_section.set_link(self._remote_link)
         dialog.bind_remote_service(self.remote_engine)
         models = dialog.models
         models.on_meeting_quick_record_changed = self.main_window.quick_record_tab.refresh_meeting_hint

@@ -955,6 +955,16 @@ class ModelAssignments(QObject):
         self._load_meeting_settings()
         self._refresh_rail_values()
 
+    def use_this_computer_for_meetings(self) -> None:
+        """Transcribe meetings here, whatever dictation uses."""
+        if resolve_meeting_speech(self._settings_snapshot()).source == "remote":
+            settings_manager.update_settings({
+                SettingsKey.MEETING_SPEECH_SEPARATE: True,
+                SettingsKey.MEETING_ASR_SOURCE: "local",
+            })
+        self._load_meeting_settings()
+        self._refresh_rail_values()
+
     def _on_meeting_source_changed(self, _index):
         source = self.meeting_source_combo.currentData()
         settings_manager.save_setting(SettingsKey.MEETING_ASR_SOURCE, source)

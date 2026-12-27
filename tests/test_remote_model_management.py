@@ -408,10 +408,10 @@ def test_settings_tile_is_off_by_default_and_only_changes_host_permission(manage
         section.management_tile.checkbox.setChecked(True)
         assert remote_settings.host_model_management()
         assert not remote_settings.host_enabled()  # permission alone never starts sharing
-        assert section.manage_button.text() == "Manage host models"
+        assert section.manage_action.text() == "Manage host models"
 
         # Clicking "Manage host models" switches to Settings → Models & engines on the host tab.
-        section.manage_button.click()
+        section.manage_action.trigger()
         assert dialog.rail.current_key() == DOWNLOADS
         assert dialog.downloads.showing_host()
         assert not dialog.downloads.target_bar.isHidden()

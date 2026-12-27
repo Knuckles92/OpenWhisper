@@ -7,6 +7,13 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Changed
+
+- **Choose which computer does each job in one place.** **Settings → Dictation → Remote engine** now lists dictation, meetings, AI cleanup, meeting AI and records, each with a switch between this computer and the paired host, and shows the engine or provider doing it now. **Send all** moves everything the host offers. This replaces **Use for dictation**, **Use for meetings** and the separate capability switches.
+- **Moving a job back restores what you had.** Dictation returns to the engine it used before the host, and an AI feature to its own provider. A feature that was off goes back to off.
+- **Sharing this computer takes one screen.** Paired computers come first. **Add a computer** holds the pairing code, invite link and QR code. What paired computers may use sits together in one card, and the port, Tailscale pairing and installer settings fold into **Connection**. Rename and Remove moved to each computer's **⋯** menu.
+- **Letting paired computers manage MCP asks first**, because its access token can read every dictation and meeting saved on the host.
+
 ## [2.9.25] - 2026-12-26
 
 ### Added

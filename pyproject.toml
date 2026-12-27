@@ -223,6 +223,7 @@ files = [
     "services/actions/model.py",
     "services/agent_mcp/host_control.py",
     "services/agent_mcp/runtime.py",
+    "services/remote_asr/routes.py",
     "services/cleanup/app_styles.py",
     "services/audio/audio_devices.py",
     "services/automation/permissions.py",

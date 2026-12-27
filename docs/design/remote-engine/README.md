@@ -1,10 +1,20 @@
 # Remote engine page: four layouts
 
-An exploration of what Settings → Dictation → Remote engine (`ui_qt/dialogs/settings_remote.py`) could look like. Nothing here is built. The mockups are HTML drawn in the app's dark colours at the Settings window's shape (1040 × 760). Open [`prototype.html`](prototype.html) in a browser to click through them.
+An exploration of what Settings → Dictation → Remote engine (`ui_qt/dialogs/settings_remote.py`) could look like. Layout A is now the page (see [What was built](#what-was-built)). The mockups are HTML drawn in the app's dark colours at the Settings window's shape (1040 × 760). Open [`prototype.html`](prototype.html) in a browser to click through them.
 
 ![Today and layout A](before-after.png)
 
-## What is hard about the page today
+## What was built
+
+These are the app itself with the mockups' sample host:
+
+| Using a host | Being the host |
+| --- | --- |
+| ![Using a host in the app](built/client.png) | ![Being the host in the app](built/host.png) |
+
+It differs from the mockup in a few places. The two tabs stay across the top of the page, because each says what is happening on its side. The records row keeps its counts and actions in view instead of behind a link. Managing MCP asks for confirmation. In a narrow tile the switches move under their labels and the permissions become one column.
+
+## What was hard about the page before
 
 - **The host side is 14 equal cards**, 13 without Tailscale ([the whole page](screenshots/today-host-full-page.png)). Paired computers, the part people come back for, are last.
 - **One decision has four kinds of control.** Which computer does a job is a button for dictation and meetings, a switch for AI features, a badge for speech and a three-way picker for records.

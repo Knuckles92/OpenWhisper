@@ -28,33 +28,46 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
 from services.remote_asr import invite as remote_invite
-from services.remote_asr import protocol
+from services.remote_asr import protocol, routes
 from services.remote_asr.qr import render_invite_qr_svg_bytes
+from config import config
+from services.ai.settings import meeting_model_label, resolve_meeting_speech
 from services.settings import SettingsKey, settings_manager
+from services.settings.core import REMOTE_ENGINE_ID
+from ui_qt.utils.icons import design_icon
 from ui_qt.utils.palette import current_palette
-from ui_qt.utils.restyle import set_style_property
 from ui_qt.widgets import (
     AnimatedProgressBar,
     Button,
-    DangerButton,
     ElidingComboBox,
-    FieldTile,
-    InfoTile,
     NoWheelSpinBox,
     PrimaryButton,
     SettingTile,
     WrappedLabel,
 )
-from ui_qt.widgets.buttons import compact_primary_button, neutral_button
+from ui_qt.widgets.buttons import compact_primary_button, literal_ampersands, neutral_button
 from ui_qt.widgets.button_row import ButtonRow
+from ui_qt.widgets.reflow import Reflow
+from ui_qt.widgets.remote_link import RemoteLinkGlyph
+from ui_qt.widgets.remote_routing import (
+    CardFrame,
+    ChoiceRow,
+    FoldSection,
+    LinkCard,
+    MoreButton,
+    ReflowGrid,
+    RouteRow,
+    RouteSwitch,
+    SwitchRow,
+    icon_label,
+    text_label,
+)
 from ui_qt.widgets.segmented_bar import SegmentedBar
-from ui_qt.widgets.settings_switch import SettingsSwitch
 from ui_qt.utils.error_messages import show_warning_dialog
 
 logger = logging.getLogger(__name__)
@@ -64,6 +77,8 @@ REMOTE_ENGINE_DISPLAY = "Remote computer"
 TAILSCALE_DOWNLOAD_URL = "https://tailscale.com/download"
 #: Showing the page again within this long reuses the last tailnet search.
 TAILNET_RESCAN_S = 20.0
+#: Showing the page again within this long trusts the last answer from the host.
+HOST_RECHECK_S = 15.0
 #: Quiet time after the last port change before sharing restarts on it.
 PORT_SETTLE_MS = 600
 
@@ -153,103 +168,38 @@ class _TileSection(QWidget):
         self._page.add_tile_grid(grid, tiles, columns)
 
 
-_CLIENT_CAPABILITY_SPECS = (
-    ("speech", "Speech transcription", "Remote speech engine", "microphone-blue.svg", False),
-    ("text_cleanup", "AI Cleanup & Rewrites", "", "wand-purple.svg", True),
-    ("fast_judgments", "Fast Judgments", "", "bolt-green.svg", True),
-    ("walkthrough_writeup", "Walkthrough Write-Ups", "", "file-text-blue.svg", True),
-    ("meeting_ai", "Meeting AI & Speaker ID", "", "users-amber.svg", True),
-    ("agent_ask", "Agent Ask", "Assistant queries on host", "cpu-blue.svg", False),
-    ("records", "Record Storage", "Host-backed history & meetings", "box-blue.svg", False),
+#: (job, title, icon), in the order the page lists them.
+_ROUTE_SPECS = (
+    (routes.DICTATION, "Dictation", "microphone-blue.svg"),
+    (routes.MEETINGS, "Meetings", "users-amber.svg"),
+    (routes.TEXT_CLEANUP, "AI cleanup and rewrites", "wand-purple.svg"),
+    (routes.MEETING_AI, "Meeting AI and speaker ID", "message-purple.svg"),
+    (routes.FAST_JUDGMENTS, "Fast judgments", "bolt-green.svg"),
+    (routes.WALKTHROUGH_WRITEUP, "Walkthrough write-ups", "file-text-blue.svg"),
+)
+_JOB_TITLES = {job: title for job, title, _icon in _ROUTE_SPECS}
+
+MCP_ACCESS_WARNING = (
+    "Paired computers can turn this computer's MCP server on or off, change what "
+    "assistants may do, and copy its access token. That token can read every saved "
+    "dictation and meeting here, including other computers' records. Turning this off "
+    "blocks new requests at once."
+)
+SHARING_EXPLAINED = (
+    "Paired computers can dictate or transcribe meetings with the engine selected here, "
+    "and switch it to any model downloaded here. The connection is encrypted and only "
+    "computers you pair can use it. Windows may ask once to allow private networks."
 )
 
 
-class _CapabilityRow(QFrame):
-    """One host service or AI capability row inside ``capabilities_tile``."""
+def _space_digits(label: QLabel) -> None:
+    font = label.font()
+    font.setLetterSpacing(font.SpacingType.AbsoluteSpacing, 3)
+    label.setFont(font)
 
-    ICON_SIZE = 18
 
-    def __init__(
-        self,
-        cap_id: str,
-        title: str,
-        hint: str,
-        icon_obj: Optional[QIcon],
-        *,
-        toggleable: bool,
-        first: bool = False,
-        last: bool = False,
-        parent=None,
-    ):
-        super().__init__(parent)
-        self.cap_id = cap_id
-        self.hint = hint
-        self.setObjectName("remoteCapRow")
-        self.setProperty("capId", cap_id)
-        self.setProperty("first", first)
-        self.setProperty("last", last)
-        self.setProperty("clickable", False)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(12)
-
-        self.icon_label = QLabel()
-        self.icon_label.setObjectName("remoteCapIcon")
-        self.icon_label.setFixedSize(self.ICON_SIZE, self.ICON_SIZE)
-        if icon_obj is not None:
-            self.icon_label.setPixmap(icon_obj.pixmap(self.ICON_SIZE, self.ICON_SIZE))
-        layout.addWidget(self.icon_label, alignment=Qt.AlignmentFlag.AlignVCenter)
-
-        text_widget = QWidget()
-        text_widget.setObjectName("remoteCapText")
-        text_layout = QVBoxLayout(text_widget)
-        text_layout.setContentsMargins(0, 0, 0, 0)
-        text_layout.setSpacing(2)
-
-        self.name_label = WrappedLabel(title)
-        self.name_label.setObjectName("remoteCapName")
-        self.name_label.setProperty("state", "pending")
-        text_layout.addWidget(self.name_label)
-
-        self.state_label = WrappedLabel(hint or "Checking…")
-        self.state_label.setObjectName("remoteCapState")
-        self.state_label.setProperty("state", "pending")
-        text_layout.addWidget(self.state_label)
-
-        layout.addWidget(text_widget, stretch=1, alignment=Qt.AlignmentFlag.AlignVCenter)
-
-        self.badge: Optional[QLabel] = None
-        self.switch: Optional[SettingsSwitch] = None
-        if toggleable:
-            self.switch = SettingsSwitch()
-            self.switch.setObjectName(f"remoteUseHost_{cap_id}")
-            self.switch.setAccessibleName(f"Use host for {title}")
-            layout.addWidget(self.switch, alignment=Qt.AlignmentFlag.AlignVCenter)
-        else:
-            self.badge = QLabel("Checking…")
-            self.badge.setObjectName("remoteCapBadge")
-            self.badge.setProperty("tone", "pending")
-            self.badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
-            layout.addWidget(self.badge, alignment=Qt.AlignmentFlag.AlignVCenter)
-
-    def set_clickable(self, clickable: bool) -> None:
-        self.setCursor(
-            Qt.CursorShape.PointingHandCursor if clickable else Qt.CursorShape.ArrowCursor
-        )
-        set_style_property(self, "clickable", bool(clickable))
-
-    def mousePressEvent(self, event) -> None:
-        if (
-            event.button() == Qt.MouseButton.LeftButton
-            and self.switch is not None
-            and self.switch.isEnabled()
-        ):
-            self.switch.toggle()
-            event.accept()
-            return
-        super().mousePressEvent(event)
+def _either(names: list) -> str:
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
 
 
 def _set_tile_id(tile, tile_id: str) -> None:
@@ -259,11 +209,9 @@ def _set_tile_id(tile, tile_id: str) -> None:
 
 def _records_location_description(location: str, host: str) -> str:
     return {
-        "local": "History, recordings and meetings stay on this computer.",
-        "host": (f"New dictations and meetings move to {host} once it has checked "
-                 "them. History and Past Meetings list them from there."),
-        "both": (f"New dictations and meetings stay here and are copied to {host}. "
-                 "Deleting one here deletes both copies."),
+        "local": "History, recordings and meetings stay here",
+        "host": f"New ones move to {host} once it has checked them",
+        "both": f"Kept here and copied to {host}. Deleting one deletes both",
     }[location]
 
 
@@ -377,6 +325,18 @@ def _engine_phrase(engine: dict) -> str:
     return f"{label} on {device} ({compute})" if compute else f"{label} on {device}"
 
 
+def _own_engine_label(settings: dict) -> str:
+    """The model this computer dictates with, as Voice model names it."""
+    from services.local_asr.catalog import BACKENDS, MODELS, selected_model
+
+    engine = routes.own_engine(settings)
+    if engine in BACKENDS:
+        return MODELS[selected_model(engine, settings)].label
+    if engine == "api":
+        return "Your transcription API"
+    return meeting_model_label(SettingsKey.WHISPER_MODEL.read(settings))
+
+
 class _SectionRelay(QObject):
     """Brings worker and service results to the Qt thread for whichever pages exist then.
 
@@ -445,6 +405,16 @@ class RemoteEngineSection(QObject):
         self._host_ai_meta: dict = {}
         self._caps_busy = False
         self._caps_loaded_for = ""
+        self._caps_at = 0.0
+        #: What the host said it runs, and why it didn't answer last time.
+        self._host_engine: dict = {}
+        self._caps_error = ""
+        #: The engine card's connection (a RemoteLink) while dictation uses the host.
+        self._link = None
+        self._dialog = None
+        self._add_open = False
+        self._pairing_shown = False
+        self._invite_entry = False
         #: Marks what the shared relay brings back for this page.
         self._token = token = next(_tokens)
         relay = _section_relay()
@@ -467,6 +437,7 @@ class RemoteEngineSection(QObject):
     # ---- construction ----
 
     def build(self, dialog, layout: QVBoxLayout, icon: Callable[[str], QIcon]) -> None:
+        self._dialog = dialog
         self._set_rail_value = lambda text: dialog.rail.set_value("remote_engine", text)
 
         # Two audiences share this page: someone using another computer's
@@ -486,122 +457,80 @@ class RemoteEngineSection(QObject):
         layout.addWidget(self.client_container)
         layout.addWidget(self.host_container)
 
-        # Client, before pairing: the computers nearby that share their
-        # engine, found on this network and the tailnet; or an address and
-        # code typed in.
-        self.find_tile = InfoTile(
-            "Find a computer",
+        self._build_find(icon)
+        self._build_waiting()
+        self._build_link()
+        self._build_routes(icon)
+        dialog._tile_group(
+            self.client_container.column,
             "",
-            icon("world-blue.svg"),
+            [self.find_tile, self.other_ways_tile, self.wait_box, self.client_tile,
+             self.capabilities_tile],
+            columns=1,
         )
+        # Paired on this network only: how to keep using it away from home.
+        self.tailscale_hint = WrappedLabel("")
+        self.tailscale_hint.setObjectName("remoteTailscaleHint")
+        self.tailscale_hint.setTextFormat(Qt.TextFormat.RichText)
+        self.tailscale_hint.setOpenExternalLinks(True)
+        self.tailscale_hint.hide()
+        self.client_container.column.addWidget(self.tailscale_hint)
+
+        self._build_sharing(icon)
+        self._build_devices(icon)
+        self._build_permissions(icon)
+        self._build_connection()
+        dialog._tile_group(
+            self.host_container.column,
+            "",
+            [self.share_tile, self.devices_tile, self.permissions_tile, self.connection_tile],
+            columns=1,
+        )
+        for button in (self.pair_button, self.pair_device_button, self.add_device_button):
+            compact_primary_button(button)
+        for button in (
+            self.search_button, self.wait_cancel_button, self.invite_link_button,
+            self.invite_generate_button, self.invite_copy_button, self.invite_qr_button,
+            self.invite_revoke_button,
+        ):
+            neutral_button(button)
+        if remote_invite.is_client_only_edition():
+            self.tabs.hide()
+            self.host_container.hide()
+            self.client_container.show()
+        self._built = True
+        from ui_qt.utils.engine_selection import engine_selection_relay
+
+        # Quick Record, Voice model or the host itself may move dictation too.
+        engine_selection_relay().changed.connect(self._on_engine_changed)
+        self.refresh()
+
+    def _build_find(self, icon: Callable[[str], QIcon]) -> None:
+        """Before pairing: the computers nearby that share their engine."""
+        self.find_tile = CardFrame()
         _set_tile_id(self.find_tile, "remoteFindTile")
+        self.search_button = Button("Search again")
+        self.search_button.setObjectName("remoteSearchButton")
+        self.search_button.clicked.connect(lambda: self.scan_nearby(force=True))
+        self.find_tile.add_heading("Computers you can use", self.search_button)
+        self.find_description = WrappedLabel("")
+        self.find_description.setObjectName("remoteRowDetail")
+        self.find_tile.add_padded(self.find_description, top=0, bottom=10)
         self.find_list = QWidget()
         self.find_list.setObjectName("remoteFindList")
         self._find_layout = QVBoxLayout(self.find_list)
         self._find_layout.setContentsMargins(0, 0, 0, 0)
-        self._find_layout.setSpacing(6)
-        self.find_tile.add_body(self.find_list)
-
-        # While the host's owner decides on a pairing request: the number
-        # both screens show, and a way to stop waiting.
-        self.wait_box = QWidget()
-        self.wait_box.setObjectName("remoteWaitBox")
-        wait_layout = QHBoxLayout(self.wait_box)
-        wait_layout.setContentsMargins(0, 0, 0, 0)
-        wait_layout.setSpacing(12)
-        self.wait_code_label = QLabel("")
-        self.wait_code_label.setObjectName("remoteWaitCode")
-        self.wait_code_label.setAccessibleName("Pairing number")
-        self.wait_label = WrappedLabel("")
-        self.wait_label.setObjectName("remoteWaitLabel")
-        self.wait_cancel_button = Button("Cancel")
-        self.wait_cancel_button.setObjectName("remoteWaitCancelButton")
-        self.wait_cancel_button.clicked.connect(self._cancel_request)
-        wait_layout.addWidget(self.wait_code_label)
-        wait_layout.addWidget(self.wait_label, stretch=1)
-        wait_layout.addWidget(self.wait_cancel_button)
-        self.wait_box.hide()
-        self.find_tile.add_body(self.wait_box)
-
-        find_actions = QHBoxLayout()
-        find_actions.setContentsMargins(0, 0, 0, 0)
-        self.search_button = Button("Search again")
-        self.search_button.setObjectName("remoteSearchButton")
-        self.search_button.clicked.connect(lambda: self.scan_nearby(force=True))
-        self.sweep_button = Button("Check every address")
-        self.sweep_button.setObjectName("remoteSweepButton")
-        self.sweep_button.setToolTip(
-            "Try each address on this network, for routers that hide computers from a search"
-        )
-        self.sweep_button.clicked.connect(lambda: self.scan_nearby(force=True, sweep=True))
-        self.manual_button = Button("Enter an address")
-        self.manual_button.setObjectName("remoteManualButton")
-        self.manual_button.clicked.connect(self._show_manual)
-        find_actions.addWidget(self.search_button)
-        find_actions.addWidget(self.sweep_button)
-        find_actions.addWidget(self.manual_button)
-        find_actions.addStretch(1)
-        self.find_tile.add_body_layout(find_actions)
-
-        # Client: pair with a host, then select the engine.
-        self.client_tile = InfoTile(
-            "Paired host",
-            "",
-            icon("server-blue.svg"),
-        )
-        _set_tile_id(self.client_tile, "remoteClientTile")
-        self.pair_row = QWidget()
-        self.pair_row.setObjectName("remotePairRow")
-        pair_layout = QHBoxLayout(self.pair_row)
-        pair_layout.setContentsMargins(0, 0, 0, 0)
-        pair_layout.setSpacing(8)
-        self.address_edit = QLineEdit()
-        self.address_edit.setObjectName("remoteAddressEdit")
-        self.address_edit.setPlaceholderText("Host address, e.g. 192.168.1.20 or devbox.local")
-        self.address_edit.setMinimumHeight(36)
-        self.code_edit = QLineEdit()
-        self.code_edit.setObjectName("remoteCodeEdit")
-        self.code_edit.setPlaceholderText("Pairing code")
-        self.code_edit.setMaxLength(12)
-        self.code_edit.setMinimumHeight(36)
-        self.code_edit.setMaximumWidth(150)
-        self.code_edit.returnPressed.connect(self._pair)
-        self.pair_button = PrimaryButton("Pair")
-        self.pair_button.setObjectName("remotePairButton")
-        self.pair_button.clicked.connect(self._pair)
-        pair_layout.addWidget(self.address_edit, stretch=1)
-        pair_layout.addWidget(self.code_edit)
-        pair_layout.addWidget(self.pair_button)
-        self.pair_row.hide()
-        self.find_tile.add_body(self.pair_row)
-
-        # Paste an openwhisper://pair?... invite link or .openwhisper-invite JSON.
-        self.invite_link_row = QWidget()
-        self.invite_link_row.setObjectName("remoteInviteLinkRow")
-        invite_link_layout = QHBoxLayout(self.invite_link_row)
-        invite_link_layout.setContentsMargins(0, 4, 0, 0)
-        invite_link_layout.setSpacing(8)
-        self.invite_link_edit = QLineEdit()
-        self.invite_link_edit.setObjectName("remoteInviteLinkEdit")
-        self.invite_link_edit.setPlaceholderText("Paste invite link (openwhisper://pair?...)")
-        self.invite_link_edit.setAccessibleName("Paste host invite link")
-        self.invite_link_edit.setMinimumHeight(36)
-        self.invite_link_edit.returnPressed.connect(self._pair_invite_link)
-        self.invite_link_button = Button("Use invite link")
-        self.invite_link_button.setObjectName("remoteInviteLinkButton")
-        self.invite_link_button.clicked.connect(self._pair_invite_link)
-        invite_link_layout.addWidget(self.invite_link_edit, stretch=1)
-        invite_link_layout.addWidget(self.invite_link_button)
-        self.find_tile.add_body(self.invite_link_row)
-
+        self._find_layout.setSpacing(0)
+        self.find_tile.column.addWidget(self.find_list)
         self.find_message = WrappedLabel("")
         self.find_message.setObjectName("remoteFindMessage")
-        self.find_tile.add_body(self.find_message)
+        self._find_message_row = self.find_tile.add_padded(self.find_message)
+        self._find_message_row.hide()
 
         self.credential_recovery = QWidget()
         self.credential_recovery.setObjectName("remoteCredentialRecovery")
         recovery_layout = QVBoxLayout(self.credential_recovery)
-        recovery_layout.setContentsMargins(0, 0, 0, 0)
+        recovery_layout.setContentsMargins(16, 0, 16, 12)
         recovery_layout.setSpacing(8)
         self.credential_help = WrappedLabel("")
         self.credential_help.setObjectName("remoteCredentialHelp")
@@ -620,64 +549,168 @@ class RemoteEngineSection(QObject):
         credential_actions.setObjectName("remoteCredentialActions")
         recovery_layout.addWidget(credential_actions)
         self.credential_recovery.hide()
-        self.find_tile.add_body(self.credential_recovery)
+        self.find_tile.column.addWidget(self.credential_recovery)
 
-        self.paired_row = QWidget()
-        self.paired_row.setObjectName("remotePairedRow")
-        paired_layout = QVBoxLayout(self.paired_row)
-        paired_layout.setContentsMargins(0, 0, 0, 0)
-        paired_layout.setSpacing(8)
-        self.use_button = PrimaryButton("Use for dictation")
-        self.use_button.setObjectName("remoteUseButton")
-        self.use_button.clicked.connect(self._use_engine)
-        self.manage_button = Button("Manage host models")
-        self.manage_button.setObjectName("remoteManageModelsButton")
-        self.manage_button.clicked.connect(self._manage_models)
-        self.rename_host_button = Button("Rename host")
-        self.rename_host_button.setObjectName("remoteRenameHostButton")
-        self.rename_host_button.setToolTip("Change the name this computer shows for the host")
-        self.rename_host_button.clicked.connect(self._rename_host)
-        self.forget_button = Button("Forget host")
-        self.forget_button.setObjectName("remoteForgetButton")
-        self.forget_button.clicked.connect(self._forget)
-        use_row = QHBoxLayout()
-        use_row.addWidget(self.use_button)
-        self.meeting_use_button = Button("Use for meetings")
-        self.meeting_use_button.setObjectName("remoteUseForMeetingsButton")
-        def use_for_meetings():
-            from ui_qt.dialogs.settings_destinations import MEETING_VOICE
-            dialog.models.use_remote_for_meetings()
-            dialog.select_destination(MEETING_VOICE)
-        self.meeting_use_button.clicked.connect(use_for_meetings)
-        use_row.addWidget(self.meeting_use_button)
-        use_row.addStretch(1)
-        paired_layout.addLayout(use_row)
-        manage_row = QHBoxLayout()
-        manage_row.addWidget(self.manage_button)
-        manage_row.addWidget(self.rename_host_button)
-        manage_row.addWidget(self.forget_button)
-        manage_row.addStretch(1)
-        paired_layout.addLayout(manage_row)
-        self.client_tile.add_body(self.paired_row)
+        # Every other way in, one line each until it is wanted.
+        self.other_ways_tile = CardFrame()
+        self.other_ways_tile.add_heading("Not listed?")
+        self.invite_way_button = ChoiceRow(
+            "Use an invite link", "Paste the link the host sent you", icon("mail-blue.svg"))
+        self.invite_way_button.setObjectName("remoteChoiceRow")
+        self.invite_way_button.clicked.connect(self._show_invite_entry)
+        self.manual_button = ChoiceRow(
+            "Enter an address", "The host shows its address and a code under Share this computer",
+            icon("key-blue.svg"))
+        self.manual_button.clicked.connect(self._show_manual)
+        self.sweep_button = ChoiceRow(
+            "Check every address", "For routers that hide computers from a search. Takes longer",
+            icon("world-blue.svg"))
+        self.sweep_button.clicked.connect(lambda: self.scan_nearby(force=True, sweep=True))
 
+        self.invite_link_row = QWidget()
+        self.invite_link_row.setObjectName("remoteInviteLinkRow")
+        invite_link_layout = QHBoxLayout(self.invite_link_row)
+        invite_link_layout.setContentsMargins(16, 8, 14, 10)
+        invite_link_layout.setSpacing(8)
+        self.invite_link_edit = QLineEdit()
+        self.invite_link_edit.setObjectName("remoteInviteLinkEdit")
+        self.invite_link_edit.setPlaceholderText("Paste invite link (openwhisper://pair?...)")
+        self.invite_link_edit.setAccessibleName("Paste host invite link")
+        self.invite_link_edit.setMinimumHeight(36)
+        self.invite_link_edit.returnPressed.connect(self._pair_invite_link)
+        self.invite_link_button = Button("Use invite link")
+        self.invite_link_button.setObjectName("remoteInviteLinkButton")
+        self.invite_link_button.clicked.connect(self._pair_invite_link)
+        invite_link_layout.addWidget(self.invite_link_edit, stretch=1)
+        invite_link_layout.addWidget(self.invite_link_button)
+        self.invite_link_row.hide()
+
+        self.pair_row = QWidget()
+        self.pair_row.setObjectName("remotePairRow")
+        pair_layout = QHBoxLayout(self.pair_row)
+        pair_layout.setContentsMargins(16, 8, 14, 10)
+        pair_layout.setSpacing(8)
+        self.address_edit = QLineEdit()
+        self.address_edit.setObjectName("remoteAddressEdit")
+        self.address_edit.setAccessibleName("Host address")
+        self.address_edit.setPlaceholderText("Host address, e.g. 192.168.1.20 or devbox.local")
+        self.address_edit.setMinimumHeight(36)
+        self.code_edit = QLineEdit()
+        self.code_edit.setObjectName("remoteCodeEdit")
+        self.code_edit.setAccessibleName("Pairing code")
+        self.code_edit.setPlaceholderText("Pairing code")
+        self.code_edit.setMaxLength(12)
+        self.code_edit.setMinimumHeight(36)
+        self.code_edit.setMaximumWidth(150)
+        self.code_edit.returnPressed.connect(self._pair)
+        self.pair_button = PrimaryButton("Pair")
+        self.pair_button.setObjectName("remotePairButton")
+        self.pair_button.clicked.connect(self._pair)
+        pair_layout.addWidget(self.address_edit, stretch=1)
+        pair_layout.addWidget(self.code_edit)
+        pair_layout.addWidget(self.pair_button)
+        self.pair_row.hide()
+        for widget in (self.invite_way_button, self.invite_link_row, self.manual_button,
+                       self.pair_row, self.sweep_button):
+            self.other_ways_tile.column.addWidget(widget)
+
+    def _build_waiting(self) -> None:
+        """While the host's owner decides: the number both screens show."""
+        self.wait_box = CardFrame()
+        self.wait_box.column.setContentsMargins(24, 26, 24, 22)
+        self.wait_box.column.setSpacing(10)
+        diagram = QWidget()
+        diagram.setObjectName("remotePlain")
+        diagram.setMaximumWidth(420)
+        ends = QHBoxLayout(diagram)
+        ends.setContentsMargins(0, 0, 0, 0)
+        ends.setSpacing(14)
+        ends.addWidget(icon_label(design_icon("laptop-gray.svg"), 36))
+        wire = RemoteLinkGlyph(wire_only=True)
+        wire.set_link("connecting")
+        ends.addWidget(wire, stretch=1)
+        ends.addWidget(icon_label(design_icon("server-blue.svg"), 36))
+        self.wait_code_label = QLabel("")
+        self.wait_code_label.setObjectName("remoteWaitCode")
+        self.wait_code_label.setAccessibleName("Pairing number")
+        self.wait_title = WrappedLabel("")
+        self.wait_title.setObjectName("remoteCardTitle")
+        self.wait_label = WrappedLabel("")
+        self.wait_label.setObjectName("remoteWaitLabel")
+        for label in (self.wait_code_label, self.wait_title, self.wait_label):
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.wait_cancel_button = Button("Cancel")
+        self.wait_cancel_button.setObjectName("remoteWaitCancelButton")
+        self.wait_cancel_button.clicked.connect(self._cancel_request)
+        centred = QHBoxLayout()
+        centred.addStretch(1)
+        centred.addWidget(diagram, stretch=3)
+        centred.addStretch(1)
+        self.wait_box.column.addLayout(centred)
+        self.wait_box.column.addWidget(self.wait_code_label)
+        self.wait_box.column.addWidget(self.wait_title)
+        self.wait_box.column.addWidget(self.wait_label)
+        self.wait_box.column.addWidget(
+            self.wait_cancel_button, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self.wait_box.hide()
+        _space_digits(self.wait_code_label)
+
+    def _build_link(self) -> None:
+        """Paired: this computer, the wire and the host."""
+        self.host_menu_button = MoreButton("Host options")
+        menu = self.host_menu_button.entries
+        self.manage_action = menu.addAction("Manage host models")
+        self.manage_action.triggered.connect(self._manage_models)
+        self.rename_host_action = menu.addAction("Rename host")
+        self.rename_host_action.triggered.connect(self._rename_host)
+        self.refresh_caps_action = menu.addAction("Check connection and services")
+        self.refresh_caps_action.triggered.connect(lambda: self._fetch_capabilities(force=True))
+        menu.addSeparator()
+        self.forget_action = menu.addAction("Forget host")
+        self.forget_action.triggered.connect(self._forget)
+        self.client_tile = LinkCard(self.host_menu_button)
+        _set_tile_id(self.client_tile, "remoteClientTile")
+        self.client_tile.reconnect_requested.connect(
+            lambda: self._fetch_capabilities(force=True))
+        self.paired_row = self.client_tile.diagram
         self.client_message = WrappedLabel("")
         self.client_message.setObjectName("remoteClientMessage")
+        self.client_message.hide()
         self.client_tile.add_body(self.client_message)
-        # Paired on this network only: how to keep using it away from home.
-        self.tailscale_hint = WrappedLabel("")
-        self.tailscale_hint.setObjectName("remoteTailscaleHint")
-        self.tailscale_hint.setTextFormat(Qt.TextFormat.RichText)
-        self.tailscale_hint.setOpenExternalLinks(True)
-        self.tailscale_hint.hide()
-        self.client_tile.add_body(self.tailscale_hint)
 
-        # Client: where this computer's history, recordings and meetings go.
-        self.storage_tile = InfoTile(
-            "Where records are kept",
-            "",
-            icon("box-blue.svg"),
-        )
-        _set_tile_id(self.storage_tile, "remoteStorageTile")
+    def _build_routes(self, icon: Callable[[str], QIcon]) -> None:
+        """Paired: one row per job, each here or on the host."""
+        self.capabilities_tile = CardFrame()
+        _set_tile_id(self.capabilities_tile, "remoteCapabilitiesTile")
+        self.send_all_button = QPushButton("Send all")
+        self.send_all_button.setObjectName("remoteLinkButton")
+        self.send_all_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.send_all_button.clicked.connect(self._send_all)
+        self.capabilities_tile.add_heading("Which computer does each job?", self.send_all_button)
+
+        self.route_rows: dict = {}
+        self.route_switches: dict = {}
+        for job, title, icon_name in _ROUTE_SPECS:
+            switch = RouteSwitch(title)
+            row = RouteRow(job, title, icon(icon_name), switch)
+            switch.toggled.connect(lambda to_host, j=job: self._on_route_toggled(j, to_host))
+            self.route_rows[job] = row
+            self.route_switches[job] = switch
+            self.capabilities_tile.column.addWidget(row)
+        self.client_use_host_switches = {
+            job: self.route_switches[job] for job in routes.AI_JOBS
+        }
+        self._build_records(icon)
+        self.capabilities_tile.column.addWidget(self.storage_tile)
+        self.capabilities_status_label = WrappedLabel("")
+        self.capabilities_status_label.setObjectName("remoteCapabilitiesStatus")
+        self._offers_row = self.capabilities_tile.add_padded(
+            self.capabilities_status_label, top=10, bottom=11)
+        self._offers_row.setObjectName("remoteCardFooter")
+        self.capabilities_tile.hide()
+
+    def _build_records(self, icon: Callable[[str], QIcon]) -> None:
+        """The last job: where history, recordings and meetings are kept."""
         switch = QFrame()
         switch.setObjectName("recordsLocationSwitch")
         switch_layout = QHBoxLayout(switch)
@@ -690,16 +723,14 @@ class RemoteEngineSection(QObject):
             button.setObjectName("recordsLocationBtn")
             button.setCheckable(True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setMinimumHeight(30)
+            button.setMinimumHeight(28)
             button.clicked.connect(lambda _checked=False, value=location: self._choose_location(value))
             self._location_group.addButton(button)
             switch_layout.addWidget(button)
             self.location_buttons[location] = button
-        switch_row = QHBoxLayout()
-        switch_row.setContentsMargins(0, 0, 0, 0)
-        switch_row.addWidget(switch)
-        switch_row.addStretch(1)
-        self.storage_tile.add_body_layout(switch_row)
+        self.storage_tile = RouteRow("records", "Records", icon("box-blue.svg"), switch)
+        _set_tile_id(self.storage_tile, "remoteStorageTile")
+
         self.storage_progress_box = QWidget()
         self.storage_progress_box.setObjectName("remoteStorageProgressBox")
         progress_layout = QVBoxLayout(self.storage_progress_box)
@@ -730,100 +761,30 @@ class RemoteEngineSection(QObject):
         self.storage_status = WrappedLabel("")
         self.storage_status.setObjectName("remoteStorageStatus")
         self.storage_tile.add_body(self.storage_status)
-        storage_actions = QHBoxLayout()
-        storage_actions.setContentsMargins(0, 0, 0, 0)
         self.send_existing_button = Button("Move existing records")
-        self.send_existing_button.setObjectName("remoteSendExistingButton")
         self.send_existing_button.clicked.connect(self._send_existing)
         self.bring_back_button = Button("Bring records back")
-        self.bring_back_button.setObjectName("remoteBringBackButton")
         self.bring_back_button.clicked.connect(self._bring_back)
         self.retry_records_button = Button("Try again")
-        self.retry_records_button.setObjectName("remoteRetryRecordsButton")
         self.retry_records_button.clicked.connect(lambda: self._records.wake(now=True))
-        storage_actions.addWidget(self.send_existing_button)
-        storage_actions.addWidget(self.bring_back_button)
-        storage_actions.addWidget(self.retry_records_button)
-        storage_actions.addStretch(1)
-        self.storage_tile.add_body_layout(storage_actions)
-
-        # Client: live capabilities advertised by the paired host (ready.capabilities) + quick toggles.
-        self.capabilities_tile = InfoTile(
-            "Host services & AI capabilities",
-            "Features offered by your paired host. Using host services needs no API keys on this computer.",
-            icon("wand-purple.svg"),
+        for button in (self.send_existing_button, self.bring_back_button, self.retry_records_button):
+            button.setObjectName("remoteLinkButton")
+            button.set_base_minimum_size(0, 24)
+        self._record_actions = ButtonRow(
+            [self.send_existing_button, self.bring_back_button, self.retry_records_button],
+            stretch=False,
         )
-        _set_tile_id(self.capabilities_tile, "remoteCapabilitiesTile")
-        self.capabilities_status_label = WrappedLabel("")
-        self.capabilities_status_label.setObjectName("remoteCapabilitiesStatus")
-        self.capabilities_tile.add_body(self.capabilities_status_label)
-        self.capabilities_list = QFrame()
-        self.capabilities_list.setObjectName("remoteCapabilitiesList")
-        caps_list_layout = QVBoxLayout(self.capabilities_list)
-        caps_list_layout.setContentsMargins(0, 0, 0, 0)
-        caps_list_layout.setSpacing(0)
-        self._client_cap_rows: dict = {}
-        self.client_use_host_switches: dict = {}
-        last_idx = len(_CLIENT_CAPABILITY_SPECS) - 1
-        for idx, (cap_id, label_text, hint_text, icon_name, toggleable) in enumerate(
-            _CLIENT_CAPABILITY_SPECS
-        ):
-            cap_row = _CapabilityRow(
-                cap_id,
-                label_text,
-                hint_text,
-                icon(icon_name),
-                toggleable=toggleable,
-                first=(idx == 0),
-                last=(idx == last_idx),
-            )
-            if cap_row.switch is not None:
-                cap_row.switch.toggled.connect(
-                    lambda checked, cid=cap_id: self._on_client_use_host_toggled(cid, checked)
-                )
-                self.client_use_host_switches[cap_id] = cap_row.switch
-            self._client_cap_rows[cap_id] = (cap_row, cap_row.state_label, cap_row.switch)
-            caps_list_layout.addWidget(cap_row)
-        self.capabilities_tile.add_body(self.capabilities_list)
-        cap_actions = QHBoxLayout()
-        cap_actions.setContentsMargins(0, 4, 0, 0)
-        self.refresh_caps_button = Button("Refresh host capabilities")
-        self.refresh_caps_button.setObjectName("remoteRefreshCapsButton")
-        self.refresh_caps_button.clicked.connect(lambda: self._fetch_capabilities(force=True))
-        cap_actions.addWidget(self.refresh_caps_button)
-        cap_actions.addStretch(1)
-        self.capabilities_tile.add_body_layout(cap_actions)
-        self.capabilities_tile.hide()
+        self._record_actions.setObjectName("remotePlain")
+        self.storage_tile.add_body(self._record_actions)
 
-        dialog._tile_group(
-            self.client_container.column,
-            "",
-            [self.find_tile, self.client_tile, self.capabilities_tile, self.storage_tile],
-            columns=1,
-            intro=(
-                "Dictate or record meetings here while a faster computer does the transcription. "
-                "On that computer, open Share this computer and turn on sharing; it then shows "
-                "up below."
-            ),
-        )
-
-        # Host: share the engine selected on this computer.
+    def _build_sharing(self, icon: Callable[[str], QIcon]) -> None:
         self.share_tile = SettingTile(
-            "Share this computer's engine",
-            "Paired computers can dictate or transcribe meetings with the engine selected here, "
-            "and switch it to any model downloaded here. The connection is encrypted and only "
-            "computers you pair can use it. Windows may ask once to allow private networks.",
-            icon("server-blue.svg"),
-        )
+            "Share this computer's engine", SHARING_EXPLAINED, icon("server-blue.svg"))
         _set_tile_id(self.share_tile, "remoteShareTile")
         self.share_tile.checkbox.toggled.connect(self._on_share_toggled)
         self.host_status = WrappedLabel("")
         self.host_status.setObjectName("remoteHostStatus")
         self.share_tile.add_body(self.host_status)
-        self.host_identity = WrappedLabel("")
-        self.host_identity.setObjectName("remoteHostIdentity")
-        self.host_identity.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.share_tile.add_body(self.host_identity)
         # What may keep other computers out (services/remote_asr/reachability.py).
         self.host_notes = QWidget()
         self.host_notes.setObjectName("remoteHostNotes")
@@ -834,58 +795,136 @@ class RemoteEngineSection(QObject):
         self.host_notes.hide()
         self.share_tile.add_body(self.host_notes)
 
-        self.tailscale_tile = SettingTile(
-            "Pair my Tailscale computers without a code",
-            "",
-            icon("world-blue.svg"),
-        )
-        _set_tile_id(self.tailscale_tile, "remoteTailscaleTile")
-        self.tailscale_tile.checkbox.toggled.connect(self._on_tailscale_trust_toggled)
+    def _build_devices(self, icon: Callable[[str], QIcon]) -> None:
+        """Host: who may use this computer, and every way to add another."""
+        self.devices_tile = CardFrame()
+        _set_tile_id(self.devices_tile, "remoteDevicesTile")
+        self.add_device_button = PrimaryButton("Add a computer")
+        self.add_device_button.setObjectName("remoteAddDeviceButton")
+        self.add_device_button.clicked.connect(self._toggle_add_panel)
+        self.devices_menu_button = MoreButton("Records kept for paired computers")
+        menu = self.devices_menu_button.entries
+        self.open_host_mode_action = menu.addAction("Host storage && folders…")
+        self.open_host_mode_action.triggered.connect(self._open_host_mode)
+        self.recover_records_action = menu.addAction("Recover stored records…")
+        self.recover_records_action.triggered.connect(self._recover_records)
+        self.devices_title = self.devices_tile.add_heading(
+            "Paired computers", self.add_device_button, self.devices_menu_button)
 
-        self.management_tile = SettingTile(
-            "Allow paired computers to manage models",
+        code_side = QWidget()
+        code_side.setObjectName("remotePlain")
+        code_layout = QVBoxLayout(code_side)
+        code_layout.setContentsMargins(0, 4, 0, 8)
+        code_layout.setSpacing(6)
+        code_layout.addWidget(text_label("Type a code on the other computer", "remoteRowTitle"))
+        self.pairing_box = QWidget()
+        self.pairing_box.setObjectName("remotePairingBox")
+        pairing_layout = QVBoxLayout(self.pairing_box)
+        pairing_layout.setContentsMargins(0, 0, 0, 0)
+        pairing_layout.setSpacing(2)
+        self.pairing_code_label = QLabel("")
+        self.pairing_code_label.setObjectName("remotePairingCode")
+        self.pairing_code_label.setAccessibleName("Pairing code")
+        _space_digits(self.pairing_code_label)
+        self.pairing_expiry_label = WrappedLabel("")
+        self.pairing_expiry_label.setObjectName("remotePairingExpiry")
+        pairing_layout.addWidget(self.pairing_code_label)
+        pairing_layout.addWidget(self.pairing_expiry_label)
+        code_layout.addWidget(self.pairing_box)
+        self.pair_device_button = PrimaryButton("Show a pairing code")
+        self.pair_device_button.setObjectName("remotePairDeviceButton")
+        self.pair_device_button.clicked.connect(self._open_pairing)
+        code_layout.addWidget(self.pair_device_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        code_layout.addStretch(1)
+
+        # The invite link downloads the Client edition and pairs it.
+        self.invite_tile = QWidget()
+        self.invite_tile.setObjectName("remotePlain")
+        invite_layout = QVBoxLayout(self.invite_tile)
+        invite_layout.setContentsMargins(0, 4, 0, 8)
+        invite_layout.setSpacing(6)
+        invite_layout.addWidget(text_label("Or send an invite link", "remoteRowTitle"))
+        self.invite_url_label = WrappedLabel("", break_long_words=True)
+        self.invite_url_label.setObjectName("remoteInviteUrlLabel")
+        self.invite_url_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        invite_layout.addWidget(self.invite_url_label)
+        self.invite_generate_button = Button("Generate invite link")
+        self.invite_generate_button.setObjectName("remoteInviteGenerateButton")
+        self.invite_generate_button.clicked.connect(self._generate_invite)
+        self.invite_copy_button = Button("Copy link")
+        self.invite_copy_button.setObjectName("remoteInviteCopyButton")
+        self.invite_copy_button.clicked.connect(self._copy_invite_link)
+        self.invite_qr_button = Button("Show QR")
+        self.invite_qr_button.setObjectName("remoteInviteQrButton")
+        self.invite_qr_button.clicked.connect(self._show_invite_qr)
+        self.invite_revoke_button = Button("Revoke")
+        self.invite_revoke_button.setObjectName("remoteInviteRevokeButton")
+        self.invite_revoke_button.clicked.connect(self._revoke_invite)
+        self._invite_actions = ButtonRow(
+            [self.invite_generate_button, self.invite_copy_button, self.invite_qr_button,
+             self.invite_revoke_button],
+            stretch=False,
+        )
+        self._invite_actions.setObjectName("remotePlain")
+        invite_layout.addWidget(self._invite_actions)
+        invite_layout.addStretch(1)
+        self.add_panel = self.devices_tile.add_padded(
+            ReflowGrid([code_side, self.invite_tile], column_width=230), top=6, bottom=6)
+        self.add_panel.setObjectName("remoteAddPanel")
+        self.add_panel.hide()
+
+        self.devices_list = QWidget()
+        self.devices_list.setObjectName("remoteDevicesList")
+        self._devices_layout = QVBoxLayout(self.devices_list)
+        self._devices_layout.setContentsMargins(0, 0, 0, 0)
+        self._devices_layout.setSpacing(0)
+        self.devices_tile.column.addWidget(self.devices_list)
+        self.recovery_message = WrappedLabel("")
+        self.recovery_message.setObjectName("remoteRowDetail")
+        self.recovery_message.setTextFormat(Qt.TextFormat.PlainText)
+        self._recovery_row = self.devices_tile.add_padded(self.recovery_message)
+        self._recovery_row.hide()
+
+    def _build_permissions(self, icon: Callable[[str], QIcon]) -> None:
+        """Host: what paired computers may use besides the speech engine."""
+        self.permissions_tile = CardFrame()
+        self.permissions_tile.add_heading("What they can use, besides speech")
+        self.management_tile = SwitchRow(
+            "Manage models",
             "Paired computers can browse the model catalog and download models and verified "
             "speech runtimes here, using this computer's network and storage. Its Hugging Face "
             "download policy still applies. Turning this off blocks new requests; downloads "
             "already started continue. Choosing an already-downloaded model never needs it.",
-            icon("server-blue.svg"),
+            icon("download-blue.svg"),
         )
         _set_tile_id(self.management_tile, "remoteModelManagementTile")
         self.management_tile.checkbox.toggled.connect(self._on_model_management_toggled)
 
-        self.keep_records_tile = SettingTile(
+        self.keep_records_tile = SwitchRow(
             "Keep records for paired computers",
             "Paired computers can keep their dictation history, recordings and meetings here. "
             "They show in History and Past Meetings, marked with the computer they came from, "
             "and each computer can see and delete only its own. Turning this off stops new "
-            "ones; what's kept stays until that computer brings it back or you remove it below.",
+            "ones; what's kept stays until that computer brings it back or you remove it.",
             icon("box-blue.svg"),
         )
         _set_tile_id(self.keep_records_tile, "remoteKeepRecordsTile")
         self.keep_records_tile.checkbox.toggled.connect(self._on_keep_records_toggled)
 
-        self.manage_mcp_tile = SettingTile(
-            "Allow paired computers to manage MCP",
-            "Paired computers can turn this computer's MCP server on or off, change what "
-            "assistants may do, and copy its access token. That token can read every saved "
-            "dictation and meeting here, including other computers' records. Turning this off "
-            "blocks new requests at once.",
-            icon("key-blue.svg"),
-        )
+        self.manage_mcp_tile = SwitchRow("Manage MCP", MCP_ACCESS_WARNING, icon("key-blue.svg"))
         _set_tile_id(self.manage_mcp_tile, "remoteManageMcpTile")
         self.manage_mcp_tile.checkbox.toggled.connect(self._on_manage_mcp_toggled)
 
-        # Opt-in Host AI service toggles (Phase 1 contracts).
         self.host_ai_tiles: dict = {}
         _ai_icons = {
             "text_cleanup": "wand-purple.svg",
             "fast_judgments": "bolt-green.svg",
             "walkthrough_writeup": "file-text-blue.svg",
-            "meeting_ai": "users-amber.svg",
+            "meeting_ai": "message-purple.svg",
             "agent_ask": "cpu-blue.svg",
         }
         for cap_id, attr_name, fallback_key, title, desc in remote_invite.HOST_CAPABILITY_SPECS:
-            tile = SettingTile(title, desc, icon(_ai_icons.get(cap_id, "wand-purple.svg")))
+            tile = SwitchRow(title, desc, icon(_ai_icons.get(cap_id, "wand-purple.svg")))
             _set_tile_id(tile, f"remoteHostAi_{cap_id}")
             tile.checkbox.toggled.connect(
                 lambda checked, c=cap_id, a=attr_name, fk=fallback_key: self._on_host_ai_toggled(
@@ -898,58 +937,37 @@ class RemoteEngineSection(QObject):
         self.walkthrough_writeup_tile = self.host_ai_tiles["walkthrough_writeup"]
         self.meeting_ai_tile = self.host_ai_tiles["meeting_ai"]
         self.agent_ask_tile = self.host_ai_tiles["agent_ask"]
-
-        # Share Client Invite Link card (HostInviteServer + QR + optional LAN cache).
-        self.invite_tile = InfoTile(
-            "Share Client Invite Link",
-            "Create a temporary 15-minute link on your LAN or Tailscale that downloads "
-            "OpenWhisper Client and pairs with this computer's verified certificate in one click.",
-            icon("world-blue.svg"),
+        self.permissions_tile.add_padded(
+            ReflowGrid([
+                self.management_tile, self.text_cleanup_tile,
+                self.keep_records_tile, self.meeting_ai_tile,
+                self.manage_mcp_tile, self.fast_judgments_tile,
+                self.agent_ask_tile, self.walkthrough_writeup_tile,
+            ]),
+            top=0, bottom=4,
         )
-        _set_tile_id(self.invite_tile, "remoteInviteTile")
-        self.invite_url_label = WrappedLabel("No active invite link.")
-        self.invite_url_label.setObjectName("remoteInviteUrlLabel")
-        self.invite_url_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.invite_tile.add_body(self.invite_url_label)
-        invite_actions = QHBoxLayout()
-        invite_actions.setContentsMargins(0, 0, 0, 0)
-        invite_actions.setSpacing(8)
-        self.invite_generate_button = PrimaryButton("Generate invite link")
-        self.invite_generate_button.setObjectName("remoteInviteGenerateButton")
-        self.invite_generate_button.clicked.connect(self._generate_invite)
-        self.invite_copy_button = Button("Copy link")
-        self.invite_copy_button.setObjectName("remoteInviteCopyButton")
-        self.invite_copy_button.clicked.connect(self._copy_invite_link)
-        self.invite_copy_button.setEnabled(False)
-        self.invite_qr_button = Button("Show QR")
-        self.invite_qr_button.setObjectName("remoteInviteQrButton")
-        self.invite_qr_button.clicked.connect(self._show_invite_qr)
-        self.invite_qr_button.setEnabled(False)
-        self.invite_revoke_button = Button("Revoke")
-        self.invite_revoke_button.setObjectName("remoteInviteRevokeButton")
-        self.invite_revoke_button.clicked.connect(self._revoke_invite)
-        self.invite_revoke_button.setEnabled(False)
-        invite_actions.addWidget(self.invite_generate_button)
-        invite_actions.addWidget(self.invite_copy_button)
-        invite_actions.addWidget(self.invite_qr_button)
-        invite_actions.addWidget(self.invite_revoke_button)
-        invite_actions.addStretch(1)
-        self.invite_tile.add_body_layout(invite_actions)
 
-        self.invite_cache_tile = SettingTile(
-            "Cache Client installers on LAN",
-            "Serve SHA-256-verified Client installers directly from this host instead of "
-            "linking to GitHub Releases. Useful for offline or bandwidth-limited networks.",
-            icon("download-blue.svg"),
+    def _build_connection(self) -> None:
+        """Host: set once, if ever, so one line until opened."""
+        self.tailscale_tile = SwitchRow(
+            "Pair my Tailscale computers without a code", "", explain=True)
+        _set_tile_id(self.tailscale_tile, "remoteTailscaleTile")
+        self.tailscale_tile.checkbox.toggled.connect(self._on_tailscale_trust_toggled)
+        self.invite_cache_tile = SwitchRow(
+            "Keep Client installers here",
+            "Invite links download OpenWhisper from this computer, checked against its SHA-256, "
+            "instead of from GitHub. For offline or slow networks.",
+            explain=True,
         )
         _set_tile_id(self.invite_cache_tile, "remoteInviteCacheTile")
         self.invite_cache_tile.checkbox.toggled.connect(self._on_invite_cache_toggled)
 
         self.port_spin = NoWheelSpinBox()
         self.port_spin.setObjectName("remotePortSpin")
+        self.port_spin.setAccessibleName("Port")
         self.port_spin.setRange(1024, 65535)
         self.port_spin.setValue(protocol.DEFAULT_PORT)
-        self.port_spin.setMinimumHeight(40)
+        self.port_spin.setMinimumHeight(36)
         self.port_spin.setMinimumWidth(120)
         self.port_spin.setKeyboardTracking(False)
         self.port_spin.valueChanged.connect(self._on_port_changed)
@@ -958,198 +976,47 @@ class RemoteEngineSection(QObject):
         self._port_timer.setSingleShot(True)
         self._port_timer.setInterval(PORT_SETTLE_MS)
         self._port_timer.timeout.connect(self._apply_port)
-        self.port_tile = FieldTile(
-            "Port",
-            f"Clients connect to this port. {protocol.DEFAULT_PORT} unless "
-            "something else already uses it.",
-            self.port_spin,
-            icon("bolt-green.svg"),
-            compact=True,
-        )
+        port_words = QWidget()
+        port_words.setObjectName("remotePlain")
+        words = QVBoxLayout(port_words)
+        words.setContentsMargins(0, 6, 0, 6)
+        words.setSpacing(1)
+        words.addWidget(text_label("Port", "remoteRowTitle"))
+        words.addWidget(text_label(
+            f"Clients connect to this port. {protocol.DEFAULT_PORT} unless something else "
+            "already uses it.", "remoteRowDetail"))
+        self.port_tile = Reflow(port_words, self.port_spin, lead_width=200)
+        self.host_identity = WrappedLabel("")
+        self.host_identity.setObjectName("remoteHostIdentity")
+        self.host_identity.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.connection_tile = FoldSection("Connection", [
+            self.tailscale_tile, self.port_tile, self.invite_cache_tile, self.host_identity])
 
-        self.devices_tile = InfoTile(
-            "Paired computers",
-            "Computers that can use this engine. One that finds this computer can ask to pair, "
-            "and you're asked here to allow it. Removing one cuts it off at once.",
-            icon("key-blue.svg"),
-        )
-        _set_tile_id(self.devices_tile, "remoteDevicesTile")
-        self.pairing_box = QWidget()
-        self.pairing_box.setObjectName("remotePairingBox")
-        pairing_layout = QHBoxLayout(self.pairing_box)
-        pairing_layout.setContentsMargins(0, 0, 0, 0)
-        pairing_layout.setSpacing(12)
-        self.pairing_code_label = QLabel("")
-        self.pairing_code_label.setObjectName("remotePairingCode")
-        for label in (self.pairing_code_label, self.wait_code_label):
-            font = label.font()
-            font.setPointSizeF(font.pointSizeF() * 1.8)
-            font.setBold(True)
-            font.setLetterSpacing(font.SpacingType.AbsoluteSpacing, 3)
-            label.setFont(font)
-        self.pairing_expiry_label = WrappedLabel("")
-        self.pairing_expiry_label.setObjectName("remotePairingExpiry")
-        self.cancel_pairing_button = Button("Cancel")
-        self.cancel_pairing_button.setObjectName("remoteCancelPairingButton")
-        self.cancel_pairing_button.clicked.connect(self._cancel_pairing)
-        pairing_layout.addWidget(self.pairing_code_label)
-        pairing_layout.addWidget(self.pairing_expiry_label, stretch=1)
-        pairing_layout.addWidget(self.cancel_pairing_button)
-        self.devices_tile.add_body(self.pairing_box)
-        self.pair_device_button = PrimaryButton("Show a pairing code")
-        self.pair_device_button.setToolTip(
-            "For a computer that enters this one's address, or runs an older OpenWhisper"
-        )
-        self.pair_device_button.setObjectName("remotePairDeviceButton")
-        self.pair_device_button.clicked.connect(self._open_pairing)
-        self.open_host_mode_button = Button("Host storage && folders…")
-        self.open_host_mode_button.setObjectName("remoteOpenHostModeButton")
-        self.open_host_mode_button.setToolTip(
-            "Inspect client folders, disk fullness, and storage quotas in Host Mode settings"
-        )
-        self.open_host_mode_button.clicked.connect(self._open_host_mode)
-        button_row = QHBoxLayout()
-        button_row.setContentsMargins(0, 0, 0, 0)
-        button_row.setSpacing(8)
-        button_row.addWidget(self.pair_device_button)
-        button_row.addWidget(self.open_host_mode_button)
-        button_row.addStretch(1)
-        self.devices_tile.add_body_layout(button_row)
-        self.devices_list = QWidget()
-        self.devices_list.setObjectName("remoteDevicesList")
-        self._devices_layout = QVBoxLayout(self.devices_list)
-        self._devices_layout.setContentsMargins(0, 0, 0, 0)
-        self._devices_layout.setSpacing(6)
-        self.devices_tile.add_body(self.devices_list)
-        self.recover_records_button = Button("Recover stored records…")
-        self.recover_records_button.setObjectName("remoteRecoverRecordsButton")
-        self.recover_records_button.setToolTip("Reconnect records from an old pairing to a paired computer")
-        self.recover_records_button.clicked.connect(self._recover_records)
-        recover_row = QHBoxLayout()
-        recover_row.setContentsMargins(0, 0, 0, 0)
-        recover_row.addWidget(self.recover_records_button)
-        recover_row.addStretch(1)
-        self.devices_tile.add_body_layout(recover_row)
-        self.recovery_message = WrappedLabel("")
-        self.recovery_message.setObjectName("infoLabel")
-        self.recovery_message.setTextFormat(Qt.TextFormat.PlainText)
-        self.recovery_message.hide()
-        self.devices_tile.add_body(self.recovery_message)
-
-        dialog._tile_group(
-            self.host_container.column,
-            "",
-            [
-                self.share_tile,
-                self.invite_tile,
-                self.invite_cache_tile,
-                self.text_cleanup_tile,
-                self.fast_judgments_tile,
-                self.walkthrough_writeup_tile,
-                self.meeting_ai_tile,
-                self.agent_ask_tile,
-                self.management_tile,
-                self.keep_records_tile,
-                self.manage_mcp_tile,
-                self.tailscale_tile,
-                self.port_tile,
-                self.devices_tile,
-            ],
-            columns=1,
-        )
-        for button in (self.pair_button, self.use_button, self.pair_device_button, self.invite_generate_button):
-            compact_primary_button(button)
-        for button in (
-            self.manage_button, self.rename_host_button, self.forget_button, self.meeting_use_button,
-            self.send_existing_button, self.bring_back_button, self.retry_records_button,
-            self.search_button, self.sweep_button, self.manual_button, self.wait_cancel_button,
-            self.cancel_pairing_button, self.recover_records_button,
-            self.open_host_mode_button,
-            self.invite_link_button, self.refresh_caps_button,
-            self.invite_copy_button, self.invite_qr_button, self.invite_revoke_button,
-        ):
-            neutral_button(button)
-        if remote_invite.is_client_only_edition():
-            self.tabs.hide()
-            self.host_container.hide()
-            self.client_container.show()
-        self._built = True
-        self.refresh()
-
+    #: Read before the page is built, these build it first (see __getattr__).
     _UI_ATTRIBUTES = frozenset({
-        '_set_rail_value',
-        'storage_status',
-        'find_list',
-        'cancel_pairing_button',
-        'manage_button',
-        'meeting_use_button',
-        'client_tile',
-        'paired_row',
-        'pair_row',
-        'share_tile',
-        'code_edit',
-        'devices_list',
-        'search_button',
-        'sweep_button',
-        'manual_button',
-        'find_message',
-        'wait_box',
-        'wait_code_label',
-        'wait_label',
-        'wait_cancel_button',
-        'tailscale_hint',
-        'host_notes',
-        '_host_notes_layout',
-        '_host_notes_shown',
-        'send_existing_button',
-        'pairing_code_label',
-        'client_message',
-        'tailscale_tile',
-        'pairing_expiry_label',
-        'retry_records_button',
-        'use_button',
-        '_find_layout',
-        'devices_tile',
-        'forget_button',
-        'rename_host_button',
-        'pair_device_button',
-        'bring_back_button',
-        'storage_tile',
-        'storage_progress_box',
-        'storage_progress_title',
-        'storage_progress_meta',
-        'storage_progress_bar',
-        'storage_progress_detail',
-        'host_status',
-        'keep_records_tile',
-        'manage_mcp_tile',
-        'tabs',
-        'client_container',
-        'host_container',
-        'find_tile',
-        'host_identity',
-        'management_tile',
-        'address_edit',
-        '_built',
-        '_location_group',
-        '_devices_layout',
-        'pairing_box',
-        'pair_button',
-        'port_tile',
-        'location_buttons',
-        'port_spin',
-    })
-
-    _UI_ATTRIBUTES |= frozenset({
-        'credential_recovery', 'credential_help', 'retry_key_button', 'open_keychain_button',
-        'invite_link_row', 'invite_link_edit', 'invite_link_button',
-        'capabilities_tile', 'capabilities_status_label', 'capabilities_list',
-        'client_use_host_switches', 'refresh_caps_button',
-        'host_ai_tiles', 'text_cleanup_tile', 'fast_judgments_tile',
-        'walkthrough_writeup_tile', 'meeting_ai_tile', 'agent_ask_tile',
-        'invite_tile', 'invite_url_label', 'invite_generate_button',
-        'invite_copy_button', 'invite_qr_button', 'invite_revoke_button',
-        'invite_cache_tile', 'open_host_mode_button',
+        '_built', '_devices_layout', '_find_layout', '_host_notes_layout', '_host_notes_shown',
+        '_location_group', '_set_rail_value', 'add_device_button', 'add_panel', 'address_edit',
+        'agent_ask_tile', 'bring_back_button', 'capabilities_status_label', 'capabilities_tile',
+        'client_container', 'client_message', 'client_tile', 'client_use_host_switches',
+        'code_edit', 'connection_tile', 'credential_help', 'credential_recovery', 'devices_list',
+        'devices_tile', 'devices_title', 'fast_judgments_tile', 'find_description', 'find_list', 'find_message',
+        'find_tile', 'forget_action', 'host_ai_tiles', 'host_container', 'host_identity',
+        'host_notes', 'host_status', 'invite_cache_tile', 'invite_copy_button',
+        'invite_generate_button', 'invite_link_button', 'invite_link_edit', 'invite_link_row',
+        'invite_qr_button', 'invite_revoke_button', 'invite_tile', 'invite_url_label',
+        'invite_way_button', 'keep_records_tile', 'location_buttons', 'manage_action',
+        'manage_mcp_tile', 'management_tile', 'manual_button', 'meeting_ai_tile',
+        'open_host_mode_action', 'open_keychain_button', 'other_ways_tile', 'pair_button',
+        'pair_device_button', 'pair_row', 'paired_row', 'pairing_box', 'pairing_code_label',
+        'pairing_expiry_label', 'permissions_tile', 'port_spin', 'port_tile',
+        'recover_records_action', 'refresh_caps_action', 'rename_host_action',
+        'retry_key_button', 'retry_records_button', 'route_rows', 'route_switches',
+        'search_button', 'send_all_button', 'send_existing_button', 'share_tile',
+        'storage_progress_bar', 'storage_progress_box', 'storage_progress_detail',
+        'storage_progress_meta', 'storage_progress_title', 'storage_status', 'storage_tile',
+        'sweep_button', 'tabs', 'tailscale_hint', 'tailscale_tile', 'text_cleanup_tile',
+        'wait_box', 'wait_cancel_button', 'wait_code_label', 'wait_label',
+        'walkthrough_writeup_tile',
     })
 
     def __getattr__(self, name):
@@ -1172,6 +1039,7 @@ class RemoteEngineSection(QObject):
             self._service = service
             self._scan = None
             self._scan_at = 0.0
+            self._reset_host_answer()
             if service is not None:
                 service.add_listener(self._listener)
                 self._records.add_listener(self._records_listener)
@@ -1219,31 +1087,27 @@ class RemoteEngineSection(QObject):
         for widget in (
             self.client_tile,
             self.find_tile,
+            self.other_ways_tile,
             self.capabilities_tile,
             self.share_tile,
-            self.invite_tile,
-            self.invite_cache_tile,
-            *self.host_ai_tiles.values(),
-            self.management_tile,
-            self.keep_records_tile,
-            self.manage_mcp_tile,
-            self.tailscale_tile,
-            self.port_tile,
             self.devices_tile,
+            self.permissions_tile,
+            self.connection_tile,
         ):
             widget.setEnabled(service is not None)
         if service is None:
             self.client_tile.show()
             self.client_tile.set_description("The remote engine isn't available in this window.")
             self.paired_row.hide()
-            self.pairing_box.hide()
+            self.add_panel.hide()
             self.find_tile.hide()
+            self.other_ways_tile.hide()
             self.capabilities_tile.hide()
             self.tailscale_tile.hide()
-            self.storage_tile.hide()
+            self.tailscale_hint.hide()
             return
         self._refresh_client(service)
-        self._refresh_capabilities(service)
+        self._refresh_routes(service)
         self._refresh_records()
         self._refresh_find(service)
         self._refresh_host(service)
@@ -1272,7 +1136,7 @@ class RemoteEngineSection(QObject):
         for location, button in self.location_buttons.items():
             button.setChecked(location == status.location)
             button.setEnabled(not self._records_busy)
-        self.storage_tile.set_description(_records_location_description(status.location, host))
+        self.storage_tile.set_detail(_records_location_description(status.location, host))
 
         transferring = self._refresh_storage_progress(status, host)
         if transferring and not self._records_transferring and status.progress is not None:
@@ -1350,11 +1214,14 @@ class RemoteEngineSection(QObject):
         self.bring_back_button.setToolTip(f"Move everything {host} keeps for this computer back here")
         self.bring_back_button.setEnabled(not blocked)
         self.retry_records_button.setVisible(bool(status.pending and status.error and not transferring))
+        self._record_actions.setVisible(status.location != "local" or has_stored)
 
     def _refresh_client(self, service) -> None:
         pairing = service.client_pairing()
         self.client_tile.setVisible(pairing is not None)
-        self.find_tile.setVisible(pairing is None)
+        waiting = self._request is not None and bool(self._request.get("sas"))
+        self.find_tile.setVisible(pairing is None and not waiting)
+        self.other_ways_tile.setVisible(pairing is None and not waiting)
         if pairing is None:
             self.paired_row.hide()
             self.tailscale_hint.hide()
@@ -1371,6 +1238,8 @@ class RemoteEngineSection(QObject):
                 f"Paired with {name} {where}. Its identity is {identity}."
             )
             self.paired_row.show()
+            self.client_tile.host_name.setText(pairing.host_name)
+            self.manage_action.setEnabled(hasattr(self.parent(), "show_host_models"))
             # Paired on this network only. Away from home is Tailscale's job;
             # say so once it's clear the home network works.
             home_only = (pairing.via != "tailscale" and not pairing.over_tailscale
@@ -1454,6 +1323,7 @@ class RemoteEngineSection(QObject):
     def _find_note(self, text: str, link: bool = False) -> None:
         note = WrappedLabel(text)
         note.setObjectName("remoteFindNote")
+        note.setContentsMargins(16, 4, 16, 8)
         if link:
             note.setTextFormat(Qt.TextFormat.RichText)
             note.setOpenExternalLinks(True)
@@ -1465,8 +1335,10 @@ class RemoteEngineSection(QObject):
         self._clear_find_rows()
         waiting = self._request is not None
         self.wait_box.setVisible(waiting and bool(self._request.get("sas")))
-        self.pair_row.setVisible(self._manual and not waiting)
-        self.manual_button.setVisible(not self._manual and not waiting)
+        self.pair_row.setVisible(self._manual)
+        self.manual_button.setVisible(not self._manual)
+        self.invite_link_row.setVisible(self._invite_entry)
+        self.invite_way_button.setVisible(not self._invite_entry)
         self.search_button.setEnabled(not self._scan_busy and not self._pairing_busy)
         self.sweep_button.setEnabled(not self._scan_busy and not self._pairing_busy)
         scan = self._scan
@@ -1474,7 +1346,7 @@ class RemoteEngineSection(QObject):
         tailnet = status is not None and status.running
         where = "on this network and your tailnet" if tailnet else "on this network"
         if self._scan_busy:
-            self.find_tile.set_description(
+            self.find_description.setText(
                 "Checking every address on this network..." if self._sweeping
                 else f"Looking for computers {where}..."
             )
@@ -1482,7 +1354,7 @@ class RemoteEngineSection(QObject):
             description = f"Computers {where} that share their engine."
             if tailnet and status.owner:
                 description += f" Signed in to Tailscale as {status.owner}."
-            self.find_tile.set_description(description)
+            self.find_description.setText(description)
         hosts = scan.hosts if scan is not None else ()
         self.sweep_button.setVisible(scan is not None and not hosts and not scan.swept)
         for host in hosts:
@@ -1514,19 +1386,19 @@ class RemoteEngineSection(QObject):
                 self._find_note(reason)
 
     def _find_row(self, host) -> QWidget:
-        row = QWidget()
+        row = QFrame()
         row.setObjectName("remoteFindRow")
         row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(0, 0, 0, 0)
-        row_layout.setSpacing(8)
-        details = [host.name]
+        row_layout.setContentsMargins(16, 9, 14, 9)
+        row_layout.setSpacing(12)
+        details = []
         engine = _engine_phrase(host.engine)
         if not host.compatible:
-            details.append("needs an OpenWhisper update to pair")
+            details.append("Needs an OpenWhisper update to pair")
         elif engine and host.engine.get("available"):
             details.append(engine)
         else:
-            details.append("sharing, but no engine is ready")
+            details.append("Sharing, but no engine is ready")
         peer = host.tailnet.peer if host.tailnet is not None else None
         if peer is not None and peer.mine:
             details.append("your computer")
@@ -1534,10 +1406,13 @@ class RemoteEngineSection(QObject):
             details.append(f"shared by {peer.owner}")
         elif host.lan is not None:
             details.append("on this network")
-        label = WrappedLabel(" · ".join(details))
-        label.setObjectName("remoteFindLabel")
-        label.setToolTip(host.address)
-        row_layout.addWidget(label, stretch=1)
+        words = QVBoxLayout()
+        words.setSpacing(1)
+        words.addWidget(text_label(host.name, "remoteRowTitle"))
+        words.addWidget(text_label(" · ".join(details), "remoteFindLabel"))
+        row.setToolTip(host.address)
+        row_layout.addWidget(icon_label(design_icon("server-blue.svg"), 22))
+        row_layout.addLayout(words, stretch=1)
         if host.compatible and (host.can_pair_without_code or host.approval):
             button = compact_primary_button(PrimaryButton("Connect"))
             button.setObjectName("remoteFindConnectButton")
@@ -1560,6 +1435,14 @@ class RemoteEngineSection(QObject):
         status = _sharing_status(state, _sharing_address(state, tailnet, on_tailnet))
         self.host_status.setText(status)
         self.host_status.setVisible(bool(status))
+        connected = {client["device_id"] for client in state["clients"]}
+        devices = state["devices"]
+        # Once it's on, what it is sharing says more than what sharing is.
+        self.share_tile.description_label.setVisible(not running)
+        here = sum(device.get("id") in connected for device in devices)
+        self.devices_title.setText(
+            f"Paired computers · {here} of {len(devices)} connected" if running and devices
+            else "Paired computers")
         if running and state["fingerprint"]:
             self.host_identity.setText(
                 f"This computer's identity: {protocol.short_fingerprint(state['fingerprint'])}. "
@@ -1572,10 +1455,19 @@ class RemoteEngineSection(QObject):
 
         self._show_tailscale_trust(state, tailnet, on_tailnet)
 
+        self.connection_tile.set_summary(" · ".join(filter(None, (
+            f"Port {state['port'] or protocol.DEFAULT_PORT}",
+            "Tailscale computers pair without a code"
+            if not self.tailscale_tile.isHidden() and state["tailscale_trust"] else "",
+        ))))
+
         self.pair_device_button.setEnabled(running)
+        self.add_device_button.setEnabled(running)
+        if not running:
+            self._add_open = False
         self._show_pairing(state["pairing"] if running else None)
-        self._rebuild_devices(state["devices"], {c["device_id"] for c in state["clients"]})
-        self.recover_records_button.setEnabled(
+        self._rebuild_devices(devices, connected)
+        self.recover_records_action.setEnabled(
             not self._recovery_busy and hasattr(service, "recover_device_records")
         )
 
@@ -1684,13 +1576,21 @@ class RemoteEngineSection(QObject):
         if remote_invite.is_client_only_edition():
             self.client_container.show()
             self.host_container.hide()
-            if target is self.client_tile and target.isHidden():
-                self._show_manual()
+            self._uncover(target)
             return
         self._tab_chosen = True
         self.tabs.setCurrentIndex(int(self.host_container.isAncestorOf(target)))
+        self._uncover(target)
+
+    def _uncover(self, target: QWidget) -> None:
+        """Open whatever keeps ``target`` folded away."""
         if target is self.client_tile and target.isHidden():
             self._show_manual()
+        elif self.connection_tile.isAncestorOf(target):
+            self.connection_tile.set_open(True)
+        elif self.add_panel.isAncestorOf(target):
+            self._add_open = True
+            self.refresh()
 
     def _show_section(self, index: int) -> None:
         if remote_invite.is_client_only_edition():
@@ -1740,7 +1640,13 @@ class RemoteEngineSection(QObject):
         QDesktopServices.openUrl(QUrl(url))
 
     def _show_pairing(self, pairing) -> None:
-        # The code replaces the button while it is valid.
+        # The code replaces the button while it is valid, and one opened
+        # elsewhere (turning sharing on, Host Mode) opens the panel with it.
+        if pairing is not None and not self._pairing_shown:
+            self._add_open = True
+        self._pairing_shown = pairing is not None
+        self.add_panel.setVisible(self._add_open)
+        self.add_device_button.setText("Done" if self._add_open else "Add a computer")
         self.pair_device_button.setVisible(pairing is None)
         if pairing is None:
             self.pairing_box.hide()
@@ -1750,7 +1656,7 @@ class RemoteEngineSection(QObject):
         self.pairing_code_label.setText(f"{code[:3]} {code[3:]}")
         minutes, seconds = divmod(int(left), 60)
         self.pairing_expiry_label.setText(
-            f"Enter this code on the other computer. Expires in {minutes}:{seconds:02d}."
+            f"With this computer's address, above. Expires in {minutes}:{seconds:02d}."
         )
         self.pairing_box.show()
         if not self._countdown.isActive():
@@ -1768,52 +1674,68 @@ class RemoteEngineSection(QObject):
             item = self._devices_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()  # deleteLater waits; until then it would paint over the new rows
                 widget.deleteLater()
         if not devices:
-            empty = WrappedLabel("No computers are paired yet.")
-            empty.setObjectName("infoLabel")
+            empty = text_label("No computers are paired yet.", "remoteDeviceLabel")
+            empty.setContentsMargins(16, 8, 16, 12)
             self._devices_layout.addWidget(empty)
             return
         for device in devices:
-            row = QWidget()
-            row.setObjectName("remoteDeviceRow")
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(0, 0, 0, 0)
-            row_layout.setSpacing(8)
-            details = [device.get("name") or "Unnamed computer"]
-            if device.get("id") in connected:
-                details.append("connected now")
-            paired = _paired_on(device.get("paired_at", ""))
-            if paired:
-                as_name = f" as {device['paired_name']}" if device.get("paired_name") else ""
-                via = " over Tailscale" if device.get("via") == "tailscale" else ""
-                details.append(f"paired {paired}{as_name}{via}")
-            stored = _stored_phrase(self._device_records(device.get("id")))
-            if stored:
-                details.append(f"keeps {stored} here")
-            label = WrappedLabel(" · ".join(details))
-            label.setObjectName("remoteDeviceLabel")
-            rename = neutral_button(Button("Rename"))
-            rename.setObjectName("remoteRenameDeviceButton")
-            rename.setToolTip("Change the name this computer shows for it")
-            rename.clicked.connect(lambda _checked=False, d=device: self._rename_device(d))
-            remove = DangerButton("Remove")
-            # Not setObjectName: the theme styles it by "dangerButton".
-            remove.setProperty("buttonId", "remoteRemoveDeviceButton")
-            device_id = device.get("id")
-            remove.clicked.connect(lambda _checked=False, d=device_id: self._remove_device(d))
-            row_layout.addWidget(label, stretch=1)
-            row_layout.addWidget(rename)
-            row_layout.addWidget(remove)
-            self._devices_layout.addWidget(row)
+            self._devices_layout.addWidget(self._device_row(device, device.get("id") in connected))
+
+    def _device_row(self, device: dict, connected: bool) -> QWidget:
+        name = device.get("name") or "Unnamed computer"
+        row = QFrame()
+        row.setObjectName("remoteDeviceRow")
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(16, 7, 10, 7)
+        row_layout.setSpacing(12)
+        details = []
+        paired = _paired_on(device.get("paired_at", ""))
+        if paired:
+            as_name = f" as {device['paired_name']}" if device.get("paired_name") else ""
+            via = " over Tailscale" if device.get("via") == "tailscale" else ""
+            details.append(f"Paired {paired}{as_name}{via}")
+        stored = _stored_phrase(self._device_records(device.get("id")))
+        if stored:
+            details.append(f"keeps {stored} here")
+        words = QVBoxLayout()
+        words.setSpacing(1)
+        words.addWidget(text_label(name, "remoteRowTitle"))
+        label = text_label(" · ".join(details), "remoteDeviceLabel")
+        label.setVisible(bool(details))
+        words.addWidget(label)
+        state = QLabel("●  Connected" if connected else "Not connected")
+        state.setObjectName("remoteLinkState")
+        state.setProperty("state", "connected" if connected else "idle")
+        more = MoreButton(f"Options for {name}")
+        more.setProperty("buttonId", "remoteDeviceMenu")
+        more.entries.addAction("Rename").triggered.connect(
+            lambda _checked=False, d=device: self._rename_device(d))
+        more.entries.addSeparator()
+        more.entries.addAction("Remove").triggered.connect(
+            lambda _checked=False, d=device.get("id"): self._remove_device(d))
+        row_layout.addWidget(icon_label(design_icon("laptop-gray.svg"), 22))
+        row_layout.addLayout(words, stretch=1)
+        row_layout.addWidget(state)
+        row_layout.addWidget(more)
+        return row
 
     # ---- actions ----
 
     def _say(self, text: str) -> None:
-        # One line in each state's tile, so a message survives the switch
-        # between finding a computer and being paired with one.
+        # Pairing messages belong wherever the page is: beside the search until
+        # paired, beside the host after.
         self.client_message.setText(text)
+        self.client_message.setVisible(bool(text))
         self.find_message.setText(text)
+        self._find_message_row.setVisible(bool(text))
+
+    def _show_invite_entry(self) -> None:
+        self._invite_entry = True
+        self.refresh()
+        self.invite_link_edit.setFocus()
 
     def _show_manual(self) -> None:
         self._manual = True
@@ -1928,6 +1850,7 @@ class RemoteEngineSection(QObject):
         self._request["sas"] = sas
         name = self._request["name"]
         self.wait_code_label.setText(protocol.format_sas(sas))
+        self.wait_title.setText(f"Does {name} show the same number?")
         self.wait_label.setText(
             f"On {name}, click Allow if it shows this number. If it shows a different "
             "one, click Deny there: something else is answering for it."
@@ -1977,6 +1900,9 @@ class RemoteEngineSection(QObject):
         self._pairing_busy = False
         self._request = None
         self.wait_box.hide()
+        if error is None:
+            self._invite_entry = False
+            self._reset_host_answer()
         self.pair_button.setEnabled(True)
         self.invite_link_button.setEnabled(True)
         if error is not None:
@@ -1985,14 +1911,14 @@ class RemoteEngineSection(QObject):
             self.invite_link_edit.clear()
             self._say(
                 f"Paired with {pairing.host_name} through your Tailscale account. "
-                "Click \"Use for dictation\" to start using it."
+                "Choose what it does for this computer below."
             )
             self._fetch_capabilities(force=True)
         elif pairing.via == "approval":
             self._manual = False
             self.invite_link_edit.clear()
             self._say(
-                f"Paired with {pairing.host_name}. Click \"Use for dictation\" to start using it."
+                f"Paired with {pairing.host_name}. Choose what it does for this computer below."
             )
             self._fetch_capabilities(force=True)
         else:
@@ -2007,12 +1933,68 @@ class RemoteEngineSection(QObject):
             self._fetch_capabilities(force=True)
         self.refresh()
 
-    def _use_engine(self) -> None:
-        if self._select_engine is not None:
-            self._select_engine(REMOTE_ENGINE_DISPLAY)
-            pairing = self._service.client_pairing() if self._service else None
-            if pairing is not None:
-                self._say(f"Dictation now uses {pairing.host_name}'s engine.")
+    # ---- which computer does each job ----
+
+    def set_link(self, link) -> None:
+        """The dictation engine's live connection (a RemoteLink), or None."""
+        if link == self._link:
+            return
+        self._link = link
+        if self._built and self._service is not None:
+            self._refresh_link(self._service)
+
+    def _reset_host_answer(self) -> None:
+        """Forget what the last host said, for a different one."""
+        self._host_caps, self._host_ai_meta, self._host_engine = {}, {}, {}
+        self._caps_loaded_for = self._caps_error = ""
+        self._caps_at = 0.0
+
+    def _on_engine_changed(self) -> None:
+        if self._service is not None:
+            self._refresh_routes(self._service)
+
+    def _on_route_toggled(self, job: str, to_host: bool) -> None:
+        self._say("")
+        try:
+            if job == routes.DICTATION:
+                self._move_dictation(to_host)
+            elif job == routes.MEETINGS:
+                models = self._dialog.models
+                (models.use_remote_for_meetings if to_host
+                 else models.use_this_computer_for_meetings)()
+            else:
+                routes.move_ai_job(job, to_host, self._host_caps, settings_manager)
+        except Exception as exc:
+            logger.warning("Couldn't move %s", job, exc_info=True)
+            self._say(f"Couldn't change {_JOB_TITLES[job].lower()}: {exc}")
+        if self._service is not None:
+            self._refresh_routes(self._service)
+        refresh_rail = getattr(self._dialog, "_refresh_rail_values", None)
+        if callable(refresh_rail):
+            refresh_rail()
+
+    def _move_dictation(self, to_host: bool) -> None:
+        engine = (REMOTE_ENGINE_ID if to_host
+                  else routes.own_engine(settings_manager.load_all_settings()))
+        if self._select_engine is None:
+            settings_manager.save_model_selection(engine)
+            return
+        # The engine bar's own path, so the running engine changes with it.
+        display = next(label for label, value in config.MODEL_VALUE_MAP.items() if value == engine)
+        self._select_engine(display)
+        if routes.on_host(routes.DICTATION, settings_manager.load_all_settings()) != to_host:
+            self._say("Dictation couldn't switch just now. Finish the current recording or "
+                      "meeting, then try again.")
+
+    def _send_all(self) -> None:
+        for job in self._movable_jobs():
+            self.route_switches[job].setChecked(True)
+
+    def _movable_jobs(self) -> list:
+        """Jobs on the page that the host could take but doesn't yet."""
+        return [job for job, switch in self.route_switches.items()
+                if not switch.isChecked() and switch.isEnabled()
+                and not self.route_rows[job].isHidden()]
 
     def _manage_models(self) -> None:
         if self._service is None:
@@ -2104,8 +2086,20 @@ class RemoteEngineSection(QObject):
             self._service.set_keep_records(checked)
 
     def _on_manage_mcp_toggled(self, checked: bool) -> None:
-        if self._service is not None:
-            self._service.set_manage_mcp(checked)
+        if self._service is None:
+            return
+        if checked:
+            # The one permission that opens other people's records.
+            answer = QMessageBox.question(
+                self.manage_mcp_tile.window(), "Let paired computers manage MCP?",
+                MCP_ACCESS_WARNING,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                self.refresh()
+                return
+        self._service.set_manage_mcp(checked)
 
     # ---- host AI services, invite server & client capabilities ----
 
@@ -2183,15 +2177,20 @@ class RemoteEngineSection(QObject):
         self.invite_copy_button.setEnabled(has_active)
         self.invite_qr_button.setEnabled(has_active)
         self.invite_revoke_button.setEnabled(has_active)
+        self.invite_generate_button.setVisible(not has_active)
+        for button in (self.invite_copy_button, self.invite_qr_button, self.invite_revoke_button):
+            button.setVisible(has_active)
         if has_active and session is not None:
             mins = max(1, int((session.remaining_seconds(time.monotonic()) + 59) // 60))
             self.invite_url_label.setText(
                 f"{self._active_invite_url}\nExpires in ~{mins} min."
             )
         elif not running:
-            self.invite_url_label.setText("Turn on sharing above to generate a client invite link.")
+            self.invite_url_label.setText("Turn on sharing to make one.")
         else:
-            self.invite_url_label.setText("No active invite link. Click Generate invite link to share.")
+            self.invite_url_label.setText(
+                "It downloads OpenWhisper Client and pairs it. Works for 15 minutes on your "
+                "network or Tailscale.")
 
     def _generate_invite(self) -> None:
         if self._service is None:
@@ -2363,7 +2362,8 @@ class RemoteEngineSection(QObject):
         if pairing is None:
             return
         fp = pairing.fingerprint
-        if not force and self._caps_loaded_for == fp and self._host_caps:
+        if (not force and self._caps_loaded_for == fp
+                and time.monotonic() - self._caps_at < HOST_RECHECK_S):
             return
         self._caps_busy = True
         token = self._token
@@ -2380,7 +2380,7 @@ class RemoteEngineSection(QObject):
             loaded.emit(token, info)
 
         threading.Thread(target=work, name="remote-host-caps", daemon=True).start()
-        self._refresh_capabilities(service)
+        self._refresh_routes(service)
 
     def _on_capabilities_loaded(self, token: int, info) -> None:
         if token != self._token:
@@ -2389,148 +2389,116 @@ class RemoteEngineSection(QObject):
         if isinstance(info, dict) and "error" not in info:
             self._host_caps = dict(info.get("capabilities") or {})
             self._host_ai_meta = dict(info.get("ai") or {})
-            self._caps_loaded_for = str(info.get("fingerprint") or "")
+            self._host_engine = dict(info.get("engine") or {})
+            self._caps_error = ""
+        elif isinstance(info, dict):
+            self._caps_error = str(info["error"]) or "No answer"
+        self._caps_loaded_for = str(info.get("fingerprint") or "")
+        self._caps_at = time.monotonic()
         if self._service is not None:
-            self._refresh_capabilities(self._service)
+            self._refresh_routes(self._service)
 
-    def _refresh_capabilities(self, service) -> None:
+    def _refresh_link(self, service) -> None:
+        """The wire: dictation's own connection when it uses the host, else the last check."""
+        pairing = service.client_pairing()
+        if pairing is None:
+            return
+        card, link = self.client_tile, self._link
+        count = sum(switch.isChecked() for switch in self.route_switches.values())
+        card.jobs_label.setText(
+            f"{count} job{'s' if count != 1 else ''} sent over" if count else "Nothing sent over")
+        route = "Tailscale" if pairing.over_tailscale else "local network"
+        live = (link is not None and link.state != "unpaired"
+                and self.route_switches[routes.DICTATION].isChecked())
+        if live and link.state == "connected":
+            latency = "" if link.latency_ms is None else (
+                "<1 ms" if link.latency_ms < 1 else f"{link.latency_ms:.0f} ms")
+            card.set_link("connected", "Connected", " · ".join(filter(None, (latency, link.route))),
+                          busy=link.busy, replies=link.replies, beat=link.beat)
+        elif self._caps_busy or (live and link.state == "connecting"):
+            card.set_link("connecting", "Connecting…")
+        elif self._caps_error or (live and link.state == "offline"):
+            card.set_link("offline", "Can't reach it")
+            card.host_state.setToolTip(self._caps_error or link.detail)
+        elif self._host_engine or self._host_caps:
+            card.set_link("connected", "Connected", route)
+        else:
+            card.set_link("unpaired", "Not checked yet")
+
+    def _refresh_routes(self, service) -> None:
+        """Every job's switch and what does it now, read back from the settings."""
         if not self._built:
             return
         pairing = service.client_pairing()
         self.capabilities_tile.setVisible(pairing is not None)
         if pairing is None:
             return
-        self.refresh_caps_button.setEnabled(not self._caps_busy)
-        if self._caps_busy:
-            self.capabilities_status_label.setText(f"Checking services offered by {pairing.host_name}…")
-        elif self._host_caps:
-            self.capabilities_status_label.setText(
-                f"Services reported by {pairing.host_name}. Toggle any enabled capability to route it through the host."
-            )
-        else:
-            self.capabilities_status_label.setText(
-                f"Click Refresh host capabilities to check which AI services {pairing.host_name} offers."
-            )
-        settings_snap = settings_manager.load_all_settings()
-        active_checks = {
-            "text_cleanup": (
-                settings_snap.get(SettingsKey.TRANSCRIPT_CLEANUP_PROVIDER) == remote_invite.REMOTE_HOST_PROVIDER
-                and bool(settings_snap.get(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED))
-            ),
-            "fast_judgments": (
-                settings_snap.get(SettingsKey.TYPESAFE_PROVIDER) == remote_invite.REMOTE_HOST_PROVIDER
-                and bool(settings_snap.get(SettingsKey.TYPESAFE_ENABLED))
-            ),
-            "walkthrough_writeup": (
-                settings_snap.get(SettingsKey.WALKTHROUGH_WRITE_UP_AGENT) == remote_invite.REMOTE_HOST_PROVIDER
-                and bool(settings_snap.get(SettingsKey.WALKTHROUGH_WRITE_UP))
-            ),
-            "meeting_ai": (
-                settings_snap.get(SettingsKey.MEETING_AGENT_CORE) == remote_invite.REMOTE_HOST_PROVIDER
-                or settings_snap.get(SettingsKey.MEETING_SPEAKER_ID_BACKEND) == remote_invite.REMOTE_HOST_PROVIDER
-            ),
-        }
-        for cap_id, (row, state_lbl, sw) in self._client_cap_rows.items():
-            if cap_id == "speech":
-                offered = True
-            elif cap_id == "meeting_ai":
-                offered = bool(self._host_caps.get("meeting_ai") or self._host_caps.get("speaker_diarization"))
+        self.refresh_caps_action.setEnabled(not self._caps_busy)
+        settings = settings_manager.load_all_settings()
+        client_only = remote_invite.is_client_only_edition()
+        for job, row in self.route_rows.items():
+            switch = self.route_switches[job]
+            moved = routes.on_host(job, settings)
+            is_ai = job in routes.AI_JOBS
+            offered = not is_ai or routes.offered(job, self._host_caps)
+            switch.set_host_name(pairing.host_name)
+            blocked = switch.blockSignals(True)
+            switch.setChecked(moved)
+            switch.blockSignals(blocked)
+            # A job the host stopped offering stays listed until it's moved back.
+            row.setVisible(offered or moved)
+            # The Client edition can't transcribe a meeting itself.
+            switch.setEnabled((offered or moved)
+                              and not (client_only and job == routes.MEETINGS and moved))
+            if moved and is_ai and self._host_caps and not offered:
+                row.set_detail(f"{pairing.host_name} no longer offers this", "warning")
             else:
-                offered = bool(self._host_caps.get(cap_id))
-            ai_info = self._host_ai_meta.get(cap_id) if isinstance(self._host_ai_meta.get(cap_id), dict) else {}
-            provider_label = str(ai_info.get("label") or "")
-            if sw is not None:
-                active = bool(active_checks.get(cap_id))
-                can_toggle = offered or active
-                if offered and active:
-                    state_lbl.setText(f"Using host · {provider_label}" if provider_label else "Using host")
-                    tone = "active"
-                elif offered:
-                    state_lbl.setText(
-                        f"Available on host · {provider_label}" if provider_label else "Available on host"
-                    )
-                    tone = "available"
-                elif active:
-                    state_lbl.setText("Off on host · toggle off to stop routing")
-                    tone = "warning"
-                elif self._caps_busy:
-                    state_lbl.setText("Checking…")
-                    tone = "pending"
-                elif self._host_caps:
-                    state_lbl.setText("Off on host")
-                    tone = "off"
-                else:
-                    state_lbl.setText("Not checked yet")
-                    tone = "pending"
-                set_style_property(row.name_label, "state", tone)
-                set_style_property(state_lbl, "state", tone)
-                blk = sw.blockSignals(True)
-                sw.setChecked(active)
-                sw.setEnabled(can_toggle)
-                sw.blockSignals(blk)
-                row.set_clickable(can_toggle)
-            else:
-                subtitle = provider_label if (offered and provider_label) else row.hint
-                if offered:
-                    badge_text, tone = "Available", "available"
-                elif self._caps_busy:
-                    badge_text, tone = "Checking…", "pending"
-                elif self._host_caps:
-                    badge_text, tone = "Off on host", "off"
-                else:
-                    badge_text, tone = "Not checked", "pending"
-                state_lbl.setText(subtitle)
-                set_style_property(row.name_label, "state", tone)
-                set_style_property(state_lbl, "state", "muted")
-                if row.badge is not None:
-                    row.badge.setText(badge_text)
-                    set_style_property(row.badge, "tone", tone)
+                row.set_detail(self._job_detail(job, moved, settings, pairing.host_name))
+        self.send_all_button.setText(literal_ampersands(f"Send all to {pairing.host_name}"))
+        self.send_all_button.setVisible(bool(self._movable_jobs()))
+        self.capabilities_status_label.setText(self._offers_text(pairing.host_name))
+        self._refresh_link(service)
 
-    def _on_client_use_host_toggled(self, cap_id: str, checked: bool) -> None:
-        if cap_id == "text_cleanup":
-            if checked:
-                settings_manager.update_settings({
-                    SettingsKey.TRANSCRIPT_CLEANUP_ENABLED: True,
-                    SettingsKey.TRANSCRIPT_CLEANUP_PROVIDER: remote_invite.REMOTE_HOST_PROVIDER,
-                })
-            else:
-                settings_manager.save_setting(SettingsKey.TRANSCRIPT_CLEANUP_ENABLED, False)
-        elif cap_id == "fast_judgments":
-            if checked:
-                settings_manager.update_settings({
-                    SettingsKey.TYPESAFE_ENABLED: True,
-                    SettingsKey.TYPESAFE_PROVIDER: remote_invite.REMOTE_HOST_PROVIDER,
-                })
-            else:
-                settings_manager.save_setting(SettingsKey.TYPESAFE_ENABLED, False)
-        elif cap_id == "walkthrough_writeup":
-            if checked:
-                settings_manager.update_settings({
-                    SettingsKey.WALKTHROUGH_WRITE_UP: True,
-                    SettingsKey.WALKTHROUGH_WRITE_UP_AGENT: remote_invite.REMOTE_HOST_PROVIDER,
-                })
-            else:
-                settings_manager.save_setting(SettingsKey.WALKTHROUGH_WRITE_UP, False)
-        elif cap_id == "meeting_ai":
-            if checked:
-                updates = {}
-                if self._host_caps.get("meeting_ai"):
-                    updates[SettingsKey.MEETING_AGENT_CORE] = remote_invite.REMOTE_HOST_PROVIDER
-                if self._host_caps.get("speaker_diarization"):
-                    updates[SettingsKey.MEETING_SPEAKER_ID_BACKEND] = remote_invite.REMOTE_HOST_PROVIDER
-                if updates:
-                    settings_manager.update_settings(updates)
-            else:
-                snap = settings_manager.load_all_settings()
-                updates = {}
-                if snap.get(SettingsKey.MEETING_AGENT_CORE) == remote_invite.REMOTE_HOST_PROVIDER:
-                    updates[SettingsKey.MEETING_AGENT_CORE] = "pi"
-                if snap.get(SettingsKey.MEETING_SPEAKER_ID_BACKEND) == remote_invite.REMOTE_HOST_PROVIDER:
-                    updates[SettingsKey.MEETING_SPEAKER_ID_BACKEND] = "off"
-                if updates:
-                    settings_manager.update_settings(updates)
-        if self._service is not None:
-            self._refresh_capabilities(self._service)
+    def _job_detail(self, job: str, moved: bool, settings: dict, host: str) -> str:
+        """The engine or provider doing ``job`` now."""
+        if job == routes.DICTATION:
+            if not moved:
+                return _own_engine_label(settings)
+            return self._host_engine_label(host)
+        if job == routes.MEETINGS:
+            speech = resolve_meeting_speech(settings)
+            engine = self._host_engine_label(host) if moved else meeting_model_label(speech.model)
+            return engine if speech.separate else f"{engine} · same as dictation"
+        if not moved:
+            return ("Uses this computer's own AI provider" if routes.runs_here(job, settings)
+                    else "Off on this computer")
+        meta = self._host_ai_meta.get(job)
+        label = str(meta.get("label") or "") if isinstance(meta, dict) else ""
+        return f"{label}, no API key needed here" if label else "No API key needed here"
+
+    def _host_engine_label(self, host: str) -> str:
+        link = self._link
+        if link is not None and link.state == "connected" and link.engine_label:
+            return _engine_phrase({"label": link.engine_label, "device": link.device,
+                                   "compute_type": link.compute_type})
+        return _engine_phrase(self._host_engine) or f"The engine selected on {host}"
+
+    def _offers_text(self, host: str) -> str:
+        """What the host doesn't do, so a missing row is explained."""
+        if not self._host_caps:
+            if self._caps_busy:
+                return f"Checking what else {host} offers…"
+            if self._caps_error:
+                return f"{host} didn't answer, so this may not be everything it offers."
+            return f"Choose Check connection and services in the ⋯ menu to see what else {host} offers."
+        missing = [_JOB_TITLES[job] for job in routes.AI_JOBS
+                   if not routes.offered(job, self._host_caps)]
+        if not self._host_caps.get("agent_ask"):
+            missing.append("Agent Ask")
+        if not missing:
+            return f"{host} offers everything it can do for another computer."
+        them = "it" if len(missing) == 1 else "them"
+        return f"{host} isn't offering {_either(missing)}. Turn {them} on there to use {them} here."
 
     # ---- where records are kept ----
 
@@ -2632,14 +2600,22 @@ class RemoteEngineSection(QObject):
             service, port = self._service, self.port_spin.value()
             self._apply_sharing(lambda: service.set_host_port(port))
 
+    def _toggle_add_panel(self) -> None:
+        """Open the panel with a code ready, or close it and end the code."""
+        if self._service is None:
+            return
+        self._add_open = not self._add_open
+        if self._add_open:
+            if self._service.host_state()["pairing"] is None:
+                self._service.open_pairing()
+        elif not self._active_invite_url:
+            # A live invite link carries the same code, so it keeps it open.
+            self._service.cancel_pairing()
+        self.refresh()
+
     def _open_pairing(self) -> None:
         if self._service is not None:
             self._service.open_pairing()
-            self.refresh()
-
-    def _cancel_pairing(self) -> None:
-        if self._service is not None:
-            self._service.cancel_pairing()
             self.refresh()
 
     def _open_host_mode(self) -> None:
@@ -2769,7 +2745,7 @@ class RemoteEngineSection(QObject):
         owner_id, device_id = source.currentData(), target.currentData()
         self._recovery_busy = True
         self.recovery_message.setText("Recovering stored records…")
-        self.recovery_message.show()
+        self._recovery_row.show()
         self.refresh()
         token, done = self._token, _section_relay().recovery_job_done
 
@@ -2792,7 +2768,7 @@ class RemoteEngineSection(QObject):
             return
         self._recovery_busy = False
         self.recovery_message.setText(message)
-        self.recovery_message.show()
+        self._recovery_row.show()
         self.refresh()
 
     def _on_service_event(self, token: int, kind: str) -> None:

@@ -161,9 +161,10 @@ def _section(records, service):
 
 def test_the_storage_choice_shows_only_while_paired():
     records = FakeRecords(paired=False)
-    dialog, section = _section(records, _Service(paired=False))
+    service = _Service(paired=False)
+    dialog, section = _section(records, service)
     assert not section.storage_tile.isVisibleTo(dialog)
-    records.fields["paired"] = True
+    records.fields["paired"] = service.paired = True
     section.refresh()
     assert section.storage_tile.isVisibleTo(dialog)
     assert section.location_buttons["local"].isChecked()
@@ -293,7 +294,7 @@ def test_host_record_recovery_requires_explicit_assignment(mode, accepted, monke
     try:
         dialog.resize(520, 740)
         QApplication.processEvents()
-        assert section.recover_records_button.isEnabled()
+        assert section.recover_records_action.isEnabled()
         choices = []
 
         def review(modal):
@@ -305,7 +306,7 @@ def test_host_record_recovery_requires_explicit_assignment(mode, accepted, monke
             return QDialog.DialogCode.Accepted if accepted else QDialog.DialogCode.Rejected
 
         monkeypatch.setattr(QDialog, "exec", review)
-        section.recover_records_button.click()
+        section.recover_records_action.trigger()
         assert choices == [("old-laptop", "new-laptop")]
         assert _pump(lambda: not section._recovery_busy)
         assert service.recovered == ([("old-laptop", "new-laptop")] if accepted else [])

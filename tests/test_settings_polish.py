@@ -322,20 +322,26 @@ def test_remote_engine_keeps_the_tab_a_person_chose(remote_page):
 def test_remote_engine_tiles_keep_the_theme_card_style(remote_page):
     """Renaming a tile once stripped its card styling; identifiers go in a property."""
     section, _ = remote_page
-    for tile in (section.client_tile, section.share_tile, section.management_tile,
-                 section.keep_records_tile, section.manage_mcp_tile, section.devices_tile):
+    for tile in (section.client_tile, section.share_tile, section.capabilities_tile,
+                 section.devices_tile, section.permissions_tile, section.connection_tile):
         assert tile.objectName() == "settingsTile"
     assert section.manage_mcp_tile.property("tileId") == "remoteManageMcpTile"
 
 
-def test_paired_computer_remove_buttons_keep_the_danger_style(remote_page):
-    """Renaming Remove once turned it into a grey block; its identifier goes in a property."""
+def test_removing_a_paired_computer_waits_in_its_menu(remote_page, monkeypatch):
+    """Remove isn't a button of its own on every row, and says which computer it is for."""
+    from ui_qt.widgets.remote_routing import MoreButton
+
     section, _ = remote_page
+    removed = []
+    monkeypatch.setattr(section, "_remove_device", removed.append)
     section._rebuild_devices([{"id": "dev-a", "name": "Laptop"}, {"id": "dev-b", "name": "Desk"}], set())
-    removes = [button for button in section.devices_tile.findChildren(QAbstractButton)
-               if button.property("buttonId") == "remoteRemoveDeviceButton"]
-    assert len(removes) == 2
-    assert all(button.objectName() == "dangerButton" for button in removes)
+    menus = [button for button in section.devices_list.findChildren(MoreButton) if not button.isHidden()]
+    menus = [menu for menu in menus if not menu.parentWidget().isHidden()]
+    assert [menu.accessibleName() for menu in menus] == ["Options for Laptop", "Options for Desk"]
+    assert [a.text() for a in menus[1].entries.actions() if a.text()] == ["Rename", "Remove"]
+    menus[1].entries.actions()[-1].trigger()
+    assert removed == ["dev-b"]
 
 
 def test_meeting_voice_remote_controls_and_context_folder_buttons_use_settings_chrome():
@@ -398,8 +404,7 @@ def test_mcp_retry_button_matches_mcp_secondary_button_style():
         view.deleteLater()
 
 
-def test_remote_capabilities_rows_use_framed_list_badges_and_transparent_labels(monkeypatch):
-    from PyQt6.QtCore import QPoint
+def test_remote_jobs_say_what_does_them_and_leave_out_what_the_host_does_not(monkeypatch):
     from services.remote_asr.settings import ClientPairing
     from services.remote_records.sync import SyncStatus
     from ui_qt.dialogs.settings_remote import RemoteEngineSection
@@ -408,11 +413,11 @@ def test_remote_capabilities_rows_use_framed_list_badges_and_transparent_labels(
 
     theme = THEME.read_text(encoding="utf-8")
     for selector in (
-        "QFrame#remoteCapabilitiesList",
-        "QFrame#remoteCapRow",
-        "QLabel#remoteCapName",
-        "QLabel#remoteCapState",
-        "QLabel#remoteCapBadge",
+        "QFrame#remoteRouteRow",
+        "QFrame#remoteSwitchRow",
+        "QLabel#remoteRowTitle",
+        "QLabel#remoteRowDetail",
+        "QPushButton#remoteMoreButton",
         "QLabel#remoteCapabilitiesStatus",
         "QWidget#remoteInviteLinkRow",
         "QLabel#remoteInviteUrlLabel",
@@ -426,6 +431,7 @@ def test_remote_capabilities_rows_use_framed_list_badges_and_transparent_labels(
     monkeypatch.setattr(settings_manager, "load_all_settings", lambda: dict(store))
     monkeypatch.setattr(settings_manager, "save_setting", lambda k, v: store.__setitem__(k, v))
     monkeypatch.setattr(settings_manager, "update_settings", lambda d: store.update(d))
+    monkeypatch.setattr(settings_manager, "mutate_settings", lambda change: change(store))
 
     class _Rail:
         def set_value(self, *_a, **_k):
@@ -497,7 +503,6 @@ def test_remote_capabilities_rows_use_framed_list_badges_and_transparent_labels(
         page.show()
         QApplication.processEvents()
 
-        assert section.capabilities_list.objectName() == "remoteCapabilitiesList"
         section._on_capabilities_loaded(
             section._token,
             {
@@ -514,31 +519,26 @@ def test_remote_capabilities_rows_use_framed_list_badges_and_transparent_labels(
             },
         )
 
-        speech_row, _, speech_sw = section._client_cap_rows["speech"]
-        assert speech_sw is None and speech_row.badge.text() == "Available"
-        assert speech_row.badge.property("tone") == "available"
+        cleanup, switch = section.route_rows["text_cleanup"], section.route_switches["text_cleanup"]
+        assert not cleanup.isHidden() and not switch.isChecked()
+        assert cleanup.detail_label.text() == "Off on this computer"
+        QTest.mouseClick(switch.host_button, Qt.MouseButton.LeftButton)
+        assert switch.isChecked()
+        assert cleanup.detail_label.text() == "OpenAI gpt-4o-mini, no API key needed here"
 
-        agent_row, _, agent_sw = section._client_cap_rows["agent_ask"]
-        assert agent_sw is None and agent_row.badge.text() == "Off on host"
-        assert agent_row.badge.property("tone") == "off"
+        assert section.route_rows["fast_judgments"].isHidden()
+        assert not section.route_switches["fast_judgments"].isEnabled()
+        assert section.capabilities_status_label.text() == (
+            "jed isn't offering Fast judgments, Walkthrough write-ups, Meeting AI and speaker ID or Agent Ask. Turn them on there to use them here.")
 
-        cleanup_row, cleanup_state, cleanup_sw = section._client_cap_rows["text_cleanup"]
-        assert cleanup_row.objectName() == "remoteCapRow"
-        assert cleanup_row.property("clickable") is True
-        assert cleanup_state.text() == "Available on host · OpenAI gpt-4o-mini"
-        assert cleanup_state.property("state") == "available"
-
-        QTest.mouseClick(cleanup_row, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
-        assert cleanup_sw.isChecked()
-        assert cleanup_state.text() == "Using host · OpenAI gpt-4o-mini"
-        assert cleanup_state.property("state") == "active"
-
-        fj_row, fj_state, fj_sw = section._client_cap_rows["fast_judgments"]
-        assert fj_row.property("clickable") is False
-        assert fj_state.text() == "Off on host"
-        assert fj_state.property("state") == "off"
-        QTest.mouseClick(fj_row, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
-        assert not fj_sw.isChecked()
+        # It stops offering a job this computer still sends: listed, so it can come back.
+        section._on_capabilities_loaded(
+            section._token, {"fingerprint": pairing.fingerprint, "capabilities": {"records": True}})
+        assert not cleanup.isHidden() and switch.isEnabled()
+        assert cleanup.detail_label.text() == "jed no longer offers this"
+        assert cleanup.detail_label.property("tone") == "warning"
+        QTest.mouseClick(switch.here_button, Qt.MouseButton.LeftButton)
+        assert not switch.isChecked() and cleanup.isHidden()
     finally:
         page.close()
         page.deleteLater()

@@ -280,7 +280,7 @@ def test_a_host_that_cant_be_managed_shows_why_instead_of_controls(tmp_path, err
         assert view.gate.isVisible() and shown in view.gate.title.text()
         assert view.host_page is None or not view.host_page.isVisible()
         if "allowed" in shown:
-            assert "Allow paired computers to manage MCP" in view.gate.body.text()
+            assert "Manage MCP" in view.gate.body.text()
         # The owner fixes it; "Check again" finds out without reopening Settings.
         service.error = None
         view.gate.button.click()

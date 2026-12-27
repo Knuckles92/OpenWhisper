@@ -198,7 +198,8 @@ def test_the_name_dialog_starts_from_the_current_name(monkeypatch):
 def test_settings_renames_a_paired_computer(tmp_path, monkeypatch):
     from tests.test_remote_records_ui import FakeRecords, _section
     from ui_qt.dialogs import settings_remote
-    from ui_qt.widgets import Button, WrappedLabel
+    from ui_qt.widgets import WrappedLabel
+    from ui_qt.widgets.remote_routing import MoreButton
 
     service = _service(tmp_path)
     service.history.registry.add("DESKTOP-LAPTOP")
@@ -211,12 +212,14 @@ def test_settings_renames_a_paired_computer(tmp_path, monkeypatch):
     monkeypatch.setattr(settings_remote, "_ask_name", answer)
     dialog, section = _section(FakeRecords(), service)
     try:
-        [rename] = _device_rows(section, Button, "remoteRenameDeviceButton")
-        rename.click()
+        [more] = _device_rows(section, MoreButton, "remoteMoreButton")
+        next(action for action in more.entries.actions() if action.text() == "Rename").trigger()
         assert asked == [("Rename paired computer", "DESKTOP-LAPTOP", "DESKTOP-LAPTOP")]
         assert service.history.registry.list()[0]["name"] == "Kitchen laptop"
         [label] = _device_rows(section, WrappedLabel, "remoteDeviceLabel")
-        assert label.text().startswith("Kitchen laptop · paired ")
+        assert label.text().startswith("Paired ")
+        [name] = _device_rows(section, WrappedLabel, "remoteRowTitle")
+        assert name.text() == "Kitchen laptop"
         assert " as DESKTOP-LAPTOP" in label.text()
     finally:
         service.shutdown()
@@ -234,8 +237,8 @@ def test_settings_renames_the_paired_host(tmp_path, monkeypatch):
                         lambda _parent, title, _text, current, own: asked.append((current, own)) or "Studio PC")
     dialog, section = _section(FakeRecords(), service)
     try:
-        assert section.rename_host_button.isVisibleTo(dialog)
-        section.rename_host_button.click()
+        assert section.host_menu_button.isVisibleTo(dialog)
+        section.rename_host_action.trigger()
         QApplication.processEvents()
         assert asked == [("DESKTOP-4K2J9", "DESKTOP-4K2J9")]
         assert service.client_pairing().host_name == "Studio PC"
