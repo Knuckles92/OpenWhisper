@@ -14,7 +14,7 @@ param(
     [double]$MinPauseSeconds = 1.0,
     # Apps that get paragraphs, separated by commas; "*" means every app.
     # A line break pasted into a terminal can run a command.
-    [string]$Apps = "notepad.exe,notepad++.exe,winword.exe,obsidian.exe,code.exe"
+    [string]$Apps = "notepad.exe,notepad++.exe,winword.exe,obsidian.exe"
 )
 $ErrorActionPreference = "Stop"
 
