@@ -273,6 +273,12 @@ def _load_whisper(request: dict):
     return WhisperModel(path, **request["options"])
 
 
+def _scores(segment) -> dict:
+    """What the app needs to tell invented text from speech."""
+    names = ("temperature", "avg_logprob", "no_speech_prob", "compression_ratio")
+    return {name: getattr(segment, name, None) for name in names}
+
+
 def _transcribe_whisper(model, request: dict) -> dict:
     if model is None:
         raise RuntimeError("Whisper model is not loaded")
@@ -285,7 +291,8 @@ def _transcribe_whisper(model, request: dict) -> dict:
         # running: a parent crash must not leave it on disk.
         os.unlink(audio_path)
     segments, info = model.transcribe(audio, **request["options"])
-    return {"segments": [{"text": s.text, "start": s.start, "end": s.end}
+    return {"segments": [{"text": s.text, "start": s.start, "end": s.end,
+                                   **_scores(s)}
                          for s in segments],
             "info": {"language": info.language,
                      "language_probability": info.language_probability}}

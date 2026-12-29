@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Fixed
+
+- **Local Whisper no longer adds words after you stop.** Stock phrases, repeated words and guesses it invented on the quiet end of a recording are dropped. Text that could have been spoken is kept, so an occasional invention can still get through.
+
 ### Changed
 
 - **Choose which computer does each job in one place.** **Settings → Dictation → Remote engine** now lists dictation, meetings, AI cleanup, meeting AI and records, each with a switch between this computer and the paired host, and shows the engine or provider doing it now. **Send all** moves everything the host offers. This replaces **Use for dictation**, **Use for meetings** and the separate capability switches.

@@ -5,6 +5,7 @@ import threading
 from typing import Any, Optional, Tuple
 from .base import TimedSegment, TimedTranscript, TranscriptionBackend
 from config import config
+from meeting.asr.hallucination import strip_invented_tail
 
 logger = logging.getLogger(__name__)
 
@@ -521,10 +522,18 @@ class LocalWhisperBackend(TranscriptionBackend):
             # faster-whisper performs transcription while this generator is consumed.
             text_parts = []
             timed_parts: list[TimedSegment] = []
+            decoded = []
             for segment in segments:
                 if self.should_cancel:
                     logger.info("Transcription canceled by user")
                     raise Exception("Transcription canceled")
+                decoded.append(segment)
+            spoken = strip_invented_tail(decoded)
+            if len(spoken) < len(decoded):
+                # A count only: the log never holds transcript text.
+                logger.info("Dropped %d invented segment(s) after the last words",
+                            len(decoded) - len(spoken))
+            for segment in spoken:
                 text_parts.append(segment.text)
                 timed = _timed_segment(segment)
                 if timed is not None:
