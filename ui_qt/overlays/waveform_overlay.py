@@ -52,6 +52,9 @@ _WORK_RATES = {"processing": 1.0, "transcribing": 1.7}
 _WORK_EASE_S = 0.3
 #: How quickly the decode-position bar closes on a new report.
 _POSITION_EASE_S = 0.15
+#: What the last decoded second counts as. Whisper can work on well after it,
+#: and a bar resting at 99% reads as stuck.
+_DECODE_SHARE = 0.96
 #: The stage label's crossfade, and the fade out when the text lands.
 _LABEL_CROSSFADE_S = 0.28
 _FADE_OUT_S = 0.25
@@ -556,7 +559,8 @@ class WaveformOverlay(QWidget):
         """
         if self.current_state not in self._WORK_STATES:
             return
-        self._position = max(0.0, min(1.0, float(fraction)))
+        share = _DECODE_SHARE if self.current_state == self.STATE_TRANSCRIBING else 1.0
+        self._position = max(0.0, min(1.0, float(fraction))) * share
         self.update()
 
     def _reset_position(self) -> None:

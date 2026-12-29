@@ -9,7 +9,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Added
 
-- **See local Whisper move through a recording.** While it transcribes, a thin bar on the recording overlay, and the bar on an uploaded file's card, fill as each segment is decoded, with the percentage beside "Transcribing". "Processing" shows the same while it removes speaker echo, which is what takes longer for a longer recording. It is approximate and moves in steps; a recording under about 30 seconds often finishes in one step. Other engines keep the untimed animation.
+- **See local Whisper move through a recording.** While it transcribes, a thin bar on the recording overlay, and the bar on an uploaded file's card, fill as each segment is decoded, with the percentage beside "Transcribing"; it stops at 96% until the text is ready, since Whisper can work on past the last words. It is approximate and moves in steps; a recording under about 30 seconds often finishes in one step. Other engines keep the untimed animation. "Processing" shows the same while it removes speaker echo, which is what takes longer for a longer recording.
 
 ### Changed
 
