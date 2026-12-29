@@ -957,6 +957,24 @@ class FilterEditor(_ProgramFields, _Editor):
         self.stage_bar.setAccessibleName("When the filter runs")
         layout.addWidget(_field_label("When it runs", self.stage_bar))
         layout.addWidget(self.stage_bar)
+        self.words_row = QWidget()
+        self.words_row.setObjectName("hooksInlineField")
+        words = QHBoxLayout(self.words_row)
+        words.setContentsMargins(0, 0, 0, 0)
+        words.setSpacing(10)
+        self.words_switch = SettingsSwitch()
+        self.words_switch.setAccessibleName("Send word timings")
+        words.addWidget(_field_label("Send word timings", self.words_switch))
+        words.addWidget(self.words_switch)
+        words.addStretch(1)
+        layout.addWidget(self.words_row)
+        self.words_hint = _hint(
+            "Local Whisper only. Adds when each word was said, to find pauses. "
+            "Transcribing can take a little longer."
+        )
+        layout.addWidget(self.words_hint)
+        self.stage_bar.currentIndexChanged.connect(self._stage_changed)
+        self._stage_changed()
         layout.addSpacing(4)
         self.timeout = NoWheelSpinBox()
         self.timeout.setRange(models.FILTER_TIMEOUT_MIN_MS, models.FILTER_TIMEOUT_MAX_MS)
@@ -978,6 +996,11 @@ class FilterEditor(_ProgramFields, _Editor):
 
     def _kind(self) -> str:
         return self.KINDS[max(0, self.kind_bar.currentIndex())]
+
+    def _stage_changed(self, _index=None) -> None:
+        before = self.STAGES[max(0, self.stage_bar.currentIndex())] == models.BEFORE_CLEANUP
+        self.words_row.setVisible(before)
+        self.words_hint.setVisible(before)
 
     def _kind_changed(self, _index) -> None:
         http = self._kind() == models.FILTER_HTTP
@@ -1004,7 +1027,8 @@ class FilterEditor(_ProgramFields, _Editor):
     def _edits(self) -> tuple:
         return (self.kind_bar.currentIndexChanged, self.url_edit.textChanged,
                 self.program_edit.textChanged, self.args_edit.textChanged,
-                self.stage_bar.currentIndexChanged, self.timeout.valueChanged)
+                self.stage_bar.currentIndexChanged, self.timeout.valueChanged,
+                self.words_switch.toggled)
 
     def _show_fields(self, text_filter) -> None:
         self.kind_bar.setCurrentIndex(self.KINDS.index(text_filter.kind))
@@ -1013,6 +1037,8 @@ class FilterEditor(_ProgramFields, _Editor):
         self.program_edit.setText(text_filter.program)
         self.args_edit.setPlainText("\n".join(text_filter.args))
         self.stage_bar.setCurrentIndex(self.STAGES.index(text_filter.stage))
+        self._stage_changed()
+        self.words_switch.setChecked(text_filter.word_timestamps)
         self.timeout.setValue(int(text_filter.timeout_ms))
 
     def draft(self) -> models.TextFilter:
@@ -1027,6 +1053,8 @@ class FilterEditor(_ProgramFields, _Editor):
             () if http else self._args(),
             int(self.timeout.value()),
             self.source.enabled,
+            self.words_switch.isChecked()
+            and self.STAGES[max(0, self.stage_bar.currentIndex())] == models.BEFORE_CLEANUP,
         )
 
 

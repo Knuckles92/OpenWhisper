@@ -2205,7 +2205,14 @@ class TranscriptionRuntime:
                 return self._meeting_asr.transcribe_dictation(
                     audio_path, recognition, self._cancel_requested,
                 )
-            return recognition_context.transcribe(self._incremental, backend, audio_path, recognition)
+            options = {}
+            if getattr(backend, "supports_word_timestamps", False) is True:
+                from services.automation import filters
+
+                if filters.wants_word_timestamps(job, settings_manager.load_all_settings()):
+                    options["word_timestamps"] = True
+            return recognition_context.transcribe(
+                self._incremental, backend, audio_path, recognition, **options)
 
         has_saved_audio = self._state.audio_path or self._retry_entry_id
         if not has_saved_audio or (job is not None and job.mode != JobMode.DICTATION):

@@ -16,6 +16,7 @@ from services.automation import signing, webhooks
 from services.speech.dictation_pipeline import DictationJob, JobMode
 from services.runtime.transcription import FILTER_CANCELED_MESSAGE
 from services.settings import SettingsKey
+from services.speech.incremental_dictation import IncrementalDictation
 from tests import test_automation_foundation_pipeline as foundation
 from tests.test_automation_hooks_webhooks import Answer, Receiver
 
@@ -165,3 +166,26 @@ def test_pause_formatting_works_without_ai_cleanup(h, receiver):
     dictate(h)
     assert h.ui.stages == ["First thought.\n\nSecond thought."]
     assert not h.runtime._transcript_cleanup.calls
+
+
+@pytest.mark.parametrize("asks", [False, True])
+def test_a_filter_that_asks_for_words_gets_them_from_the_decode(h, receiver, asks):
+    from transcriber.base import TimedSegment, TimedTranscript
+
+    decodes = []
+
+    def transcribe(path, word_timestamps=False):
+        decodes.append(word_timestamps)
+        words = (TimedSegment("One.", 0.0, 1.0), TimedSegment("Two.", 5.0, 6.0))
+        return TimedTranscript("One. Two.", (TimedSegment("One. Two.", 0.0, 6.0),),
+                               words if word_timestamps else ())
+
+    h.settings.values[SettingsKey.TRANSCRIPT_CLEANUP_ENABLED] = False
+    h.controller.current_backend.supports_word_timestamps = True
+    h.controller.current_backend.transcribe = transcribe
+    h.runtime._incremental = IncrementalDictation()  # the harness stubs it
+    receiver.answer("/before", Answer(body=b"{}"))
+    add_filters(h, receiver, ("before_cleanup", "/before", {"word_timestamps": asks}))
+    dictate(h)
+    assert decodes == [asks]
+    assert ("words" in receiver.requests[0].json()) is asks

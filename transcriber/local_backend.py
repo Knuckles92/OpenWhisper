@@ -14,8 +14,9 @@ logger = logging.getLogger(__name__)
 WhisperModel = None
 
 
-def _timed_segment(segment) -> Optional[TimedSegment]:
-    text = " ".join(segment.text.split())
+def _timed_segment(segment, attribute: str = "text") -> Optional[TimedSegment]:
+    """A segment's (or, with ``attribute="word"``, a word's) validated timing."""
+    text = " ".join(getattr(segment, attribute).split())
     start, end = getattr(segment, "start", None), getattr(segment, "end", None)
     if not text or start is None or end is None:
         return None
@@ -95,6 +96,8 @@ def whisper_hints(recognition) -> dict:
 
 class LocalWhisperBackend(TranscriptionBackend):
     """Local Whisper model transcription backend using faster-whisper."""
+
+    supports_word_timestamps = True
 
     supports_recognition = True
 
@@ -476,11 +479,14 @@ class LocalWhisperBackend(TranscriptionBackend):
                 f"Model '{self.model_name}' failed to load after download"
             )
 
-    def transcribe(self, audio_path: str, recognition=None) -> str:
+    def transcribe(self, audio_path: str, recognition=None, *,
+                   word_timestamps: bool = False) -> str:
         """Transcribe an audio file with the loaded faster-whisper model.
 
         ``recognition``'s phrases become ``hotwords``, which faster-whisper
         puts in every window's prompt, and its language replaces detection.
+        ``word_timestamps`` adds word timings to the same decode, for text
+        filters that ask for them.
         """
         if not self.is_available():
             raise Exception("Faster-whisper model is not available.")
@@ -506,12 +512,15 @@ class LocalWhisperBackend(TranscriptionBackend):
             else:
                 transcribe = model.transcribe
                 cancel_options = {}
+            # Passed only when asked, so other decodes stay exactly as before.
+            word_options = {"word_timestamps": True} if word_timestamps else {}
             segments, info = transcribe(
                 audio_path,
                 beam_size=config.FASTER_WHISPER_BEAM_SIZE,
                 vad_filter=config.FASTER_WHISPER_VAD_ENABLED,
                 vad_parameters=vad_params,
                 **whisper_hints(recognition),
+                **word_options,
                 **cancel_options,
             )
 
@@ -521,6 +530,8 @@ class LocalWhisperBackend(TranscriptionBackend):
             # faster-whisper performs transcription while this generator is consumed.
             text_parts = []
             timed_parts: list[TimedSegment] = []
+            timed_words: list[TimedSegment] = []
+            words_complete = word_timestamps
             for segment in segments:
                 if self.should_cancel:
                     logger.info("Transcription canceled by user")
@@ -529,6 +540,13 @@ class LocalWhisperBackend(TranscriptionBackend):
                 timed = _timed_segment(segment)
                 if timed is not None:
                     timed_parts.append(timed)
+                if words_complete:
+                    for word in getattr(segment, "words", None) or ():
+                        timed_word = _timed_segment(word, "word")
+                        if timed_word is None:
+                            words_complete = False
+                            break
+                        timed_words.append(timed_word)
 
             transcript = " ".join(text_parts).strip()
 
@@ -537,8 +555,17 @@ class LocalWhisperBackend(TranscriptionBackend):
 
             logger.info(f"Transcription complete. Length: {len(transcript)} characters")
 
-            if timed_parts and " ".join(part.text for part in timed_parts) == transcript:
-                return TimedTranscript(transcript, tuple(timed_parts))
+            if " ".join(part.text for part in timed_parts) != transcript:
+                timed_parts = []
+            # All words or none: a missing one would look like a pause. Spaces
+            # are ignored, as some languages write words without them.
+            if not words_complete or (
+                "".join("".join(w.text.split()) for w in timed_words)
+                != "".join(transcript.split())
+            ):
+                timed_words = []
+            if transcript and (timed_parts or timed_words):
+                return TimedTranscript(transcript, tuple(timed_parts), tuple(timed_words))
             return transcript
 
         except Exception as e:

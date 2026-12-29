@@ -13,10 +13,14 @@ class TimedTranscript(str):
     """A transcript retaining optional timings without changing the string API."""
 
     segments: tuple[TimedSegment, ...]
+    #: Single words, filled only when word timestamps were asked for.
+    words: tuple[TimedSegment, ...]
 
-    def __new__(cls, text: str, segments: tuple[TimedSegment, ...]):
+    def __new__(cls, text: str, segments: tuple[TimedSegment, ...],
+                words: tuple[TimedSegment, ...] = ()):
         result = super().__new__(cls, text)
         result.segments = segments
+        result.words = words
         return result
 
 
@@ -34,6 +38,10 @@ class TranscriptionBackend(ABC):
     #: language and vocabulary. Callers pass it only when this is True and
     #: the context is not empty.
     supports_recognition: bool = False
+
+    #: Whether ``transcribe`` also takes ``word_timestamps=True``. Callers
+    #: pass it only when this is True and a text filter asks for word timings.
+    supports_word_timestamps: bool = False
 
     #: Whether ``prepare_for_transcription`` has work to do. The runtime then
     #: calls it on a thread of its own each time a recording starts.

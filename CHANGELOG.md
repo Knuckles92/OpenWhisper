@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Added
+
+- **Text filters can ask for word timings.** Turn on **Send word timings** on a **Before AI cleanup** filter and local Whisper adds a `words` list with each word's start and end, so a filter can find pauses inside one long segment. It is off by default, applies to full local Whisper decodes only, and can add to transcription time. `examples/hooks/pause-paragraphs.ps1` starts a new paragraph after a pause of 700 ms or more.
+
 ### Changed
 
 - **Choose which computer does each job in one place.** **Settings → Dictation → Remote engine** now lists dictation, meetings, AI cleanup, meeting AI and records, each with a switch between this computer and the paired host, and shows the engine or provider doing it now. **Send all** moves everything the host offers. This replaces **Use for dictation**, **Use for meetings** and the separate capability switches.

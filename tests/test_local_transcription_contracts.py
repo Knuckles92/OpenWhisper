@@ -190,3 +190,96 @@ def test_invalid_timestamps_keep_the_original_words(backend, start, end):
     result = backend.transcribe("synthetic.wav")
     assert type(result) is str
     assert result == "hello world"
+
+
+def _spoken(words):
+    """One faster-whisper segment holding ``words`` as (word, start, end)."""
+    return SimpleNamespace(
+        text="".join(w for w, _, _ in words), start=words[0][1], end=words[-1][2],
+        words=[SimpleNamespace(word=w, start=s, end=e) for w, s, e in words])
+
+
+def _decodes(backend, *segments):
+    backend.model.transcribe.return_value = (
+        iter(segments), SimpleNamespace(language="en", language_probability=1.0))
+
+
+def test_word_timestamps_keep_a_pause_inside_one_segment(backend):
+    from transcriber.base import TimedSegment
+
+    _decodes(backend, _spoken([(" Hello", 0.1, 0.5), (" there.", 3.0, 3.4)]))
+    result = backend.transcribe("synthetic.wav", word_timestamps=True)
+    assert backend.model.transcribe.call_args.kwargs["word_timestamps"] is True
+    assert result == "Hello there."
+    assert result.words == (TimedSegment("Hello", 0.1, 0.5), TimedSegment("there.", 3.0, 3.4))
+    assert len(result.segments) == 1
+
+
+def test_word_timestamps_are_not_requested_by_default(backend):
+    _decodes(backend, _spoken([(" Hello", 0.1, 0.5)]))
+    result = backend.transcribe("synthetic.wav")
+    assert "word_timestamps" not in backend.model.transcribe.call_args.kwargs
+    assert result.words == ()
+
+
+def test_words_without_spaces_between_them_are_kept(backend):
+    _decodes(backend, _spoken([("\u4eca\u65e5", 0.0, 0.5), ("\u306f", 0.5, 0.7)]))
+    result = backend.transcribe("synthetic.wav", word_timestamps=True)
+    assert [w.text for w in result.words] == ["\u4eca\u65e5", "\u306f"]
+
+
+@pytest.mark.parametrize("broken", [
+    [SimpleNamespace(word=" Hello", start=0.1, end=0.5)],
+    [SimpleNamespace(word=" Hello", start=0.1, end=0.5),
+     SimpleNamespace(word=" there.", start=None, end=3.4)],
+])
+def test_incomplete_words_are_dropped_and_segments_kept(backend, broken):
+    segment = _spoken([(" Hello", 0.1, 0.5), (" there.", 3.0, 3.4)])
+    segment.words = broken
+    _decodes(backend, segment)
+    result = backend.transcribe("synthetic.wav", word_timestamps=True)
+    assert result == "Hello there."
+    assert result.words == ()
+    assert len(result.segments) == 1
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_worker_carries_words_only_when_asked(asked):
+    from services.audio.isolated_worker import _transcribe_whisper
+
+    model = Mock()
+    model.transcribe.return_value = (
+        iter([_spoken([(" Hello", 0.1, 0.5)])]),
+        SimpleNamespace(language="en", language_probability=1.0))
+    options = {"word_timestamps": True} if asked else {}
+    segment, = _transcribe_whisper(model, {"audio_path": "a.wav", "options": options})["segments"]
+    if asked:
+        assert segment["words"] == [{"word": " Hello", "start": 0.1, "end": 0.5}]
+    else:
+        assert "words" not in segment
+
+
+def test_isolated_model_returns_words_with_attributes(monkeypatch):
+    from services.audio.isolated import IsolatedWhisperModel
+
+    process = Mock()
+    process.request.return_value = {
+        "segments": [{"text": " Hello", "start": 0.1, "end": 0.5,
+                      "words": [{"word": " Hello", "start": 0.1, "end": 0.5}]}],
+        "info": {"language": "en", "language_probability": 1.0}}
+    model = IsolatedWhisperModel("tiny.en")
+    monkeypatch.setattr(model, "_worker", lambda *args: process)
+    segments, _info = model.transcribe("a.wav", word_timestamps=True)
+    assert next(segments).words[0].word == " Hello"
+
+
+@pytest.mark.parametrize("supported", [False, True])
+def test_word_timestamps_reach_only_a_backend_that_supports_them(supported):
+    from services.speech import recognition_context
+    from services.speech.incremental_dictation import IncrementalDictation
+
+    backend = Mock(supports_recognition=False, supports_word_timestamps=supported)
+    recognition_context.transcribe(
+        IncrementalDictation(), backend, "a.wav", None, word_timestamps=True)
+    expected = {"word_timestamps": True} if supported else {}
+    backend.transcribe.assert_called_once_with("a.wav", **expected)
