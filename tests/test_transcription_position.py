@@ -110,11 +110,50 @@ def test_panel_batch_position_stays_within_the_current_file(panel):
     assert panel.bar.fraction == pytest.approx((1 + within) / 4)
 
 
-def test_an_upload_in_the_real_window_fills_its_card_and_not_the_overlay(qapp):
+def _use_settings(monkeypatch, tmp_path, **values):
+    from services.settings import SettingsManager
+
+    store = SettingsManager(str(tmp_path / "settings.json"))
+    store.save_all_settings(values)
+    monkeypatch.setattr("ui_qt.ui_controller.settings_manager", store)
+    return store
+
+
+def test_the_progress_display_can_be_turned_off(qapp, monkeypatch, tmp_path):
+    from services.settings import SettingsKey
     from ui_qt.ui_controller import UIController
 
     ui = UIController()
     try:
+        store = _use_settings(monkeypatch, tmp_path,
+                              **{SettingsKey.SHOW_TRANSCRIPTION_PROGRESS: False})
+        ui.overlay.set_state(ui.overlay.STATE_TRANSCRIBING)
+        ui.set_transcription_position(0.5)
+        assert ui.overlay._position is None
+        assert ui.overlay._work_label() == "Transcribing..."
+
+        tab = ui.main_window.quick_record_tab
+        tab.file_info_card.set_transcribing(True)
+        ui._on_upload_file_transcribe("talk.wav", 60.0)
+        card = tab.file_info_card.progress
+        card.set_stage(ProgressStage.TRANSCRIBING)
+        ui.set_transcription_position(0.5)
+        assert card.bar.is_indeterminate
+        assert card.title_label.text() == "Transcribing"
+
+        store.save_setting(SettingsKey.SHOW_TRANSCRIPTION_PROGRESS, True)
+        ui.set_transcription_position(0.5)
+        assert card.title_label.text() == "Transcribing (48%)"
+    finally:
+        ui.cleanup()
+
+
+def test_an_upload_in_the_real_window_fills_its_card_and_not_the_overlay(qapp, monkeypatch, tmp_path):
+    from ui_qt.ui_controller import UIController
+
+    ui = UIController()
+    try:
+        _use_settings(monkeypatch, tmp_path)  # on by default
         ui.on_upload_audio = lambda *_args: None
         tab = ui.main_window.quick_record_tab
         tab.file_info_card.set_transcribing(True)

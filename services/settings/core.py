@@ -610,6 +610,9 @@ class SettingsKey:
     RECORDING_OVERLAY_DOT: Final = BoolSetting("recording_overlay_dot", True)
     RECORDING_OVERLAY_TEXT: Final = BoolSetting("recording_overlay_text", True)
     RECORDING_OVERLAY_CLOCK: Final = BoolSetting("recording_overlay_clock", True)
+    # The percentage and bar on the overlay and an uploaded file's card, for
+    # the work that reports how far it has got.
+    SHOW_TRANSCRIPTION_PROGRESS: Final = BoolSetting("show_transcription_progress", True)
     # Application chrome type size as a percent of the designed theme (90–130).
     UI_FONT_SCALE: Final = IntChoiceSetting(
         "ui_font_scale", config.UI_FONT_SCALE, UiFontScale.ALL,
