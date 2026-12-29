@@ -35,6 +35,7 @@ def embedded():
 
 
 def _cancel_point(widget) -> QPoint:
+    widget._strip_since -= 1  # the strip has slid in
     return widget._cancel_rect().center().toPoint()
 
 
@@ -76,6 +77,32 @@ def test_a_result_already_delivered_cannot_be_canceled(overlay):
     assert overlay.isVisible() and overlay._hover == ""
     _click_cancel(overlay)
     assert len(spy) == 0
+
+
+def test_the_whole_strip_takes_the_click_and_the_content_keeps_clear(overlay):
+    spy = QSignalSpy(overlay.cancel_requested)
+    overlay.show_at_cursor(overlay.STATE_RECORDING)
+    assert overlay.content_width() == overlay.width()
+    overlay.set_state(overlay.STATE_TRANSCRIBING)
+    overlay._strip_since -= 1
+    left = overlay.width() - waveform_overlay._CANCEL_STRIP
+    assert overlay.content_width() == left
+    assert overlay._status_rect().right() < left
+    for spot in (QPoint(left + 2, 2), QPoint(overlay.width() - 2, overlay.height() - 2)):
+        QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=spot)
+    assert len(spy) == 2
+    QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=QPoint(left - 2, 40))
+    assert len(spy) == 2
+
+
+def test_the_layout_holds_still_while_the_result_fades(overlay):
+    overlay.show_at_cursor(overlay.STATE_TRANSCRIBING)
+    overlay._strip_since -= 1
+    width = overlay.content_width()
+    overlay.hide()
+    assert overlay.content_width() == width < overlay.width()
+    overlay._finish_hide()
+    assert overlay.content_width() == overlay.width()
 
 
 def test_a_walkthrough_has_no_one_click_discard(overlay):
