@@ -81,6 +81,10 @@ _BATCH_STAGE_WEIGHT: Final[dict[ProgressStage, float]] = {
 
 _ELAPSED_TICK_MS: Final[int] = 1000
 
+#: What the last decoded second counts as. Whisper can work on well after it,
+#: and a bar resting at 99% reads as stuck.
+_DECODE_SHARE: Final[float] = 0.96
+
 
 def stage_for_overlay_state(state: OverlayState) -> Optional[ProgressStage]:
     """The inline stage an overlay state maps to, or None when it has none."""
@@ -291,7 +295,7 @@ class TranscriptionProgressPanel(QFrame):
         """Show how much of the current file has been transcribed (0.0-1.0)."""
         if self._stage is not ProgressStage.TRANSCRIBING or not self.stop_btn.isEnabled():
             return
-        fraction = max(0.0, min(1.0, float(fraction)))
+        fraction = max(0.0, min(1.0, float(fraction))) * _DECODE_SHARE
         if self.is_batch:
             start = _BATCH_STAGE_WEIGHT[ProgressStage.TRANSCRIBING]
             end = _BATCH_STAGE_WEIGHT[ProgressStage.CLEANING]
