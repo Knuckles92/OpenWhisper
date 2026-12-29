@@ -55,12 +55,17 @@ def overlay(qapp):
     widget.deleteLater()
 
 
-def test_overlay_takes_a_position_only_while_transcribing(overlay):
-    overlay.set_state(overlay.STATE_PROCESSING)
+def test_overlay_shows_each_work_stage_its_own_position(overlay):
+    overlay.set_state(overlay.STATE_RECORDING)
     overlay.set_transcription_position(0.5)
     assert overlay._position is None
 
+    overlay.set_state(overlay.STATE_PROCESSING)
+    overlay.set_transcription_position(0.25)
+    assert overlay._work_label() == "Processing... (25%)"
+
     overlay.set_state(overlay.STATE_TRANSCRIBING)
+    assert overlay._position is None
     overlay.set_transcription_position(0.5)
     assert overlay._position == pytest.approx(0.48)
     assert overlay._work_label() == "Transcribing... (48%)"
@@ -168,3 +173,34 @@ def test_an_upload_in_the_real_window_fills_its_card_and_not_the_overlay(qapp, m
         assert ui.overlay._position is None
     finally:
         ui.cleanup()
+
+
+class _Canceller:
+    """Negates its input, and keeps the size of each block it was given."""
+
+    blocks: list = []
+
+    def __init__(self, **options):
+        pass
+
+    def process(self, near, far):
+        self.blocks.append(near.size)
+        return -near
+
+
+def test_echo_removal_reports_progress_without_changing_the_audio():
+    np = pytest.importorskip("numpy")
+    from services.audio import echo_cancellation
+
+    rng = np.random.default_rng(0)
+    near = (rng.standard_normal(16000 * 3 + 800) * 4000).astype(np.int16)
+    options = dict(min_correlation_z=-1.0, canceller_factory=_Canceller)
+    whole = echo_cancellation.cancel_echo(near, near, **options)
+    seen: list = []
+    _Canceller.blocks = []
+    watched = echo_cancellation.cancel_echo(near, near, on_progress=seen.append, **options)
+
+    assert np.array_equal(watched.audio, whole.audio)
+    assert seen == sorted(seen) and len(seen) == 4 and seen[-1] == 1.0
+    # Every block of the real pass but the last is a whole number of 10 ms frames.
+    assert [size % 160 for size in _Canceller.blocks[-4:-1]] == [0, 0, 0]
