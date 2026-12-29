@@ -157,9 +157,13 @@ class HotkeyHintFilter(QObject):
 
 
 def show_hotkey_hint(
-    hint: Optional[HotkeyHoverHint], anchor: QWidget, area: QRect, hotkey: str
+    hint: Optional[HotkeyHoverHint], anchor: QWidget, area: QRect, hotkey: str,
+    *, label: str = "",
 ) -> Optional[HotkeyHoverHint]:
     """Show ``hotkey`` above ``area`` (in ``anchor``'s coordinates).
+
+    ``label`` names an icon-only button before its shortcut, and shows even
+    when it has none.
 
     Returns the pill to keep for next time, made on first use; where the
     compositor places windows, Qt's own tooltip stands in for it.
@@ -170,11 +174,12 @@ def show_hotkey_hint(
 
         global_keys = QApplication.instance().property("omarchyGlobalHotkeys") or []
         scope = "desktop shortcut" if hotkey in global_keys else "while OpenWhisper is focused"
-        QToolTip.showText(anchor.mapToGlobal(area.bottomLeft()), f"{hotkey} · {scope}", anchor)
+        text = " · ".join(filter(None, (label, hotkey and f"{hotkey} · {scope}")))
+        QToolTip.showText(anchor.mapToGlobal(area.bottomLeft()), text, anchor)
         return hint
     if hint is None:
         hint = HotkeyHoverHint(anchor.window())
-    hint.set_hotkey(hotkey)
+    hint.set_hotkey(" · ".join(filter(None, (label, hotkey))))
 
     top_center = anchor.mapToGlobal(QPoint(area.center().x(), area.top()))
     size = hint.sizeHint()

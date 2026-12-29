@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Added
+
+- **Cancel a dictation from the overlay.** An **×** appears on the overlay as soon as recording stops and stays through transcription and AI cleanup. One click discards the dictation and pastes nothing. Hover over it to see your Cancel shortcut.
+
 ### Changed
 
 - **Choose which computer does each job in one place.** **Settings → Dictation → Remote engine** now lists dictation, meetings, AI cleanup, meeting AI and records, each with a switch between this computer and the paired host, and shows the engine or provider doing it now. **Send all** moves everything the host offers. This replaces **Use for dictation**, **Use for meetings** and the separate capability switches.
