@@ -642,6 +642,26 @@ class TestFilters:
         assert "swearjar.exe · Before AI cleanup · 800 ms" in section._rows[saved.id].detail.text()
         assert section._rows[saved.id].dot.isHidden()
 
+    def test_word_timings_switch_is_saved_for_before_cleanup_only(self, store, open_section):
+        section, _changes = open_section("filter")
+        section.open_editor("")
+        editor = section.editor
+        editor.name_edit.setText("Paragraphs")
+        editor.url_edit.setText("http://127.0.0.1:5005/fix")
+        editor.stage_bar.setCurrentIndex(0)
+        assert not editor.words_row.isHidden() and not editor.words_switch.isChecked()
+        editor.words_switch.setChecked(True)
+        assert section.save()
+        [saved] = models.load_filters(store.load_all_settings())
+        assert saved.word_timestamps
+        section.open_editor(saved.id)
+        assert section.editor.words_switch.isChecked()
+        section.editor.stage_bar.setCurrentIndex(1)
+        assert section.editor.words_row.isHidden() and section.editor.words_hint.isHidden()
+        assert section.save()
+        [saved] = models.load_filters(store.load_all_settings())
+        assert not saved.word_timestamps
+
     def test_time_limit_validation(self, store, open_section):
         section, _changes = open_section("filter")
         section.open_editor("")

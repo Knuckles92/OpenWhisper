@@ -48,17 +48,22 @@ class RecognitionContext:
 
 
 def transcribe(incremental, backend, audio_path: str,
-               recognition: RecognitionContext | None) -> str:
+               recognition: RecognitionContext | None, *,
+               word_timestamps: bool = False) -> str:
     """Final-pass transcription of ``audio_path`` with ``recognition`` applied.
 
     ``incremental`` is the runtime's IncrementalDictation slot, so a long
     dictation still reuses the windows it decoded while recording. A
     backend that takes no context, or an empty one, is called exactly as
-    before contexts existed.
+    before contexts existed. ``word_timestamps`` reaches only a backend that
+    supports it.
     """
+    options: dict = {}
     if recognition and getattr(backend, "supports_recognition", False) is True:
-        return incremental.transcribe(backend, audio_path, recognition=recognition)
-    return incremental.transcribe(backend, audio_path)
+        options["recognition"] = recognition
+    if word_timestamps and getattr(backend, "supports_word_timestamps", False) is True:
+        options["word_timestamps"] = True
+    return incremental.transcribe(backend, audio_path, **options)
 
 
 def engine_support(engine: str) -> str:

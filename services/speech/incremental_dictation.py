@@ -449,12 +449,15 @@ class IncrementalDictation:
         with self._lock:
             self._stream_final = None if finished is None else (finished, recorded_sec)
 
-    def transcribe(self, backend, audio_path: str, *, recognition=None) -> str:
+    def transcribe(self, backend, audio_path: str, *, recognition=None,
+                   word_timestamps: bool = False) -> str:
         """``backend.transcribe(audio_path)``, reusing this dictation's early windows.
 
         Only the dictation's own recording can use them, and only when the
         final pass's ``recognition`` is the one they decoded with; an upload
         or a retranscribe takes the plain path and drops any stale session.
+        ``word_timestamps`` applies to a decode of the whole file; reused
+        early windows carry no timings.
         """
         with self._lock:
             session, self._session = self._session, None
@@ -478,6 +481,9 @@ class IncrementalDictation:
                 text = session.finish(audio_path)
                 if text is not None:
                     return text
+        options: dict = {}
         if recognition:
-            return backend.transcribe(audio_path, recognition=recognition)
-        return backend.transcribe(audio_path)
+            options["recognition"] = recognition
+        if word_timestamps:
+            options["word_timestamps"] = True
+        return backend.transcribe(audio_path, **options)

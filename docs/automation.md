@@ -201,6 +201,37 @@ The field is omitted when timings are unavailable (including reused
 incremental/streaming results), after cleanup, or after a preceding filter
 changes the text. Existing filters may ignore it.
 
+**Word timings** are optional. Turn on **Send word timings** on a saved
+**Before AI cleanup** filter (`"word_timestamps": true` in its settings) and
+such a request also carries `words`:
+
+```json
+{"text": "First thought. Then another.",
+ "segments": [{"text": "First thought. Then another.", "start_s": 0.4, "end_s": 4.9}],
+ "words": [{"text": "First", "start_s": 0.4, "end_s": 0.7},
+           {"text": "thought.", "start_s": 0.7, "end_s": 1.2},
+           {"text": "Then", "start_s": 3.4, "end_s": 3.7},
+           {"text": "another.", "start_s": 3.7, "end_s": 4.9}]}
+```
+
+- Each word's `text` includes its punctuation and appears in order in the
+  request's `text`. Some languages put no spaces between words, so keep the
+  whitespace from `text` instead of joining the words.
+- `words` follows the same rules as `segments`: it is left out when timings
+  are unavailable or incomplete, after cleanup, or once a filter changes the
+  text. While it is on, every before-cleanup filter and plugin of that
+  dictation receives it.
+- Times are seconds from the recording start, also with voice activity
+  detection on (faster-whisper maps them back to the original audio). They are
+  estimates: a pause often measures a few tenths of a second shorter than it
+  was, so a threshold of 0.7 s catches most pauses of about a second.
+- Only dictations and actions decoded by local faster-whisper have them, not
+  the Remote engine, other engines or dictations during a meeting.
+- It is the same single decode, with an extra alignment step. Expect it to
+  take longer, more so for long recordings. With it on, faster-whisper also
+  sets segment times from the words, and on recordings over 30 seconds the
+  text can differ slightly.
+
 Reply `{"text": "new words"}` to replace them, `{}` (or HTTP 204, or nothing)
 to keep them, or `{"cancel": true}` to paste nothing (the words are still
 saved in History). Each filter has its own time limit (1.5 s by default, at
@@ -238,6 +269,23 @@ print(json.dumps(reply))
 
 This works with AI cleanup off. A pause inside a single segment does
 not create a break. Without timings the filter keeps the original text.
+
+#### Paragraphs after a pause inside a segment (PowerShell)
+
+Whisper often returns one segment for several sentences, pauses included.
+[`examples/hooks/pause-paragraphs.ps1`](../examples/hooks/pause-paragraphs.ps1)
+uses `words` to insert a blank line after a pause of at least one second, and
+falls back to `segments` without them. Add it as a **Program** filter,
+**Before AI cleanup**, with **Send word timings** on:
+
+- Program: `powershell.exe` (choose it from
+  `C:\Windows\System32\WindowsPowerShell\v1.0`) or `pwsh.exe`.
+- Arguments, one per line: `-NoProfile`, `-File`, the script's full path, and
+  optionally `-MinPauseSeconds`, `0.7`, or `-Apps`, `*`.
+- Time limit: 3000 ms, as PowerShell takes a moment to start.
+
+If Windows blocks the script, add the lines `-ExecutionPolicy` and
+`RemoteSigned` before `-File`. AI cleanup, when on, may reflow the paragraphs.
 
 #### Separate consecutive dictations
 

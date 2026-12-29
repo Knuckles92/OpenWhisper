@@ -140,6 +140,9 @@ class IsolatedWhisperModel:
                     # Timeout/native crash also has a recoverable next attempt.
                     self.cancel()
                     raise
+            for s in result["segments"]:
+                if "words" in s:
+                    s["words"] = [SimpleNamespace(**w) for w in s["words"]]
             return (iter(SimpleNamespace(**s) for s in result["segments"]),
                     SimpleNamespace(**result["info"]))
         finally:
