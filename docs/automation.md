@@ -274,14 +274,14 @@ not create a break. Without timings the filter keeps the original text.
 
 Whisper often returns one segment for several sentences, pauses included.
 [`examples/hooks/pause-paragraphs.ps1`](../examples/hooks/pause-paragraphs.ps1)
-uses `words` to insert a blank line after a pause of at least 0.7 seconds, and
+uses `words` to insert a blank line after a pause of at least 700 ms, and
 falls back to `segments` without them. Add it as a **Program** filter,
 **Before AI cleanup**, with **Send word timings** on:
 
 - Program: `powershell.exe` (choose it from
   `C:\Windows\System32\WindowsPowerShell\v1.0`) or `pwsh.exe`.
 - Arguments, one per line: `-NoProfile`, `-File`, the script's full path, and
-  optionally `-MinPauseSeconds`, `0.5` (`0,5` works too), `-Apps`, `*`, or
+  optionally `-MinPauseMs`, `500` (milliseconds), `-Apps`, `*`, or
   `-Log` to record the measured pauses, without the words, in
   `openwhisper-pauses.log` in the temporary folder.
 - Time limit: 3000 ms, as PowerShell takes a moment to start.
