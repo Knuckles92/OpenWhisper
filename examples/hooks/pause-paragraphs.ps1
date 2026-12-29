@@ -6,17 +6,23 @@
 #   -NoProfile
 #   -File
 #   C:\path\to\pause-paragraphs.ps1
-# Optional, two more lines:  -MinPauseSeconds  then  0.7
+# Optional, two more lines:  -MinPauseSeconds  then  0.5  (0,5 works too)
+# Optional, one more line:   -Log  writes the measured pauses, never the
+# words, to %TEMP%\openwhisper-pauses.log so you can pick a threshold.
 #
 # Works on Windows PowerShell 5.1 and PowerShell 7. It only ever changes the
 # whitespace at a pause; the words themselves stay as heard.
 param(
-    [double]$MinPauseSeconds = 1.0,
+    # Text, because [double] reads "0,7" as 7.
+    [string]$MinPauseSeconds = "0.7",
     # Apps that get paragraphs, separated by commas; "*" means every app.
     # A line break pasted into a terminal can run a command.
-    [string]$Apps = "notepad.exe,notepad++.exe,winword.exe,obsidian.exe"
+    [string]$Apps = "notepad.exe,notepad++.exe,winword.exe,obsidian.exe,signal.exe",
+    [switch]$Log
 )
 $ErrorActionPreference = "Stop"
+$threshold = [double]::Parse($MinPauseSeconds.Replace(",", "."),
+    [System.Globalization.CultureInfo]::InvariantCulture)
 
 # Windows PowerShell reads pipes in the OEM code page, so use UTF-8 by hand.
 $utf8 = New-Object System.Text.UTF8Encoding($false)
@@ -35,8 +41,20 @@ $app = if ($request.app) { ([string]$request.app.id).ToLowerInvariant() } else {
 # Words find pauses inside a segment too; segments are the coarser fallback.
 $parts = if ($request.words) { @($request.words) } else { @($request.segments) }
 
+$timed = if ($request.words) { "words" } else { "segments" }
+
+function Write-Log($outcome) {
+    if (-not $Log) { return }
+    $line = "{0} | app {1} | {2} {3} | threshold {4} | {5}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"),
+        $app, $parts.Count, $timed, $threshold, $outcome
+    try {
+        Add-Content -LiteralPath (Join-Path ([System.IO.Path]::GetTempPath()) "openwhisper-pauses.log") -Value $line
+    } catch { }   # a log problem must not lose the paragraphs
+}
+
 if ($request.mode -ne "dictation" -or ($allowed -notcontains "*" -and $allowed -notcontains $app) -or
     $parts.Count -lt 2 -or $null -eq $parts[0]) {
+    Write-Log "skipped: mode, app not in -Apps, or no timings"
     Write-Reply @{}
     return
 }
@@ -46,13 +64,19 @@ $result = New-Object System.Text.StringBuilder
 $copied = 0      # characters of $text already in $result
 $position = 0    # where the search for the next word starts
 $previousEnd = $null
+$pauses = @()    # every gap of 0.3 s or more, for the log
+$breaks = 0
 foreach ($part in $parts) {
     $at = $text.IndexOf([string]$part.text, $position, [System.StringComparison]::Ordinal)
     if ($at -lt 0) {
+        Write-Log "skipped: timings don't match the text"
         Write-Reply @{}   # the timings don't match the text: change nothing
         return
     }
-    if ($null -ne $previousEnd -and ([double]$part.start_s - $previousEnd) -ge $MinPauseSeconds) {
+    $gap = if ($null -ne $previousEnd) { [double]$part.start_s - $previousEnd } else { 0 }
+    if ($gap -ge 0.3) { $pauses += [Math]::Round($gap, 2) }
+    if ($null -ne $previousEnd -and $gap -ge $threshold) {
+        $breaks++
         [void]$result.Append($text.Substring($copied, $at - $copied).TrimEnd()).Append("`n`n")
         $copied = $at
     }
@@ -60,6 +84,7 @@ foreach ($part in $parts) {
     $previousEnd = [double]$part.end_s
 }
 
+Write-Log ("breaks {0} | pauses (s): {1}" -f $breaks, ($pauses -join " "))
 if ($copied -eq 0) {
     Write-Reply @{}
 } else {

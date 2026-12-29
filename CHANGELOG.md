@@ -9,7 +9,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Added
 
-- **Text filters can ask for word timings.** Turn on **Send word timings** on a **Before AI cleanup** filter and local Whisper adds a `words` list with each word's start and end, so a filter can find pauses inside one long segment. It is off by default, applies to full local Whisper decodes only, and can add to transcription time. `examples/hooks/pause-paragraphs.ps1` starts a new paragraph after a pause.
+- **Text filters can ask for word timings.** Turn on **Send word timings** on a **Before AI cleanup** filter and local Whisper adds a `words` list with each word's start and end, so a filter can find pauses inside one long segment. It is off by default, applies to full local Whisper decodes only, and can add to transcription time. `examples/hooks/pause-paragraphs.ps1` starts a new paragraph after a pause of 0.7 s or more.
 
 ### Changed
 

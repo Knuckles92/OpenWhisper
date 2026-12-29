@@ -33,9 +33,32 @@ WORDS = (("Za\u017c\u00f3\u0142\u0107", 0.0, 0.5), ("g\u0119\u015bl\u0105.", 0.5
 
 
 @pytest.mark.parametrize("shell", SHELLS)
-def test_a_one_second_pause_inside_a_segment_starts_a_paragraph(shell):
-    reply = run(shell, request(TEXT, *WORDS))
+def test_a_pause_inside_a_segment_starts_a_paragraph(shell):
+    reply = run(shell, request(TEXT, *WORDS), "-MinPauseSeconds", "1.0")
     assert reply == {"text": TEXT.replace(". Ja", ".\n\nJa")}
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("written", ["0.95", "0,95"])
+def test_the_threshold_takes_a_dot_or_a_comma(shell, written):
+    reply = run(shell, request(TEXT, *WORDS), "-MinPauseSeconds", written)
+    assert reply["text"].count("\n\n") == 1
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_signal_gets_paragraphs_from_0_7_seconds_by_default(shell):
+    assert run(shell, request(TEXT, *WORDS, app="signal.exe"))["text"].count("\n\n") == 2
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_the_log_records_pauses_but_no_words(shell, tmp_path, monkeypatch):
+    monkeypatch.setenv("TMP", str(tmp_path))
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    run(shell, request(TEXT, *WORDS), "-Log")
+    logged = (tmp_path / "openwhisper-pauses.log").read_text(encoding="utf-8", errors="replace")
+    assert "breaks 2 | pauses (s): 1 0.9" in logged
+    assert not any(word in logged for word, _, _ in WORDS)
 
 
 @pytest.mark.parametrize("shell", SHELLS)
