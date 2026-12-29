@@ -538,6 +538,9 @@ class DummyUIController:
         self.batch_item_events.append((position, success))
         self.batch_item_transcripts.append(transcript)
 
+    def set_transcription_position(self, fraction):
+        pass
+
     def show_large_file_state(self, file_size_mb):
         self.large_file_states.append(file_size_mb)
         self.overlay.set_large_file_info(file_size_mb)

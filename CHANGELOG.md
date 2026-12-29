@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Added
+
+- **See local Whisper move through a recording.** While it transcribes, a thin bar on the recording overlay, and the bar on an uploaded file's card, fill as each segment is decoded. It is approximate and moves in steps; a recording under about 30 seconds often finishes in one step. Other engines keep the untimed animation.
+
 ### Changed
 
 - **Choose which computer does each job in one place.** **Settings → Dictation → Remote engine** now lists dictation, meetings, AI cleanup, meeting AI and records, each with a switch between this computer and the paired host, and shows the engine or provider doing it now. **Send all** moves everything the host offers. This replaces **Use for dictation**, **Use for meetings** and the separate capability switches.

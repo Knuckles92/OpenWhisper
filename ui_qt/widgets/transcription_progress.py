@@ -129,10 +129,11 @@ class _StepChip(QWidget):
 class TranscriptionProgressPanel(QFrame):
     """Stage title, sweeping bar, and a three-step stepper for one job.
 
-    The bar sweeps while work is in flight because none of the backends report
-    a fraction; it fills on completion so the end reads as an end. A batch of
-    files does have a fraction (files finished over files total), so the bar
-    turns determinate for one. The panel keeps its own clock because the stats
+    The bar sweeps while work is in flight until the backend says how far it
+    has decoded (``set_position``; only local Whisper does), and fills on
+    completion so the end reads as an end. A batch of files always has a
+    fraction (files finished over files total), so the bar is determinate for
+    one. The panel keeps its own clock because the stats
     widget only appears afterwards, and a CPU transcription of a long file can
     run for minutes with nothing else on screen changing.
 
@@ -285,6 +286,18 @@ class TranscriptionProgressPanel(QFrame):
             )
         elif not self.bar.is_indeterminate:
             self.bar.set_indeterminate()
+
+    def set_position(self, fraction: float) -> None:
+        """Show how much of the current file has been transcribed (0.0-1.0)."""
+        if self._stage is not ProgressStage.TRANSCRIBING or not self.stop_btn.isEnabled():
+            return
+        fraction = max(0.0, min(1.0, float(fraction)))
+        if self.is_batch:
+            start = _BATCH_STAGE_WEIGHT[ProgressStage.TRANSCRIBING]
+            end = _BATCH_STAGE_WEIGHT[ProgressStage.CLEANING]
+            within = start + (end - start) * fraction
+            fraction = (self._batch_position - 1 + within) / self._batch_total
+        self.bar.set_fraction(fraction)
 
     def set_detail(self, text: str) -> None:
         self.detail_label.setText(text)
