@@ -273,7 +273,7 @@ def _load_whisper(request: dict):
     return WhisperModel(path, **request["options"])
 
 
-def _transcribe_whisper(model, request: dict, protocol) -> dict:
+def _transcribe_whisper(model, request: dict, protocol=None) -> dict:
     if model is None:
         raise RuntimeError("Whisper model is not loaded")
     audio = request["audio_path"]
