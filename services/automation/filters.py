@@ -11,7 +11,8 @@ the user's (``FilterOutcome.program_changed``).
 Request: ``{"v":1,"stage","job_id","mode","action_id","text","language","app"}``
 as JSON (POSTed to an ``http`` filter; on stdin, with a newline, for a
 ``program`` filter). Before cleanup, unchanged text may also carry timed
-``segments``. Reply: ``{"text": "…"}`` replaces the text, ``{}``, an
+``segments``, and ``words`` when a saved before-cleanup filter asks for word
+timings. Reply: ``{"text": "…"}`` replaces the text, ``{}``, an
 empty body or HTTP 204 keeps it, ``{"cancel": true}`` delivers nothing (so
 does an empty ``text``). Anything else (an error, a timeout, a reply that
 isn't a JSON object or has the wrong types) keeps the text and publishes
@@ -471,6 +472,25 @@ def _steps(stage: str, job, settings: Mapping, *, saved: bool = True,
     return steps
 
 
+def wants_word_timestamps(job, settings: Optional[Mapping] = None) -> bool:
+    """Whether an enabled before-cleanup filter asks this job for word timings.
+
+    Read before the decode, so it never raises: a problem means no timings.
+    """
+    if getattr(job, "mode", None) not in MODES:
+        return False
+    try:
+        from services.automation.models import BEFORE_CLEANUP, load_filters
+
+        return any(
+            f.enabled and f.stage == BEFORE_CLEANUP and f.word_timestamps
+            for f in load_filters(_load_settings() if settings is None else settings)
+        )
+    except Exception:
+        logger.warning("Could not read text filters for word timings", exc_info=True)
+        return False
+
+
 def _context(job, settings: Mapping) -> tuple[Optional[str], Optional[dict]]:
     """The job's language and app, from what is known now (never waits)."""
     try:
@@ -501,7 +521,10 @@ def _filter_request(stage: str, job, settings: Mapping, text: str) -> dict:
     from transcriber.base import TimedTranscript
 
     if stage == BEFORE_CLEANUP and isinstance(text, TimedTranscript):
-        request["segments"] = [segment._asdict() for segment in text.segments]
+        if text.segments:
+            request["segments"] = [segment._asdict() for segment in text.segments]
+        if text.words:
+            request["words"] = [word._asdict() for word in text.words]
     return request
 
 
@@ -617,6 +640,7 @@ class StageRun:
             elif verdict.kind == _REPLACE and verdict.text != current:
                 # Only an actual edit invalidates the original timings.
                 request.pop("segments", None)
+                request.pop("words", None)
                 current = verdict.text
                 if not step.leased and not step.plugin:
                     users_text = current

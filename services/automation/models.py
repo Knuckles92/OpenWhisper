@@ -88,6 +88,8 @@ class TextFilter:
     args: tuple[str, ...] = field(default=())
     timeout_ms: int = FILTER_TIMEOUT_DEFAULT_MS
     enabled: bool = True
+    #: Before cleanup only: ask local Whisper for the time of every word.
+    word_timestamps: bool = False
 
     def to_dict(self) -> dict:
         data = asdict(self)
@@ -183,6 +185,7 @@ def load_filters(settings: Mapping) -> list[TextFilter]:
             _int(item.get("timeout_ms"), FILTER_TIMEOUT_DEFAULT_MS,
                  FILTER_TIMEOUT_MIN_MS, FILTER_TIMEOUT_MAX_MS),
             _bool(item.get("enabled")),
+            _bool(item.get("word_timestamps"), False),
         ))
         if len(filters) >= MAX_FILTERS:
             break
@@ -326,6 +329,7 @@ def save_filter(settings: dict, text_filter: TextFilter) -> None:
         text_filter.id.strip(), text_filter.name.strip(), text_filter.kind,
         text_filter.stage, text_filter.url.strip(), text_filter.program.strip(),
         tuple(text_filter.args), int(text_filter.timeout_ms), bool(text_filter.enabled),
+        bool(text_filter.word_timestamps) and text_filter.stage == BEFORE_CLEANUP,
     )
     _require_id(text_filter.id, "filter")
     validate_filter(text_filter, settings)

@@ -285,8 +285,14 @@ def _transcribe_whisper(model, request: dict) -> dict:
         # running: a parent crash must not leave it on disk.
         os.unlink(audio_path)
     segments, info = model.transcribe(audio, **request["options"])
-    return {"segments": [{"text": s.text, "start": s.start, "end": s.end}
-                         for s in segments],
+    results = []
+    for s in segments:
+        result = {"text": s.text, "start": s.start, "end": s.end}
+        if request["options"].get("word_timestamps"):
+            result["words"] = [{"word": w.word, "start": w.start, "end": w.end}
+                               for w in s.words or ()]
+        results.append(result)
+    return {"segments": results,
             "info": {"language": info.language,
                      "language_probability": info.language_probability}}
 

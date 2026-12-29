@@ -7,6 +7,7 @@ import logging
 import sys
 import threading
 import time
+from dataclasses import replace
 from concurrent.futures import Future
 from types import SimpleNamespace
 
@@ -532,3 +533,53 @@ def test_after_cleanup_does_not_expose_original_timings(receiver):
     filters.apply(AFTER_CLEANUP, text, job(),
                   settings_with(http_filter("f", receiver.url("/f"), AFTER_CLEANUP)))
     assert "segments" not in receiver.requests[0].json()
+
+
+def _timed_hello():
+    from transcriber.base import TimedSegment, TimedTranscript
+
+    words = (TimedSegment("Hello", 0.0, 0.5), TimedSegment("world", 3.0, 4.0))
+    return TimedTranscript("Hello world", (TimedSegment("Hello world", 0.0, 4.0),), words)
+
+
+def test_filters_receive_words_until_the_text_changes(receiver):
+    receiver.answer("/first", Answer(reply=reply_text(str.upper)))
+    receiver.answer("/second", Answer(body=b"{}"))
+    settings = settings_with(
+        http_filter("first", receiver.url("/first")),
+        http_filter("second", receiver.url("/second")),
+    )
+    filters.apply(BEFORE_CLEANUP, _timed_hello(), job(), settings)
+    first, second = (r.json() for r in receiver.requests)
+    assert first["words"] == [
+        {"text": "Hello", "start_s": 0.0, "end_s": 0.5},
+        {"text": "world", "start_s": 3.0, "end_s": 4.0},
+    ]
+    assert "words" not in second and "segments" not in second
+
+
+@pytest.mark.parametrize("stage,enabled,asks,mode,wanted", [
+    (BEFORE_CLEANUP, True, True, "dictation", True),
+    (BEFORE_CLEANUP, True, True, "action", True),
+    (BEFORE_CLEANUP, True, True, "command", False),
+    (BEFORE_CLEANUP, True, False, "dictation", False),
+    (BEFORE_CLEANUP, False, True, "dictation", False),
+    (AFTER_CLEANUP, True, True, "dictation", False),
+])
+def test_word_timings_are_wanted_only_by_an_enabled_before_cleanup_filter(
+        stage, enabled, asks, mode, wanted):
+    item = http_filter("f", "http://127.0.0.1:9/f", stage)
+    item.update(enabled=enabled, word_timestamps=asks)
+    assert filters.wants_word_timestamps(job(mode=mode), settings_with(item)) is wanted
+
+
+def test_word_timing_choice_is_saved_and_off_by_default():
+    from services.automation import models
+
+    settings = settings_with(http_filter("old", "http://127.0.0.1:9/f"))
+    old, = models.load_filters(settings)
+    assert old.word_timestamps is False
+    models.save_filter(settings, replace(old, word_timestamps=True))
+    assert models.load_filters(settings)[0].word_timestamps is True
+    models.save_filter(settings, replace(old, stage=AFTER_CLEANUP, word_timestamps=True))
+    assert models.load_filters(settings)[0].word_timestamps is False
