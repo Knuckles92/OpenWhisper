@@ -63,6 +63,7 @@ def test_overlay_takes_a_position_only_while_transcribing(overlay):
     overlay.set_state(overlay.STATE_TRANSCRIBING)
     overlay.set_transcription_position(0.5)
     assert overlay._position == 0.5
+    assert overlay._work_label() == "Transcribing... (50%)"
     assert not overlay.grab().isNull()
 
 
@@ -93,6 +94,7 @@ def test_panel_bar_follows_the_position(panel):
     panel.set_stage(ProgressStage.TRANSCRIBING)
     panel.set_position(0.4)
     assert panel.bar.fraction == pytest.approx(0.4)
+    assert panel.title_label.text() == "Transcribing (40%)"
 
     panel.set_stopping()
     panel.set_position(0.8)

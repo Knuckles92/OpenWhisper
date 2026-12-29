@@ -296,8 +296,12 @@ class TranscriptionProgressPanel(QFrame):
             start = _BATCH_STAGE_WEIGHT[ProgressStage.TRANSCRIBING]
             end = _BATCH_STAGE_WEIGHT[ProgressStage.CLEANING]
             within = start + (end - start) * fraction
-            fraction = (self._batch_position - 1 + within) / self._batch_total
-        self.bar.set_fraction(fraction)
+            overall = (self._batch_position - 1 + within) / self._batch_total
+        else:
+            overall = fraction
+        # The percentage is this file's, the bar the whole batch's.
+        self.title_label.setText(f"{_STAGE_TITLES[self._stage]} ({int(fraction * 100)}%)")
+        self.bar.set_fraction(overall)
 
     def set_detail(self, text: str) -> None:
         self.detail_label.setText(text)

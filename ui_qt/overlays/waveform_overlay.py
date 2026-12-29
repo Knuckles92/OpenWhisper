@@ -591,7 +591,10 @@ class WaveformOverlay(QWidget):
     def _work_label(self) -> str:
         if self.current_state == self.STATE_PROCESSING and self._processing_label:
             return self._processing_label
-        return _WORK_LABELS.get(self.current_state, "")
+        label = _WORK_LABELS.get(self.current_state, "")
+        if self._position is not None and self.current_state == self.STATE_TRANSCRIBING:
+            return f"{label} ({int(self._position * 100)}%)"
+        return label
 
     def set_processing_label(self, text: str) -> None:
         self._processing_label = text
