@@ -68,6 +68,15 @@ class _CallbackCancel:
         return self._callback is not None and self._callback()
 
 
+def _fraction_reporter(on_position):
+    """Turn the worker's (seconds decoded, seconds total) into a fraction."""
+    def report(done, total):
+        if total > 0:
+            on_position(min(1.0, max(0.0, done / total)))
+
+    return report
+
+
 class IsolatedWhisperModel:
     """Preserve model.transcribe for dictation, previews, and remote hosting.
 
@@ -112,7 +121,7 @@ class IsolatedWhisperModel:
     def transcribe(self, audio, **options):
         return self.transcribe_cancelable(audio, should_cancel=None, **options)
 
-    def transcribe_cancelable(self, audio, *, should_cancel, **options):
+    def transcribe_cancelable(self, audio, *, should_cancel, on_position=None, **options):
         cancel = _CallbackCancel(should_cancel)
         with self._state_lock:
             generation = self._generation
@@ -133,9 +142,12 @@ class IsolatedWhisperModel:
                     raise RuntimeError("Transcription canceled")
                 process = self._worker(generation, cancel)
                 try:
+                    position: dict = {}
+                    if on_position is not None:
+                        position = dict(report_position=True, progress=_fraction_reporter(on_position))
                     result = process.request("whisper_transcribe", audio_path=path,
                                              numpy_audio=temporary is not None, options=options,
-                                             timeout=7200., cancel=cancel)
+                                             timeout=7200., cancel=cancel, **position)
                 except BaseException:
                     # Timeout/native crash also has a recoverable next attempt.
                     self.cancel()

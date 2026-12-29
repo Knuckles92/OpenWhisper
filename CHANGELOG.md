@@ -10,6 +10,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 ### Added
 
 - **Text filters can ask for word timings.** Turn on **Send word timings** on a **Before AI cleanup** filter and local Whisper adds a `words` list with each word's start and end, so a filter can find pauses inside one long segment. It is off by default, applies to full local Whisper decodes only, and can add to transcription time. `examples/hooks/pause-paragraphs.ps1` starts a new paragraph after a pause of 700 ms or more.
+- **See local Whisper move through a recording.** While it transcribes, a thin bar on the recording overlay, and the bar on an uploaded file's card, fill as each segment is decoded, with the percentage beside "Transcribing"; it stops at 96% until the text is ready, since Whisper can work on past the last words. It is approximate and moves in steps; a recording under about 30 seconds often finishes in one step. Other engines keep the untimed animation.
 
 ### Changed
 

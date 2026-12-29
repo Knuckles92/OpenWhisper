@@ -155,6 +155,8 @@ class ApplicationController(QObject):
     actions_cancel_requested = pyqtSignal()
     overlay_state_update = pyqtSignal(object)
     transcription_retry_progress = pyqtSignal(str)
+    #: Fraction of the recording decoded so far, from the worker thread.
+    transcription_position = pyqtSignal(float)
     minimize_to_tray_requested = pyqtSignal()
     # Emitted from the background reload worker (thread-safe UI updates).
     # (readout, engine is loaded and usable)
@@ -464,9 +466,9 @@ class ApplicationController(QObject):
         """Accept an optional local backend (may still be unloaded)."""
         logger.info("Setting up transcription backends...")
 
-        self.transcription_backends["local_whisper"] = (
-            local_backend if local_backend is not None else LocalWhisperBackend()
-        )
+        local = local_backend if local_backend is not None else LocalWhisperBackend()
+        local.on_position = self.transcription_runtime.report_decode_position
+        self.transcription_backends["local_whisper"] = local
         api = OpenAIBackend("api")
         # Splitting a file over the upload limit reports its steps.
         api.on_progress = self.transcription_runtime.report_backend_progress
@@ -1467,6 +1469,7 @@ class ApplicationController(QObject):
         self.batch_progress.connect(self.ui_controller.set_batch_progress)
         self.batch_item_finished.connect(self.ui_controller.set_batch_item_finished)
         self.large_file_detected.connect(self.ui_controller.show_large_file_state)
+        self.transcription_position.connect(self.ui_controller.set_transcription_position)
         self.models.connect_signals()
         self.remote.connect_signals()
         self.hotkey_runtime.connect_signals()
