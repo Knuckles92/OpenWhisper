@@ -544,16 +544,17 @@ class WaveformOverlay(QWidget):
         painter.restore()
         if not self._caption:
             self._draw_work_label(painter)
-        if self._position is not None and self.current_state == self.STATE_TRANSCRIBING:
+        if self._position is not None and self.current_state in self._WORK_STATES:
             self._draw_position_bar(painter)
 
     def set_transcription_position(self, fraction: float) -> None:
-        """Show how much of the recording has been transcribed (0.0-1.0).
+        """Show how much of the current stage is done (0.0-1.0).
 
-        Ignored outside Transcribing, so a report still queued when a job is
-        canceled or finishes draws nothing.
+        Processing reports its echo removal, Transcribing its decode. Ignored
+        elsewhere, so a report still queued when a job is canceled or finishes
+        draws nothing.
         """
-        if self.current_state != self.STATE_TRANSCRIBING:
+        if self.current_state not in self._WORK_STATES:
             return
         self._position = max(0.0, min(1.0, float(fraction)))
         self.update()
@@ -592,7 +593,7 @@ class WaveformOverlay(QWidget):
         if self.current_state == self.STATE_PROCESSING and self._processing_label:
             return self._processing_label
         label = _WORK_LABELS.get(self.current_state, "")
-        if self._position is not None and self.current_state == self.STATE_TRANSCRIBING:
+        if self._position is not None and self.current_state in self._WORK_STATES:
             return f"{label} ({int(self._position * 100)}%)"
         return label
 
