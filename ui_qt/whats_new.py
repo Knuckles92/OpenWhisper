@@ -31,11 +31,11 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-26",
+    updated="2026-12-30",
     text=(
-        "Open Stats → Connected host to see how much work your host handles "
-        "across all paired computers. Device names appear by default, and "
-        "you can hide them in Host Mode settings on the host."
+        "Click the × on the recording overlay to cancel a dictation after you "
+        "stop recording. A bar shows how far local Whisper has got. Settings → "
+        "Dictation → Remote engine lets you choose which computer does each job."
     ),
 )
 
