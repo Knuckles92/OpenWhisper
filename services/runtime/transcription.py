@@ -1904,6 +1904,16 @@ class TranscriptionRuntime:
             f"Splitting large file ({file_size_mb:.1f} MB)..."
         )
 
+    def report_decode_position(self, fraction: float) -> None:
+        """A backend's position inside ``transcribe`` (its ``on_position``)."""
+        job = self._active_job
+        # A walkthrough decodes one section at a time, so a section's own
+        # position would run the bar back and forth. Uploads and
+        # retranscriptions hold the slot without a job.
+        if job is not None and job.mode == JobMode.WALKTHROUGH:
+            return
+        self.controller.transcription_position.emit(fraction)
+
     def report_backend_progress(
         self, message: str, transcribing: bool = False
     ) -> None:

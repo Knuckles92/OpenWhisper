@@ -1158,6 +1158,11 @@ class FileUploadMixin:
             return
         self.file_info_card.progress.apply_overlay_state(state)
 
+    def set_transcription_position(self, fraction: float) -> None:
+        if self.is_transcribing:
+            # The card is the host tab's, as for the stages above and below.
+            self.file_info_card.progress.set_position(fraction)  # type: ignore[attr-defined]
+
     def set_large_file_stage(self, file_size_mb: float) -> None:
         if self.is_transcribing:
             self.file_info_card.progress.set_large_file(file_size_mb)

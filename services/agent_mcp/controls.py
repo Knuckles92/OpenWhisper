@@ -203,6 +203,10 @@ SETTING_CONTROLS = (
         SettingsKey.RECORDING_OVERLAY_CLOCK, "Recording overlay clock", "Appearance", effect=LIVE
     ),
     SettingControl(
+        SettingsKey.SHOW_TRANSCRIPTION_PROGRESS, "Transcription progress percentage and bar",
+        "Appearance", effect=LIVE
+    ),
+    SettingControl(
         SettingsKey.UI_THEME,
         "Color theme",
         "Appearance",
