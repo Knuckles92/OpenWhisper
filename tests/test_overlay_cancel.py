@@ -95,6 +95,26 @@ def test_the_whole_strip_takes_the_click_and_the_content_keeps_clear(overlay):
     assert len(spy) == 2
 
 
+@pytest.mark.parametrize("state", ["processing", "transcribing"])
+def test_the_progress_bar_stops_at_the_strip(overlay, state):
+    overlay.show_at_cursor(state)
+    overlay._strip_since -= 1
+    overlay.timer.stop()
+
+    def bar_row():
+        image = overlay.grab().toImage()
+        ratio = image.devicePixelRatio()
+        y = int((overlay._base_height - 4.5) * ratio)
+        return [image.pixel(int(x * ratio), y) for x in range(overlay.width())]
+
+    before = bar_row()
+    overlay.set_transcription_position(1.0)
+    overlay._position_shown = 1.0
+    changed = [x for x, (a, b) in enumerate(zip(before, bar_row(), strict=True)) if a != b]
+    left = overlay.width() - waveform_overlay._CANCEL_STRIP
+    assert changed and left - 20 < changed[-1] < left
+
+
 def test_the_layout_holds_still_while_the_result_fades(overlay):
     overlay.show_at_cursor(overlay.STATE_TRANSCRIBING)
     overlay._strip_since -= 1

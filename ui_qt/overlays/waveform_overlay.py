@@ -585,7 +585,7 @@ class WaveformOverlay(QWidget):
 
     def _draw_position_bar(self, painter: QPainter) -> None:
         """A thin strip under the stage label, filled as far as the decode."""
-        track = QRectF(16, self._band_top() + self._base_height - 6, self.width() - 32, 3)
+        track = QRectF(16, self._band_top() + self._base_height - 6, self.content_width() - 32, 3)
         painter.save()
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(token_color("overlay-rgb", 34))
