@@ -3499,7 +3499,7 @@ class TranscriptionRuntime:
         report("Ready (Pasted)")
         if stage.lease is not None:
             if original is not None and (not restore or stage.lease.snapshot.is_blank):
-                ui.commit_transcript_clipboard(stage, transcript)
+                ui.keep_staged_transcript(stage)
             else:
                 ui.schedule_clipboard_restore(stage)
         return True

@@ -596,6 +596,15 @@ class TemporaryClipboard(QObject):
     def still_staged(self, lease: ClipboardLease) -> bool:
         return self._pending is lease and self._owns(lease)
 
+    def keep_staged(self, lease: ClipboardLease) -> None:
+        """Forget the snapshot without touching the system clipboard.
+
+        A recipient may still be processing Ctrl+V. Rewriting the same text
+        here can make it see an empty or temporarily locked clipboard.
+        """
+        if self._pending is lease:
+            self._discard_pending()
+
     def schedule_restore(self, lease: ClipboardLease, delay_ms: int) -> bool:
         if not self.still_staged(lease):
             logger.info("Clipboard changed before restoration could be scheduled")
