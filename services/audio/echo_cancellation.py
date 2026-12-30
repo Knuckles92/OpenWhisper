@@ -283,8 +283,13 @@ def cancel_echo(
     min_far_rms_dbfs: float = MIN_FAR_RMS_DBFS,
     min_correlation_z: float = MIN_ECHO_CORRELATION_Z,
     canceller_factory: Callable[..., Any] | None = None,
+    on_progress: Callable[[float], None] | None = None,
 ) -> EchoCancellationResult:
-    """Cancel loudspeaker echo from 16 kHz mono int16 ``near_16k`` using ``far_16k``."""
+    """Cancel loudspeaker echo from 16 kHz mono int16 ``near_16k`` using ``far_16k``.
+
+    ``on_progress`` is called with the fraction of the recording filtered,
+    once per second of audio.
+    """
     started = time.perf_counter()
     near = np.ascontiguousarray(np.asarray(near_16k, dtype=np.int16).reshape(-1))
     far = np.ascontiguousarray(np.asarray(far_16k, dtype=np.int16).reshape(-1))
@@ -349,13 +354,21 @@ def cancel_echo(
             zeros = np.zeros(flush_n, dtype=np.float32)
             canceller.process(zeros, zeros)
 
-    cleaned_f = np.asarray(
-        canceller.process(
-            np.ascontiguousarray(near_f, dtype=np.float32),
-            np.ascontiguousarray(aligned_far, dtype=np.float32),
-        ),
-        dtype=np.float32,
-    ).reshape(-1)
+    # One call, or one second at a time when someone is watching. The output
+    # is the same sample for sample only for blocks of whole 10 ms frames.
+    block = near_f.size if on_progress is None else int(sample_rate)
+    cleaned_blocks = []
+    for start in range(0, near_f.size, block):
+        cleaned_blocks.append(np.asarray(
+            canceller.process(
+                np.ascontiguousarray(near_f[start:start + block], dtype=np.float32),
+                np.ascontiguousarray(aligned_far[start:start + block], dtype=np.float32),
+            ),
+            dtype=np.float32,
+        ).reshape(-1))
+        if on_progress is not None:
+            on_progress(min(1.0, (start + block) / near_f.size))
+    cleaned_f = np.concatenate(cleaned_blocks)
     if cleaned_f.size != near_f.size:
         if cleaned_f.size > near_f.size:
             cleaned_f = cleaned_f[: near_f.size]
@@ -474,6 +487,7 @@ def cancel_echo_in_wav(
     pause_spans: Sequence[tuple[float, float]] = (),
     end_padding_ms: int | None = None,
     canceller_factory: Callable[..., Any] | None = None,
+    on_progress: Callable[[float], None] | None = None,
 ) -> EchoCancellationResult:
     """Apply offline WebRTC AEC3 to ``wav_path`` in place (atomically)."""
     if reference.overflowed:
@@ -513,6 +527,7 @@ def cancel_echo_in_wav(
         far_16k,
         sample_rate=AEC_SAMPLE_RATE,
         canceller_factory=canceller_factory,
+        on_progress=on_progress,
     )
     if not result.applied or result.audio is None:
         return result
