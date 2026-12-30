@@ -83,6 +83,12 @@ class Desktop:
     def elevated(self, pid):
         return pid in self.admin
 
+    def minimized(self, hwnd):
+        return False
+
+    def restore(self, hwnd):
+        raise AssertionError("Unexpected restore")
+
     def raise_window(self, hwnd):
         self.raised.append(hwnd)
         if not self.refuses_focus:
@@ -106,6 +112,23 @@ def test_activation_brings_the_captured_window_back(desktop):
     desktop.current = OTHER
     assert wt.activate(target)
     assert desktop.current == EDITOR and desktop.raised == [EDITOR]
+
+
+@pytest.mark.parametrize("case", ["delayed", "stuck", "closed"])
+def test_restore_must_finish_before_activation(desktop, monkeypatch, case):
+    target = wt.capture()
+    desktop.current = OTHER
+    monkeypatch.setattr(wt, "_RESTORE_TIMEOUT_S", .05)
+    desktop.restore = Mock()
+    if case == "stuck":
+        desktop.minimized = Mock(return_value=True)
+    else:
+        desktop.minimized = Mock(side_effect=[True, True, False, False])
+    if case == "closed":
+        desktop.restore.side_effect = lambda hwnd: desktop.windows.pop(hwnd)
+    assert wt.activate(target) == (case == "delayed")
+    desktop.restore.assert_called_once_with(EDITOR)
+    assert desktop.raised == ([EDITOR] if case == "delayed" else [])
 
 
 def test_a_retitled_window_is_still_the_same_one(desktop):

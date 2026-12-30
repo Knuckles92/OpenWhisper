@@ -391,7 +391,8 @@ try:
     print("PASS interactive Win32 desktop calibration")
     check("unchanged foreground", lambda: positive(switch=False))
     check("cross-process return", positive)
-    check("minimized target", lambda: positive(minimize=True))
+    for trial in range(1, 6):
+        check(f"minimized target {trial}", lambda: positive(minimize=True))
     check("option disabled follows active editor", ordinary)
     check("settings lost", no_settings)
     check("disabled original window", disabled)
