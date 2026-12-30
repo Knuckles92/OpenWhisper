@@ -504,6 +504,11 @@ def _context(job, settings: Mapping) -> tuple[Optional[str], Optional[dict]]:
     return fields.get("language") or None, app_from_fields(fields)
 
 
+def _timed(segment) -> dict:
+    """A segment or word as a filter receives it, without the scores it lacks."""
+    return {name: value for name, value in segment._asdict().items() if value is not None}
+
+
 def _filter_request(stage: str, job, settings: Mapping, text: str) -> dict:
     """The JSON request every filter of this stage gets; ``text`` changes per step."""
     language, app = _context(job, settings)
@@ -522,9 +527,9 @@ def _filter_request(stage: str, job, settings: Mapping, text: str) -> dict:
 
     if stage == BEFORE_CLEANUP and isinstance(text, TimedTranscript):
         if text.segments:
-            request["segments"] = [segment._asdict() for segment in text.segments]
+            request["segments"] = [_timed(segment) for segment in text.segments]
         if text.words:
-            request["words"] = [word._asdict() for word in text.words]
+            request["words"] = [_timed(word) for word in text.words]
     return request
 
 
