@@ -2028,6 +2028,8 @@ class SettingsDialog(QDialog):
             with self._coalesced_rail_refresh():
                 self.refresh_models()
                 self._refresh_recordings_usage()
+            if self._microphones is not None:
+                self._microphones.refresh_devices(quiet=True)
 
     def hideEvent(self, event):
         if "_accessibility_timer" in self.__dict__:

@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Fixed
+
+- **USB microphones plugged in after startup or exposed only on WASAPI/DirectSound now appear in microphone pickers.** Opening the Quick Record microphone menu, **Settings → Recording**, or reopening Settings automatically re-reads PortAudio when nothing is recording or playing. On Windows, inputs available under WASAPI or DirectSound that are missing from MME (or collide on MME's 31-character name limit) are now listed alongside MME devices instead of being hidden.
+
 ## [2.9.26] - 2026-12-30
 
 ### Added

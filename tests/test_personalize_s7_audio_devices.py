@@ -326,3 +326,36 @@ class TestMeetingFailover:
         engine.start()
 
         assert engine._capture.source("mic").device_id == 1
+
+
+def test_meeting_sd_stream_registers_to_block_portaudio_refresh(monkeypatch):
+    import sys
+    from meeting.capture.sd_stream import SdCaptureSource
+
+    class FakeStream:
+        def __init__(self, **kwargs):
+            self.active = False
+            self.latency = 0.01
+
+        def start(self):
+            self.active = True
+
+        def stop(self):
+            self.active = False
+
+        def close(self):
+            self.active = False
+
+    fake_sd_mod = SimpleNamespace(InputStream=FakeStream)
+    monkeypatch.setitem(sys.modules, "sounddevice", fake_sd_mod)
+    sd = windows_sd()
+    source = SdCaptureSource("mic", 1, 48000, 1)
+    source.start(lambda _block: None)
+    try:
+        assert audio_devices.refresh_portaudio(sd) is False
+        assert sd.lifecycle == []
+    finally:
+        source.stop()
+    assert audio_devices.open_stream_count() == 0
+    assert audio_devices.refresh_portaudio(sd) is True
+    assert sd.lifecycle == ["terminate", "initialize"]
