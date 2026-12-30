@@ -321,13 +321,20 @@ def copy_if_held():
     assert "Not pasted" in rt._delivery_status and cb.text() == token
 
 
-def leave_on_clipboard():
-    prefs[K.RESTORE_CLIPBOARD] = False
-    job = capture(a.hwnd)
-    front(b.hwnd)
-    deliver(job)
-    assert a.text() == token and not b.text()
-    assert cb.text() == token and native.foreground() == a.hwnd
+def leave_on_clipboard(blank=False):
+    prefs[K.RESTORE_CLIPBOARD] = blank
+    for trial in range(3):
+        a.clear()
+        if blank:
+            cb.clear()
+        else:
+            cb.setText(prior)
+        tick(.1)
+        job = capture(a.hwnd)
+        front(b.hwnd)
+        deliver(job)
+        assert a.text() == token and not b.text(), f"trial {trial+1} lost or misdirected paste"
+        assert cb.text() == token and native.foreground() == a.hwnd
 
 
 def browser():
@@ -395,6 +402,7 @@ try:
     check("empty clipboard cancellation", blank_interrupt)
     check("copy on held paste when enabled", copy_if_held)
     check("success with clipboard restore disabled", leave_on_clipboard)
+    check("success with empty clipboard", lambda: leave_on_clipboard(True))
     check("Chrome switched tab refusal and exact paste", browser)
     print(f"RESULT {len(passed)} passed, {len(failures)} failed")
     if failures:

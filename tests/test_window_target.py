@@ -23,7 +23,8 @@ def h(base_runtime, monkeypatch):
     ui.clipboard = FakeClipboard()
     ui._temporary_clipboard = TemporaryClipboard(ui.clipboard)
     for name in ("transcript_still_staged", "cancel_transcript_clipboard",
-                 "commit_transcript_clipboard", "schedule_clipboard_restore"):
+                 "keep_staged_transcript", "commit_transcript_clipboard",
+                 "schedule_clipboard_restore"):
         monkeypatch.setattr(ui, name, getattr(UIController, name).__get__(ui), raising=False)
 
     def stage(*args, **kwargs):
@@ -284,10 +285,18 @@ def test_staging_respects_both_clipboard_settings(h, desktop, monkeypatch, resto
 
     if case == "send error":
         h.paste.side_effect = OSError("send failed")
+    elif case == "success":
+        # Ctrl+V posts a keystroke. The recipient may open the clipboard
+        # after send_paste returns, so even a rewrite of identical text races it.
+        writes_at_dispatch = []
+        h.paste.side_effect = lambda: writes_at_dispatch.append(clipboard.set_mime_calls)
+        monkeypatch.setattr(clipboard, "setText", Mock(wraps=clipboard.setText))
     monkeypatch.setattr(h.ui, "stage_transcript_for_paste", interrupt)
     h.runtime.on_transcription_complete("done")
     assert h.paste.call_count == int(case in ("success", "send error"))
     if case == "success":
+        assert writes_at_dispatch == [clipboard.set_mime_calls]
+        clipboard.setText.assert_not_called()
         assert clipboard.text() == "done"
         h.ui._temporary_clipboard.cleanup()
         assert clipboard.text() == (prior if restore and prior else "done")
