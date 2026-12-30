@@ -29,6 +29,14 @@ Try dictating twice in Notepad, TextEdit or one of the other listed writing apps
 
 ![The Separate dictations plugin with two line breaks, a custom list of writing apps and three recent runs](screenshots/plugin-details.png)
 
+## Try dropping invented endings
+
+Local Whisper sometimes adds words nobody said when a dictation ends in silence, a hum or noise, such as "Thank you." or "Dziękuję za uwagę". [drop_invented_endings.py](../examples/plugins/drop_invented_endings.py) removes them before AI cleanup, judging by the [scores Whisper reports](automation.md#text-filters). Add it the same way.
+
+It guesses, so it can be wrong both ways. A confident invention stays, and badly mumbled or noisy speech can be dropped. If it judges the whole dictation invented, nothing is pasted and History keeps the words. If it drops only the ending, History has the shortened text.
+
+**Phrases** is a comma-separated list of stock phrases, mostly English and Polish. They are dropped only when the timing or scores also look wrong, so a "Thank you" you say normally stays. It works on dictations and actions decoded by local Whisper, not on uploaded files or text reused from the live preview.
+
 ## Troubleshoot unexpected behavior
 
 - Choose **Disable all** and repeat the action. If the problem goes away, enable plugins one at a time. Disable all clears approvals, so each plugin needs confirmation again.
