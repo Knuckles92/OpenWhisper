@@ -650,3 +650,29 @@ def test_language_choice_is_for_dictation_and_locks_during_capture(tab):
     assert tab.live_preview_check.isEnabled() and tab.echo_cancel_check.isEnabled()
     tab.set_activity_state(OverlayState.NONE)
     assert tab.microphone_combo.isEnabled() and combo.isEnabled()
+
+
+def test_quick_record_microphone_menu_refreshes_portaudio_before_listing(tab, monkeypatch):
+    from services.audio import audio_devices
+
+    events = []
+    usb = audio_devices.InputDevice(9, "Microphone (Fifine USB)", "Windows WASAPI")
+
+    def fake_refresh(sd=None):
+        events.append("refresh")
+        return True
+
+    def fake_list():
+        events.append("list")
+        return [usb] if "refresh" in events else []
+
+    monkeypatch.setattr(audio_devices, "refresh_portaudio", fake_refresh)
+    monkeypatch.setattr(audio_devices, "list_input_devices", fake_list)
+    combo = tab.microphone_combo
+    QTest.mouseClick(combo, Qt.MouseButton.LeftButton)
+    _wait(lambda: combo.view().isVisible())
+    assert events == ["refresh", "list"]
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "System default",
+        "Microphone (Fifine USB) · WASAPI",
+    ]
