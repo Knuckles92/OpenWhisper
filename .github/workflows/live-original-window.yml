@@ -1,35 +1,80 @@
-name: Live Windows paste smoke
+name: Verify Windows source lifecycle for PR 264
 on:
   push:
     branches: [codex/smoke-264-windows-desktop]
-
 permissions:
   contents: read
-
+env:
+  UV_PYTHON_PREFERENCE: only-system
 jobs:
-  paste:
+  desktop-core-windows:
+    name: Core lifecycle (windows-2022, ${{ matrix.dependencies }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+        include:
+          - dependencies: source
+            python: "3.11"
+    runs-on: windows-2022
+    timeout-minutes: 20
     env:
-      UV_PYTHON_PREFERENCE: only-system
-      QT_QPA_PLATFORM: windows
+      QT_QPA_PLATFORM: offscreen
       HF_HUB_OFFLINE: "1"
-      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: f42dc4c3857cd2ca4fdc084df7a740d317b8394f
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.8"
-      - run: uv sync --frozen --no-default-groups --group build
-      - name: Verify real foreground, document text and clipboard
-        timeout-minutes: 4
-        run: uv run --no-sync python -u -m scripts.smoke_original_window
+          enable-cache: true
+          cache-dependency-glob: ${{ matrix.dependencies == 'release' && 'requirements*.txt' || 'requirements.txt' }}
+          cache-suffix: core-${{ matrix.dependencies }}-${{ matrix.python }}
+      - name: Use a clean virtual environment
+        # The runner image's own tools (pipx) live in this Python and can
+        # require versions the release pins don't, failing pip check.
+        shell: bash
+        run: |
+          uv venv --no-config --seed --python "${{ matrix.python }}" "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/Scripts" >> "$GITHUB_PATH"
+      - name: Install pinned release environment
+        if: matrix.dependencies == 'release'
+        shell: bash
+        run: uv pip install --no-config --python "$RUNNER_TEMP/venv" -r requirements.txt -r requirements-build.txt -c requirements-release-constraints.txt
+      - name: Install documented source dependencies without release constraints
+        if: matrix.dependencies == 'source'
+        shell: bash
+        run: uv pip install --no-config --python "$RUNNER_TEMP/venv" -r requirements.txt pytest pytest-xdist pypdfium2
+      - name: Verify dependency consistency
+        shell: bash
+        run: uv pip check --no-config --python "$RUNNER_TEMP/venv"
+      - name: Run cross-platform recording, cancellation and persistence regressions
+        # Both Windows tests and macOS tests run the whole suite with the
+        # release pins, so both release legs skip this list and go straight to
+        # the fresh-process lifecycle gate. It stays for the source legs: they
+        # install documented source dependencies without release constraints
+        # (Python 3.11 on Windows), which no full-suite job does.
+        if: matrix.dependencies == 'source'
+        timeout-minutes: 10
+        run: >-
+          python scripts/run_core_lifecycle_tests.py
+          -- -n auto -q -o faulthandler_timeout=90
+      - name: Gate lifecycle timing and process exit in a fresh process
+        run: python scripts/check_release_health.py --output release-health.json --timeout 45
+      - name: Preserve environment and timing evidence
+        if: always()
+        shell: bash
+        run: uv pip freeze --no-config --python "$RUNNER_TEMP/venv" > installed-dependencies.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: core-health-windows-2022-${{ matrix.dependencies }}
+          path: |
+            release-health.json
+            installed-dependencies.txt
+          retention-days: 14
+
