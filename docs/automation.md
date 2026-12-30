@@ -199,7 +199,8 @@ contain `segments`, an array of objects with `text`, `start_s` and `end_s`
 (seconds from the recording start). Use adjacent segments to detect pauses.
 The field is omitted when timings are unavailable (including reused
 incremental/streaming results), after cleanup, or after a preceding filter
-changes the text. Existing filters may ignore it.
+changes the words (whitespace-only edits such as paragraph breaks keep it).
+Existing filters may ignore it.
 
 Each segment also carries the scores Whisper gave it, under faster-whisper's
 names: `avg_logprob` (closer to 0 is more confident), `no_speech_prob` (0 to
@@ -228,8 +229,8 @@ such a request also carries `words`:
   whitespace from `text` instead of joining the words.
 - `words` follows the same rules as `segments`: it is left out when timings
   are unavailable or incomplete, after cleanup, or once a filter changes the
-  text. While it is on, every before-cleanup filter and plugin of that
-  dictation receives it.
+  words (whitespace-only edits keep it). While it is on, every before-cleanup
+  filter and plugin of that dictation receives it.
 - Times are seconds from the recording start, also with voice activity
   detection on (faster-whisper maps them back to the original audio). They are
   estimates: a pause often measures a few tenths of a second shorter than it

@@ -558,6 +558,63 @@ def test_filters_receive_words_until_the_text_changes(receiver):
     assert "words" not in second and "segments" not in second
 
 
+def test_whitespace_only_edit_preserves_timings_for_later_filters(receiver):
+    receiver.answer("/para", Answer(reply=reply_text(lambda t: t.replace(" ", "\n\n"))))
+    receiver.answer("/peek", Answer(body=b"{}"))
+    receiver.answer("/edit", Answer(reply=reply_text(str.upper)))
+    receiver.answer("/after", Answer(body=b"{}"))
+    settings = settings_with(
+        http_filter("para", receiver.url("/para")),
+        http_filter("peek", receiver.url("/peek")),
+        http_filter("edit", receiver.url("/edit")),
+        http_filter("after", receiver.url("/after")),
+    )
+    outcome = filters.apply(BEFORE_CLEANUP, _timed_hello(), job(), settings)
+    assert outcome.text == "HELLO\n\nWORLD"
+    para, peek, edit, after = (r.json() for r in receiver.requests)
+    assert peek["text"] == "Hello\n\nworld"
+    assert peek["segments"] == para["segments"]
+    assert peek["words"] == para["words"]
+    assert edit["segments"] == para["segments"]
+    assert "segments" not in after and "words" not in after
+
+
+def test_whitespace_only_edit_preserves_timings_across_saved_and_leased(receiver):
+    receiver.answer("/saved", Answer(reply=reply_text(lambda t: t.replace(" ", "\n\n"))))
+    receiver.answer("/leased", Answer(body=b"{}"))
+    settings = settings_with(http_filter("saved", receiver.url("/saved")), leases_allowed=True)
+    filters.register_lease(receiver.url("/leased"), BEFORE_CLEANUP)
+    stage = filters.StageRun(BEFORE_CLEANUP, settings)
+    target = job()
+    saved = stage.saved(_timed_hello(), target)
+    assert saved.changed and saved.text == "Hello\n\nworld"
+    leased = stage.leased(saved.text, target)
+    assert leased.text == "Hello\n\nworld"
+    first, second = (r.json() for r in receiver.requests)
+    assert second["text"] == "Hello\n\nworld"
+    assert second["segments"] == first["segments"]
+    assert second["words"] == first["words"]
+
+
+def test_cjk_paragraph_break_keeps_timings(receiver):
+    from transcriber.base import TimedSegment, TimedTranscript
+
+    text = TimedTranscript("第一句。第二句。", (
+        TimedSegment("第一句。", 0.0, 1.0),
+        TimedSegment("第二句。", 3.0, 4.0),
+    ))
+    receiver.answer("/para", Answer(reply=reply_text(lambda t: t.replace("。", "。\n\n", 1))))
+    receiver.answer("/peek", Answer(body=b"{}"))
+    settings = settings_with(
+        http_filter("para", receiver.url("/para")),
+        http_filter("peek", receiver.url("/peek")),
+    )
+    outcome = filters.apply(BEFORE_CLEANUP, text, job(), settings)
+    assert outcome.text == "第一句。\n\n第二句。"
+    para, peek = (r.json() for r in receiver.requests)
+    assert peek["segments"] == para["segments"]
+
+
 @pytest.mark.parametrize("stage,enabled,asks,mode,wanted", [
     (BEFORE_CLEANUP, True, True, "dictation", True),
     (BEFORE_CLEANUP, True, True, "action", True),

@@ -16,11 +16,16 @@ SCORES = dict(avg_logprob=-0.2, no_speech_prob=0.0, compression_ratio=1.2, tempe
 
 
 @pytest.fixture(scope="module")
-def run():
+def run_request():
     namespace = {}
     exec(compile(EXAMPLE.read_text(encoding="utf-8"), str(EXAMPLE), "exec"), namespace)
     options = library.from_file(EXAMPLE).options
-    return lambda *segments: namespace["handle"]({"segments": list(segments)}, options)
+    return lambda request: namespace["handle"](request, options)
+
+
+@pytest.fixture(scope="module")
+def run(run_request):
+    return lambda *segments: run_request({"segments": list(segments)})
 
 
 def seg(text, start, end, **scores):
@@ -91,3 +96,77 @@ def test_isolated_worker_returns_the_scores():
     result = isolated_worker._transcribe_whisper(model, {"audio_path": "a.wav", "options": {}})
     assert result["segments"] == [{"text": " Hi.", "start": 0.0, "end": 1.0, **SCORES}]
     assert set(SCORES) == set(SEGMENT_SCORES)
+
+
+@pytest.mark.parametrize("text,tail", [
+    (
+        "Pierwsze zdanie.\n\nDrugie zdanie.\n\nDziękuję za uwagę.",
+        [seg("Dziękuję za uwagę.", 4.5, 4.7)],
+    ),
+    (
+        "Pierwsze zdanie.\n\nDrugie zdanie. Dziękuję\n\nza uwagę.",
+        [seg("Dziękuję za uwagę.", 4.5, 34.5, avg_logprob=-0.5)],
+    ),
+    (
+        "Pierwsze zdanie.\n\nDrugie zdanie.\n\nDziękuję.\n\nDziękuję.",
+        [seg("Dziękuję.", 4.5, 4.65), seg("Dziękuję.", 4.65, 4.8)],
+    ),
+])
+def test_paragraph_breaks_are_preserved_when_dropping_ending(run_request, text, tail):
+    first = seg("Pierwsze zdanie.", 0.0, 1.5)
+    second = seg("Drugie zdanie.", 3.0, 4.5)
+    assert run_request({"text": text, "segments": [first, second, *tail]}) == {
+        "text": "Pierwsze zdanie.\n\nDrugie zdanie.",
+    }
+
+
+def test_paragraph_filter_chains_with_drop_invented_endings_plugin(tmp_path, monkeypatch):
+    from services import settings
+    from services.automation.models import BEFORE_CLEANUP
+    from services.plugins import runtime
+    from services.settings import SettingsManager
+    from tests.test_automation_hooks_filters import program_filter, settings_with
+
+    monkeypatch.delenv("OPENWHISPER_DISABLE_PLUGINS", raising=False)
+    manager = SettingsManager(str(tmp_path / "settings.json"))
+    monkeypatch.setattr(settings, "settings_manager", manager)
+    runtime.stop()
+    try:
+        plugin = library.from_file(EXAMPLE)
+        library.install(manager, plugin)
+        library.update(manager, plugin, enabled=True)
+        runtime.reload()
+
+        # Emulates pause-paragraphs.ps1: inserts a blank line where segments pause.
+        para_code = (
+            "import json, sys\n"
+            "req = json.load(sys.stdin)\n"
+            "segs = req.get('segments') or []\n"
+            "out = segs[0]['text']\n"
+            "for a, b in zip(segs, segs[1:]):\n"
+            "    out += ('\\n\\n' if b['start_s'] - a['end_s'] >= 0.7 else ' ') + b['text']\n"
+            "json.dump({'text': out}, sys.stdout)\n"
+        )
+        cfg = settings_with(program_filter("paragraphs", para_code))
+        transcript = TimedTranscript(
+            "Pierwsze zdanie. Drugie zdanie. Dziękuję za uwagę.",
+            (
+                TimedSegment("Pierwsze zdanie.", 0.0, 1.5, **SCORES),
+                TimedSegment("Drugie zdanie.", 3.0, 4.5, **SCORES),
+                TimedSegment("Dziękuję za uwagę.", 6.0, 6.2, **SCORES),
+            ),
+        )
+
+        # Single-pass apply() (normal dictation)
+        outcome = filters.apply(BEFORE_CLEANUP, transcript, DictationJob(), cfg)
+        assert outcome.text == "Pierwsze zdanie.\n\nDrugie zdanie."
+
+        # Two-part StageRun (Route by voice: saved hook -> routing -> plugin)
+        stage = filters.StageRun(BEFORE_CLEANUP, cfg)
+        target = DictationJob()
+        saved = stage.saved(transcript, target)
+        assert saved.text == "Pierwsze zdanie.\n\nDrugie zdanie.\n\nDziękuję za uwagę."
+        leased = stage.leased(saved.text, target)
+        assert leased.text == "Pierwsze zdanie.\n\nDrugie zdanie."
+    finally:
+        runtime.stop()

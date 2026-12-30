@@ -3,7 +3,7 @@
 #   "api": 1,
 #   "id": "openwhisper.drop-invented-endings",
 #   "name": "Drop invented endings",
-#   "version": "1.0.0",
+#   "version": "1.0.1",
 #   "description": "Remove text local Whisper likely made up at the end of a dictation, such as a thank-you nobody said. It judges by Whisper's scores and can be wrong.",
 #   "triggers": ["before_cleanup"],
 #   "options": {
@@ -56,6 +56,21 @@ def invented(segment, previous, phrases):
     return pace > TOO_FAST and (retried or confidence < UNSURE or repeated)
 
 
+def trim_ending(text, dropped):
+    """Drop the trailing segments from ``text``, keeping earlier whitespace."""
+    tail = "".join("".join(s["text"].split()) for s in dropped)
+    if not tail:
+        return None
+    pos = len(text)
+    for ch in reversed(tail):
+        while pos > 0 and text[pos - 1].isspace():
+            pos -= 1
+        if pos == 0 or text[pos - 1] != ch:
+            return None
+        pos -= 1
+    return text[:pos].rstrip()
+
+
 def handle(request, options):
     segments = request.get("segments") or []
     # Without scores (other engines, or text reused from the live preview)
@@ -71,4 +86,9 @@ def handle(request, options):
     if not end:
         # Pastes nothing, but History keeps the words.
         return {"cancel": True}
+    text = request.get("text")
+    if isinstance(text, str):
+        trimmed = trim_ending(text, segments[end:])
+        if trimmed:
+            return {"text": trimmed}
     return {"text": " ".join(s["text"] for s in segments[:end])}
