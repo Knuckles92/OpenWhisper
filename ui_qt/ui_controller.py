@@ -1102,6 +1102,10 @@ class UIController(QObject):
     def transcript_still_staged(self, stage: ClipboardStageResult) -> bool:
         return stage.lease is not None and self._temporary_clipboard.still_staged(stage.lease)
 
+    def keep_staged_transcript(self, stage: ClipboardStageResult) -> None:
+        if stage.lease is not None:
+            self._temporary_clipboard.keep_staged(stage.lease)
+
     def cancel_transcript_clipboard(self, stage: ClipboardStageResult) -> None:
         """Undo staging immediately if the clipboard still holds our text."""
         if stage.lease is not None:

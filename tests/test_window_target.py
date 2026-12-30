@@ -23,7 +23,8 @@ def h(base_runtime, monkeypatch):
     ui.clipboard = FakeClipboard()
     ui._temporary_clipboard = TemporaryClipboard(ui.clipboard)
     for name in ("transcript_still_staged", "cancel_transcript_clipboard",
-                 "commit_transcript_clipboard", "schedule_clipboard_restore"):
+                 "keep_staged_transcript", "commit_transcript_clipboard",
+                 "schedule_clipboard_restore"):
         monkeypatch.setattr(ui, name, getattr(UIController, name).__get__(ui), raising=False)
 
     def stage(*args, **kwargs):
@@ -82,6 +83,12 @@ class Desktop:
     def elevated(self, pid):
         return pid in self.admin
 
+    def minimized(self, hwnd):
+        return False
+
+    def restore(self, hwnd):
+        raise AssertionError("Unexpected restore")
+
     def raise_window(self, hwnd):
         self.raised.append(hwnd)
         if not self.refuses_focus:
@@ -105,6 +112,23 @@ def test_activation_brings_the_captured_window_back(desktop):
     desktop.current = OTHER
     assert wt.activate(target)
     assert desktop.current == EDITOR and desktop.raised == [EDITOR]
+
+
+@pytest.mark.parametrize("case", ["delayed", "stuck", "closed"])
+def test_restore_must_finish_before_activation(desktop, monkeypatch, case):
+    target = wt.capture()
+    desktop.current = OTHER
+    monkeypatch.setattr(wt, "_RESTORE_TIMEOUT_S", .05)
+    desktop.restore = Mock()
+    if case == "stuck":
+        desktop.minimized = Mock(return_value=True)
+    else:
+        desktop.minimized = Mock(side_effect=[True, True, False, False])
+    if case == "closed":
+        desktop.restore.side_effect = lambda hwnd: desktop.windows.pop(hwnd)
+    assert wt.activate(target) == (case == "delayed")
+    desktop.restore.assert_called_once_with(EDITOR)
+    assert desktop.raised == ([EDITOR] if case == "delayed" else [])
 
 
 def test_a_retitled_window_is_still_the_same_one(desktop):
@@ -284,10 +308,18 @@ def test_staging_respects_both_clipboard_settings(h, desktop, monkeypatch, resto
 
     if case == "send error":
         h.paste.side_effect = OSError("send failed")
+    elif case == "success":
+        # Ctrl+V posts a keystroke. The recipient may open the clipboard
+        # after send_paste returns, so even a rewrite of identical text races it.
+        writes_at_dispatch = []
+        h.paste.side_effect = lambda: writes_at_dispatch.append(clipboard.set_mime_calls)
+        monkeypatch.setattr(clipboard, "setText", Mock(wraps=clipboard.setText))
     monkeypatch.setattr(h.ui, "stage_transcript_for_paste", interrupt)
     h.runtime.on_transcription_complete("done")
     assert h.paste.call_count == int(case in ("success", "send error"))
     if case == "success":
+        assert writes_at_dispatch == [clipboard.set_mime_calls]
+        clipboard.setText.assert_not_called()
         assert clipboard.text() == "done"
         h.ui._temporary_clipboard.cleanup()
         assert clipboard.text() == (prior if restore and prior else "done")

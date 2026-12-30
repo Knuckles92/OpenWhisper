@@ -31,6 +31,7 @@ _SHELL_CLASSES: Final = frozenset({
     "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
 })
 _ACTIVATE_TIMEOUT_S: Final[float] = 0.15
+_RESTORE_TIMEOUT_S: Final[float] = 0.4
 _POLL_S: Final[float] = 0.01
 #: A newly activated app restores its own focused control after becoming
 #: foreground; keys sent before that can be lost.
@@ -152,11 +153,15 @@ class _Native:
                 self._base.kernel32.CloseHandle(token)
             self._base.kernel32.CloseHandle(handle)
 
+    def minimized(self, hwnd: int) -> bool:
+        return bool(self._user32.IsIconic(hwnd))
+
+    def restore(self, hwnd: int) -> None:
+        self._user32.ShowWindowAsync(hwnd, _SW_RESTORE)
+
     def raise_window(self, hwnd: int) -> None:
         """Ask for the foreground, which Windows may refuse; the caller verifies."""
         user32 = self._user32
-        if user32.IsIconic(hwnd):
-            user32.ShowWindowAsync(hwnd, _SW_RESTORE)
         # Windows refuses the focus to a background process unless it made the
         # last input, and sharing the foreground thread's input queue alone
         # does not get past that once the user has worked in another app.
@@ -235,7 +240,8 @@ def is_foreground(target: WindowTarget) -> bool:
     """Whether ``target`` is verified and has the focus now; never raises."""
     try:
         native = _native()
-        return _verified(native, target) and native.foreground() == target.hwnd
+        return (_verified(native, target) and not native.minimized(target.hwnd)
+                and native.foreground() == target.hwnd)
     except Exception:
         logger.warning("The dictation's window could not be verified", exc_info=True)
         return False
@@ -252,9 +258,22 @@ def activate(target: WindowTarget) -> bool:
         native = _native()
         if not _verified(native, target):
             return False
-        if native.foreground() == target.hwnd:
+        restoring = native.minimized(target.hwnd)
+        if restoring:
+            # ShowWindowAsync only queues the restore. Asking for focus while
+            # the target is still minimized can lose the request on Windows.
+            native.restore(target.hwnd)
+            deadline = time.monotonic() + _RESTORE_TIMEOUT_S
+            while native.minimized(target.hwnd):
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(_POLL_S)
+            if not _verified(native, target):
+                return False
+        if native.foreground() != target.hwnd:
+            native.raise_window(target.hwnd)
+        elif not restoring:
             return True
-        native.raise_window(target.hwnd)
         deadline = time.monotonic() + _ACTIVATE_TIMEOUT_S
         while native.foreground() != target.hwnd:
             if time.monotonic() >= deadline:
