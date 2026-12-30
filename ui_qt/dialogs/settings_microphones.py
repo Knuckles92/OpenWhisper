@@ -34,10 +34,11 @@ from ui_qt.utils.icons import design_icon
 from ui_qt.utils.list_reconcile import HistoryDelivery
 from ui_qt.utils.microphones import (
     SYSTEM_DEFAULT as SYSTEM_DEFAULT,
+    choice_label,
     device_label,
     entry_token,
     fill_preferred,
-    listed,
+    listed_devices,
     preference_update,
     preferred_token as preferred_token,
     saved_priority,
@@ -161,13 +162,13 @@ class MicrophoneSection:
             layout, "Microphone", [dialog.audio_device_tile, dialog.microphone_backup_tile], columns=1,
         )
         self.load(dialog._settings_snapshot())
-        self.enumerate()
+        self.enumerate(refresh=not self._is_busy(), report_busy=False)
 
     def load(self, settings: dict) -> None:
         self.priority = saved_priority(settings)
         self._render()
 
-    def enumerate(self, *, refresh: bool = False) -> None:
+    def enumerate(self, *, refresh: bool = False, report_busy: bool = True) -> None:
         """List devices off the Qt thread; the driver can take seconds to answer."""
         dialog = self.dialog
         dialog._audio_device_generation = generation = next(_device_tokens)
@@ -179,7 +180,15 @@ class MicrophoneSection:
             outcome = ""
             try:
                 if refresh:
-                    outcome = OUTCOME_REFRESHED if audio_devices.refresh_portaudio() else OUTCOME_BUSY
+                    try:
+                        refreshed = audio_devices.refresh_portaudio()
+                    except Exception:
+                        if report_busy:
+                            raise
+                        logger.debug("Couldn't refresh audio devices before listing", exc_info=True)
+                        refreshed = False
+                    if report_busy:
+                        outcome = OUTCOME_REFRESHED if refreshed else OUTCOME_BUSY
                 devices = list_devices()
             except Exception:
                 logger.warning("Couldn't discover audio inputs", exc_info=True)
@@ -195,16 +204,21 @@ class MicrophoneSection:
         self._say(IN_USE if outcome == OUTCOME_BUSY else "")
         self._render()
 
-    def refresh_devices(self) -> None:
-        dialog = self.dialog
-        meeting_active = getattr(dialog, "get_meeting_active", None)
-        busy = audio_devices.open_stream_count(include_cached=False) > 0 or bool(meeting_active and meeting_active())
-        if not busy:
-            from services.audio import audio_player
+    def _is_busy(self) -> bool:
+        meeting_active = getattr(self.dialog, "get_meeting_active", None)
+        if audio_devices.open_stream_count(include_cached=False) > 0 or bool(meeting_active and meeting_active()):
+            return True
+        from services.audio import audio_player
 
-            busy = audio_player.player().is_playing
-        if busy:
-            self._say(IN_USE)
+        return bool(audio_player.player().is_playing)
+
+    def refresh_devices(self, *, quiet: bool = False) -> None:
+        if self._is_busy():
+            if not quiet:
+                self._say(IN_USE)
+            return
+        if quiet:
+            self.enumerate(refresh=True, report_busy=False)
             return
         self._say("")
         self.refresh_button.setEnabled(False)
@@ -409,10 +423,10 @@ class MicrophoneSection:
             combo.addItem("Looking for microphones…", None)
         else:
             taken = {self._match(entry) for entry in self.priority} - {None}
-            choices = [device for device in self.devices if listed(device) and device not in taken]
+            choices = [device for device in listed_devices(self.devices) if device not in taken]
             combo.addItem("Add a microphone…" if choices else "No other microphones found", None)
             for device in choices:
-                combo.addItem(device.display, entry_token(device.key))
+                combo.addItem(choice_label(device), entry_token(device.key))
         combo.setEnabled(combo.count() > 1)
         combo.setCurrentIndex(0)
         combo.blockSignals(blocker)

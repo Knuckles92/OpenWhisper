@@ -379,3 +379,87 @@ def test_refresh_moves_under_the_combo_in_a_narrow_column(make_dialog):
             assert row.layout().direction() == direction, width
     finally:
         dialog.close()
+
+
+def test_wasapi_and_directsound_only_usb_microphones_are_listed_and_selectable(make_dialog):
+    wasapi, wdm_ks = "Windows WASAPI", "Windows WDM-KS"
+    fifine_wasapi = InputDevice(6, "Microphone (Fifine USB)", wasapi)
+    fifine_dsound = InputDevice(7, "Microphone (Fifine USB)", DSOUND)
+    headset_dsound = InputDevice(8, "Headset (soundcore V20i)", DSOUND)
+    wdm_pin = InputDevice(9, "Mic in at front panel (Realtek HD Audio)", wdm_ks)
+    make_dialog.devices.extend([fifine_dsound, fifine_wasapi, headset_dsound, wdm_pin])
+
+    dialog, store = make_dialog()
+    preferred = _combo_items(dialog.audio_device_combo)
+    assert preferred == [
+        ("System default", SYSTEM_DEFAULT),
+        ("Microphone (Blue Snowball)", entry_token(SNOWBALL)),
+        ("Microphone (USB Audio Device)", entry_token(USB)),
+        ("Microphone (Webcam)", entry_token({"name": "Microphone (Webcam)", "hostapi": MME})),
+        ("Microphone (Fifine USB) · WASAPI", entry_token(fifine_wasapi.key)),
+        ("Headset (soundcore V20i) · DirectSound", entry_token(headset_dsound.key)),
+    ]
+
+    # Choosing a WASAPI-only USB mic saves its host API key and drops the legacy index.
+    dialog.audio_device_combo.setCurrentIndex(
+        dialog.audio_device_combo.findData(entry_token(fifine_wasapi.key))
+    )
+    assert store.get(SettingsKey.AUDIO_INPUT_PRIORITY) == [fifine_wasapi.key]
+    assert SettingsKey.AUDIO_INPUT_DEVICE not in store.load_all_settings()
+    assert [text for text, _data in _combo_items(dialog._microphones.add_combo)] == [
+        "Add a microphone…",
+        "Microphone (Blue Snowball)",
+        "Microphone (USB Audio Device)",
+        "Microphone (Webcam)",
+        "Headset (soundcore V20i) · DirectSound",
+    ]
+
+
+def test_mme_31_char_collision_keeps_distinct_wasapi_microphone_visible(make_dialog):
+    wasapi = "Windows WASAPI"
+    cut = "Microphone (USB Audio Interface"  # 31 chars (MME_NAME_LIMIT)
+    make_dialog.devices[:] = [
+        InputDevice(0, "Microsoft Sound Mapper - Input", MME, 2, default_api=True),
+        InputDevice(1, cut, MME, label="Microphone (USB Audio Interface Pro)", default_api=True),
+        InputDevice(2, cut, MME, label="Microphone (USB Audio Interface Pro)", default_api=True),
+        InputDevice(3, "Microphone (USB Audio Interface Pro)", wasapi),
+        InputDevice(4, "Microphone (USB Audio Interface Mini)", wasapi),
+    ]
+
+    dialog, _store = make_dialog()
+    assert _combo_items(dialog.audio_device_combo) == [
+        ("System default", SYSTEM_DEFAULT),
+        ("Microphone (USB Audio Interface Pro)", entry_token({"name": cut, "hostapi": MME})),
+        (
+            "Microphone (USB Audio Interface Mini) · WASAPI",
+            entry_token({"name": "Microphone (USB Audio Interface Mini)", "hostapi": wasapi}),
+        ),
+    ]
+
+
+def test_reopening_settings_quietly_refreshes_microphones_when_idle(make_dialog, monkeypatch):
+    dialog, _store = make_dialog()
+    refreshed = []
+    monkeypatch.setattr(audio_devices, "refresh_portaudio", lambda sd=None: refreshed.append(True) or True)
+    usb_new = InputDevice(9, "Microphone (New USB Mic)", "Windows WASAPI")
+    make_dialog.devices.append(usb_new)
+
+    dialog.show()
+    try:
+        _pump_until(lambda: dialog.audio_device_combo.findData(entry_token(usb_new.key)) >= 0)
+        assert refreshed == [True]
+        assert dialog._microphones.status.isHidden()
+
+        # While a recording stream is active, reopening skips PortAudio teardown quietly.
+        dialog.hide()
+        stream = object()
+        audio_devices.register_stream(stream)
+        try:
+            dialog.show()
+            QCoreApplication.processEvents()
+            assert refreshed == [True]
+            assert dialog._microphones.status.isHidden()
+        finally:
+            audio_devices.unregister_stream(stream)
+    finally:
+        dialog.close()

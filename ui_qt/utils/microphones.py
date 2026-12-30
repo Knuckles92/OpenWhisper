@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtWidgets import QComboBox
@@ -12,6 +12,11 @@ from services.audio.audio_devices import InputDevice, display_name, hostapi_labe
 from services.settings import SettingsKey
 
 SYSTEM_DEFAULT = ""
+# Windows host APIs that carry friendly Core Audio endpoint names and work in
+# shared mode (WASAPI via auto_convert=True, DirectSound directly). WDM-KS is
+# deliberately excluded: it exposes raw kernel-streaming pins and exclusive
+# streams that fail or steal the device from other apps.
+_SUPPLEMENTARY_HOSTAPIS = ("Windows WASAPI", "Windows DirectSound")
 
 
 def entry_token(entry: dict) -> str:
@@ -38,9 +43,68 @@ def preferred_token(settings: dict) -> str:
 
 
 def listed(device: InputDevice) -> bool:
-    # One row per microphone: Windows lists each under MME, DirectSound,
-    # WASAPI and WDM-KS, and the default host API opens all of them.
+    # Default host API inputs (MME, Core Audio, ALSA), excluding system aliases.
     return device.default_api and not audio_devices.is_system_alias(device)
+
+
+def choice_label(device: InputDevice) -> str:
+    """How a microphone reads in pickers: append the host API when not default."""
+    if device.default_api:
+        return device.display
+    return f"{device.display} · {hostapi_label(device.hostapi)}"
+
+
+def _same_microphone(existing: InputDevice, candidate: InputDevice) -> bool:
+    """True when ``candidate`` is the same endpoint as ``existing`` on another host API."""
+    existing_name = existing.label or existing.name
+    candidate_name = candidate.label or candidate.name
+    if (
+        existing_name == candidate_name
+        or audio_devices._same_without_duplicate_prefix(existing_name, candidate_name)
+        or audio_devices._same_without_hw_suffix(existing_name, candidate_name)
+    ):
+        return True
+    # Only fall back to MME's 31-character prefix match when neither device has
+    # an untruncated label; otherwise two endpoints sharing a 31-character
+    # prefix (e.g. "... - Desk" vs "... - Boom") collapse into one row.
+    if not existing.label and not candidate.label:
+        return audio_devices._same_but_truncated(existing.name, candidate.name)
+    return False
+
+
+def listed_devices(devices: Sequence[InputDevice]) -> List[InputDevice]:
+    """One row per usable microphone across the host APIs worth offering.
+
+    The default host API comes first (MME on Windows, Core Audio on macOS,
+    ALSA on Linux). On Windows, some USB microphones and headsets appear only
+    under WASAPI or DirectSound, or collide on MME's 31-character name limit;
+    append any non-alias WASAPI or DirectSound input not already represented,
+    preferring WASAPI over DirectSound.
+    """
+    chosen: List[InputDevice] = []
+    seen_keys: set[tuple[str, str]] = set()
+    for device in devices:
+        if not listed(device):
+            continue
+        key = (device.hostapi, device.name)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        chosen.append(device)
+    for hostapi in _SUPPLEMENTARY_HOSTAPIS:
+        for device in devices:
+            if (
+                device.default_api
+                or device.hostapi != hostapi
+                or audio_devices.is_system_alias(device)
+            ):
+                continue
+            key = (device.hostapi, device.name)
+            if key in seen_keys or any(_same_microphone(existing, device) for existing in chosen):
+                continue
+            seen_keys.add(key)
+            chosen.append(device)
+    return chosen
 
 
 def device_label(entry: dict, devices: list[InputDevice] | None) -> tuple[str, bool]:
@@ -48,10 +112,7 @@ def device_label(entry: dict, devices: list[InputDevice] | None) -> tuple[str, b
     device = match_entry(entry, devices) if devices else None
     if device is None:
         return display_name(entry["name"]), devices is None
-    label = device.display
-    if not device.default_api:
-        label = f"{label} · {hostapi_label(device.hostapi)}"
-    return label, True
+    return choice_label(device), True
 
 
 def fill_preferred(combo: QComboBox, priority: list[dict], devices: list[InputDevice] | None) -> None:
@@ -60,13 +121,11 @@ def fill_preferred(combo: QComboBox, priority: list[dict], devices: list[InputDe
         combo.clear()
         combo.addItem("System default", SYSTEM_DEFAULT)
         tokens = {SYSTEM_DEFAULT}
-        for device in devices or ():
-            if not listed(device):
-                continue
+        for device in listed_devices(devices or ()):
             saved = next((entry for entry in priority if match_entry(entry, devices) == device), None)
             token = entry_token(saved or device.key)
             if token not in tokens:
-                combo.addItem(device.display, token)
+                combo.addItem(choice_label(device), token)
                 tokens.add(token)
         for entry in priority:
             token = entry_token(entry)

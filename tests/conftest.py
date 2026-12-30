@@ -490,6 +490,32 @@ def _no_installed_agent_probes(request):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_portaudio_refresh(request):
+    """Keep Qt tests from tearing down the host's real PortAudio driver.
+
+    Opening Quick Record's microphone menu or Settings → Recording re-reads
+    PortAudio off-thread when idle so hot-plugged USB microphones appear.
+    Tests that pass a fake sounddevice or patch ``refresh_portaudio`` keep
+    their own behavior.
+    """
+    if request.node.get_closest_marker("qt") is None:
+        yield
+        return
+    from services.audio import audio_devices
+
+    real_refresh = audio_devices.refresh_portaudio
+
+    def fake_refresh(sd=None):
+        if sd is not None:
+            return real_refresh(sd)
+        return audio_devices.open_stream_count(include_cached=False) == 0
+
+    with pytest.MonkeyPatch.context() as patcher:
+        patcher.setattr(audio_devices, "refresh_portaudio", fake_refresh)
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _before_openai_transcription_shutdown():
     """Pin the OpenAI retirement clock to before 2027-02-26.
 
