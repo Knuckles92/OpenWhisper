@@ -6,9 +6,9 @@ build its owning page. Search metadata mirrors the page's tile/field copy.
 import sys
 
 ORIGINAL_WINDOW_DESCRIPTION = (
-    "Pastes a dictation into the window you were in when you started recording, "
-    "switching back to it. If that window can't be used, nothing is pasted and "
-    "the text stays in History."
+    "Switches back to the window where recording started. Keep the intended "
+    "tab and field selected. If the window is unavailable or the browser "
+    "title changes, copy the text from History."
 )
 
 CONTROL_DESTINATIONS = {'mcp_page': 'mcp',

@@ -95,17 +95,22 @@ The overlay shows that window's title in its top-left corner. When the text is
 ready, OpenWhisper brings the window to the front, restoring it if minimised,
 checks that it has the focus and pastes. The window stays in front afterwards.
 
-Nothing is pasted, and the transcript stays in History (and on the clipboard,
-with **Copy to the clipboard** on), when the window was closed, has a dialog
-open over it, is not responding, belongs to an app running as administrator
-while OpenWhisper is not, shows a different known site in a browser, or cannot
-be brought to the front. A recording started on the desktop or taskbar, or
-from OpenWhisper itself after which you switched away, has no window to go
-back to.
+**Keep the intended tab, document and text field selected.** OpenWhisper
+remembers the window. A different field or tab in that window can receive
+the paste. In a browser, a missing or changed title stops the paste, even
+when only the unread count changed. Tabs with identical titles can still
+look the same. The title stays in memory.
 
-The check is per window, not per text field. The paste lands in whichever tab,
-document or field that window has selected. Command Mode, transforms and
-actions are unaffected, as are dictations another program starts.
+If the window closes, stops responding, is blocked by a dialog, runs with
+higher privileges or cannot take focus, OpenWhisper skips the paste. The
+text goes to History and, with **Copy to the clipboard** on, to the clipboard.
+If the clipboard changes while preparing to paste, the newer copy wins.
+Turning off this option during transcription or losing the saved preferences
+also stops delivery. You can copy the transcript from History.
+
+The desktop and taskbar have no paste target. Starting from OpenWhisper
+only allows direct insertion in a still-focused Scratchpad. Command Mode,
+transforms, actions and dictations started by another program are unaffected.
 
 ## Cleanup levels
 

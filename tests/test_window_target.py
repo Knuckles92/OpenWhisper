@@ -10,10 +10,32 @@ from services.focus_context import AppIdentity, window_target as wt
 from services.settings import SettingsKey
 from tests import test_personalize_foundation_runtime as runtime
 from tests.fakes.personalize import assert_wrapped_labels_fit, large_fonts, settings_dialogs
+from tests.test_clipboard import FakeClipboard
+from ui_qt.clipboard import TemporaryClipboard
 from ui_qt.overlays.waveform_overlay import WaveformOverlay
+from ui_qt.ui_controller import UIController
 
-h = runtime.h
 
+@pytest.fixture
+def h(base_runtime, monkeypatch):
+    harness = base_runtime
+    ui = harness.ui
+    ui.clipboard = FakeClipboard()
+    ui._temporary_clipboard = TemporaryClipboard(ui.clipboard)
+    for name in ("transcript_still_staged", "cancel_transcript_clipboard",
+                 "commit_transcript_clipboard", "schedule_clipboard_restore"):
+        monkeypatch.setattr(ui, name, getattr(UIController, name).__get__(ui), raising=False)
+
+    def stage(*args, **kwargs):
+        ui.stages.append((args, kwargs))
+        return UIController.stage_transcript_for_paste(ui, *args, **kwargs)
+
+    monkeypatch.setattr(ui, "stage_transcript_for_paste", stage)
+    yield harness
+    ui._temporary_clipboard.cleanup()
+
+
+base_runtime = runtime.h
 KEY = SettingsKey.PASTE_INTO_ORIGINAL_WINDOW
 EDITOR, OTHER, TASKBAR = 101, 202, 303
 
@@ -39,9 +61,8 @@ class Desktop:
 
     def identity(self):
         window = self.windows[self.current]
-        hint = window.get("hint", "")
         return AppIdentity(window["app"], window["app"], pid=window["pid"],
-                           window=hex(self.current), title_hint=hint)
+                           window=hex(self.current))
 
     def pid(self, hwnd):
         return self.windows.get(hwnd, {}).get("pid", 0)
@@ -124,16 +145,25 @@ def test_an_elevated_copy_may_paste_into_an_elevated_window(desktop):
     assert wt.activate(target)
 
 
-def test_a_browser_on_another_site_is_refused(desktop):
-    desktop.windows[EDITOR].update(app="chrome.exe", title="Inbox - Gmail - Google Chrome")
-    from services.focus_context import catalog
-
-    desktop.windows[EDITOR]["hint"] = catalog.title_hint("chrome.exe", desktop.title(EDITOR))
+@pytest.mark.parametrize(("before", "after"), [
+    ("Inbox - Gmail", "Search"),
+    ("Thread A - Gmail", "Thread B - Gmail"),
+    ("Unlisted A", "Unlisted B"),
+])
+def test_a_changed_browser_caption_is_refused(desktop, before, after):
+    desktop.windows[EDITOR].update(app="chrome.exe", title=before)
     target = wt.capture()
-    assert target.title_hint
-    desktop.windows[EDITOR]["title"] = "Search - Google Chrome"
     desktop.current = OTHER
+    assert wt.activate(target)
+    desktop.current = OTHER
+    desktop.windows[EDITOR]["title"] = after
     assert not wt.activate(target)
+    assert desktop.current == OTHER
+
+
+def test_a_browser_with_no_readable_title_is_not_a_target(desktop):
+    desktop.windows[EDITOR].update(app="chrome.exe", title="")
+    assert not wt.capture().hwnd
 
 
 @pytest.mark.parametrize("window", [TASKBAR, 0])
@@ -218,11 +248,63 @@ def test_ordinary_delivery_is_unchanged(h, desktop, monkeypatch, case):
     assert h.paste.call_count == int(case != "auto paste off")
 
 
-def test_turning_the_setting_off_mid_job_restores_ordinary_delivery(h, desktop):
+@pytest.mark.parametrize("case", ["disabled", "missing", "invalid", "unreadable"])
+def test_losing_the_setting_mid_job_never_redirects_the_paste(h, desktop, case):
     start(h, desktop)
-    h.settings.values[KEY] = False
+    if case == "missing":
+        h.settings.values.clear()
+    elif case == "unreadable":
+        h.settings.load_all_settings = Mock(side_effect=OSError("unavailable"))
+    else:
+        h.settings.values[KEY] = False if case == "disabled" else "invalid"
     h.runtime.on_transcription_complete("done")
-    assert not desktop.raised and h.paste.call_count == 1
+    assert h.history.entries and not desktop.raised
+    assert not h.ui.copied and not h.ui.stages
+    h.paste.assert_not_called()
+
+
+@pytest.mark.parametrize("restore", [True, False])
+@pytest.mark.parametrize("prior", ["", "previous"])
+@pytest.mark.parametrize("case", ["switch", "copy", "new clipboard", "send error", "success"])
+def test_staging_respects_both_clipboard_settings(h, desktop, monkeypatch, restore, prior, case):
+    clipboard = h.ui.clipboard
+    if prior:
+        clipboard.setText(prior)
+    start(h, desktop, **{SettingsKey.COPY_CLIPBOARD: case == "copy",
+                         SettingsKey.RESTORE_CLIPBOARD: restore})
+    stage = h.ui.stage_transcript_for_paste
+
+    def interrupt(*args, **kwargs):
+        result = stage(*args, **kwargs)
+        if case in ("switch", "copy"):
+            desktop.current = OTHER
+        elif case == "new clipboard":
+            clipboard.setText("newer copy")
+        return result
+
+    if case == "send error":
+        h.paste.side_effect = OSError("send failed")
+    monkeypatch.setattr(h.ui, "stage_transcript_for_paste", interrupt)
+    h.runtime.on_transcription_complete("done")
+    assert h.paste.call_count == int(case in ("success", "send error"))
+    if case == "success":
+        assert clipboard.text() == "done"
+        h.ui._temporary_clipboard.cleanup()
+        assert clipboard.text() == (prior if restore and prior else "done")
+    elif case == "new clipboard":
+        assert clipboard.text() == "newer copy"
+    else:
+        assert clipboard.text() == ("done" if case == "copy" else prior)
+
+
+def test_snapshot_failure_does_not_overwrite_the_clipboard(h, desktop):
+    start(h, desktop, **{SettingsKey.COPY_CLIPBOARD: False})
+    h.ui.clipboard.setText("previous")
+    h.ui.clipboard.raise_on_read = True
+    h.runtime.on_transcription_complete("done")
+    h.paste.assert_not_called()
+    assert h.ui.clipboard.text() == "previous"
+    assert h.history.entries
 
 
 def test_openwhisper_as_the_target_holds_once_the_user_leaves(h, desktop):
@@ -230,8 +312,21 @@ def test_openwhisper_as_the_target_holds_once_the_user_leaves(h, desktop):
     desktop.started[os.getpid()] = 5
     start(h, desktop)
     assert h.runtime._active_job.window_target.is_self
-    desktop.refuses_focus = True
     h.runtime.on_transcription_complete("done")
+    assert not desktop.raised and desktop.current == OTHER
+    h.paste.assert_not_called()
+
+
+@pytest.mark.parametrize("scratchpad", [True, False])
+def test_only_the_focused_scratchpad_accepts_internal_delivery(h, desktop, scratchpad):
+    desktop.windows[EDITOR]["pid"] = os.getpid()
+    desktop.started[os.getpid()] = 5
+    start(h, desktop)
+    desktop.current = EDITOR
+    h.ui.scratchpad_focused = scratchpad
+    h.runtime.on_transcription_complete("done")
+    assert bool(h.ui.scratchpad) == scratchpad
+    assert not desktop.raised
     h.paste.assert_not_called()
 
 

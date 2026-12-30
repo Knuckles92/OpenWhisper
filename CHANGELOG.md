@@ -9,7 +9,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Added
 
-- **Paste into the original window (Windows).** Turn on **Settings → App → General → Output → Paste into original window** and a dictation goes to the window you were in when you started recording, even if you switch apps before it is transcribed. The overlay names that window. If it was closed, became unusable or cannot take the focus, nothing is pasted and the text stays in History. It is off by default.
+- **Paste into the original window (Windows).** Turn on **Settings → App → General → Output → Paste into original window** and a dictation goes to the window you were in when you started recording, even if you switch apps before it is transcribed. The overlay names the window. Keep the intended tab and field selected. If the window is unavailable or the browser title changes, the transcript stays in History. This option is off by default.
 
 ## [2.9.26] - 2026-12-30
 

@@ -1085,7 +1085,8 @@ class UIController(QObject):
         self._temporary_clipboard.discard_prefetch()
 
     def stage_transcript_for_paste(
-        self, text: str, html: Optional[str] = None, *, restore: bool = True
+        self, text: str, html: Optional[str] = None, *, restore: bool = True,
+        require_snapshot: bool = False,
     ) -> ClipboardStageResult:
         """Put ``text`` on the clipboard for a paste; ``restore`` keeps the
         user's clipboard to put back afterward."""
@@ -1094,7 +1095,17 @@ class UIController(QObject):
             options["html"] = html
         if not restore:
             options["restore"] = False
+        if require_snapshot:
+            options["require_snapshot"] = True
         return self._temporary_clipboard.stage_text(text, **options)
+
+    def transcript_still_staged(self, stage: ClipboardStageResult) -> bool:
+        return stage.lease is not None and self._temporary_clipboard.still_staged(stage.lease)
+
+    def cancel_transcript_clipboard(self, stage: ClipboardStageResult) -> None:
+        """Undo staging immediately if the clipboard still holds our text."""
+        if stage.lease is not None:
+            self._temporary_clipboard.restore_now(stage.lease)
 
     def capture_selection(
         self, callback: Callable[[Optional[str]], None], *, timeout_ms: Optional[int] = None

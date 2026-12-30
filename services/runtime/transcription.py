@@ -736,19 +736,17 @@ class TranscriptionRuntime:
         if not (window_target.AVAILABLE and mode == JobMode.DICTATION
                 and event_catalog.user_started(source)):
             return None
-        return window_target.capture() if self._pastes_into_original() else None
-
-    @staticmethod
-    def _pastes_into_original() -> bool:
         try:
             settings = settings_manager.load_settings((
                 SettingsKey.AUTO_PASTE, SettingsKey.PASTE_INTO_ORIGINAL_WINDOW,
             ))
-            return (SettingsKey.PASTE_INTO_ORIGINAL_WINDOW.read(settings)
-                    and SettingsKey.AUTO_PASTE.read(settings))
         except Exception:
             logger.warning("Paste settings unavailable", exc_info=True)
-            return False
+            return window_target.WindowTarget()
+        if (SettingsKey.PASTE_INTO_ORIGINAL_WINDOW.read(settings)
+                and SettingsKey.AUTO_PASTE.read(settings)):
+            return window_target.capture()
+        return None
 
     def _show_window_target(self, target) -> None:
         signal = getattr(self.controller, "recording_target_changed", None)
@@ -2995,12 +2993,9 @@ class TranscriptionRuntime:
             return
         status_suffix = f" — {notice}" if notice else ""
         original = job.window_target if job is not None and job.mode == JobMode.DICTATION else None
-        if original is not None and not self._pastes_into_original():
-            original = None
-        # One of OpenWhisper's own windows that still has focus takes the words
-        # as it would without the setting.
+        # Only a still-focused Scratchpad may receive internal delivery.
+        # Keep the target even if the user has changed their paste settings.
         if original is None or (original.is_self and window_target.is_foreground(original)):
-            original = None
             if self._insert_into_scratchpad(ui, transcript, status_suffix):
                 return
 
@@ -3351,13 +3346,25 @@ class TranscriptionRuntime:
         Returns:
             True when the paste keystroke was sent.
         """
-        settings = settings_manager.load_all_settings()
-        copy_clipboard = SettingsKey.COPY_CLIPBOARD.read(settings)
-        auto_paste = force_paste or SettingsKey.AUTO_PASTE.read(settings)
-
         def _status(text: str) -> None:
             self._delivery_status = text + status_suffix
             self.controller.ui_controller.set_status(self._delivery_status)
+
+        try:
+            settings = settings_manager.load_all_settings()
+        except Exception:
+            if original is None:
+                raise
+            logger.warning("Could not confirm paste preferences", exc_info=True)
+            settings = {}
+        # An unreadable file yields {}. Never turn a targeted paste into an
+        # ordinary one or assume permission to copy from default settings.
+        if original is not None and not SettingsKey.PASTE_INTO_ORIGINAL_WINDOW.read(settings):
+            self.controller.ui_controller.discard_clipboard_prefetch()
+            _status("Not pasted. Check output settings or copy from History.")
+            return False
+        copy_clipboard = SettingsKey.COPY_CLIPBOARD.read(settings)
+        auto_paste = force_paste or SettingsKey.AUTO_PASTE.read(settings)
 
         # Synthetic paste posts a key event, which needs macOS Accessibility
         # permission. Without it, degrade to clipboard so the text isn't lost and
@@ -3419,31 +3426,47 @@ class TranscriptionRuntime:
         options: Dict[str, Any] = {}
         if html:
             options["html"] = html
-        if not SettingsKey.RESTORE_CLIPBOARD.read(settings):
+        restore = SettingsKey.RESTORE_CLIPBOARD.read(settings)
+        if original is not None:
+            options["require_snapshot"] = True
+        elif not restore:
             options["restore"] = False
         stage_start = time.monotonic()
         stage = ui.stage_transcript_for_paste(transcript, **options)
         staged_at = time.monotonic()
         if not stage.written:
             logger.error("Failed to copy transcription for auto-paste")
-            report("Transcription complete (copy failed)")
+            if original is not None:
+                report("Not pasted: clipboard unavailable. Copy from History.")
+            else:
+                report("Transcription complete (copy failed)")
             return False
 
         logger.info("Transcription copied to clipboard for auto-paste")
-        # Staging can wait on another process, long enough to switch apps.
-        if original is not None and not window_target.is_foreground(original):
-            logger.info("Paste held: the focus moved before the paste")
+
+        def _cancel_staged_paste(reason: str) -> None:
             if (SettingsKey.COPY_CLIPBOARD.read(settings)
                     and ui.commit_transcript_clipboard(stage, transcript)):
-                held += " and copied"
-            elif stage.lease is not None:
-                ui.schedule_clipboard_restore(stage)
-            report(held)
-            return False
+                reason += " and copied"
+            else:
+                ui.cancel_transcript_clipboard(stage)
+            report(reason)
+
+        # Staging can wait on another process, long enough to switch apps.
+        if original is not None:
+            if not ui.transcript_still_staged(stage):
+                _cancel_staged_paste("Not pasted: clipboard changed. Saved in History")
+                return False
+            if not window_target.is_foreground(original):
+                _cancel_staged_paste(held)
+                return False
         try:
             send_paste()
         except Exception as exc:
             logger.error(f"Failed to auto-paste: {exc}", exc_info=True)
+            if original is not None:
+                _cancel_staged_paste("Auto-paste failed. Saved in History")
+                return False
             if ui.commit_transcript_clipboard(stage, transcript):
                 shortcut = "Cmd+V" if sys.platform == "darwin" else "Ctrl+V"
                 report(f"Auto-paste failed. Copied. Press {shortcut}.")
@@ -3475,7 +3498,10 @@ class TranscriptionRuntime:
 
         report("Ready (Pasted)")
         if stage.lease is not None:
-            self.controller.ui_controller.schedule_clipboard_restore(stage)
+            if original is not None and (not restore or stage.lease.snapshot.is_blank):
+                ui.commit_transcript_clipboard(stage, transcript)
+            else:
+                ui.schedule_clipboard_restore(stage)
         return True
 
     def _copy_transcript(self, transcript: str, html: str) -> bool:

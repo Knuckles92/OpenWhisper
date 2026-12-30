@@ -1,8 +1,8 @@
 """The window a dictation started in, and bringing it back for its paste.
 
 A window is identified by its handle, process id, process start time and
-class, so a reused handle or pid never matches. The title is only shown to
-the user and is never logged or stored.
+class. The title is shown in the overlay and checked for browser changes.
+It stays in memory and is never logged or saved.
 
 Windows only. Every check fails closed: a window that cannot be identified,
 activated or verified takes no paste.
@@ -30,7 +30,7 @@ AVAILABLE: Final[bool] = sys.platform == "win32"
 _SHELL_CLASSES: Final = frozenset({
     "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
 })
-_ACTIVATE_TIMEOUT_S: Final[float] = 0.5
+_ACTIVATE_TIMEOUT_S: Final[float] = 0.15
 _POLL_S: Final[float] = 0.01
 #: A newly activated app restores its own focused control after becoming
 #: foreground; keys sent before that can be lost.
@@ -39,7 +39,7 @@ _SW_RESTORE = 9
 _TOKEN_QUERY = 0x0008
 _TOKEN_ELEVATION = 20
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-#: A virtual key Windows assigns no meaning, so no app reacts to it.
+#: Unassigned virtual key used before requesting the foreground.
 _VK_UNASSIGNED = 0xE8
 _KEYEVENTF_KEYUP = 0x0002
 
@@ -53,8 +53,6 @@ class WindowTarget:
     process_started: int = 0
     class_name: str = ""
     app_id: str = ""
-    #: A browser's recognised site, which its tabs do not share.
-    title_hint: str = ""
     is_self: bool = False
     title: str = field(default="", repr=False)
 
@@ -75,7 +73,7 @@ class _Native:
             (user32, "IsWindowEnabled", wintypes.BOOL, [wintypes.HWND]),
             (user32, "IsHungAppWindow", wintypes.BOOL, [wintypes.HWND]),
             (user32, "IsIconic", wintypes.BOOL, [wintypes.HWND]),
-            (user32, "ShowWindow", wintypes.BOOL, [wintypes.HWND, ctypes.c_int]),
+            (user32, "ShowWindowAsync", wintypes.BOOL, [wintypes.HWND, ctypes.c_int]),
             (user32, "SetForegroundWindow", wintypes.BOOL, [wintypes.HWND]),
             (user32, "keybd_event", None,
              [wintypes.BYTE, wintypes.BYTE, wintypes.DWORD, ctypes.c_size_t]),
@@ -158,7 +156,7 @@ class _Native:
         """Ask for the foreground, which Windows may refuse; the caller verifies."""
         user32 = self._user32
         if user32.IsIconic(hwnd):
-            user32.ShowWindow(hwnd, _SW_RESTORE)
+            user32.ShowWindowAsync(hwnd, _SW_RESTORE)
         # Windows refuses the focus to a background process unless it made the
         # last input, and sharing the foreground thread's input queue alone
         # does not get past that once the user has worked in another app.
@@ -193,7 +191,10 @@ def capture() -> WindowTarget:
         class_name = native.class_name(hwnd)
         pid = native.pid(hwnd)
         started = native.process_started(pid) if pid else 0
-        if identity is None or class_name in _SHELL_CLASSES or not started:
+        if not identity or not class_name or class_name in _SHELL_CLASSES or not started:
+            return WindowTarget()
+        title = native.title(hwnd)
+        if catalog.is_browser(identity.app_id) and not title.strip():
             return WindowTarget()
         # The foreground may have moved between the calls above.
         if native.foreground() != hwnd or int(identity.window or "0", 16) != hwnd:
@@ -204,9 +205,8 @@ def capture() -> WindowTarget:
             process_started=started,
             class_name=class_name,
             app_id=identity.app_id,
-            title_hint=identity.title_hint,
             is_self=identity.is_self or pid == os.getpid(),
-            title=native.title(hwnd) or identity.name,
+            title=title or identity.name,
         )
     except Exception:
         logger.warning("The dictation's window could not be read", exc_info=True)
@@ -222,8 +222,9 @@ def _verified(native, target: WindowTarget) -> bool:
             or native.class_name(hwnd) != target.class_name
             or native.process_started(target.pid) != target.process_started):
         return False
-    if (catalog.is_browser(target.app_id)
-            and catalog.title_hint(target.app_id, native.title(hwnd)) != target.title_hint):
+    # Two tabs on one site and two uncatalogued sites can share a site hint.
+    # A changed caption is enough to refuse, even for a changed unread count.
+    if catalog.is_browser(target.app_id) and native.title(hwnd) != target.title:
         return False
     # Windows silently drops keys sent to an elevated app by a normal one.
     elevated = native.elevated(target.pid)
@@ -243,8 +244,10 @@ def is_foreground(target: WindowTarget) -> bool:
 def activate(target: WindowTarget) -> bool:
     """Give ``target`` the focus and verify that it has it; never raises.
 
-    Blocks for at most about ``_ACTIVATE_TIMEOUT_S``.
+    Only the focused Scratchpad accepts internal delivery, without a shortcut.
     """
+    if target.is_self:
+        return False
     try:
         native = _native()
         if not _verified(native, target):

@@ -531,14 +531,16 @@ class TemporaryClipboard(QObject):
         return True
 
     def stage_text(
-        self, text: str, html: str | None = None, *, restore: bool = True
+        self, text: str, html: str | None = None, *, restore: bool = True,
+        require_snapshot: bool = False,
     ) -> ClipboardStageResult:
         """Put ``text`` on the clipboard for a paste, keeping the user's to restore.
 
         ``html`` is a rich-text alternative staged with ``text``: apps that
         take rich text paste it, the rest paste ``text``. With ``restore``
-        off the user's clipboard is not copied, so no lease is returned and
-        the text stays after the paste.
+        off the text stays after the paste. A caller that can still cancel
+        the paste may require a lease even for a blank clipboard. It must
+        commit or restore that lease after its final checks.
         """
         html = html or ""
         self._abort_selection_capture()
@@ -546,7 +548,7 @@ class TemporaryClipboard(QObject):
         if self._clipboard is None:
             logger.error("No Qt clipboard available")
             return ClipboardStageResult(False)
-        if not restore:
+        if not restore and not require_snapshot:
             self._discard_prefetch()
             return ClipboardStageResult(self._stage_without_lease(text, html))
 
@@ -563,11 +565,13 @@ class TemporaryClipboard(QObject):
                 logger.warning(
                     "Could not snapshot clipboard before auto-paste: %s", exc, exc_info=True
                 )
+                if require_snapshot:
+                    return ClipboardStageResult(False, restore_unavailable=True)
                 return ClipboardStageResult(
                     self._stage_without_lease(text, html), restore_unavailable=True
                 )
 
-        if snapshot.is_blank:
+        if snapshot.is_blank and not require_snapshot:
             return ClipboardStageResult(self._stage_without_lease(text, html))
 
         lease = ClipboardLease(
@@ -589,8 +593,11 @@ class TemporaryClipboard(QObject):
         self._render_staged_text(rich=bool(html))
         return ClipboardStageResult(True, lease=lease)
 
+    def still_staged(self, lease: ClipboardLease) -> bool:
+        return self._pending is lease and self._owns(lease)
+
     def schedule_restore(self, lease: ClipboardLease, delay_ms: int) -> bool:
-        if self._pending is not lease or not self._owns(lease):
+        if not self.still_staged(lease):
             logger.info("Clipboard changed before restoration could be scheduled")
             self._discard_pending()
             return False
@@ -599,7 +606,7 @@ class TemporaryClipboard(QObject):
 
     def commit_text(self, lease: ClipboardLease, text: str) -> bool:
         """Leave ``text``, with any rich text staged alongside, on the clipboard."""
-        if self._pending is not lease or not self._owns(lease):
+        if not self.still_staged(lease):
             self._discard_pending()
             return False
         written = self._write_text(text, lease.html)
