@@ -275,7 +275,7 @@ def _load_whisper(request: dict):
     return WhisperModel(path, **request["options"])
 
 
-def _transcribe_whisper(model, request: dict) -> dict:
+def _transcribe_whisper(model, request: dict, protocol=None) -> dict:
     if model is None:
         raise RuntimeError("Whisper model is not loaded")
     audio = request["audio_path"]
@@ -287,8 +287,13 @@ def _transcribe_whisper(model, request: dict) -> dict:
         # running: a parent crash must not leave it on disk.
         os.unlink(audio_path)
     segments, info = model.transcribe(audio, **request["options"])
+    # faster-whisper decodes as ``segments`` is consumed, so each segment's end
+    # says how far into the recording the decode has got.
+    progress = _progress_writer(protocol, request) if request.get("report_position") else None
     results = []
     for s in segments:
+        if progress is not None:
+            progress(s.end, info.duration)
         result = {"text": s.text, "start": s.start, "end": s.end,
                   **{name: getattr(s, name, None) for name in _WHISPER_SCORES}}
         if request["options"].get("word_timestamps"):
@@ -307,7 +312,7 @@ def _run_operation(op, request: dict, model, protocol, prepared: PreparedUpload)
         return {"models": discover_hub_models_in_process(
             request["repo_id"], request.get("subfolder", ""))}
     if op == "whisper_transcribe":
-        return _transcribe_whisper(model, request)
+        return _transcribe_whisper(model, request, protocol)
     if op == "download_model":
         from services.speech.hf_access import _download_model_files_in_process
         progress = _progress_writer(protocol, request)

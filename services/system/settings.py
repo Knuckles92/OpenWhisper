@@ -12,6 +12,7 @@ resolve_streaming_overlay_layout = SettingsKey.STREAMING_OVERLAY_LAYOUT.read
 resolve_recording_overlay_dot = SettingsKey.RECORDING_OVERLAY_DOT.read
 resolve_recording_overlay_text = SettingsKey.RECORDING_OVERLAY_TEXT.read
 resolve_recording_overlay_clock = SettingsKey.RECORDING_OVERLAY_CLOCK.read
+resolve_show_transcription_progress = SettingsKey.SHOW_TRANSCRIPTION_PROGRESS.read
 resolve_ui_font_scale = SettingsKey.UI_FONT_SCALE.read
 resolve_streaming_overlay_font_size = SettingsKey.STREAMING_OVERLAY_FONT_SIZE.read
 resolve_scratchpad_always_on_top = SettingsKey.SCRATCHPAD_ALWAYS_ON_TOP.read
@@ -42,6 +43,7 @@ class SystemSettings:
     recording_overlay_dot: bool
     recording_overlay_text: bool
     recording_overlay_clock: bool
+    show_transcription_progress: bool
     streaming_overlay_font_size: int
     scratchpad_always_on_top: bool
     developer_mode: bool
@@ -62,6 +64,7 @@ class SystemSettings:
             recording_overlay_dot=resolve_recording_overlay_dot(resolved),
             recording_overlay_text=resolve_recording_overlay_text(resolved),
             recording_overlay_clock=resolve_recording_overlay_clock(resolved),
+            show_transcription_progress=resolve_show_transcription_progress(resolved),
             streaming_overlay_font_size=resolve_streaming_overlay_font_size(resolved),
             scratchpad_always_on_top=resolve_scratchpad_always_on_top(resolved),
             developer_mode=resolve_developer_mode(resolved),
@@ -80,6 +83,7 @@ __all__ = [
     "resolve_recording_overlay_look",
     "resolve_recording_overlay_text",
     "resolve_scratchpad_always_on_top",
+    "resolve_show_transcription_progress",
     "resolve_streaming_overlay_font_size",
     "resolve_streaming_overlay_layout",
     "resolve_ui_font_scale",

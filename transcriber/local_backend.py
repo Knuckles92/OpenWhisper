@@ -517,6 +517,8 @@ class LocalWhisperBackend(TranscriptionBackend):
             if isinstance(model, IsolatedWhisperModel):
                 transcribe = model.transcribe_cancelable
                 cancel_options = {"should_cancel": lambda: self.should_cancel}
+                if self.on_position is not None:
+                    cancel_options["on_position"] = self.on_position
             else:
                 transcribe = model.transcribe
                 cancel_options = {}

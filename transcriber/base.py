@@ -43,6 +43,12 @@ class TranscriptionBackend(ABC):
     #: starts the transcription proper. Set by the application controller.
     on_progress: Optional[Callable[[str, bool], None]] = None
 
+    #: How far ``transcribe`` has decoded, as a fraction of the recording,
+    #: called on its thread after each segment. Only a backend that learns
+    #: this while decoding calls it (local Whisper); for the others the
+    #: interface keeps its untimed animation.
+    on_position: Optional[Callable[[float], None]] = None
+
     #: Whether ``transcribe`` also takes ``recognition=``, a
     #: services.recognition_context.RecognitionContext with the dictation's
     #: language and vocabulary. Callers pass it only when this is True and

@@ -2277,6 +2277,19 @@ class SettingsDialog(QDialog):
         look_row.addWidget(parts, 0)
         self.recording_look_tile.add_body_layout(look_row)
 
+        self.transcription_progress_tile = SettingTile(
+            "Transcription progress",
+            "Shows a percentage and a bar while a recording or file is worked "
+            "through, when the engine reports how far it is. Turn off to show "
+            "only the animation.",
+            design_icon("waveform-blue.svg"),
+        )
+        self.transcription_progress_check = self.transcription_progress_tile.checkbox
+        self.transcription_progress_check.setChecked(True)
+        self.transcription_progress_check.toggled.connect(
+            lambda on: self._persist(SettingsKey.SHOW_TRANSCRIPTION_PROGRESS, bool(on))
+        )
+
         self.streaming_font_size_spinbox = NoWheelSpinBox()
         self.streaming_font_size_spinbox.setAccessibleName("Live preview text size")
         self.streaming_font_size_spinbox.setMinimum(10)
@@ -2318,7 +2331,10 @@ class SettingsDialog(QDialog):
         self._tile_group(
             layout,
             "Overlay",
-            [self.recording_look_tile, self.streaming_layout_tile, self.streaming_font_size_tile],
+            [
+                self.recording_look_tile, self.transcription_progress_tile,
+                self.streaming_layout_tile, self.streaming_font_size_tile,
+            ],
             columns=1,
         )
 
@@ -4739,6 +4755,7 @@ class SettingsDialog(QDialog):
         self.recording_dot_switch.setChecked(prefs.recording_overlay_dot)
         self.recording_text_switch.setChecked(prefs.recording_overlay_text)
         self.recording_clock_switch.setChecked(prefs.recording_overlay_clock)
+        self.transcription_progress_check.setChecked(prefs.show_transcription_progress)
         self._show_overlay_parts()
 
     def _load_page_modules(self, settings: dict) -> None:
