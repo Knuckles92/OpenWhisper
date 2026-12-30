@@ -100,7 +100,8 @@ class Visual:
     #: Particles emitted a second at rest, or None for the style's own rate.
     emission_rate: Optional[float] = None
     #: How wide to draw when not across the whole overlay, as in the
-    #: live preview's header; None is the overlay's width.
+    #: live preview's header; None is all the room the overlay
+    #: gives its look.
     band_width: Optional[float] = None
     #: How it draws small: SQUASH, SHRINK or FIT.
     small: str = SHRINK
@@ -149,7 +150,7 @@ class Visual:
     def width(self) -> float:
         if self.band_width is not None:
             return self.band_width
-        return float(self.overlay.width())
+        return float(self.overlay.content_width())
 
     def hue(self) -> float:
         return live_recording.particle_hue(self.overlay.style)

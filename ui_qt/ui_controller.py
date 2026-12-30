@@ -461,6 +461,7 @@ class UIController(QObject):
         self.overlay.language_cycle_requested.connect(self.cycle_dictation_language)
         self.overlay.walkthrough_snap_requested.connect(self._on_overlay_snap)
         self.overlay.walkthrough_finish_requested.connect(self._on_overlay_finish)
+        self.overlay.cancel_requested.connect(self._on_overlay_cancel)
         self.main_window.walkthrough_requested.connect(self._on_window_walkthrough)
         self.main_window.walkthrough_library_requested.connect(self.show_walkthrough_library)
         self.main_window.walkthroughs_changed.connect(self._refresh_walkthrough_library)
@@ -1301,6 +1302,12 @@ class UIController(QObject):
     def _on_overlay_finish(self) -> None:
         if self.on_walkthrough is not None:
             self.on_walkthrough("ui")
+
+    def _on_overlay_cancel(self) -> None:
+        # What the Cancel shortcut does, not cancel_recording: that is the
+        # window's button, which also clears the transcript shown there.
+        if self.on_record_cancel is not None:
+            self.on_record_cancel()
 
     def show_overlay_caption(self, text: str) -> None:
         self.overlay.show_caption(text)
@@ -3073,7 +3080,7 @@ class UIController(QObject):
             record_key, cancel_key, enable_disable_key, minimize_key, walkthrough_key,
             screenshot_key,
         )
-        self.overlay.set_control_hotkeys(screenshot_key, walkthrough_key)
+        self.overlay.set_control_hotkeys(screenshot_key, walkthrough_key, cancel_key)
 
     def _on_check_for_updates_requested(self) -> None:
         """Manual update checks always hit GitHub."""

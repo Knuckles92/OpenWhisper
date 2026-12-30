@@ -9,6 +9,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Added
 
+- **Cancel a dictation from the overlay.** An **×** appears at the right end of the overlay as soon as recording stops and stays through transcription and AI cleanup. One click discards the dictation and pastes nothing. Hover over it to see your Cancel shortcut.
 - **Text filters can ask for word timings.** Turn on **Send word timings** on a **Before AI cleanup** filter and local Whisper adds a `words` list with each word's start and end, so a filter can find pauses inside one long segment. It is off by default, applies to full local Whisper decodes only, and can add to transcription time. `examples/hooks/pause-paragraphs.ps1` starts a new paragraph after a pause of 700 ms or more.
 - **Text filters can see how sure Whisper was.** With local Whisper, each timed segment sent to a **Before AI cleanup** filter or plugin now includes its confidence, silence, repetition and retry scores. Transcripts don't change.
 - **An example plugin drops invented endings.** [Drop invented endings](docs/plugins.md#try-dropping-invented-endings) removes text Whisper made up after your last words, such as a "Thank you." nobody said. It is off unless you add it, and it can be wrong.
