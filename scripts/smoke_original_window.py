@@ -8,6 +8,7 @@ if (sys.platform != "win32" or os.getenv("GITHUB_ACTIONS") != "true"
     raise SystemExit("Requires a disposable GitHub-hosted Windows runner with assertions on")
 
 import ctypes as c
+import logging
 import subprocess
 import tempfile
 import time
@@ -17,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import keyboard
+from PyQt6.QtCore import QObject
 from PyQt6.QtWidgets import QApplication, QLineEdit
 from services.focus_context import window_target as target
 from services.runtime import transcription
@@ -53,6 +55,8 @@ failures = []
 passed = []
 cb = app.clipboard()
 ui = UIController.__new__(UIController)
+QObject.__init__(ui)
+ui._scratchpad = None
 ui._temporary_clipboard = TemporaryClipboard(cb)
 ui.set_status = lambda status: print("  delivery:", status)
 ui.show_notice = lambda *args, **kwargs: None
@@ -60,6 +64,13 @@ rt = transcription.TranscriptionRuntime(SimpleNamespace(ui_controller=ui))
 prefs = {K.AUTO_PASTE: True, K.COPY_CLIPBOARD: False, K.RESTORE_CLIPBOARD: True,
          K.PASTE_INTO_ORIGINAL_WINDOW: True}
 transcription.settings_manager = InMemorySettings(prefs)
+class LogErrors(logging.Handler):
+    def emit(self, record):
+        failures.append(f"logged error: {record.name}")
+        print(f"FAIL {record.name}: {record.getMessage()}")
+
+
+logging.getLogger().addHandler(LogErrors(logging.ERROR))
 prior = "OW-test-prior"
 token = "OW-test-target"
 
@@ -276,6 +287,49 @@ def interrupted(replace=False):
         ui.stage_transcript_for_paste = stage
 
 
+def blank_interrupt():
+    job = capture(a.hwnd)
+    front(b.hwnd)
+    cb.clear()
+    tick(.1)
+    assert not cb.text()
+    stage = ui.stage_transcript_for_paste
+
+    def switch(*args, **kwargs):
+        result = stage(*args, **kwargs)
+        assert result.written and result.lease
+        front(b.hwnd)
+        return result
+
+    ui.stage_transcript_for_paste = switch
+    try:
+        deliver(job)
+        assert "Not pasted" in rt._delivery_status and native.foreground() == b.hwnd
+        assert not a.text() and not b.text() and not cb.text()
+    finally:
+        ui.stage_transcript_for_paste = stage
+
+
+def copy_if_held():
+    prefs[K.COPY_CLIPBOARD] = True
+    note = Note()
+    job = capture(note.hwnd)
+    front(b.hwnd)
+    note.close()
+    deliver(job)
+    assert not b.text() and native.foreground() == b.hwnd
+    assert "Not pasted" in rt._delivery_status and cb.text() == token
+
+
+def leave_on_clipboard():
+    prefs[K.RESTORE_CLIPBOARD] = False
+    job = capture(a.hwnd)
+    front(b.hwnd)
+    deliver(job)
+    assert a.text() == token and not b.text()
+    assert cb.text() == token and native.foreground() == a.hwnd
+
+
 def browser():
     chrome = next(p for env in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")
                   if (p := Path(os.environ[env]) / "Google/Chrome/Application/chrome.exe").exists())
@@ -338,6 +392,9 @@ try:
     check("OpenWhisper host window", internal)
     check("focus moved during staging", interrupted)
     check("clipboard replaced during staging", lambda: interrupted(True))
+    check("empty clipboard cancellation", blank_interrupt)
+    check("copy on held paste when enabled", copy_if_held)
+    check("success with clipboard restore disabled", leave_on_clipboard)
     check("Chrome switched tab refusal and exact paste", browser)
     print(f"RESULT {len(passed)} passed, {len(failures)} failed")
     if failures:
