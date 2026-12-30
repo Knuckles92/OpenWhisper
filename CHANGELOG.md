@@ -7,6 +7,8 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.26] - 2026-12-30
+
 ### Added
 
 - **Cancel a dictation from the overlay.** An **×** appears at the right end of the overlay as soon as recording stops and stays through transcription and AI cleanup. One click discards the dictation and pastes nothing. Hover over it to see your Cancel shortcut.
