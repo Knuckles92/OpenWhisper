@@ -86,6 +86,12 @@ class MicrophonePicker(_InputCombo):
             self.addItem("Finding microphones…")
 
         def discover():
+            # PortAudio snapshots devices at init; re-read before listing so
+            # microphones plugged in since launch appear without opening Settings.
+            try:
+                audio_devices.refresh_portaudio()
+            except Exception:
+                logger.debug("Could not refresh audio devices before listing", exc_info=True)
             try:
                 devices = audio_devices.list_input_devices()
             except Exception:

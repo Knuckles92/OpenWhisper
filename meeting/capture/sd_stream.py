@@ -20,6 +20,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from meeting.interfaces import CaptureBlock
+from services.audio import audio_devices
 
 logger = logging.getLogger(__name__)
 
@@ -71,15 +72,17 @@ class SdCaptureSource:
         self._on_block = on_block
         try:
             import sounddevice as sd
-            self._stream = sd.InputStream(
-                device=self._device_index,
-                samplerate=self._samplerate,
-                channels=self._n_channels,
-                dtype="int16",
-                blocksize=BLOCKSIZE,
-                callback=self._callback,
-                finished_callback=self._on_finished,
-            )
+            with audio_devices.portaudio_lock:
+                self._stream = sd.InputStream(
+                    device=self._device_index,
+                    samplerate=self._samplerate,
+                    channels=self._n_channels,
+                    dtype="int16",
+                    blocksize=BLOCKSIZE,
+                    callback=self._callback,
+                    finished_callback=self._on_finished,
+                )
+                audio_devices.register_stream(self._stream)
             latency = getattr(self._stream, "latency", None)
             if isinstance(latency, (float, int)) and math.isfinite(latency):
                 self._input_latency = max(0.0, latency)
@@ -183,10 +186,13 @@ class SdCaptureSource:
         if stream is None:
             return
         try:
-            stream.stop()
-        except Exception:
-            logger.debug("Stream stop failed (%s)", self.channel, exc_info=True)
-        try:
-            stream.close()
-        except Exception:
-            logger.debug("Stream close failed (%s)", self.channel, exc_info=True)
+            try:
+                stream.stop()
+            except Exception:
+                logger.debug("Stream stop failed (%s)", self.channel, exc_info=True)
+            try:
+                stream.close()
+            except Exception:
+                logger.debug("Stream close failed (%s)", self.channel, exc_info=True)
+        finally:
+            audio_devices.unregister_stream(stream)
