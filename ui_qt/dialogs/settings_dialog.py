@@ -38,6 +38,7 @@ from services.update.components import component_coordinator
 from services.cleanup.format_utils import format_file_size
 from services.storage.history_manager import history_manager
 from services.input.hotkey_manager import USE_PYNPUT_BACKEND, format_hotkey_display, parse_hotkey
+from services.focus_context import window_target
 from services.audio.recorder import AudioRecorder
 from services.ai.settings import MeetingSettings, resolve_meeting_context_folder_path
 from services.cleanup.settings import CleanupSettings
@@ -71,6 +72,7 @@ from ui_qt.dialogs.cleanup_prompt_dialog import CleanupPromptDialog
 from ui_qt.dialogs.settings_binder import SettingsBinder
 from ui_qt.dialogs import settings_microphones
 from ui_qt.dialogs.settings_metadata import (
+    ORIGINAL_WINDOW_DESCRIPTION,
     CONTROL_DESTINATIONS,
     PAGE_HELP_TEXT,
     PAGE_SEARCH_FIELDS,
@@ -1492,6 +1494,17 @@ class SettingsDialog(QDialog):
         )
         self.auto_paste_check = self.auto_paste_tile.checkbox
 
+        original_window: list = []
+        if window_target.AVAILABLE:
+            self.original_window_tile = SettingTile(
+                "Paste into original window",
+                ORIGINAL_WINDOW_DESCRIPTION,
+                design_icon("bolt-green.svg"),
+            )
+            self.original_window_check = self.original_window_tile.checkbox
+            original_window.append(self.original_window_tile)
+            self.auto_paste_check.toggled.connect(self.original_window_tile.setEnabled)
+
         self.restore_clipboard_tile = SettingTile(
             "Restore the clipboard after pasting",
             "Puts back what you had copied once a paste lands, including "
@@ -1566,8 +1579,15 @@ class SettingsDialog(QDialog):
         self._tile_group(
             layout,
             "Output",
-            [self.auto_paste_tile, self.restore_clipboard_tile, self.copy_clipboard_tile],
+            [self.auto_paste_tile, self.restore_clipboard_tile, self.copy_clipboard_tile,
+             *original_window],
         )
+        if window_target.AVAILABLE:
+            self._bindings.checkbox(
+                self.original_window_check,
+                SettingsKey.PASTE_INTO_ORIGINAL_WINDOW,
+                SettingsKey.PASTE_INTO_ORIGINAL_WINDOW.read,
+            )
         if sys.platform == "darwin":
             permission_row = QHBoxLayout()
             self.accessibility_status = QLabel()
@@ -4703,6 +4723,8 @@ class SettingsDialog(QDialog):
         self._bindings.load(settings, start=self._initial_binding_start)
         self._load_cleanup_pages(settings)
         if self._page_is_loading(GENERAL):
+            if window_target.AVAILABLE:
+                self.original_window_tile.setEnabled(self.auto_paste_check.isChecked())
             self.update_check_check.setChecked(UpdateSettings.from_settings(settings).check_enabled)
             self.update_notify_tile.setEnabled(self.update_check_check.isChecked())
         if self._page_is_loading(RECORDING):

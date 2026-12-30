@@ -85,6 +85,28 @@ On **Settings → Personalize → Styles** (the *Apps & styles* page):
   provider with the dictation and is never saved. Password fields, terminals,
   OpenWhisper's own windows and apps on **Never read from** are never read.
 
+## Paste into the original window
+
+On Windows, **Paste into original window** under **Settings → App → General →
+Output** sends a dictation to the window you were in when you started
+recording. It needs **Paste into the active window** and is off by default.
+
+The overlay shows that window's title in its top-left corner. When the text is
+ready, OpenWhisper brings the window to the front, restoring it if minimised,
+checks that it has the focus and pastes. The window stays in front afterwards.
+
+Nothing is pasted, and the transcript stays in History (and on the clipboard,
+with **Copy to the clipboard** on), when the window was closed, has a dialog
+open over it, is not responding, belongs to an app running as administrator
+while OpenWhisper is not, shows a different known site in a browser, or cannot
+be brought to the front. A recording started on the desktop or taskbar, or
+from OpenWhisper itself after which you switched away, has no window to go
+back to.
+
+The check is per window, not per text field. The paste lands in whichever tab,
+document or field that window has selected. Command Mode, transforms and
+actions are unaffected, as are dictations another program starts.
+
 ## Cleanup levels
 
 **Settings → AI cleanup → Cleanup level** chooses how much cleanup changes:

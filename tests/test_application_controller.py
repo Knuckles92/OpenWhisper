@@ -418,6 +418,9 @@ class DummyOverlay:
     def set_recording_destination(self, destination):
         self.recording_destination = destination
 
+    def set_target_title(self, title):
+        self.target_title = title
+
     def set_language(self, code):
         self.language = code
 
