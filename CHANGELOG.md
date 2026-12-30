@@ -10,6 +10,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 ### Fixed
 
 - **USB microphones plugged in after startup or exposed only on WASAPI/DirectSound now appear in microphone pickers.** Opening the Quick Record microphone menu, **Settings → Recording**, or reopening Settings automatically re-reads PortAudio when nothing is recording or playing. On Windows, inputs available under WASAPI or DirectSound that are missing from MME (or collide on MME's 31-character name limit) are now listed alongside MME devices instead of being hidden.
+- **Whitespace-only text filters no longer strip timings from later filters and plugins.** A **Before AI cleanup** filter that only adds paragraph breaks or other whitespace (such as `examples/hooks/pause-paragraphs.ps1`) now keeps `segments` and `words` intact for subsequent filters and plugins. `examples/plugins/drop_invented_endings.py` (v1.0.1) also preserves existing paragraph breaks when trimming an invented ending.
 
 ## [2.9.26] - 2026-12-30
 

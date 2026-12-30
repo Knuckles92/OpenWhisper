@@ -509,6 +509,11 @@ def _timed(segment) -> dict:
     return {name: value for name, value in segment._asdict().items() if value is not None}
 
 
+def _only_whitespace_changed(before: str, after: str) -> bool:
+    """True when only whitespace changed, so segment and word timings still match."""
+    return "".join(before.split()) == "".join(after.split())
+
+
 def _filter_request(stage: str, job, settings: Mapping, text: str) -> dict:
     """The JSON request every filter of this stage gets; ``text`` changes per step."""
     language, app = _context(job, settings)
@@ -643,10 +648,21 @@ class StageRun:
                 return FilterOutcome(current, canceled=True, changed=current != text,
                                      program_changed=current != users_text)
             elif verdict.kind == _REPLACE and verdict.text != current:
-                # Only an actual edit invalidates the original timings.
-                request.pop("segments", None)
-                request.pop("words", None)
-                current = verdict.text
+                from transcriber.base import TimedTranscript
+
+                if _only_whitespace_changed(current, verdict.text):
+                    # Paragraph breaks and other whitespace edits leave the
+                    # decoded words untouched, so later filters and plugins can
+                    # still inspect timings and Whisper scores.
+                    if isinstance(current, TimedTranscript):
+                        current = TimedTranscript(verdict.text, current.segments, current.words)
+                    else:
+                        current = verdict.text
+                else:
+                    # A word edit invalidates the original timings.
+                    request.pop("segments", None)
+                    request.pop("words", None)
+                    current = verdict.text
                 if not step.leased and not step.plugin:
                     users_text = current
         if cancel is not None and cancel.is_set():
