@@ -487,6 +487,8 @@ class TranscriptionRuntime:
                 reference,
                 mic_start_mono=mic_start if isinstance(mic_start, (int, float)) else None,
                 pause_spans=pause_spans,
+                # The one step of Processing that grows with the recording.
+                on_progress=self.report_decode_position,
             )
             if result.applied:
                 logger.info(
@@ -1903,6 +1905,17 @@ class TranscriptionRuntime:
         self.controller.status_update.emit(
             f"Splitting large file ({file_size_mb:.1f} MB)..."
         )
+
+    def report_decode_position(self, fraction: float) -> None:
+        """How far the current work stage is: echo removal while Processing,
+        then the backend's ``on_position`` while it transcribes."""
+        job = self._active_job
+        # A walkthrough decodes one section at a time, so a section's own
+        # position would run the bar back and forth. Uploads and
+        # retranscriptions hold the slot without a job.
+        if job is not None and job.mode == JobMode.WALKTHROUGH:
+            return
+        self.controller.transcription_position.emit(fraction)
 
     def report_backend_progress(
         self, message: str, transcribing: bool = False

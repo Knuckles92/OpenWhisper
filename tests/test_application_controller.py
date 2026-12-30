@@ -462,6 +462,7 @@ class DummyUIController:
         self.main_window = DummyMainWindow()
         self.overlay = DummyOverlay()
         self.is_recording = False
+        self.positions = []
         self.statuses = []
         self.notices = []
         self.ambient_statuses = []
@@ -537,6 +538,9 @@ class DummyUIController:
     def set_batch_item_finished(self, position, success, transcript=""):
         self.batch_item_events.append((position, success))
         self.batch_item_transcripts.append(transcript)
+
+    def set_transcription_position(self, fraction):
+        self.positions.append(fraction)
 
     def show_large_file_state(self, file_size_mb):
         self.large_file_states.append(file_size_mb)
@@ -1572,6 +1576,52 @@ class TestApplicationController:
         assert controller.ui_controller.overlay.shown_states == []
         assert not any("large file" in status for status in controller.ui_controller.statuses)
         assert self.history_manager.entries[0]["text"] == f"local:{audio_path}"
+
+    def _local_engine_reporting(self, controller, *fractions):
+        """The local engine, reporting ``fractions`` while it decodes."""
+        local = controller.transcription_backends["local_whisper"]
+        controller.current_backend = local
+
+        def transcribe(audio_path, *args, **kwargs):
+            for fraction in fractions:
+                local.on_position(fraction)
+            return f"local:{audio_path}"
+
+        local.transcribe = transcribe
+
+    def test_local_decode_position_reaches_the_ui_for_every_kind_of_file_job(self):
+        """These hold the slot without a job, unlike a dictation."""
+        from services.speech.batch_upload import BatchItem, BatchRelation, BatchUploadRequest
+
+        audio = str(Path(self.temp_dir.name) / "upload.wav")
+        Path(audio).write_bytes(b"0" * 256)
+        batch = BatchUploadRequest(
+            items=(BatchItem(audio_path=audio, duration_seconds=1.0),) * 2,
+            relation=BatchRelation.SEPARATE)
+        for start, expected in (
+            (lambda c: c.upload_audio_file(audio, 12.0), [0.25, 1.0]),
+            (lambda c: c.upload_audio_files(batch), [0.25, 1.0] * 2),
+            (lambda c: c.retranscribe_audio(audio), [0.25, 1.0]),
+        ):
+            controller = self._create_controller()
+            self._local_engine_reporting(controller, 0.25, 1.0)
+            start(controller)
+            worker, args = controller.executor.submissions[0]
+            worker(*args)
+            assert controller.ui_controller.positions == expected
+
+    def test_a_walkthrough_section_does_not_move_the_progress_bar(self):
+        controller = self._create_controller()
+        runtime = controller.transcription_runtime
+        from services.speech.dictation_pipeline import JobMode
+
+        for mode, expected in ((JobMode.WALKTHROUGH, []),
+                               (JobMode.DICTATION, [0.5])):
+            assert runtime._claim_job(types.SimpleNamespace(mode=mode))
+            runtime.report_decode_position(0.5)
+            assert controller.ui_controller.positions == expected
+            runtime._active_job = None
+            runtime._job_active = False
 
     def test_transcription_complete_saves_history_and_resets_pending_state(self):
         controller = self._create_controller()

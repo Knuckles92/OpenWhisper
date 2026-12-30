@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 from PyQt6.QtCore import Qt, QTimer, QRect, QRectF, pyqtSignal, QPoint, QPointF
 from PyQt6.QtGui import (
     QPainter, QPainterPath, QColor, QPen,
-    QFont, QFontMetrics, QCursor, QTextLayout
+    QFont, QFontMetrics, QCursor, QTextLayout, QLinearGradient
 )
 from config import config
 from services.settings import (
@@ -54,6 +54,11 @@ _PARK_MARGIN = 16
 #: How fast a finish runs in each stage; the step to Transcribing eases up.
 _WORK_RATES = {"processing": 1.0, "transcribing": 1.7}
 _WORK_EASE_S = 0.3
+#: How quickly the decode-position bar closes on a new report.
+_POSITION_EASE_S = 0.15
+#: What the last decoded second counts as. Whisper can work on well after it,
+#: and a bar resting at 99% reads as stuck.
+_DECODE_SHARE = 0.96
 #: The stage label's crossfade, and the fade out when the text lands.
 _LABEL_CROSSFADE_S = 0.28
 _FADE_OUT_S = 0.25
@@ -234,6 +239,10 @@ class WaveformOverlay(QWidget):
         self._work_clock = 0.0
         self._label_from = ""
         self._label_changed = 0.0
+        # How much of the recording is transcribed: None until the backend
+        # says, and the bar eases from ``_position_shown`` toward it.
+        self._position: Optional[float] = None
+        self._position_shown = 0.0
         self._fading_since: Optional[float] = None
         # When the × strip began to slide in.
         self._strip_since = 0.0
@@ -554,6 +563,42 @@ class WaveformOverlay(QWidget):
         painter.restore()
         if not self._caption:
             self._draw_work_label(painter)
+        if self._position is not None and self.current_state in self._WORK_STATES:
+            self._draw_position_bar(painter)
+
+    def set_transcription_position(self, fraction: float) -> None:
+        """Show how much of the current stage is done (0.0-1.0).
+
+        Processing reports its echo removal, Transcribing its decode. Ignored
+        elsewhere, so a report still queued when a job is canceled or finishes
+        draws nothing.
+        """
+        if self.current_state not in self._WORK_STATES:
+            return
+        share = _DECODE_SHARE if self.current_state == self.STATE_TRANSCRIBING else 1.0
+        self._position = max(0.0, min(1.0, float(fraction))) * share
+        self.update()
+
+    def _reset_position(self) -> None:
+        self._position = None
+        self._position_shown = 0.0
+
+    def _draw_position_bar(self, painter: QPainter) -> None:
+        """A thin strip under the stage label, filled as far as the decode."""
+        track = QRectF(16, self._band_top() + self._base_height - 6, self.width() - 32, 3)
+        painter.save()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(token_color("overlay-rgb", 34))
+        painter.drawRoundedRect(track, 1.5, 1.5)
+        if self._position_shown > 0.0:
+            fill = QRectF(track)
+            fill.setWidth(max(track.height(), track.width() * self._position_shown))
+            gradient = QLinearGradient(track.left(), 0.0, track.right(), 0.0)
+            gradient.setColorAt(0.0, token_color("accent"))
+            gradient.setColorAt(1.0, token_color("accent-cyan"))
+            painter.setBrush(gradient)
+            painter.drawRoundedRect(fill, 1.5, 1.5)
+        painter.restore()
 
     def _draw_work_label(self, painter: QPainter) -> None:
         """The stage's name; a new stage's rises in as the old one lifts away."""
@@ -567,7 +612,10 @@ class WaveformOverlay(QWidget):
     def _work_label(self) -> str:
         if self.current_state == self.STATE_PROCESSING and self._processing_label:
             return self._processing_label
-        return _WORK_LABELS.get(self.current_state, "")
+        label = _WORK_LABELS.get(self.current_state, "")
+        if self._position is not None and self.current_state in self._WORK_STATES:
+            return f"{label} ({int(self._position * 100)}%)"
+        return label
 
     def set_processing_label(self, text: str) -> None:
         self._processing_label = text
@@ -1419,6 +1467,10 @@ class WaveformOverlay(QWidget):
 
         self.animation_time += delta_time
 
+        if self._position is not None:
+            ease = 1.0 - math.exp(-delta_time / _POSITION_EASE_S)
+            self._position_shown += (self._position - self._position_shown) * ease
+
         self.style.advance(self._STYLE_STATES.get(self.current_state, self.current_state), delta_time)
         if self.current_state in self.LISTENING_STATES and self._visual is not None:
             self._ribbon.advance(delta_time)
@@ -1475,6 +1527,7 @@ class WaveformOverlay(QWidget):
             # Cleaning up hands off from the work stage, if it follows one.
             self._label_from = self._work_label()
         self.current_state = state
+        self._reset_position()
         keeps_destination = (state in self.LISTENING_STATES | self._FADING_STATES
                              and state != self.STATE_COMMAND_LISTENING)
         if not keeps_destination:
@@ -1772,6 +1825,7 @@ class WaveformOverlay(QWidget):
         self.hidden_timer.stop()
 
         self.current_state = self.STATE_IDLE
+        self._reset_position()
         self.animation_time = 0.0
         self.cancel_progress = 0.0
         self._streaming_preview_text = ""

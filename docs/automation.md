@@ -201,6 +201,15 @@ The field is omitted when timings are unavailable (including reused
 incremental/streaming results), after cleanup, or after a preceding filter
 changes the text. Existing filters may ignore it.
 
+Each segment also carries the scores Whisper gave it, under faster-whisper's
+names: `avg_logprob` (closer to 0 is more confident), `no_speech_prob` (0 to
+1), `compression_ratio` (high for repetitive text) and `temperature` (above 0
+when the first attempt was rejected). A score the engine doesn't report is left
+out. Whisper scores up to 30 seconds of speech at once, so neighboring segments
+often share the same scores and one bad stretch can lower them for clear words.
+[`drop_invented_endings.py`](../examples/plugins/drop_invented_endings.py) is
+an [example plugin](plugins.md#try-dropping-invented-endings) that uses them.
+
 **Word timings** are optional. Turn on **Send word timings** on a saved
 **Before AI cleanup** filter (`"word_timestamps": true` in its settings) and
 such a request also carries `words`:

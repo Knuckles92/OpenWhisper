@@ -581,3 +581,15 @@ def test_the_preview_loops_through_the_looks_finish(preview):
     preview._clock.ms = int(recording_look_preview.LOOP_S * 1000) + 10
     preview._tick()
     assert preview.overlay.current_state == "recording" and preview.overlay._fading_since is None
+
+
+def test_the_transcription_progress_switch_loads_and_saves(make_dialog):
+    dialog, store = make_dialog({})
+    _open_appearance(dialog)
+    assert dialog.transcription_progress_check.isChecked()
+    dialog.transcription_progress_check.setChecked(False)
+    assert store.get(SettingsKey.SHOW_TRANSCRIPTION_PROGRESS, None) is False
+
+    dialog, _ = make_dialog({SettingsKey.SHOW_TRANSCRIPTION_PROGRESS: False})
+    _open_appearance(dialog)
+    assert not dialog.transcription_progress_check.isChecked()

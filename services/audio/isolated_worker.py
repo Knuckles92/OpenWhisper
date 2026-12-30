@@ -17,6 +17,8 @@ import traceback
 #: Optional transcription fields, sent only when the request carries them.
 _OPENAI_HINTS = ("prompt", "language", "languages", "keywords")
 _ASSEMBLYAI_HINTS = ("keyterms_prompt", "language_codes")
+#: ``transcriber.base.SEGMENT_SCORES``, repeated so this worker starts without it.
+_WHISPER_SCORES = ("avg_logprob", "no_speech_prob", "compression_ratio", "temperature")
 _ASSEMBLYAI_DEFAULT_BASE_URL = "https://dictation.assemblyai.com/v1"
 _COHERE_DEFAULT_BASE_URL = "https://api.cohere.com/v2"
 _AUDIO_CONTENT_TYPES = {
@@ -273,7 +275,7 @@ def _load_whisper(request: dict):
     return WhisperModel(path, **request["options"])
 
 
-def _transcribe_whisper(model, request: dict) -> dict:
+def _transcribe_whisper(model, request: dict, protocol=None) -> dict:
     if model is None:
         raise RuntimeError("Whisper model is not loaded")
     audio = request["audio_path"]
@@ -285,9 +287,15 @@ def _transcribe_whisper(model, request: dict) -> dict:
         # running: a parent crash must not leave it on disk.
         os.unlink(audio_path)
     segments, info = model.transcribe(audio, **request["options"])
+    # faster-whisper decodes as ``segments`` is consumed, so each segment's end
+    # says how far into the recording the decode has got.
+    progress = _progress_writer(protocol, request) if request.get("report_position") else None
     results = []
     for s in segments:
-        result = {"text": s.text, "start": s.start, "end": s.end}
+        if progress is not None:
+            progress(s.end, info.duration)
+        result = {"text": s.text, "start": s.start, "end": s.end,
+                  **{name: getattr(s, name, None) for name in _WHISPER_SCORES}}
         if request["options"].get("word_timestamps"):
             result["words"] = [{"word": w.word, "start": w.start, "end": w.end}
                                for w in s.words or ()]
@@ -304,7 +312,7 @@ def _run_operation(op, request: dict, model, protocol, prepared: PreparedUpload)
         return {"models": discover_hub_models_in_process(
             request["repo_id"], request.get("subfolder", ""))}
     if op == "whisper_transcribe":
-        return _transcribe_whisper(model, request)
+        return _transcribe_whisper(model, request, protocol)
     if op == "download_model":
         from services.speech.hf_access import _download_model_files_in_process
         progress = _progress_writer(protocol, request)

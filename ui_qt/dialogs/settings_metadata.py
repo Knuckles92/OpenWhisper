@@ -40,6 +40,8 @@ CONTROL_DESTINATIONS = {'mcp_page': 'mcp',
  'ui_theme_tile': 'appearance',
  'ui_font_scale_combo': 'appearance',
  'ui_font_scale_tile': 'appearance',
+ 'transcription_progress_tile': 'appearance',
+ 'transcription_progress_check': 'appearance',
  'streaming_layout_tile': 'appearance',
  'streaming_layout_bar': 'appearance',
  'streaming_font_size_tile': 'appearance',
@@ -257,6 +259,11 @@ PAGE_SEARCH_FIELDS = {'mcp': [('mcp_view',
                  'Recording overlay',
                  'How the overlay near your pointer looks while you speak. Every look but '
                  'Classic moves with your voice; Classic is the original particles.'),
+                ('transcription_progress_tile',
+                 'Transcription progress',
+                 'Shows a percentage and a bar while a recording or file is worked through, '
+                 'when the engine reports how far it is. Turn off to show only the '
+                 'animation.'),
                 ('streaming_layout_tile',
                  'Live preview layout',
                  'Where the look goes once your words appear: shrunk into a header above them, '

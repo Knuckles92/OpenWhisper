@@ -3,7 +3,7 @@ import logging
 import math
 import threading
 from typing import Any, Optional, Tuple
-from .base import TimedSegment, TimedTranscript, TranscriptionBackend
+from .base import SEGMENT_SCORES, TimedSegment, TimedTranscript, TranscriptionBackend
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -12,6 +12,13 @@ logger = logging.getLogger(__name__)
 # rather than at startup, which measured 0.44 s: a session on another engine
 # (a remote host, Parakeet, the API) never needs them. Tests replace this.
 WhisperModel = None
+
+
+def _score(segment, name: str) -> Optional[float]:
+    value = getattr(segment, name, None)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
 
 
 def _timed_segment(segment, attribute: str = "text") -> Optional[TimedSegment]:
@@ -28,7 +35,8 @@ def _timed_segment(segment, attribute: str = "text") -> Optional[TimedSegment]:
         return None
     if not (math.isfinite(start_s) and math.isfinite(end_s) and 0 <= start_s <= end_s):
         return None
-    return TimedSegment(text, start_s, end_s)
+    return TimedSegment(text, start_s, end_s,
+                        **{name: _score(segment, name) for name in SEGMENT_SCORES})
 
 
 def _whisper_model_class():
@@ -509,6 +517,8 @@ class LocalWhisperBackend(TranscriptionBackend):
             if isinstance(model, IsolatedWhisperModel):
                 transcribe = model.transcribe_cancelable
                 cancel_options = {"should_cancel": lambda: self.should_cancel}
+                if self.on_position is not None:
+                    cancel_options["on_position"] = self.on_position
             else:
                 transcribe = model.transcribe
                 cancel_options = {}

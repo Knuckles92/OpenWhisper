@@ -968,6 +968,21 @@ class UIController(QObject):
         elif state in _OVERLAY_MOMENT_STATES:
             self._show_or_set_overlay(getattr(self.overlay, _OVERLAY_MOMENT_STATES[state]))
 
+    def set_transcription_position(self, fraction: float) -> None:
+        """Move the progress bar of whichever surface shows this job.
+
+        With the display turned off in Settings, both keep the untimed
+        animation, as for an engine that reports nothing.
+        """
+        if not SettingsKey.SHOW_TRANSCRIPTION_PROGRESS.read(
+            settings_manager.load_settings((SettingsKey.SHOW_TRANSCRIPTION_PROGRESS,))
+        ):
+            return
+        if self._upload_job_active():
+            self.main_window.quick_record_tab.set_transcription_position(fraction)
+            return
+        self.overlay.set_transcription_position(fraction)
+
     def show_transcription_retry(self, label: str) -> None:
         self._dismiss_streaming_preview_for_waveform(self.overlay.STATE_PROCESSING)
         self.overlay.set_processing_label(label)

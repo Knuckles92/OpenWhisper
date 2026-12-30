@@ -7,6 +7,16 @@ class TimedSegment(NamedTuple):
     text: str
     start_s: float
     end_s: float
+    #: Whisper's own scores, None when the engine reports none. Whisper
+    #: scores up to 30 s of speech at once, so neighbors often share them.
+    avg_logprob: Optional[float] = None
+    no_speech_prob: Optional[float] = None
+    compression_ratio: Optional[float] = None
+    temperature: Optional[float] = None
+
+
+#: The ``TimedSegment`` fields that are scores, named as faster-whisper names them.
+SEGMENT_SCORES = TimedSegment._fields[3:]
 
 
 class TimedTranscript(str):
@@ -32,6 +42,12 @@ class TranscriptionBackend(ABC):
     #: transcribing)``, where ``transcribing`` is True from the step that
     #: starts the transcription proper. Set by the application controller.
     on_progress: Optional[Callable[[str, bool], None]] = None
+
+    #: How far ``transcribe`` has decoded, as a fraction of the recording,
+    #: called on its thread after each segment. Only a backend that learns
+    #: this while decoding calls it (local Whisper); for the others the
+    #: interface keeps its untimed animation.
+    on_position: Optional[Callable[[float], None]] = None
 
     #: Whether ``transcribe`` also takes ``recognition=``, a
     #: services.recognition_context.RecognitionContext with the dictation's
