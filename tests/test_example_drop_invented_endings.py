@@ -121,16 +121,24 @@ def test_paragraph_breaks_are_preserved_when_dropping_ending(run_request, text, 
 
 
 def test_paragraph_filter_chains_with_drop_invented_endings_plugin(tmp_path, monkeypatch):
+    import json
+
     from services import settings
     from services.automation.models import BEFORE_CLEANUP
     from services.plugins import runtime
     from services.settings import SettingsManager
-    from tests.test_automation_hooks_filters import program_filter, settings_with
+    from tests.test_automation_hooks_filters import http_filter, settings_with
+    from tests.test_automation_hooks_webhooks import Answer, Receiver
 
     monkeypatch.delenv("OPENWHISPER_DISABLE_PLUGINS", raising=False)
+    # Slow CI runners can exceed the live 1.5 s / 3.0 s filter budgets when
+    # spawning the isolated plugin worker under heavy parallel test load.
+    monkeypatch.setattr(filters, "STAGE_BUDGET_S", 10.0)
+    monkeypatch.setattr(runtime, "FILTER_TIMEOUT_S", 5.0)
     manager = SettingsManager(str(tmp_path / "settings.json"))
     monkeypatch.setattr(settings, "settings_manager", manager)
     runtime.stop()
+    server = Receiver()
     try:
         plugin = library.from_file(EXAMPLE)
         library.install(manager, plugin)
@@ -138,16 +146,15 @@ def test_paragraph_filter_chains_with_drop_invented_endings_plugin(tmp_path, mon
         runtime.reload()
 
         # Emulates pause-paragraphs.ps1: inserts a blank line where segments pause.
-        para_code = (
-            "import json, sys\n"
-            "req = json.load(sys.stdin)\n"
-            "segs = req.get('segments') or []\n"
-            "out = segs[0]['text']\n"
-            "for a, b in zip(segs, segs[1:]):\n"
-            "    out += ('\\n\\n' if b['start_s'] - a['end_s'] >= 0.7 else ' ') + b['text']\n"
-            "json.dump({'text': out}, sys.stdout)\n"
-        )
-        cfg = settings_with(program_filter("paragraphs", para_code))
+        def split_paragraphs(req):
+            segs = req.json().get("segments") or []
+            out = segs[0]["text"]
+            for a, b in zip(segs, segs[1:]):
+                out += ("\n\n" if b["start_s"] - a["end_s"] >= 0.7 else " ") + b["text"]
+            return json.dumps({"text": out}, ensure_ascii=False).encode("utf-8")
+
+        server.answer("/paragraphs", Answer(reply=split_paragraphs))
+        cfg = settings_with(http_filter("paragraphs", server.url("/paragraphs")))
         transcript = TimedTranscript(
             "Pierwsze zdanie. Drugie zdanie. Dziękuję za uwagę.",
             (
@@ -169,4 +176,5 @@ def test_paragraph_filter_chains_with_drop_invented_endings_plugin(tmp_path, mon
         leased = stage.leased(saved.text, target)
         assert leased.text == "Pierwsze zdanie.\n\nDrugie zdanie."
     finally:
+        server.close()
         runtime.stop()
