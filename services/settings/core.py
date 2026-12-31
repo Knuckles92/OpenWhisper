@@ -538,6 +538,7 @@ class SettingsKey:
     # is first opened with these looks, which widens an older, narrower window.
     HOST_VIEW: Final = ChoiceSetting("host_view", "flow", ("flow", "deck", "map"))
     AUTO_PASTE: Final = BoolSetting("auto_paste", True)
+    PASTE_INTO_ORIGINAL_WINDOW: Final = BoolSetting("paste_into_original_window", False)
     MACOS_ACCESSIBILITY_INTRO_SEEN: Final = BoolSetting(
         "macos_accessibility_intro_seen", False,
     )

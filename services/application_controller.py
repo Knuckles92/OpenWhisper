@@ -150,6 +150,8 @@ class ApplicationController(QObject):
     status_update = pyqtSignal(str)
     recording_state_changed = pyqtSignal(bool)
     recording_destination_changed = pyqtSignal(str)
+    #: The title of the window a dictation will be pasted back into.
+    recording_target_changed = pyqtSignal(str)
     # The user's Cancel reached the actions still running; emitted from the
     # hotkey dispatcher thread too, and ActionRuntime works on the Qt thread.
     actions_cancel_requested = pyqtSignal()
@@ -1505,6 +1507,9 @@ class ApplicationController(QObject):
         self.recording_state_changed.connect(self._on_recording_state_changed)
         self.recording_destination_changed.connect(
             self.ui_controller.overlay.set_recording_destination
+        )
+        self.recording_target_changed.connect(
+            self.ui_controller.overlay.set_target_title
         )
         self.minimize_to_tray_requested.connect(
             self.ui_controller.main_window.toggle_tray_visibility

@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Added
+
+- **Paste into the original window (Windows).** Turn on **Settings → App → General → Output → Paste into original window** and a dictation goes to the window you were in when you started recording, even if you switch apps before it is transcribed. The overlay names the window. Keep the intended tab and field selected. If the window is unavailable or the browser title changes, the transcript stays in History. This option is off by default.
+
 ### Fixed
 
 - **USB microphones plugged in after startup or exposed only on WASAPI/DirectSound now appear in microphone pickers.** Opening the Quick Record microphone menu, **Settings → Recording**, or reopening Settings automatically re-reads PortAudio when nothing is recording or playing. On Windows, inputs available under WASAPI or DirectSound that are missing from MME (or collide on MME's 31-character name limit) are now listed alongside MME devices instead of being hidden.

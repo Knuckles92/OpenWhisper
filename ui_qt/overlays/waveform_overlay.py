@@ -258,6 +258,7 @@ class WaveformOverlay(QWidget):
 
         self._hands_free = False
         self._recording_destination = ""
+        self._target_title = ""
         self._language = ""
         self._language_choices: tuple = ()
         self._language_changed_at: Optional[float] = None
@@ -439,7 +440,7 @@ class WaveformOverlay(QWidget):
         When the badge row has no room for them, as with a walkthrough's
         Snap and Done, they take a line of their own under it.
         """
-        center_y = _BADGE_MARGIN + _BADGE_HEIGHT / 2
+        center_y = self._title_room() + _BADGE_MARGIN + _BADGE_HEIGHT / 2
         if self._live_shares_top_row():
             left, right = self._top_row_span()
         else:
@@ -514,7 +515,7 @@ class WaveformOverlay(QWidget):
 
     def _band_top(self) -> int:
         """Where the compact look's band starts: under the badge row whenever something is in it."""
-        return _TOP_ROW if self._top_row_in_use() else 0
+        return self._title_room() + (_TOP_ROW if self._top_row_in_use() else 0)
 
     def _top_row_span(self) -> tuple[float, float]:
         """The badge row's free (left, right), between the badge and the chip or Snap and Done."""
@@ -537,13 +538,14 @@ class WaveformOverlay(QWidget):
 
     def _header_height(self) -> int:
         """The live preview's header: the badge row, and the live label's own line if it needs one."""
-        return _HEADER_HEIGHT if self._live_shares_top_row() else _HEADER_HEIGHT + _LIVE_ROW
+        height = _HEADER_HEIGHT if self._live_shares_top_row() else _HEADER_HEIGHT + _LIVE_ROW
+        return self._title_room() + height
 
     def _preview_text_margins(self) -> tuple[int, int]:
         """The room (above, below) the preview words in the current layout."""
         if self._streaming_layout == StreamingOverlayLayout.FOOTER:
             above = _BADGE_MARGIN + _BADGE_HEIGHT + 8 if self._top_row_in_use() else 10
-            return above, self._base_height + 4
+            return self._title_room() + above, self._base_height + 4
         return self._header_height() + 6, 12
 
     def _draw_work(self, painter: QPainter) -> None:
@@ -939,6 +941,7 @@ class WaveformOverlay(QWidget):
 
     def _draw_listening_extras(self, painter: QPainter) -> None:
         self._badge_rect = QRectF()
+        self._draw_target_title(painter)
         if self._badge_shown():
             self._draw_mode_badge(painter)
         if self.current_state not in self.LISTENING_STATES:
@@ -969,7 +972,8 @@ class WaveformOverlay(QWidget):
         text = self._badge_text()
         font = scaled_font(8, QFont.Weight.DemiBold)
         lock_width = 8 if self._hands_free else 0
-        rect = QRectF(_BADGE_MARGIN, _BADGE_MARGIN, self._badge_width(), _BADGE_HEIGHT)
+        rect = QRectF(_BADGE_MARGIN, self._title_room() + _BADGE_MARGIN,
+                      self._badge_width(), _BADGE_HEIGHT)
         self._badge_rect = rect
         radius = self._badge_radius()
         ink = token_color("accent-soft")
@@ -1024,7 +1028,8 @@ class WaveformOverlay(QWidget):
         font = scaled_font(8, QFont.Weight.Bold)
         text = self._language_text()
         width = self._chip_width()
-        rect = QRectF(self.width() - _BADGE_MARGIN - width, _BADGE_MARGIN, width, _BADGE_HEIGHT)
+        rect = QRectF(self.width() - _BADGE_MARGIN - width, self._title_room() + _BADGE_MARGIN,
+                      width, _BADGE_HEIGHT)
         radius = self._badge_radius()
         flash = self._language_flash()
         hover = self._chip_hover and self._chip_clickable()
@@ -1532,6 +1537,8 @@ class WaveformOverlay(QWidget):
                              and state != self.STATE_COMMAND_LISTENING)
         if not keeps_destination:
             self._recording_destination = ""
+        if state not in self._STOOD_IN_STATES:
+            self._target_title = ""
         self._restart_animation(state)
 
         if state not in self._PREVIEW_STATES:
@@ -1652,6 +1659,36 @@ class WaveformOverlay(QWidget):
             self._hands_free = bool(on)
             self._apply_height()
             self.update()
+
+    @property
+    def target_title(self) -> str:
+        return self._target_title
+
+    def set_target_title(self, title: str) -> None:
+        """Name the window this dictation will be pasted into; "" for none."""
+        self._target_title = " ".join((title or "").split())
+        self._apply_height()
+        self.update()
+
+    def _title_room(self) -> int:
+        """The height of the target's title row, which everything else moves down by."""
+        if not self._target_title or self.current_state not in self._STOOD_IN_STATES:
+            return 0
+        return QFontMetrics(scaled_font(8)).height()
+
+    def _draw_target_title(self, painter: QPainter) -> None:
+        room = self._title_room()
+        if not room:
+            return
+        font = scaled_font(8)
+        rect = QRectF(_BADGE_MARGIN + 3, 5, self.content_width() - 2 * (_BADGE_MARGIN + 3), room)
+        painter.setFont(font)
+        painter.setPen(QPen(token_color("overlay-text", 190)))
+        painter.drawText(
+            rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            QFontMetrics(font).elidedText(
+                self._target_title, Qt.TextElideMode.ElideRight, int(rect.width())),
+        )
 
     @property
     def recording_destination(self) -> str:
@@ -1837,6 +1874,7 @@ class WaveformOverlay(QWidget):
         self._end_listening_extras()
         self._sync_cancel()
         self._recording_destination = ""
+        self._target_title = ""
         self._notice = ""
         self._collapse_from = []
         self._language = ""
