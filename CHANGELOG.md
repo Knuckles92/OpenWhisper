@@ -7,6 +7,8 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.27] - 2026-12-31
+
 ### Added
 
 - **Paste into the original window (Windows).** Turn on **Settings → App → General → Output → Paste into original window** and a dictation goes to the window you were in when you started recording, even if you switch apps before it is transcribed. The overlay names the window. Keep the intended tab and field selected. If the window is unavailable or the browser title changes, the transcript stays in History. This option is off by default.

@@ -31,11 +31,11 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-30",
+    updated="2026-12-31",
     text=(
-        "Click the × on the recording overlay to cancel a dictation after you "
-        "stop recording. A bar shows how far local Whisper has got. Settings → "
-        "Dictation → Remote engine lets you choose which computer does each job."
+        "On Windows, dictation can paste back into the window you started in, even "
+        "if you switch apps. Turn it on in Settings → App → General → Output. USB "
+        "microphones that were missing from the list now appear."
     ),
 )
 
