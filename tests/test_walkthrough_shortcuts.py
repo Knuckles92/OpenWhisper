@@ -256,6 +256,9 @@ class FakeUI:
         self.excluded.append(enabled)
         return True
 
+    def set_walkthrough_paused(self, paused):
+        self.overlay_paused = paused
+
     def set_walkthrough_active(self, active):
         self.active.append(active)
 
@@ -1259,7 +1262,9 @@ def test_pause_and_resume_reach_the_recorder_and_the_column(h):
     panel = h.ui.walkthrough_panel
 
     panel.pause_requested.emit(True)
+    assert h.ui.overlay_paused
     panel.pause_requested.emit(False)
+    assert not h.ui.overlay_paused
 
     h.recorder.pause.assert_called_once_with()
     h.recorder.resume.assert_called_once_with()

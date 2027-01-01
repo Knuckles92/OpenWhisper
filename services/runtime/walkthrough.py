@@ -947,6 +947,7 @@ class WalkthroughRuntime(QObject):
         self._restore_live_drawing()
         if self._panel is not None:
             self._panel.set_paused(paused)
+        self._ui.set_walkthrough_paused(paused)
         self.controller.status_update.emit(
             f"{WALKTHROUGH_LABEL} · Paused" if paused else f"{WALKTHROUGH_LABEL} · Recording...")
 

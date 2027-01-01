@@ -164,7 +164,8 @@ def test_settings_preview_has_no_button():
     preview.timer.stop()
 
 
-def test_hover_survives_the_next_stage_and_ends_with_the_job(overlay):
+def test_hover_survives_the_next_stage_and_ends_with_the_job(overlay, monkeypatch):
+    monkeypatch.setattr("ui_qt.widgets.buttons.compositor_managed", lambda: False)
     overlay.show_at_cursor(overlay.STATE_PROCESSING)
     _hover(overlay, _cancel_point(overlay))
     assert overlay._hover == "cancel"
@@ -262,3 +263,149 @@ def test_releasing_push_and_hold_after_the_button_transcribes_nothing(stream_clo
     controller.stop_recording.assert_not_called()
     recorder.stop_recording.assert_not_called()
     assert not runtime.has_active_job
+
+
+@pytest.fixture
+def floating(overlay, monkeypatch):
+    monkeypatch.setattr(waveform_overlay, "_platform_takes_overlay_clicks", lambda: True)
+    overlay._takes_clicks_quietly = True
+    return overlay
+
+
+def _press(widget, key):
+    pos = widget._control_rects[key].center().toPoint()
+    QTest.mouseClick(widget, Qt.MouseButton.LeftButton, pos=pos)
+
+
+@pytest.mark.parametrize("state", LISTENING)
+def test_stop_uses_the_same_path_as_the_window_and_never_cancels(floating, state):
+    stop, cancel = Mock(), QSignalSpy(floating.cancel_requested)
+    floating.stop_requested.connect(lambda: UIController.stop_recording(SimpleNamespace(on_record_stop=stop)))
+    floating.show_at_cursor(state)
+    assert tuple(floating._control_rects) == ("stop", "cancel")
+    assert floating._control_rects["stop"].height() >= 40
+    _press(floating, "stop")
+    stop.assert_called_once_with()
+    assert not cancel
+
+
+@pytest.mark.parametrize("success", [True, False])
+def test_copy_preview_keeps_listening_and_uses_current_words(floating, success):
+    ui = SimpleNamespace(overlay=floating, copy_to_clipboard=Mock(return_value=success), set_status=Mock())
+    floating.copy_requested.connect(lambda text: UIController._on_overlay_copy(ui, text))
+    floating.show_at_cursor("streaming")
+    floating.update_streaming_text("  ")
+    assert "copy" not in floating._control_rects
+    floating.update_streaming_text("first")
+    floating.update_streaming_text("first and second")
+    assert tuple(floating._control_rects) == ("stop", "copy", "cancel")
+    _press(floating, "copy")
+    ui.copy_to_clipboard.assert_called_once_with("first and second")
+    assert floating._copy_feedback == ("copied" if success else "failed")
+    assert floating.current_state == "streaming"
+    assert not floating.hidden_timer.isActive()
+    floating.clear_streaming_text()
+    assert not floating._copy_feedback
+    assert tuple(floating._control_rects) == ("stop", "cancel")
+
+
+def test_only_a_retiring_job_can_offer_its_final_text(floating):
+    copied = QSignalSpy(floating.copy_requested)
+    floating.show_result("hidden")
+    assert not floating.isVisible()
+    floating.show_at_cursor("transcribing")
+    floating.hide()
+    floating.show_result("   ")
+    assert not floating._result_text
+    floating.show_result("Final text.")
+    assert floating.hidden_timer.isActive()
+    assert tuple(floating._control_rects) == ("copy_final",)
+    _press(floating, "copy_final")
+    assert list(copied) == [["Final text."]]
+    floating.set_state("recording")
+    assert not floating._result_text and not floating.hidden_timer.isActive()
+    floating.show_result("stale")
+    assert tuple(floating._control_rects) == ("stop", "cancel")
+    floating.set_state("cleaning")
+    floating.show_result("another")
+    floating.hidden_timer.timeout.emit()
+    assert not floating.isVisible() and not floating._result_text
+
+
+def test_unsafe_clicks_can_discard_but_cannot_trigger_paste(overlay, monkeypatch):
+    monkeypatch.setattr(waveform_overlay, "_platform_takes_overlay_clicks", lambda: False)
+    overlay.show_at_cursor("streaming")
+    overlay.update_streaming_text("preview")
+    assert tuple(overlay._control_rects) == ("cancel",)
+
+
+def test_walkthrough_uses_recorder_acknowledgement_for_pause_and_resume(floating):
+    requests = QSignalSpy(floating.walkthrough_pause_requested)
+    floating.set_walkthrough_controls(True)
+    floating.show_at_cursor("recording")
+    _press(floating, "pause")
+    assert "pause" in floating._control_rects  # recorder has not accepted it yet
+    floating.set_walkthrough_paused(True)
+    _press(floating, "resume")
+    assert list(requests) == [[True], [False]]
+    floating.set_walkthrough_paused(False)
+    assert tuple(floating._control_rects) == ("snap", "pause", "finish")
+
+
+def test_all_rail_icons_paint_without_errors(floating):
+    def paint():
+        for key in floating._control_rects:
+            floating._hover = key
+            with patch.object(waveform_overlay.logger, "error") as error:
+                floating.grab()
+            error.assert_not_called()
+
+    floating.show_at_cursor("streaming")
+    floating.update_streaming_text("Listening now")
+    paint()
+    for copied in (True, False):
+        floating.show_copy_feedback(copied)
+        paint()
+    floating.set_state("cleaning")
+    floating.show_result("Finished.")
+    paint()
+    floating.set_walkthrough_controls(True)
+    floating.set_state("recording")
+    paint()
+    floating.set_walkthrough_paused(True)
+    paint()
+
+
+@pytest.mark.parametrize("held", [0.1, 1.0])
+def test_releasing_a_hold_after_overlay_stop_does_not_cancel_or_stop_again(held):
+    from services.runtime.hotkeys import HotkeyRuntime
+
+    controller = Mock()
+    controller.recorder.is_recording = False
+    hotkeys = HotkeyRuntime(controller)
+    hotkeys.record_key_pressed(10.0)
+    controller.recorder.is_recording = True
+    hotkeys._on_recording_state_changed(False)  # Stop acknowledged, still in post-roll
+    hotkeys.record_key_released(10.0 + held)
+    controller.stop_recording.assert_not_called()
+    controller.cancel.assert_not_called()
+
+
+def test_double_clicking_stop_does_not_cancel_the_new_job(floating):
+    canceled = QSignalSpy(floating.cancel_requested)
+    floating.stop_requested.connect(lambda: floating.set_state("processing"))
+    floating.show_at_cursor("recording")
+    position = floating._control_rects["stop"].center().toPoint()
+    _press(floating, "stop")
+    assert floating._hit(QPointF(position)) == "cancel"
+    QTest.mouseDClick(floating, Qt.MouseButton.LeftButton, pos=position)
+    assert not canceled
+
+
+def test_long_badge_is_elided_before_the_chip_and_actions(floating):
+    floating.show_at_cursor("recording")
+    floating.set_recording_destination("Very long destination " * 4)
+    floating.set_language("en", ["en", "es"])
+    floating.grab()
+    assert floating._badge_rect.right() < floating._chip_rect.left()
+    assert floating._chip_rect.right() < floating.content_width()

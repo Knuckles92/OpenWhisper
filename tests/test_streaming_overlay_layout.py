@@ -101,7 +101,7 @@ def walkthrough(overlay):
 # Spies record plain values: a QPainter kept past its paint (as a Mock's
 # call_args would) crashes the worker when it is garbage-collected later.
 
-def test_snap_and_done_give_the_headers_clock_and_look_a_line_of_their_own(walkthrough, monkeypatch):
+def test_walkthrough_rail_keeps_clear_of_header_and_clock(walkthrough, monkeypatch):
     _listen(walkthrough, HEADER, latched=True)
     snap = walkthrough._control_rects["snap"]
     labels = []
@@ -110,30 +110,25 @@ def test_snap_and_done_give_the_headers_clock_and_look_a_line_of_their_own(walkt
     walkthrough.grab()
     rect, clock = labels[-1]
     assert clock, "the clock keeps its place"
-    assert rect.top() > snap.bottom()
+    assert rect.right() < snap.left()
     room = walkthrough._header_room
-    assert room.top() > snap.bottom()
+    assert room.right() < snap.left()
     assert room.width() >= waveform_overlay._HEADER_LOOK_MIN_WIDTH
     above, _ = walkthrough._preview_text_margins()
     assert room.bottom() < above, "the words start under the header"
 
 
-def test_the_static_recording_status_sits_under_snap_and_done(walkthrough, monkeypatch):
+def test_walkthrough_shows_a_live_meter_and_status_left_of_controls(walkthrough, monkeypatch):
     walkthrough.set_recording_look(recording_looks.BARS)
     walkthrough.set_state(walkthrough.STATE_RECORDING)
     walkthrough.timer.stop()
     labels = []
-    draw_status = walkthrough._draw_status
-
-    def spy(painter, status, tone):
-        labels.append(status)
-        draw_status(painter, status, tone)
-
-    monkeypatch.setattr(walkthrough, "_draw_status", spy)
+    monkeypatch.setattr(waveform_overlay.live_recording, "draw_live_label",
+                        lambda painter, rect, label, *args, **kwargs: labels.append(label))
     walkthrough.grab()
-    assert labels == ["Recording walkthrough…"]
+    assert labels == ["Walkthrough"]
     status = walkthrough._status_rect()
-    assert walkthrough._control_rects["snap"].bottom() <= status.top()
+    assert status.right() < walkthrough._control_rects["snap"].left()
     assert status.bottom() < walkthrough.height()
 
 

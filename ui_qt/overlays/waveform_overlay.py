@@ -41,12 +41,13 @@ _NOTICE_MS_PER_CHAR = 25
 _LANGUAGE_FLASH_S = 0.6
 _BADGE_HEIGHT = 18
 _BADGE_MARGIN = 9
-#: A walkthrough's controls on the overlay, left to right, and their words.
-_CONTROL_LABELS = {"snap": "Snap", "finish": "Done"}
-_CONTROL_GAP = 5
-_CONTROL_ICON = 12
-#: The strip at the right end whose × cancels a dictation being recorded or
-#: worked on, and how long it takes to slide in when no recording led up to it.
+_ACTION_LABELS = {
+    "stop": "Stop and transcribe", "cancel": "Cancel dictation",
+    "copy": "Copy preview", "copy_final": "Copy final text",
+    "snap": "Capture step", "pause": "Pause walkthrough",
+    "resume": "Resume walkthrough", "finish": "Finish walkthrough",
+}
+#: Share one column across recording, transcription and delivery.
 _CANCEL_STRIP = 44
 _CANCEL_SLIDE_S = 0.25
 #: Its distance from the screen's corner while a walkthrough records or a snap is open.
@@ -77,7 +78,7 @@ _TEXT_MARGIN = 12
 #: The badge row, which the compact look sits under whenever something is in it.
 _TOP_ROW = _BADGE_MARGIN + _BADGE_HEIGHT
 #: The header's line of its own for the live label and small look, under a
-#: badge row with no room for them (a walkthrough's Snap and Done).
+#: badge row with no room for them.
 _LIVE_ROW = 28
 
 
@@ -99,6 +100,9 @@ class WaveformOverlay(QWidget):
     #: language chip takes clicks.
     walkthrough_snap_requested = pyqtSignal()
     walkthrough_finish_requested = pyqtSignal()
+    walkthrough_pause_requested = pyqtSignal(bool)
+    stop_requested = pyqtSignal()
+    copy_requested = pyqtSignal(str)
     #: The × was clicked while a dictation is recorded, transcribed or cleaned up.
     cancel_requested = pyqtSignal()
 
@@ -114,6 +118,7 @@ class WaveformOverlay(QWidget):
     STATE_STT_ENABLE = "stt_enable"
     STATE_STT_DISABLE = "stt_disable"
     STATE_COPIED = "copied"
+    STATE_DONE = "done"
     STATE_LANGUAGE = "language"
     STATE_NOTICE = "notice"
     STATE_LARGE_FILE_SPLITTING = "large_file_splitting"
@@ -121,14 +126,15 @@ class WaveformOverlay(QWidget):
     LISTENING_STATES = frozenset((STATE_RECORDING, STATE_STREAMING, STATE_COMMAND_LISTENING))
     _PREVIEW_STATES = frozenset((STATE_STREAMING, STATE_COMMAND_LISTENING))
     _TRANSIENT_STATES = frozenset((
-        STATE_STT_ENABLE, STATE_STT_DISABLE, STATE_COPIED, STATE_LANGUAGE, STATE_NOTICE,
+        STATE_STT_ENABLE, STATE_STT_DISABLE, STATE_COPIED, STATE_LANGUAGE, STATE_NOTICE, STATE_DONE,
     ))
     # ParticleStyle simulates only its own states; the command and rewrite
     # looks borrow theirs.
     _STYLE_STATES = {STATE_COMMAND_LISTENING: STATE_RECORDING, STATE_REWRITING: STATE_CLEANING}
     #: Short-lived states that play a ``moments`` choreography; a finished
     #: command's notice plays "done".
-    _MOMENT_STATES = {STATE_STT_ENABLE: "enabled", STATE_STT_DISABLE: "disabled", STATE_COPIED: "copied"}
+    _MOMENT_STATES = {STATE_STT_ENABLE: "enabled", STATE_STT_DISABLE: "disabled", STATE_COPIED: "copied",
+                      STATE_DONE: "done"}
     #: Each look draws its own Processing and Transcribing.
     _WORK_STATES = frozenset((STATE_PROCESSING, STATE_TRANSCRIBING))
     #: States that fade out rather than vanish when the overlay hides.
@@ -182,7 +188,7 @@ class WaveformOverlay(QWidget):
             # this the overlay disappears. Force it to stay visible regardless.
             self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
 
-        # A Cocoa panel takes clicks on Snap, Done or the language chip
+        # A Cocoa panel takes clicks on the controls and language chip
         # without activating OpenWhisper, so the app being dictated into keeps
         # the focus (WS_EX_NOACTIVATE's twin), only once made non-activating.
         self._takes_clicks_quietly = (
@@ -244,7 +250,7 @@ class WaveformOverlay(QWidget):
         self._position: Optional[float] = None
         self._position_shown = 0.0
         self._fading_since: Optional[float] = None
-        # When the × strip began to slide in.
+        # When the action strip began to slide in.
         self._strip_since = 0.0
 
         self.timer = QTimer()
@@ -264,15 +270,18 @@ class WaveformOverlay(QWidget):
         self._language_changed_at: Optional[float] = None
         self._chip_rect = QRectF()
         self._badge_rect = QRectF()
-        # What the pointer is over: "language", "snap", "finish", "cancel" or "".
         self._hover = ""
-        # Snap and Done, while a walkthrough records (set_walkthrough_controls).
+        self._result_text = ""
+        self._copy_feedback = ""
+        self._copy_timer = QTimer(self)
+        self._copy_timer.setSingleShot(True)
+        self._copy_timer.timeout.connect(self._clear_copy_feedback)
+        self._walkthrough_paused = False
         self._walkthrough_controls = False
         # Says whether another window shows the recording in the overlay's
         # place (set_stand_in).
         self._stand_in: Optional[Callable[[], bool]] = None
-        self._control_rects: dict[str, QRectF] = {}
-        # Their shortcuts and Cancel's, shown in a pill above the one hovered.
+        # Shortcuts accompany the button labels on hover.
         self._control_hotkeys: dict[str, str] = {}
         self._hotkey_hint = None
         self._caption = ""
@@ -300,7 +309,7 @@ class WaveformOverlay(QWidget):
             rect = self.rect()
 
             painter.save()
-            if self._has_cancel_strip():
+            if self._actions():
                 painter.setClipRect(QRectF(0, 0, self.content_width(), self.height()))
             self._draw_state(painter, rect)
             painter.restore()
@@ -322,8 +331,11 @@ class WaveformOverlay(QWidget):
     def _draw_state(self, painter: QPainter, rect: QRect) -> None:
         """Paint what the current state shows over the background."""
         if self._walkthrough_controls and self.current_state == self.STATE_RECORDING:
-            if not self._caption:
-                self._draw_status(painter, "Recording walkthrough…", token_color("overlay-text"))
+            if self._walkthrough_paused:
+                if not self._caption:
+                    self._draw_status(painter, "Paused", token_color("overlay-text"))
+            else:
+                self._draw_listening_band(painter, "Walkthrough", "overlay-text", self._band_top())
             return
         if self.current_state in self._WORK_STATES:
             self._draw_work(painter)
@@ -346,6 +358,7 @@ class WaveformOverlay(QWidget):
         STATE_CANCELING: lambda self, painter, rect: self._draw_canceled(painter),
         STATE_STT_ENABLE: lambda self, painter, rect: self._draw_moment(painter, "Enabled"),
         STATE_STT_DISABLE: lambda self, painter, rect: self._draw_moment(painter, "Disabled"),
+        STATE_DONE: lambda self, painter, rect: self._draw_moment(painter, "Done"),
         STATE_COPIED: lambda self, painter, rect: self._draw_moment(painter, "Copied!"),
         STATE_LANGUAGE: lambda self, painter, rect: self._draw_language_state(painter),
         STATE_NOTICE: lambda self, painter, rect: self._draw_notice_state(painter),
@@ -389,7 +402,7 @@ class WaveformOverlay(QWidget):
             self._draw_live_listening(painter, status.rstrip("."), status_token, top=top)
             return
         painter.save()
-        painter.translate(-self._cancel_strip_width() / 2, 0)  # Classic: centred left of the ×
+        painter.translate(-self._strip_width() / 2, 0)  # Classic: centred left of the ×
         self._draw_particles(painter, top)
         painter.restore()
         if not self._caption:
@@ -413,6 +426,8 @@ class WaveformOverlay(QWidget):
     def _live_tone(self) -> str:
         """The live dot's colour: accent for a command or a destination, else recording red."""
         command = self.current_state == self.STATE_COMMAND_LISTENING
+        if self._walkthrough_controls:
+            return "success"
         return "accent" if command or self._recording_destination else "danger"
 
     def _draw_live_listening(self, painter: QPainter, label: str, text_tone: str = "overlay-text",
@@ -441,8 +456,7 @@ class WaveformOverlay(QWidget):
     def _draw_preview_header(self, painter: QPainter, text_tone: str) -> None:
         """``● 0:04`` and a small copy of the look, between the badge and the chips.
 
-        When the badge row has no room for them, as with a walkthrough's
-        Snap and Done, they take a line of their own under it.
+        When the badge row has no room, they take a line of their own under it.
         """
         center_y = self._title_room() + _BADGE_MARGIN + _BADGE_HEIGHT / 2
         if self._live_shares_top_row():
@@ -454,7 +468,7 @@ class WaveformOverlay(QWidget):
         elapsed = time.monotonic() - self._listen_started
         width = live_recording.wordless_label_width(elapsed, dot=dot, clock=clock)
         if clock and width > right - left:
-            # Snap and Done crowd the row: the dot alone still says it is live.
+            # In a tight row the dot alone still says it is live.
             clock = False
             width = live_recording.wordless_label_width(elapsed, dot=dot, clock=False)
         if self._visual is not None and (dot or clock) and width <= right - left:
@@ -515,22 +529,20 @@ class WaveformOverlay(QWidget):
         return bool(self._recording_destination) or (self.current_state in self.LISTENING_STATES and latched)
 
     def _top_row_in_use(self) -> bool:
-        """Whether a badge, the language chip or Snap and Done sit along the top."""
+        """Whether a badge or language chip sits along the top."""
         listening = self.current_state in self.LISTENING_STATES
-        return self._badge_shown() or (listening and self._chip_visible()) or self._controls_clickable()
+        return self._badge_shown() or (listening and self._chip_visible())
 
     def _band_top(self) -> int:
         """Where the compact look's band starts: under the badge row whenever something is in it."""
         return self._title_room() + (_TOP_ROW if self._top_row_in_use() else 0)
 
     def _top_row_span(self) -> tuple[float, float]:
-        """The badge row's free (left, right), between the badge and the chip or Snap and Done."""
+        """The badge row's free (left, right), between the badge and the language chip."""
         left = _BADGE_MARGIN + self._badge_width() + 8 if self._badge_shown() else _TEXT_MARGIN
         right = self.content_width() - 4
         if self.current_state in self.LISTENING_STATES and self._chip_visible():
             right = self.content_width() - _BADGE_MARGIN - self._chip_width()
-        if self._controls_clickable():
-            right = min(rect.left() for rect, _label in self._layout_controls().values())
         return left, right - 8
 
     def _live_shares_top_row(self) -> bool:
@@ -563,10 +575,10 @@ class WaveformOverlay(QWidget):
             morph = recording_looks.smooth((time.monotonic() - self._work_started) / recording_looks.MORPH_S)
             self._visual.draw_work(painter, morph, self._work_clock)
         elif self.current_state == self.STATE_PROCESSING:
-            painter.translate(-self._cancel_strip_width() / 2, 0)
+            painter.translate(-self._strip_width() / 2, 0)
             self.style.draw_processing_state(painter, band, "")
         else:
-            painter.translate(-self._cancel_strip_width() / 2, 0)
+            painter.translate(-self._strip_width() / 2, 0)
             self.style.draw_transcribing_state(painter, band, "")
         painter.restore()
         if not self._caption:
@@ -720,6 +732,7 @@ class WaveformOverlay(QWidget):
 
     def clear_streaming_text(self):
         self._streaming_preview_text = ""
+        self._sync_actions()
         self._apply_height()
 
     def update_streaming_text(self, text: str, is_final: bool = True):
@@ -732,6 +745,7 @@ class WaveformOverlay(QWidget):
         if self._walkthrough_controls and self.current_state == self.STATE_RECORDING:
             return
         self._streaming_preview_text = (text or "").strip()
+        self._sync_actions()
         self._apply_height()
         self.update()
 
@@ -881,10 +895,12 @@ class WaveformOverlay(QWidget):
         return moments.MOMENTS[name] if name else None
 
     def _moment_center(self) -> QPointF:
-        return QPointF(self.width() / 2, self._base_height / 2 - 5)
+        return QPointF(self.content_width() / 2, self._base_height / 2 - 5)
 
     def _transient_ms(self) -> int:
         """How long the current short-lived state stays up."""
+        if self.current_state == self.STATE_DONE:
+            return 3000
         return self._notice_ms() if self.current_state == self.STATE_NOTICE else config.OVERLAY_HIDE_DELAY_MS
 
     @staticmethod
@@ -950,31 +966,26 @@ class WaveformOverlay(QWidget):
         self._draw_target_title(painter)
         if self._badge_shown():
             self._draw_mode_badge(painter)
-        if self.current_state not in self.LISTENING_STATES:
-            self._chip_rect = QRectF()
-            self._control_rects = {}
-            if self._caption:
-                self._draw_caption(painter)
-            if self._has_cancel_strip():
-                self._draw_cancel(painter)
-            return
-        self._chip_rect = self._draw_language_chip(painter) if self._chip_visible() else QRectF()
-        self._control_rects = (
-            self._draw_walkthrough_controls(painter) if self._controls_clickable() else {}
-        )
+        listening = self.current_state in self.LISTENING_STATES
+        self._chip_rect = self._draw_language_chip(painter) if listening and self._chip_visible() else QRectF()
         if self._caption:
             self._draw_caption(painter)
-        if self._has_cancel_strip():
-            self._draw_cancel(painter)
+        for key, rect in self._control_rects.items():
+            self._draw_action(painter, key, rect)
 
     def _badge_text(self) -> str:
         command = self.current_state == self.STATE_COMMAND_LISTENING
+        if self._walkthrough_controls and self._walkthrough_paused:
+            return "Walkthrough · Paused"
         return "Command Mode" if command else self._recording_destination or "Hands-free"
 
     def _badge_width(self) -> float:
         font = scaled_font(8, QFont.Weight.DemiBold)
         lock = 8 + 5 if self._hands_free else 0
-        return QFontMetrics(font).horizontalAdvance(self._badge_text()) + 18 + lock
+        available = self.content_width() - 2 * _BADGE_MARGIN
+        if self.current_state in self.LISTENING_STATES and self._chip_visible():
+            available -= self._chip_width() + 6
+        return min(available, QFontMetrics(font).horizontalAdvance(self._badge_text()) + 18 + lock)
 
     def _draw_mode_badge(self, painter: QPainter) -> None:
         text = self._badge_text()
@@ -984,12 +995,12 @@ class WaveformOverlay(QWidget):
                       self._badge_width(), _BADGE_HEIGHT)
         self._badge_rect = rect
         radius = self._badge_radius()
-        ink = token_color("accent-soft")
+        ink = token_color("success" if self._walkthrough_controls else "accent-soft")
         painter.setPen(Qt.PenStyle.NoPen)
         # Opaque first so particles drifting behind never show through the text.
         painter.setBrush(token_color("overlay-bg"))
         painter.drawRoundedRect(rect, radius, radius)
-        painter.setBrush(token_color("accent", 46))
+        painter.setBrush(token_color("success" if self._walkthrough_controls else "accent", 46))
         painter.drawRoundedRect(rect, radius, radius)
         x = rect.left() + 9
         if self._hands_free:
@@ -997,6 +1008,7 @@ class WaveformOverlay(QWidget):
             x += lock_width + 5
         painter.setPen(QPen(ink))
         painter.setFont(font)
+        text = QFontMetrics(font).elidedText(text, Qt.TextElideMode.ElideRight, int(rect.right() - x - 9))
         painter.drawText(QRectF(x, rect.top(), rect.right() - x, rect.height()),
                          int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), text)
 
@@ -1114,9 +1126,7 @@ class WaveformOverlay(QWidget):
 
     def _chip_clickable(self) -> bool:
         return (
-            not self._embedded
-            and _platform_takes_overlay_clicks()
-            and self._takes_clicks_quietly
+            self._focus_safe()
             and self.current_state in self.LISTENING_STATES
             and self._chip_visible()
         )
@@ -1128,10 +1138,10 @@ class WaveformOverlay(QWidget):
     def _chip_hover(self) -> bool:
         return self._hover == "language"
 
-    # ---- Snap and Done while a walkthrough records ----
+    # ---- Walkthrough recording ----
 
     def set_walkthrough_controls(self, on: bool) -> None:
-        """Offer Snap and Done on the overlay while a walkthrough records.
+        """Offer capture, pause/resume and finish while a walkthrough records.
 
         A walkthrough also sends the overlay to the top-left corner, out of
         what is being explained, until the user drags it elsewhere; it stays
@@ -1141,10 +1151,15 @@ class WaveformOverlay(QWidget):
         if on and not self._cornered:
             self._cornered = True
             self._reposition_near_anchor()
-        if not on:
-            self._control_rects = {}
-            if self._hover in _CONTROL_LABELS:
-                self._set_hover("")
+        self._walkthrough_paused = False
+        self._sync_actions()
+        self._apply_height()
+        self.update()
+
+    def set_walkthrough_paused(self, paused: bool) -> None:
+        """Reflect the recorder's acknowledged state, including pauses from outside the overlay."""
+        self._walkthrough_paused = paused
+        self._sync_actions()
         self._apply_height()
         self.update()
 
@@ -1164,81 +1179,6 @@ class WaveformOverlay(QWidget):
     def set_control_hotkeys(self, snap: str, finish: str, cancel: str = "") -> None:
         """The Screenshot, Walkthrough and Cancel shortcuts, which Snap, Done and the × press."""
         self._control_hotkeys = {"snap": snap, "finish": finish, "cancel": cancel}
-
-    def _controls_clickable(self) -> bool:
-        return (
-            self._walkthrough_controls
-            and not self._embedded
-            and _platform_takes_overlay_clicks()
-            and self._takes_clicks_quietly
-            and self.current_state in self.LISTENING_STATES
-        )
-
-    def _layout_controls(self) -> dict[str, tuple[QRectF, str]]:
-        """Where Snap and Done go, right to left before the language chip, and their words.
-
-        They drop their words for icons when the destination badge needs
-        the room.
-        """
-        font = scaled_font(8, QFont.Weight.DemiBold)
-        right = self.width() - _BADGE_MARGIN
-        if self._chip_visible():
-            right -= self._chip_width() + _CONTROL_GAP
-        left = _BADGE_MARGIN + (self._badge_width() + _CONTROL_GAP if self._badge_shown() else 0)
-        labelled = self._controls_width(font, labelled=True) <= right - left
-        placed = {}
-        for key in reversed(tuple(_CONTROL_LABELS)):
-            label = _CONTROL_LABELS[key] if labelled else ""
-            width = self._control_width(font, label)
-            placed[key] = (QRectF(right - width, _BADGE_MARGIN, width, _BADGE_HEIGHT), label)
-            right -= width + _CONTROL_GAP
-        return placed
-
-    def _draw_walkthrough_controls(self, painter: QPainter) -> dict[str, QRectF]:
-        """Snap and Done; see ``_layout_controls``."""
-        font = scaled_font(8, QFont.Weight.DemiBold)
-        rects = {}
-        for key, (rect, label) in self._layout_controls().items():
-            self._draw_control(painter, key, rect, label, font)
-            rects[key] = rect
-        return rects
-
-    @staticmethod
-    def _control_width(font: QFont, label: str) -> float:
-        if not label:
-            return float(_BADGE_HEIGHT + 8)
-        return _CONTROL_ICON + 16 + 4 + QFontMetrics(font).horizontalAdvance(label)
-
-    def _controls_width(self, font: QFont, *, labelled: bool) -> float:
-        widths = [self._control_width(font, label if labelled else "") for label in _CONTROL_LABELS.values()]
-        return sum(widths) + _CONTROL_GAP * (len(widths) - 1)
-
-    def _draw_control(self, painter: QPainter, key: str, rect: QRectF, label: str, font: QFont) -> None:
-        radius = self._badge_radius()
-        primary = key == "snap"
-        hover = self._hover == key
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(token_color("overlay-bg"))
-        painter.drawRoundedRect(rect, radius, radius)
-        if primary:
-            painter.setBrush(token_color("accent", 255 if hover else 215))
-            painter.drawRoundedRect(rect, radius, radius)
-        else:
-            painter.setBrush(token_color("overlay-rgb", 38 if hover else 22))
-            painter.drawRoundedRect(rect, radius, radius)
-            edge = token_color("accent", 220) if hover else token_color("overlay-border")
-            painter.setPen(QPen(edge, 1))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
-        ink = token_color("on-accent") if primary else token_color("overlay-text")
-        icon = QPointF(rect.left() + 8 + _CONTROL_ICON / 2, rect.center().y()) if label else rect.center()
-        (self._draw_camera if primary else self._draw_check)(painter, icon, ink)
-        if label:
-            painter.setPen(QPen(ink))
-            painter.setFont(font)
-            text_left = icon.x() + _CONTROL_ICON / 2 + 4
-            painter.drawText(QRectF(text_left, rect.top(), rect.right() - text_left, rect.height()),
-                             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), label)
 
     @staticmethod
     def _draw_camera(painter: QPainter, center: QPointF, color: QColor) -> None:
@@ -1262,86 +1202,168 @@ class WaveformOverlay(QWidget):
         painter.setPen(round_pen(color, 1.6))
         painter.drawPath(tick)
 
-    # ---- The × while a dictation is recorded or worked on ----
+    # ---- Right-side controls ----
 
-    def _has_cancel_strip(self) -> bool:
-        """Whether the right end is the × strip, which stays drawn while a result fades out.
+    def show_result(self, text: str) -> None:
+        """Replace a retiring dictation without reopening a hidden overlay or displacing a notice."""
+        if (not text.strip() or not self.isVisible() or self._cornered
+                or self.current_state not in self._FADING_STATES):
+            return
+        self._result_text = text
+        self.set_state(self.STATE_DONE)
 
-        A walkthrough goes without it, because its Cancel throws the whole
-        recording away.
-        """
-        walkthrough = self._cornered or self._walkthrough_controls
-        return not self._preview and not walkthrough and self.current_state in self._CANCELABLE_STATES
+    def show_copy_feedback(self, copied: bool) -> None:
+        self._copy_feedback = "copied" if copied else "failed"
+        self._copy_timer.start(1300)
+        if self.current_state == self.STATE_DONE and self.hidden_timer.remainingTime() < 1500:
+            self.animation_time = min(self.animation_time, 1.5)
+            self.hidden_timer.start(1500)
+        self.update()
+
+    def _clear_copy_feedback(self) -> None:
+        self._copy_timer.stop()
+        self._copy_feedback = ""
+        self.update()
+
+    def _actions(self) -> tuple[str, ...]:
+        """One source of truth for painting, pointer targets and available commands."""
+        if self._preview:
+            return ()
+        listening = self.current_state in self.LISTENING_STATES
+        if self._walkthrough_controls or self._cornered:
+            if self._walkthrough_controls and listening and (self._embedded or self._focus_safe()):
+                return ("snap", "resume" if self._walkthrough_paused else "pause", "finish")
+            return ()
+        if self.current_state == self.STATE_DONE and self._result_text:
+            return ("copy_final",)
+        if listening and self._focus_safe():
+            if self._streaming_preview_text:
+                return ("stop", "copy", "cancel")
+            return ("stop", "cancel")
+        # Cancel cannot paste into the wrong app even where a click moves focus.
+        return ("cancel",) if self.current_state in self._CANCELABLE_STATES else ()
+
+    def _focus_safe(self) -> bool:
+        return not self._embedded and self._takes_clicks_quietly and _platform_takes_overlay_clicks()
 
     def _cancel_shown(self) -> bool:
-        """Whether the × takes clicks.
+        return self._fading_since is None and "cancel" in self._actions()
 
-        Unlike the chip and Snap, it needs no focus-safe platform: a canceled
-        dictation pastes nothing, so a click that moves the focus loses
-        nothing.
-        """
-        return self._has_cancel_strip() and self._fading_since is None
-
-    def _cancel_strip_width(self) -> float:
-        if not self._has_cancel_strip():
+    def _strip_width(self) -> float:
+        if not self._actions():
             return 0.0
         return _CANCEL_STRIP * recording_looks.smooth((time.monotonic() - self._strip_since) / _CANCEL_SLIDE_S)
 
     def content_width(self) -> float:
-        """How much of the width the look and labels have, left of the × strip."""
-        return self.width() - self._cancel_strip_width()
+        return self.width() - self._strip_width()
+
+    @property
+    def _control_rects(self) -> dict[str, QRectF]:
+        actions = self._actions()
+        if not actions:
+            return {}
+        width = self._strip_width()
+        height = self.height() / len(actions)
+        return {key: QRectF(self.width() - width, i * height, width, height)
+                for i, key in enumerate(actions)}
 
     def _cancel_rect(self) -> QRectF:
-        """The strip itself: all of it takes the click."""
-        return QRectF(self.content_width(), 0, self._cancel_strip_width(), self.height())
+        return self._control_rects.get("cancel", QRectF())
 
-    def _sync_cancel(self) -> None:
-        """After the state changed: the embedded overlay takes the mouse only while the × does."""
-        shown = self._cancel_shown()
+    def _sync_actions(self) -> None:
+        actions = self._actions() if self._fading_since is None else ()
         if self._embedded:
-            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not shown)
-            self.setMouseTracking(shown)
-        if not shown and self._hover == "cancel":
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, not actions)
+            self.setMouseTracking(bool(actions))
+        if self._hover in _ACTION_LABELS and self._hover not in actions:
             self._set_hover("")
+        if self._copy_feedback and not ("copy" in actions or "copy_final" in actions):
+            self._clear_copy_feedback()
 
-    def _draw_cancel(self, painter: QPainter) -> None:
-        strip = self._cancel_rect()
-        hover = self._hover == "cancel"
+    def _draw_action(self, painter: QPainter, key: str, rect: QRectF) -> None:
+        hover = self._hover == key
         painter.save()
-        painter.setClipRect(strip)
-        if hover:
-            shape = QPainterPath()
-            inner = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-            if self._embedded:
-                shape.addRect(inner)
-            else:
-                shape.addRoundedRect(inner, 11.5, 11.5)
-            painter.fillPath(shape, token_color("danger", 60))
+        shape = QPainterPath()
+        inner = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        if self._embedded:
+            shape.addRect(inner)
+        else:
+            shape.addRoundedRect(inner, 11.5, 11.5)
+        painter.setClipPath(shape)
+        tint = {"stop": "danger", "cancel": "danger", "snap": "accent",
+                "finish": "success", "copy_final": "success"}.get(key, "overlay-rgb")
+        if hover or key in ("snap", "finish", "copy_final"):
+            painter.fillRect(rect, token_color(tint, 60 if hover else 32))
         painter.setPen(QPen(token_color("overlay-border"), 1))
-        painter.drawLine(QPointF(strip.left() + 0.5, 1), QPointF(strip.left() + 0.5, strip.bottom() - 1))
-        # The × rides in with the strip's edge.
-        center, arm = QPointF(strip.left() + _CANCEL_STRIP / 2, strip.center().y()), 5.5
-        painter.setPen(round_pen(token_color("danger" if hover else "overlay-text"), 2.0))
-        painter.drawLine(center + QPointF(-arm, -arm), center + QPointF(arm, arm))
-        painter.drawLine(center + QPointF(-arm, arm), center + QPointF(arm, -arm))
+        x = rect.left() + 0.5
+        painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
+        if rect.top():
+            painter.drawLine(QPointF(x, rect.top() + 0.5), QPointF(rect.right(), rect.top() + 0.5))
+        painter.translate(rect.left() + _CANCEL_STRIP / 2, rect.center().y())
+        self._draw_action_icon(painter, key, hover)
         painter.restore()
 
+    def _draw_action_icon(self, painter: QPainter, key: str, hover: bool) -> None:
+        ink = token_color("overlay-text")
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(round_pen(ink, 1.5))
+        if key == "stop":
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(token_color("danger"))
+            painter.drawRoundedRect(QRectF(-5, -5, 10, 10), 1.5, 1.5)
+        elif key == "cancel":
+            painter.setPen(round_pen(token_color("danger") if hover else ink, 1.8))
+            painter.drawLine(QPointF(-5, -5), QPointF(5, 5))
+            painter.drawLine(QPointF(-5, 5), QPointF(5, -5))
+        elif key == "snap":
+            self._draw_camera(painter, QPointF(), token_color("accent-soft"))
+        elif key == "pause":
+            painter.setPen(round_pen(ink, 2.5))
+            for x in (-2.5, 2.5):
+                painter.drawLine(QPointF(x, -4), QPointF(x, 4))
+        elif key == "resume":
+            triangle = QPainterPath(QPointF(-3, -5))
+            triangle.lineTo(5, 0)
+            triangle.lineTo(-3, 5)
+            painter.fillPath(triangle, ink)
+        elif key == "finish" or self._copy_feedback == "copied":
+            self._draw_check(painter, QPointF(), token_color("success"))
+        elif self._copy_feedback == "failed":
+            painter.setPen(round_pen(token_color("danger"), 2))
+            painter.drawLine(0, -5, 0, 1)
+            painter.drawPoint(0, 5)
+        else:
+            if key == "copy_final":
+                painter.setPen(round_pen(token_color("success"), 1.5))
+            painter.drawRoundedRect(QRectF(-2, -2, 8, 8), 1.5, 1.5)
+            back = QPainterPath(QPointF(-4, 2))
+            back.quadTo(-6, 2, -6, 0)
+            back.lineTo(-6, -4)
+            back.quadTo(-6, -6, -4, -6)
+            back.lineTo(0, -6)
+            back.quadTo(2, -6, 2, -4)
+            painter.drawPath(back)
+
     def _hit(self, position: QPointF) -> str:
-        """What a click at ``position`` presses: "language", "snap", "finish", "cancel" or ""."""
-        if self._cancel_shown() and self._cancel_rect().contains(position):
-            return "cancel"
-        if self._chip_hit(position):
-            return "language"
-        if not self._controls_clickable():
+        if self._fading_since is not None:
             return ""
         for key, rect in self._control_rects.items():
-            if rect.adjusted(-2, -4, 2, 4).contains(position):
+            if rect.contains(position):
                 return key
-        return ""
+        return "language" if self._chip_hit(position) else ""
 
     def mousePressEvent(self, event):
         target = self._hit(event.position()) if event.button() == Qt.MouseButton.LeftButton else ""
+        if target in ("copy", "copy_final"):
+            event.accept()
+            self.copy_requested.emit(self._result_text if target == "copy_final" else self._streaming_preview_text)
+            return
+        if target in ("pause", "resume"):
+            event.accept()
+            self.walkthrough_pause_requested.emit(target == "pause")
+            return
         signal = {
+            "stop": self.stop_requested,
             "language": self.language_cycle_requested,
             "snap": self.walkthrough_snap_requested,
             "finish": self.walkthrough_finish_requested,
@@ -1354,6 +1376,14 @@ class WaveformOverlay(QWidget):
         if self._drag is not None and self._drag.press(event):
             return
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        # The first Stop press replaces the whole column with Cancel.
+        # Do not let the second half of a double click discard that job.
+        if event.button() == Qt.MouseButton.LeftButton and self._hit(event.position()) in _ACTION_LABELS:
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event):
         if self._drag is not None and self._drag.move(event):
@@ -1413,14 +1443,11 @@ class WaveformOverlay(QWidget):
             return
         self._hover = target
         hotkey = self._control_hotkeys.get(target, "")
-        if target == "cancel":
-            area = self._cancel_rect().toAlignedRect()
+        rect = self._control_rects.get(target)
+        if rect is not None:
             self._hotkey_hint = show_hotkey_hint(
-                self._hotkey_hint, self, area, hotkey, label="Cancel dictation"
+                self._hotkey_hint, self, rect.toAlignedRect(), hotkey, label=_ACTION_LABELS[target]
             )
-        elif hotkey and target in self._control_rects:
-            area = self._control_rects[target].toAlignedRect()
-            self._hotkey_hint = show_hotkey_hint(self._hotkey_hint, self, area, hotkey)
         else:
             hide_hotkey_hint(self._hotkey_hint)
         if target:
@@ -1528,7 +1555,7 @@ class WaveformOverlay(QWidget):
         if self._fading_since is not None:
             # Something new arrived while the last result faded: show it.
             self._fading_since = None
-            self._sync_cancel()
+            self._sync_actions()
             self.update()
         if self.current_state == state:
             return
@@ -1541,6 +1568,10 @@ class WaveformOverlay(QWidget):
         elif state in self._FADING_STATES:
             # Cleaning up hands off from the work stage, if it follows one.
             self._label_from = self._work_label()
+        if state != self.STATE_DONE:
+            self._result_text = ""
+        else:
+            self._strip_since = 0.0
         self.current_state = state
         self._reset_position()
         keeps_destination = (state in self.LISTENING_STATES | self._FADING_STATES
@@ -1555,7 +1586,7 @@ class WaveformOverlay(QWidget):
             self._streaming_preview_text = ""
 
         self._follow_listening(state, was_listening)
-        self._sync_cancel()
+        self._sync_actions()
         self._apply_height()
 
         self.state_changed.emit(state)
@@ -1838,7 +1869,6 @@ class WaveformOverlay(QWidget):
         self._hands_free = False
         self._language_changed_at = None
         self._chip_rect = QRectF()
-        self._control_rects = {}
         if not (self._hover == "cancel" and self._cancel_shown()):
             # The × stays under a resting pointer from one stage to the next.
             self._set_hover("")
@@ -1853,7 +1883,7 @@ class WaveformOverlay(QWidget):
         if self.isVisible() and self.current_state in self._FADING_STATES:
             if self._fading_since is None:
                 self._fading_since = time.monotonic()
-                self._sync_cancel()
+                self._sync_actions()
                 self.hidden_timer.stop()
                 if not self.timer.isActive():
                     self.timer.start(1000 // self.frame_rate)
@@ -1872,6 +1902,7 @@ class WaveformOverlay(QWidget):
         self.hidden_timer.stop()
 
         self.current_state = self.STATE_IDLE
+        self._result_text = ""
         self._reset_position()
         self.animation_time = 0.0
         self.cancel_progress = 0.0
@@ -1882,7 +1913,7 @@ class WaveformOverlay(QWidget):
         if self._drag is not None:
             self._drag.reset()
         self._end_listening_extras()
-        self._sync_cancel()
+        self._sync_actions()
         self._recording_destination = ""
         self._target_title = ""
         self._notice = ""
