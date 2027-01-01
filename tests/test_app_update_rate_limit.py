@@ -69,6 +69,8 @@ def network(monkeypatch, manager):
             raise state["error"]
         if url == app_update.LATEST_RELEASE_PAGE_URL:
             return Response(url=state["page"])
+        if url == app_update.MOVE_FILE_URL:
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
         if url == BASE + "SHA256SUMS.txt":
             if isinstance(state["checksums"], Exception):
                 raise state["checksums"]
@@ -103,6 +105,7 @@ def test_rate_limited_check_keeps_verified_mac_install_available(
         (app_update.LATEST_RELEASE_PAGE_URL, "HEAD"),
         (BASE + "SHA256SUMS.txt", "GET"),
         *((BASE + name, "HEAD") for name in NAMES),
+        (app_update.MOVE_FILE_URL, "GET"),
     ]
 
 

@@ -54,6 +54,13 @@ from services.settings import (
     resolve_update_notify_enabled,
     settings_manager,
 )
+from services.update.move_file import (
+    MAX_MOVE_FILE_BYTES,
+    MOVE_FILE_URL,
+    MoveOffer,
+    is_next_app,
+    parse_move_file,
+)
 from services.update.update_contract import (
     ApplyMode,
     archive_asset_name,
@@ -157,6 +164,14 @@ class AppUpdateError(Exception):
     """User-facing update failure."""
 
 
+class NoUsableRelease(AppUpdateError):
+    """The release list was readable but names nothing this app can be offered."""
+
+
+class OnlyNextAppReleased(AppUpdateError):
+    """GitHub answered, and the newest release it names is version 3."""
+
+
 @dataclass(frozen=True)
 class ReleaseAsset:
     """A recognized update asset attached to a GitHub release."""
@@ -200,6 +215,8 @@ class UpdateCheckResult:
     git_hint: Optional[str] = None
     git_summary: Optional[str] = None
     release_track: str = ReleaseTrack.STABLE
+    #: Version 3, when it is published for this copy. Never installed as an update.
+    move_offer: Optional[MoveOffer] = None
 
 
 ProgressCallback = Callable[[str, int, int], None]
@@ -527,8 +544,12 @@ def parse_release_payload(
     notes = payload.get("body") if isinstance(payload.get("body"), str) else ""
     assets = payload.get("assets") or []
     prerelease = bool(payload.get("prerelease"))
-    installable = not bool(payload.get("draft")) and (
-        allow_prerelease or not prerelease
+    # Version 3 is a different app: its setup must not run over this install,
+    # whatever its files are called. The release is still reported, with a link.
+    installable = (
+        not bool(payload.get("draft"))
+        and (allow_prerelease or not prerelease)
+        and not is_next_app(parse_version(version))
     )
     resolved_edition = edition if edition is not None else current_edition()
     setup_asset = None
@@ -567,13 +588,14 @@ def select_newest_release(
 ) -> ReleaseInfo:
     """Pick the beta track's offer from a GitHub ``/releases`` list.
 
-    Drafts and tags that are not plain ``major.minor.patch`` are skipped. The
-    highest version wins; on a tie (``v2.6.01`` and ``v2.6.1``) a stable
+    Drafts, tags that are not plain ``major.minor.patch`` and version 3, which
+    is not an update of this app, are skipped. The highest version wins; on a tie (``v2.6.01`` and ``v2.6.1``) a stable
     release beats a prerelease. Assets of the chosen release then pass every
     check :func:`parse_release_payload` applies to a stable release.
 
     Raises:
-        AppUpdateError: The list is unreadable or holds no usable release.
+        NoUsableRelease: The list holds no usable release.
+        AppUpdateError: The list is unreadable.
     """
     if not isinstance(payload, list):
         raise AppUpdateError(
@@ -588,11 +610,13 @@ def select_newest_release(
             tag_name.strip()
         ):
             continue
+        if is_next_app(parse_version(tag_name)):
+            continue
         key = (parse_version(tag_name), not bool(item.get("prerelease")))
         if best is None or key > best[:2]:
             best = (*key, item)
     if best is None:
-        raise AppUpdateError("The update server did not report a release version.")
+        raise NoUsableRelease("The update server did not report a release version.")
     return parse_release_payload(
         best[2], allow_prerelease=True, edition=edition
     )
@@ -750,17 +774,27 @@ def fetch_latest_release(
     GitHub has no API-free way to name the newest prerelease, so while the
     API is rate-limited a beta copy falls back to the newest stable release,
     exactly like a stable copy; it sees the prerelease again once the API
-    answers.
+    answers. It also asks for the newest stable release when nothing on the
+    list is usable, as when version 3 releases fill it.
 
     Args:
         track: A :class:`ReleaseTrack`. Read from settings when omitted.
         edition: ``"full"`` or ``"client"``. Defaults to :func:`current_edition`.
 
     Raises:
+        OnlyNextAppReleased: On the beta track, which passes over version 3,
+            no version 2 release could be found.
         AppUpdateError: Network, HTTP, or payload failure.
     """
     if track is None:
         track = release_track()
+    release = _fetch_track_release(track, edition=edition)
+    if track == ReleaseTrack.BETA and is_next_app(parse_version(release.version)):
+        raise OnlyNextAppReleased("Only version 3 is available.")
+    return release
+
+
+def _fetch_track_release(track: str, *, edition: Optional[str]) -> ReleaseInfo:
     url = latest_release_url(track)
     github_api = url in (LATEST_RELEASE_URL, RELEASE_LIST_URL)
     if github_api and _api_retry_pending():
@@ -784,7 +818,11 @@ def fetch_latest_release(
             "The update server returned a response that could not be read."
         ) from exc
     if url == RELEASE_LIST_URL:
-        return select_newest_release(payload, edition=edition)
+        try:
+            return select_newest_release(payload, edition=edition)
+        except NoUsableRelease:
+            logger.info("No usable release on the list; checking the latest one")
+            return _fetch_track_release(ReleaseTrack.STABLE, edition=edition)
     if not isinstance(payload, dict):
         raise AppUpdateError("The update server returned a response that could not be read.")
     # The loopback soak feed serves one release; on the beta track its
@@ -940,6 +978,26 @@ def _release_asset_from_checksum(tag: str, name: str, digest: str) -> dict | Non
     }
 
 
+def _fetch_move_offer(channel: str, track: str) -> Optional[MoveOffer]:
+    """Look for version 3. A missing or unusable file never fails the check."""
+    if channel != InstallChannel.INSTALLER or update_feed_override():
+        return None
+    try:
+        with _open(MOVE_FILE_URL) as response:
+            raw = response.read(MAX_MOVE_FILE_BYTES + 1)
+        return parse_move_file(
+            raw,
+            edition=current_edition(),
+            beta_track=track == ReleaseTrack.BETA,
+        )
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            logger.info("The move file is unavailable: HTTP %s", exc.code)
+    except Exception as exc:
+        logger.info("The move file could not be used: %s", exc)
+    return None
+
+
 def check_for_update(*, persist: bool = True) -> UpdateCheckResult:
     """Compare the running version to the newest release on this copy's track.
 
@@ -953,7 +1011,8 @@ def check_for_update(*, persist: bool = True) -> UpdateCheckResult:
             throttling. Failed checks never advance the success timestamp.
 
     Returns:
-        Structured comparison. ``can_apply`` is True only for a frozen
+        Structured comparison. ``release`` is ``None`` when only version 3 was
+        found and this track passes over it. ``can_apply`` is True only for a frozen
         Windows or Apple Silicon Mac install with a verified release asset.
 
     Raises:
@@ -961,13 +1020,17 @@ def check_for_update(*, persist: bool = True) -> UpdateCheckResult:
     """
     channel = detect_channel()
     track = release_track()
+    release: Optional[ReleaseInfo]
     try:
         release = fetch_latest_release(track)
+        status = compare_versions(__version__, release.version)
+    except OnlyNextAppReleased:
+        release = None
+        status = UpdateStatus.UP_TO_DATE
     except AppUpdateError:
         if persist:
             _save_check_timestamp(SettingsKey.UPDATE_LAST_FAILED_CHECK_AT)
         raise
-    status = compare_versions(__version__, release.version)
     if persist:
         mark_check_completed()
     apply_mode = resolve_release_apply_mode(channel, release)
@@ -981,6 +1044,7 @@ def check_for_update(*, persist: bool = True) -> UpdateCheckResult:
         git_hint=source_update_hint(channel),
         git_summary=local_git_summary() if channel == InstallChannel.GIT else None,
         release_track=track,
+        move_offer=_fetch_move_offer(channel, track),
     )
 
 

@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Changed
+
+- **The updater is ready for version 3.** Version 3 will be a separate app, so it is never installed over this one as an ordinary update. Installed copies now also look for a small file on GitHub that will say when version 3 is available. Nothing is offered yet. The request goes to `github.com` with each update check and stops when you turn update checks off. See [Moving to version 3](docs/moving-to-v3.md).
+
 ## [2.9.27] - 2026-12-31
 
 ### Added

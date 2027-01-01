@@ -349,3 +349,70 @@ def test_soak_feed_can_serve_a_prerelease(tmp_path):
     payload = build_payload(tmp_path, "2.9.0", base, "n", prerelease=True)
     assert payload["prerelease"] is True
     assert parse_release_payload(payload).setup_asset is None
+
+
+class TestBetaTrackPassesOverVersion3:
+    """Version 3 is another app, whichever GitHub answer names it."""
+
+    V3 = _release("3.0.0")
+
+    @pytest.fixture(autouse=True)
+    def running_beta_copy(self, github, manager, monkeypatch):
+        _opt_in(manager)
+        monkeypatch.setattr(app_update, "__version__", "2.8.8")
+        monkeypatch.setattr(
+            app_update, "detect_channel", lambda *_: InstallChannel.INSTALLER
+        )
+        move = {
+            "schema_version": 1,
+            "version": "3.0.0",
+            "repo": "Knuckles92/OpenWhisper",
+            "tag": "v3.0.0",
+            "audience": "beta",
+            "packages": {},
+        }
+        serve = app_update._open
+
+        def open_url(url, extra_headers=None, *, method="GET"):
+            if url == app_update.MOVE_FILE_URL:
+                return Response(json.dumps(move).encode(), url=url)
+            return serve(url, extra_headers, method=method)
+
+        monkeypatch.setattr(app_update, "_open", open_url)
+
+    def _assert_up_to_date_with_move_offer(self, manager):
+        result = app_update.check_for_update()
+        assert result.status == UpdateStatus.UP_TO_DATE
+        assert result.release is None
+        assert not result.can_apply
+        assert result.move_offer.version == "3.0.0"
+        stored = manager.load_all_settings()
+        assert stored.get(SettingsKey.UPDATE_LAST_CHECK_AT)
+        assert not stored.get(SettingsKey.UPDATE_LAST_FAILED_CHECK_AT)
+
+    def test_rate_limited_fallback(self, github, manager):
+        github["latest"] = self.V3
+        github["error"] = _rate_limit_error(app_update.RELEASE_LIST_URL)
+        self._assert_up_to_date_with_move_offer(manager)
+        # The second check skips the API while it cools down.
+        self._assert_up_to_date_with_move_offer(manager)
+
+    def test_list_and_latest_hold_only_version_3(self, github, manager):
+        github["latest"] = self.V3
+        github["list"] = [self.V3, _release("3.0.1", prerelease=True)]
+        self._assert_up_to_date_with_move_offer(manager)
+
+    @pytest.mark.parametrize("tag", ["v3.0.0", "rusty-v3.0.0"])
+    def test_list_full_of_version_3_still_finds_the_latest_version_2(self, github, tag):
+        github["list"] = [{**self.V3, "tag_name": tag}]
+        result = app_update.check_for_update()
+        assert result.release.version == "2.8.9"
+        assert result.status == UpdateStatus.UPDATE_AVAILABLE
+        assert result.release.setup_asset is not None
+
+    def test_regular_track_still_reports_version_3_with_a_link(self, github, manager):
+        _opt_in(manager, False)
+        github["latest"] = self.V3
+        result = app_update.check_for_update()
+        assert result.release.version == "3.0.0"
+        assert not result.can_apply

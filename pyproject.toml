@@ -198,6 +198,7 @@ files = [
     "services/speech/settings.py",
     "services/cleanup/settings.py",
     "services/ai/settings.py",
+    "services/update/move_file.py",
     "services/update/settings.py",
     "services/walkthrough/settings.py",
     "services/system/settings.py",

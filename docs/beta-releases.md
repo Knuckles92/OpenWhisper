@@ -15,7 +15,8 @@ everyone else is offered only regular releases, exactly as before.
   points at a prerelease.
 - Copies on the beta track read the 30 most recent releases and are offered
   the one with the highest version, beta or regular. Drafts and tags with a
-  suffix (`v2.9.0-rc.1`) are ignored. A prerelease's assets pass the same
+  suffix (`v2.9.0-rc.1`) are ignored, and so is
+  [version 3](moving-to-v3.md). A prerelease's assets pass the same
   name, URL, digest, size and redirect checks as a regular release's.
 - When GitHub's API is rate-limited, the app falls back to the API-free
   latest-release redirect, which only knows regular releases. A beta copy is
