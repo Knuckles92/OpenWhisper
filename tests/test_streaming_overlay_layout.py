@@ -50,12 +50,16 @@ def test_header_is_the_default_and_unknown_values_fall_back_to_it():
     assert resolve_streaming_overlay_layout({SettingsKey.STREAMING_OVERLAY_LAYOUT: FOOTER}) == FOOTER
 
 
-def test_the_header_keeps_the_look_clear_of_the_badge_chip_and_words(overlay):
+@pytest.mark.parametrize("badge_width", [None, 125.0])
+def test_the_header_keeps_the_look_clear_of_the_badge_chip_and_words(overlay, monkeypatch, badge_width):
+    if badge_width:  # wider fonts: the look takes a line of its own beside the ×
+        monkeypatch.setattr(overlay, "_badge_width", lambda: badge_width)
     _listen(overlay, HEADER, latched=True)
     room = overlay._header_room
     assert room.width() >= waveform_overlay._HEADER_LOOK_MIN_WIDTH
-    assert room.left() > overlay._badge_rect.right()
-    assert room.right() < overlay._chip_rect.left()
+    assert not room.intersects(overlay._badge_rect)
+    assert not room.intersects(overlay._chip_rect)
+    assert room.right() < overlay._cancel_rect().left()
     above, _ = overlay._preview_text_margins()
     assert room.bottom() < above, "the words start under the header"
 
