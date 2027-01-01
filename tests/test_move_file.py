@@ -166,7 +166,12 @@ def test_a_bad_move_file_is_refused_whole(changes):
         _parse(_move_file(**changes))
 
 
-@pytest.mark.parametrize("raw", [b"[]", b"\xff", b"{", b" " * (MAX_MOVE_FILE_BYTES + 1)])
+# Windows cannot hold the oversized value in pytest's current-test variable.
+@pytest.mark.parametrize(
+    "raw",
+    [b"[]", b"\xff", b"{", b" " * (MAX_MOVE_FILE_BYTES + 1)],
+    ids=["not-an-object", "not-utf8", "not-json", "too-large"],
+)
 def test_an_unreadable_move_file_is_refused(raw):
     with pytest.raises(ValueError):
         parse_move_file(raw, edition="full", beta_track=False)
