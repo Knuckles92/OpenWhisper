@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 from PyQt6.QtCore import Qt, QTimer, QRect, QRectF, pyqtSignal, QPoint, QPointF
 from PyQt6.QtGui import (
     QPainter, QPainterPath, QColor, QPen,
-    QFont, QFontMetrics, QCursor, QTextLayout, QLinearGradient
+    QFont, QFontMetrics, QFontMetricsF, QCursor, QTextLayout, QLinearGradient
 )
 from config import config
 from services.settings import (
@@ -985,7 +985,10 @@ class WaveformOverlay(QWidget):
         available = self.content_width() - 2 * _BADGE_MARGIN
         if self.current_state in self.LISTENING_STATES and self._chip_visible():
             available -= self._chip_width() + 6
-        return min(available, QFontMetrics(font).horizontalAdvance(self._badge_text()) + 18 + lock)
+        # Qt elides at fractional advances. Rounding down here can truncate
+        # even a short agent name when the badge has room to grow.
+        text_width = math.ceil(QFontMetricsF(font).horizontalAdvance(self._badge_text()))
+        return min(available, text_width + 18 + lock)
 
     def _draw_mode_badge(self, painter: QPainter) -> None:
         text = self._badge_text()
@@ -1008,7 +1011,7 @@ class WaveformOverlay(QWidget):
             x += lock_width + 5
         painter.setPen(QPen(ink))
         painter.setFont(font)
-        text = QFontMetrics(font).elidedText(text, Qt.TextElideMode.ElideRight, int(rect.right() - x - 9))
+        text = QFontMetricsF(font).elidedText(text, Qt.TextElideMode.ElideRight, rect.right() - x - 9)
         painter.drawText(QRectF(x, rect.top(), rect.right() - x, rect.height()),
                          int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), text)
 
