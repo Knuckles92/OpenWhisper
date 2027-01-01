@@ -7,6 +7,10 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+### Changed
+
+- **The overlay's × now works while you record.** It appears as soon as recording starts, not only once it stops. One click throws the recording away: nothing is transcribed or pasted, and releasing a push-and-hold key afterwards does nothing. Walkthroughs still have no ×. ([#250](https://github.com/Knuckles92/OpenWhisper/issues/250))
+
 ## [2.9.27] - 2026-12-31
 
 ### Added

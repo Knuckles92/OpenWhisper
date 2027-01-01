@@ -1,6 +1,7 @@
 """The × on the dictation overlay: when it is up, and what a click does."""
+import time
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
@@ -15,6 +16,7 @@ from ui_qt.utils.omarchy_theme import palette_from_colors
 from ui_qt.utils.palette import DARK_PALETTE, LIGHT_PALETTE, current_palette, set_current_palette
 
 WORKING = ("processing", "transcribing", "cleaning", "rewriting", "large_file_splitting")
+LISTENING = ("recording", "streaming", "command_listening")
 
 
 @pytest.fixture
@@ -50,8 +52,8 @@ def _hover(widget, position) -> None:
         Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
 
 
-@pytest.mark.parametrize("state", WORKING)
-def test_a_click_asks_to_cancel_in_every_working_stage(overlay, state):
+@pytest.mark.parametrize("state", LISTENING + WORKING)
+def test_a_click_asks_to_cancel_while_recording_and_in_every_working_stage(overlay, state):
     spy = QSignalSpy(overlay.cancel_requested)
     overlay.show_at_cursor(state)
     QTest.mouseClick(overlay, Qt.MouseButton.LeftButton, pos=QPoint(20, 60))
@@ -60,8 +62,8 @@ def test_a_click_asks_to_cancel_in_every_working_stage(overlay, state):
     assert len(spy) == 1
 
 
-@pytest.mark.parametrize("state", ["recording", "streaming", "command_listening", "canceling", "copied", "notice"])
-def test_no_button_before_recording_stops_or_after_the_text_lands(overlay, state):
+@pytest.mark.parametrize("state", ["canceling", "copied", "notice"])
+def test_no_button_without_a_dictation_to_cancel(overlay, state):
     spy = QSignalSpy(overlay.cancel_requested)
     overlay.show_at_cursor(state)
     assert not overlay._cancel_shown()
@@ -81,7 +83,7 @@ def test_a_result_already_delivered_cannot_be_canceled(overlay):
 
 def test_the_whole_strip_takes_the_click_and_the_content_keeps_clear(overlay):
     spy = QSignalSpy(overlay.cancel_requested)
-    overlay.show_at_cursor(overlay.STATE_RECORDING)
+    overlay.show_at_cursor(overlay.STATE_NOTICE)
     assert overlay.content_width() == overlay.width()
     overlay.set_state(overlay.STATE_TRANSCRIBING)
     overlay._strip_since -= 1
@@ -128,12 +130,31 @@ def test_the_layout_holds_still_while_the_result_fades(overlay):
 def test_a_walkthrough_has_no_one_click_discard(overlay):
     overlay.set_walkthrough_controls(True)
     overlay.show_at_cursor(overlay.STATE_RECORDING)
+    assert not overlay._cancel_shown()
     overlay.set_walkthrough_controls(False)
     overlay.set_state(overlay.STATE_PROCESSING)
     assert not overlay._cancel_shown()
     overlay._finish_hide()
     overlay.show_at_cursor(overlay.STATE_PROCESSING)
     assert overlay._cancel_shown()
+
+
+def test_the_language_chip_keeps_clear_of_the_button_while_recording(overlay, monkeypatch):
+    monkeypatch.setattr(overlay, "_chip_visible", lambda: True)
+    monkeypatch.setattr(overlay, "_chip_clickable", lambda: True)
+    overlay.show_at_cursor(overlay.STATE_RECORDING)
+    overlay.grab()
+    assert overlay._chip_rect.right() < overlay._cancel_rect().left()
+    assert overlay._hit(overlay._chip_rect.center()) == "language"
+    assert overlay._hit(overlay._cancel_rect().center()) == "cancel"
+
+
+def test_the_button_stays_put_when_recording_stops(overlay):
+    overlay.show_at_cursor(overlay.STATE_RECORDING)
+    left = overlay.content_width()
+    assert left == overlay.width() - waveform_overlay._CANCEL_STRIP  # no slide to wait for
+    overlay.set_state(overlay.STATE_PROCESSING)
+    assert overlay.content_width() == left
 
 
 def test_settings_preview_has_no_button():
@@ -169,7 +190,7 @@ def test_embedded_overlay_takes_the_mouse_only_while_the_button_is_up(embedded):
     transparent = Qt.WidgetAttribute.WA_TransparentForMouseEvents
     spy = QSignalSpy(embedded.cancel_requested)
     embedded.show_at_cursor(embedded.STATE_RECORDING)
-    assert embedded.testAttribute(transparent)
+    assert not embedded.testAttribute(transparent)
     embedded.set_state(embedded.STATE_TRANSCRIBING)
     assert not embedded.testAttribute(transparent)
     _click_cancel(embedded)
@@ -205,3 +226,39 @@ def test_button_paints_in_every_theme(overlay, palette):
                 error.assert_not_called()
     finally:
         set_current_palette(previous)
+
+
+@pytest.mark.parametrize("stream_closed", [False, True])
+@pytest.mark.parametrize("held_s", [0.1, 3.0])
+def test_releasing_push_and_hold_after_the_button_transcribes_nothing(stream_closed, held_s):
+    from services.runtime.hotkeys import HotkeyRuntime
+    from services.runtime.transcription import TranscriptionRuntime
+
+    controller = Mock()
+    recorder = controller.recorder
+    recorder.is_recording, recorder.capture_canceled = False, False
+    runtime = TranscriptionRuntime(controller)
+
+    def start():
+        recorder.is_recording = True
+        return True
+
+    def discard():
+        recorder.capture_canceled = True
+        recorder.is_recording = not stream_closed
+
+    recorder.cancel_recording.side_effect = discard
+    controller.start_recording.side_effect = start
+    controller.cancel.side_effect = runtime.cancel
+    controller.stop_recording.side_effect = runtime.stop_recording
+    hotkeys = HotkeyRuntime(controller)
+
+    pressed = time.monotonic()
+    hotkeys.record_key_pressed(pressed)
+    UIController._on_overlay_cancel(SimpleNamespace(on_record_cancel=controller.cancel))
+    hotkeys.record_key_released(pressed + held_s)
+
+    recorder.cancel_recording.assert_called_once()
+    controller.stop_recording.assert_not_called()
+    recorder.stop_recording.assert_not_called()
+    assert not runtime.has_active_job
