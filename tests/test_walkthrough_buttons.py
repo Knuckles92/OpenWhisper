@@ -497,12 +497,14 @@ def test_typing_not_yet_saved_wins_over_reloading(tab):
 def test_snap_and_done_show_only_while_a_walkthrough_records(overlay):
     overlay.show_at_cursor(overlay.STATE_RECORDING)
     _paint(overlay)
-    assert overlay._control_rects == {}
+    assert set(overlay._control_rects) == {"stop", "cancel"}
 
     _recording_walkthrough(overlay)
-    assert set(overlay._control_rects) == {"snap", "finish"}
+    assert set(overlay._control_rects) == {"snap", "pause", "finish"}
     snap, done = overlay._control_rects["snap"], overlay._control_rects["finish"]
-    assert snap.right() < done.left()
+    pause = overlay._control_rects["pause"]
+    assert snap.bottom() <= pause.top() and pause.bottom() <= done.top()
+    assert snap.left() == pause.left() == done.left()
     assert done.right() <= overlay.width()
     assert snap.left() > overlay._badge_rect.right()
 
@@ -554,28 +556,28 @@ def test_hovering_a_control_shows_its_shortcut(overlay, monkeypatch):
     hover("snap")
     hint = overlay._hotkey_hint
     assert hint is not None and hint.isVisible()
-    assert hint._text_label.text() == "Ctrl+Alt+S"
+    assert hint._text_label.text() == "Capture step · Ctrl+Alt+S"
     assert hint.geometry().bottom() < overlay.mapToGlobal(QPoint(0, 0)).y() + overlay._control_rects["snap"].top()
 
-    # Done's Walkthrough shortcut is unset: no pill.
+    # An icon without a shortcut still gets a label.
     hover("finish")
-    assert not hint.isVisible()
+    assert hint._text_label.text() == "Finish walkthrough"
 
     hover("snap")
     overlay.hide()
     assert not hint.isVisible()
 
 
-def test_beside_a_language_chip_the_controls_drop_their_words(overlay):
+def test_walkthrough_rail_stays_clear_of_the_language_chip(overlay):
     overlay._language, overlay._language_choices = "en", ("en", "es")
     _recording_walkthrough(overlay)
     overlay._language, overlay._language_choices = "en", ("en", "es")
     _paint(overlay)
 
     snap, done = overlay._control_rects["snap"], overlay._control_rects["finish"]
-    assert done.right() < overlay._chip_rect.left()
+    assert done.left() > overlay._chip_rect.right()
     assert snap.left() > overlay._badge_rect.right()
-    assert snap.width() == done.width() < 30
+    assert snap.width() == done.width() == 44
 
 
 def test_no_controls_where_overlay_clicks_could_take_focus(overlay, monkeypatch):
@@ -589,7 +591,7 @@ def test_no_controls_where_overlay_clicks_could_take_focus(overlay, monkeypatch)
     assert len(spy) == 0
 
 
-def test_no_controls_on_an_embedded_overlay(monkeypatch):
+def test_embedded_walkthrough_offers_controls_without_discard(monkeypatch):
     monkeypatch.setattr(waveform_overlay, "_platform_takes_overlay_clicks", lambda: True)
     host = QWidget()
     host.resize(600, 400)
@@ -597,7 +599,8 @@ def test_no_controls_on_an_embedded_overlay(monkeypatch):
     embedded = WaveformOverlay(host)
     try:
         _recording_walkthrough(embedded)
-        assert embedded._control_rects == {}
+        assert set(embedded._control_rects) == {"snap", "pause", "finish"}
+        assert not embedded.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
     finally:
         host.close()
 
@@ -615,7 +618,7 @@ def test_a_capture_leaves_the_recording_overlay_as_it_was(overlay):
     assert overlay.current_state == overlay.STATE_RECORDING
     assert overlay.recording_destination == "Walkthrough · 1 shot"
     _paint(overlay)
-    assert set(overlay._control_rects) == {"snap", "finish"}
+    assert set(overlay._control_rects) == {"snap", "pause", "finish"}
 
 
 # --- the UI controller passes it all on -------------------------------------

@@ -50,12 +50,16 @@ def test_header_is_the_default_and_unknown_values_fall_back_to_it():
     assert resolve_streaming_overlay_layout({SettingsKey.STREAMING_OVERLAY_LAYOUT: FOOTER}) == FOOTER
 
 
-def test_the_header_keeps_the_look_clear_of_the_badge_chip_and_words(overlay):
+@pytest.mark.parametrize("badge_width", [None, 125.0])
+def test_the_header_keeps_the_look_clear_of_the_badge_chip_and_words(overlay, monkeypatch, badge_width):
+    if badge_width:  # wider fonts: the look takes a line of its own beside the ×
+        monkeypatch.setattr(overlay, "_badge_width", lambda: badge_width)
     _listen(overlay, HEADER, latched=True)
     room = overlay._header_room
     assert room.width() >= waveform_overlay._HEADER_LOOK_MIN_WIDTH
-    assert room.left() > overlay._badge_rect.right()
-    assert room.right() < overlay._chip_rect.left()
+    assert not room.intersects(overlay._badge_rect)
+    assert not room.intersects(overlay._chip_rect)
+    assert room.right() < overlay._cancel_rect().left()
     above, _ = overlay._preview_text_margins()
     assert room.bottom() < above, "the words start under the header"
 
@@ -97,7 +101,7 @@ def walkthrough(overlay):
 # Spies record plain values: a QPainter kept past its paint (as a Mock's
 # call_args would) crashes the worker when it is garbage-collected later.
 
-def test_snap_and_done_give_the_headers_clock_and_look_a_line_of_their_own(walkthrough, monkeypatch):
+def test_walkthrough_rail_keeps_clear_of_header_and_clock(walkthrough, monkeypatch):
     _listen(walkthrough, HEADER, latched=True)
     snap = walkthrough._control_rects["snap"]
     labels = []
@@ -106,30 +110,25 @@ def test_snap_and_done_give_the_headers_clock_and_look_a_line_of_their_own(walkt
     walkthrough.grab()
     rect, clock = labels[-1]
     assert clock, "the clock keeps its place"
-    assert rect.top() > snap.bottom()
+    assert rect.right() < snap.left()
     room = walkthrough._header_room
-    assert room.top() > snap.bottom()
+    assert room.right() < snap.left()
     assert room.width() >= waveform_overlay._HEADER_LOOK_MIN_WIDTH
     above, _ = walkthrough._preview_text_margins()
     assert room.bottom() < above, "the words start under the header"
 
 
-def test_the_static_recording_status_sits_under_snap_and_done(walkthrough, monkeypatch):
+def test_walkthrough_shows_a_live_meter_and_status_left_of_controls(walkthrough, monkeypatch):
     walkthrough.set_recording_look(recording_looks.BARS)
     walkthrough.set_state(walkthrough.STATE_RECORDING)
     walkthrough.timer.stop()
     labels = []
-    draw_status = walkthrough._draw_status
-
-    def spy(painter, status, tone):
-        labels.append(status)
-        draw_status(painter, status, tone)
-
-    monkeypatch.setattr(walkthrough, "_draw_status", spy)
+    monkeypatch.setattr(waveform_overlay.live_recording, "draw_live_label",
+                        lambda painter, rect, label, *args, **kwargs: labels.append(label))
     walkthrough.grab()
-    assert labels == ["Recording walkthrough…"]
+    assert labels == ["Walkthrough"]
     status = walkthrough._status_rect()
-    assert walkthrough._control_rects["snap"].bottom() <= status.top()
+    assert status.right() < walkthrough._control_rects["snap"].left()
     assert status.bottom() < walkthrough.height()
 
 

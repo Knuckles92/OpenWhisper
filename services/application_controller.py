@@ -1480,6 +1480,7 @@ class ApplicationController(QObject):
         )
         self.recording_state_changed.connect(self.walkthrough_runtime.on_recording_state_changed)
         self.ui_controller.on_walkthrough = self.walkthrough_runtime.toggle
+        self.ui_controller.on_walkthrough_pause = self.walkthrough_runtime.set_paused
         self.ui_controller.on_screenshot = self.walkthrough_runtime.snap
         self.recording_device_switched.connect(
             lambda old, new: self.ui_controller.on_recording_device_switched(old, new)

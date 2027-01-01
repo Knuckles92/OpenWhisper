@@ -7,7 +7,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QByteArray, QEventLoop, QMimeData, QTimer, QUrl
+from PyQt6.QtCore import QByteArray, QEvent, QEventLoop, QMimeData, QTimer, QUrl
 from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtWidgets import QApplication
 
@@ -504,11 +504,14 @@ def test_prefetch_failure_falls_back_to_capturing_at_stage(captures):
 def test_cleanup_drops_the_prefetch(captures):
     clipboard = _sequenced_text_clipboard("previous text")
     temporary = TemporaryClipboard(clipboard, sequence_source=clipboard.sequence)
-    temporary.request_prefetch(20)
-    _pump(5)
+    temporary.request_prefetch(0)
+    # Deliver the queued request without also dispatching its timer.
+    QApplication.sendPostedEvents(temporary, QEvent.Type.MetaCall)
+    assert temporary._prefetch_timer.isActive()
 
     temporary.cleanup()
-    _pump(60)
+    assert not temporary._prefetch_timer.isActive()
+    QApplication.processEvents()
 
     assert captures == []
 

@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 import pytest
-from PyQt6.QtGui import QPainter
+from PyQt6.QtGui import QFont, QPainter
 from PyQt6.QtWidgets import QWidget
 
 from services.actions.model import AGENT_NAMES, Action, ActionKind, AgentMode
@@ -58,6 +58,18 @@ def paint(widget, texts):
     with patch.object(waveform_overlay.logger, "error") as errors:
         widget.grab()
     errors.assert_not_called()
+
+
+def test_short_badge_keeps_fractional_glyph_widths(overlay, painted_text, monkeypatch):
+    # Exercise fractional advances even on systems where the default font
+    # uses whole pixels. The badge should grow to fit the complete label.
+    font = waveform_overlay.scaled_font(8, QFont.Weight.DemiBold)
+    font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1 / 64)
+    monkeypatch.setattr(waveform_overlay, "scaled_font", lambda *args, **kwargs: font)
+    overlay.set_recording_destination("Agent · Codex")
+    overlay.show_at_cursor(overlay.STATE_RECORDING)
+    paint(overlay, painted_text)
+    assert "Agent · Codex" in painted_text
 
 
 @pytest.mark.parametrize("look", recording_looks.LOOKS)

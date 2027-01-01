@@ -222,6 +222,7 @@ class UIController(QObject):
         # Reconnect to the paired computer now (the link was clicked).
         self.on_remote_retry: Optional[Callable[[], None]] = None
         # (source): WalkthroughRuntime.toggle and .snap, set by the controller.
+        self.on_walkthrough_pause: Optional[Callable[[bool], None]] = None
         self.on_walkthrough: Optional[Callable[[str], None]] = None
         self.on_screenshot: Optional[Callable[[str], None]] = None
         self.on_recover_walkthrough = None
@@ -461,6 +462,9 @@ class UIController(QObject):
         self.overlay.language_cycle_requested.connect(self.cycle_dictation_language)
         self.overlay.walkthrough_snap_requested.connect(self._on_overlay_snap)
         self.overlay.walkthrough_finish_requested.connect(self._on_overlay_finish)
+        self.overlay.walkthrough_pause_requested.connect(self._on_overlay_pause)
+        self.overlay.stop_requested.connect(self.stop_recording)
+        self.overlay.copy_requested.connect(self._on_overlay_copy)
         self.overlay.cancel_requested.connect(self._on_overlay_cancel)
         self.main_window.walkthrough_requested.connect(self._on_window_walkthrough)
         self.main_window.walkthrough_library_requested.connect(self.show_walkthrough_library)
@@ -1054,6 +1058,16 @@ class UIController(QObject):
     def hide_overlay(self):
         self.overlay.hide()
 
+    def show_dictation_result(self, text: str) -> None:
+        self.overlay.show_result(text)
+
+    def _on_overlay_copy(self, text: str) -> None:
+        # Keep the listening overlay and recording alive while confirming the copy.
+        copied = self.copy_to_clipboard(text)
+        self.overlay.show_copy_feedback(copied)
+        if not copied:
+            self.set_status("Could not copy the transcript")
+
     def show_copied_animation(self):
         self.overlay.show_at_cursor(self.overlay.STATE_COPIED)
 
@@ -1313,6 +1327,13 @@ class UIController(QObject):
         # is the same user at the same desk.
         if self.on_screenshot is not None:
             self.on_screenshot("ui")
+
+    def _on_overlay_pause(self, paused: bool) -> None:
+        if self.on_walkthrough_pause is not None:
+            self.on_walkthrough_pause(paused)
+
+    def set_walkthrough_paused(self, paused: bool) -> None:
+        self.overlay.set_walkthrough_paused(paused)
 
     def _on_overlay_finish(self) -> None:
         if self.on_walkthrough is not None:

@@ -436,8 +436,10 @@ class HotkeyRuntime(QObject):
         deadline = time.monotonic() + 0.5
         while not self.controller.recorder.is_recording and time.monotonic() < deadline:
             time.sleep(0.01)
-        if not self.controller.recorder.is_recording:
-            return  # start failed internally; its failure path updated status
+        # Stop on the overlay may already have ended this hold. Its release
+        # must not cancel post-roll or stop a new recording.
+        if self._recordings_ended != self._hold_epoch or not self.controller.recorder.is_recording:
+            return
         if getattr(self.controller.recorder, "capture_canceled", False) is True:
             # The cancel hotkey already claimed this hold. No audio yet is
             # not a cancel: the first block can arrive after a quick tap.

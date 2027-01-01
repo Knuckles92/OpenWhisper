@@ -475,6 +475,7 @@ class DummyUIController:
         self.hotkeys = None
         self.refreshed_history = False
         self.transcription_text = None
+        self.overlay_result = None
         self.transcription_error = None
         self.transcription_raw = None
         self.stats = None
@@ -710,6 +711,9 @@ class DummyUIController:
 
     def clear_transcription_stats(self):
         self.stats = None
+
+    def show_dictation_result(self, text):
+        self.overlay_result = text
 
     def set_transcript(self, text, raw=None):
         self.transcription_text = text
@@ -1768,11 +1772,13 @@ class TestApplicationController:
         if refused:
             backend.transcribe.assert_not_called()
             assert entry["entry_kind"] == FAILED_RECORDING_KIND
+            assert controller.ui_controller.overlay_result is None
             assert any("Host is preparing an update" in s for s in controller.ui_controller.statuses)
             backend.release_recording.assert_not_called()
         else:
             backend.transcribe.assert_called_once()
             assert entry["text"] == "saved text"
+            assert controller.ui_controller.overlay_result == "saved text"
             backend.release_recording.assert_called_once_with("capture-1")
 
     def test_remote_stop_to_paste_reaches_support_report(self, delayed_remote, tmp_path, monkeypatch):

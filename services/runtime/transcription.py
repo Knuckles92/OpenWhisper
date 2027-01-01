@@ -2944,6 +2944,13 @@ class TranscriptionRuntime:
         # run on a worker while Qt and the target application remain responsive.
         try:
             self._deliver(transcript, job, notice=notice, before_cleanup=raw_text)
+            # Only a completed live dictation gets the brief Copy affordance.
+            # Uploads, actions, empty preview fallbacks and filtered jobs must
+            # never leave their text on the overlay.
+            if live and job is not None and job.mode == JobMode.DICTATION:
+                show_result = getattr(self.controller.ui_controller, "show_dictation_result", None)
+                if show_result is not None:
+                    show_result(transcript)
         finally:
             entry.update(context)
             if job is not None and job.mode == JobMode.WALKTHROUGH:

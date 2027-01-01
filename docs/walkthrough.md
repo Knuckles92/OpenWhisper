@@ -25,7 +25,8 @@ Walkthrough tab in front; a walkthrough started in compact mode stays there.
 While a walkthrough records, the column at the screen's edge (below) has
 **Snap**, **Done** and the rest of its controls, so it works without any
 shortcut. On Wayland, where there is no column, the recording overlay offers
-**Snap** and **Done** instead. Both shortcuts start unassigned: the tab shows them (or **Not set**)
+**Capture step**, **Pause** or **Resume**, and **Finish** instead.
+Both shortcuts start unassigned: the tab shows them (or **Not set**)
 under the button, and **Walkthrough settings** opens **Settings → Dictation →
 Walkthroughs** to set them. The tray menu has **Start Walkthrough** and
 **Take Screenshot** too. Hovering the button shows its shortcut; the badge in
@@ -193,7 +194,7 @@ While the column is on screen the recording overlay stays hidden: the
 column already shows the recording and its write-up. Notices, such as a
 screenshot that couldn't be saved, still appear at the pointer. On Wayland,
 where there is no column, the overlay is part of the main window and shows
-the walkthrough with its **Snap** and **Done**.
+the walkthrough with its capture, pause and finish controls on the right.
 
 ### Auto Mode on Windows and macOS
 
