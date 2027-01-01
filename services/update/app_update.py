@@ -54,6 +54,13 @@ from services.settings import (
     resolve_update_notify_enabled,
     settings_manager,
 )
+from services.update.move_file import (
+    MAX_MOVE_FILE_BYTES,
+    MOVE_FILE_URL,
+    MoveOffer,
+    is_next_app,
+    parse_move_file,
+)
 from services.update.update_contract import (
     ApplyMode,
     archive_asset_name,
@@ -200,6 +207,8 @@ class UpdateCheckResult:
     git_hint: Optional[str] = None
     git_summary: Optional[str] = None
     release_track: str = ReleaseTrack.STABLE
+    #: Version 3, when it is published for this copy. Never installed as an update.
+    move_offer: Optional[MoveOffer] = None
 
 
 ProgressCallback = Callable[[str, int, int], None]
@@ -527,8 +536,12 @@ def parse_release_payload(
     notes = payload.get("body") if isinstance(payload.get("body"), str) else ""
     assets = payload.get("assets") or []
     prerelease = bool(payload.get("prerelease"))
-    installable = not bool(payload.get("draft")) and (
-        allow_prerelease or not prerelease
+    # Version 3 is a different app: its setup must not run over this install,
+    # whatever its files are called. The release is still reported, with a link.
+    installable = (
+        not bool(payload.get("draft"))
+        and (allow_prerelease or not prerelease)
+        and not is_next_app(parse_version(version))
     )
     resolved_edition = edition if edition is not None else current_edition()
     setup_asset = None
@@ -567,8 +580,8 @@ def select_newest_release(
 ) -> ReleaseInfo:
     """Pick the beta track's offer from a GitHub ``/releases`` list.
 
-    Drafts and tags that are not plain ``major.minor.patch`` are skipped. The
-    highest version wins; on a tie (``v2.6.01`` and ``v2.6.1``) a stable
+    Drafts, tags that are not plain ``major.minor.patch`` and version 3, which
+    is not an update of this app, are skipped. The highest version wins; on a tie (``v2.6.01`` and ``v2.6.1``) a stable
     release beats a prerelease. Assets of the chosen release then pass every
     check :func:`parse_release_payload` applies to a stable release.
 
@@ -587,6 +600,8 @@ def select_newest_release(
         if not isinstance(tag_name, str) or not _RELEASE_TAG_RE.fullmatch(
             tag_name.strip()
         ):
+            continue
+        if is_next_app(parse_version(tag_name)):
             continue
         key = (parse_version(tag_name), not bool(item.get("prerelease")))
         if best is None or key > best[:2]:
@@ -940,6 +955,26 @@ def _release_asset_from_checksum(tag: str, name: str, digest: str) -> dict | Non
     }
 
 
+def _fetch_move_offer(channel: str, track: str) -> Optional[MoveOffer]:
+    """Look for version 3. A missing or unusable file never fails the check."""
+    if channel != InstallChannel.INSTALLER or update_feed_override():
+        return None
+    try:
+        with _open(MOVE_FILE_URL) as response:
+            raw = response.read(MAX_MOVE_FILE_BYTES + 1)
+        return parse_move_file(
+            raw,
+            edition=current_edition(),
+            beta_track=track == ReleaseTrack.BETA,
+        )
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            logger.info("The move file is unavailable: HTTP %s", exc.code)
+    except Exception as exc:
+        logger.info("The move file could not be used: %s", exc)
+    return None
+
+
 def check_for_update(*, persist: bool = True) -> UpdateCheckResult:
     """Compare the running version to the newest release on this copy's track.
 
@@ -981,6 +1016,7 @@ def check_for_update(*, persist: bool = True) -> UpdateCheckResult:
         git_hint=source_update_hint(channel),
         git_summary=local_git_summary() if channel == InstallChannel.GIT else None,
         release_track=track,
+        move_offer=_fetch_move_offer(channel, track),
     )
 
 
