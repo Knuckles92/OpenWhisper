@@ -7,6 +7,8 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ## [Unreleased]
 
+## [2.9.28] - 2027-01-01
+
 ### Added
 
 - **Stop and copy from the recording overlay.** The red square stops recording and starts transcription. When live text appears, Copy saves it to the clipboard without stopping. After a dictation finishes, a green Copy button offers the final text for three seconds. Stop and live Copy are available where overlay clicks keep the destination focused.
@@ -14,7 +16,7 @@ Releases use `major.minor.patch` numbering. Normal routine releases use a zero-p
 
 ### Changed
 
-- **The overlay's × now works while you record.** It appears as soon as recording starts, not only once it stops. One click throws the recording away: nothing is transcribed or pasted, and releasing a push-and-hold key afterwards does nothing. Walkthroughs still have no ×. ([#250](https://github.com/Knuckles92/OpenWhisper/issues/250))
+- **Cancel a dictation while you record.** Click **×** to discard the recording without transcribing or pasting anything. Releasing a push-and-hold key afterwards does nothing. Walkthroughs still have no ×. Thanks to @KubaMiszcz for [#269](https://github.com/Knuckles92/OpenWhisper/pull/269).
 
 ## [2.9.27] - 2026-12-31
 
