@@ -85,6 +85,18 @@ On **Settings → Personalize → Styles** (the *Apps & styles* page):
   provider with the dictation and is never saved. Password fields, terminals,
   OpenWhisper's own windows and apps on **Never read from** are never read.
 
+## Recording overlay controls
+
+Click the red square to stop and transcribe, or **×** to discard the
+dictation. You can still cancel during transcription and AI cleanup.
+When live words appear, **Copy preview** copies them while you keep
+speaking. After dictation, **Copy final text** is available for three seconds.
+
+Stop and Copy preview appear where clicking the overlay keeps your
+destination app focused. Elsewhere, use your recording shortcut to stop.
+
+![Recording, live preview, transcription, final copy and walkthrough controls](screenshots/overlay-controls.png)
+
 ## Paste into the original window
 
 On Windows, **Paste into original window** under **Settings → App → General →
