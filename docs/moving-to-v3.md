@@ -9,7 +9,9 @@ it never arrives as an ordinary update.
 - A release numbered 3.0.0 or higher in this repository has no installable
   files as far as the updater is concerned, whatever they are called. Copies on
   the regular track are told about it and given the link. Copies on the beta
-  track pass over it and are offered the newest version 2 release.
+  track pass over it and are offered the newest version 2 release. When nothing
+  on the list of recent releases is usable, they check the one marked latest.
+  If that is version 3 as well, they report that they are up to date.
 - Each update check by an installed copy also reads the move file described
   below. The result is only recorded on the check (`UpdateCheckResult.move_offer`).
   **Nothing is shown or downloaded yet.** The screen that uses it comes in a later

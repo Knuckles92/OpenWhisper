@@ -164,6 +164,14 @@ class AppUpdateError(Exception):
     """User-facing update failure."""
 
 
+class NoUsableRelease(AppUpdateError):
+    """The release list was readable but names nothing this app can be offered."""
+
+
+class OnlyNextAppReleased(AppUpdateError):
+    """GitHub answered, and the newest release it names is version 3."""
+
+
 @dataclass(frozen=True)
 class ReleaseAsset:
     """A recognized update asset attached to a GitHub release."""
@@ -586,7 +594,8 @@ def select_newest_release(
     check :func:`parse_release_payload` applies to a stable release.
 
     Raises:
-        AppUpdateError: The list is unreadable or holds no usable release.
+        NoUsableRelease: The list holds no usable release.
+        AppUpdateError: The list is unreadable.
     """
     if not isinstance(payload, list):
         raise AppUpdateError(
@@ -607,7 +616,7 @@ def select_newest_release(
         if best is None or key > best[:2]:
             best = (*key, item)
     if best is None:
-        raise AppUpdateError("The update server did not report a release version.")
+        raise NoUsableRelease("The update server did not report a release version.")
     return parse_release_payload(
         best[2], allow_prerelease=True, edition=edition
     )
@@ -765,17 +774,27 @@ def fetch_latest_release(
     GitHub has no API-free way to name the newest prerelease, so while the
     API is rate-limited a beta copy falls back to the newest stable release,
     exactly like a stable copy; it sees the prerelease again once the API
-    answers.
+    answers. It also asks for the newest stable release when nothing on the
+    list is usable, as when version 3 releases fill it.
 
     Args:
         track: A :class:`ReleaseTrack`. Read from settings when omitted.
         edition: ``"full"`` or ``"client"``. Defaults to :func:`current_edition`.
 
     Raises:
+        OnlyNextAppReleased: On the beta track, which passes over version 3,
+            no version 2 release could be found.
         AppUpdateError: Network, HTTP, or payload failure.
     """
     if track is None:
         track = release_track()
+    release = _fetch_track_release(track, edition=edition)
+    if track == ReleaseTrack.BETA and is_next_app(parse_version(release.version)):
+        raise OnlyNextAppReleased("Only version 3 is available.")
+    return release
+
+
+def _fetch_track_release(track: str, *, edition: Optional[str]) -> ReleaseInfo:
     url = latest_release_url(track)
     github_api = url in (LATEST_RELEASE_URL, RELEASE_LIST_URL)
     if github_api and _api_retry_pending():
@@ -799,7 +818,11 @@ def fetch_latest_release(
             "The update server returned a response that could not be read."
         ) from exc
     if url == RELEASE_LIST_URL:
-        return select_newest_release(payload, edition=edition)
+        try:
+            return select_newest_release(payload, edition=edition)
+        except NoUsableRelease:
+            logger.info("No usable release on the list; checking the latest one")
+            return _fetch_track_release(ReleaseTrack.STABLE, edition=edition)
     if not isinstance(payload, dict):
         raise AppUpdateError("The update server returned a response that could not be read.")
     # The loopback soak feed serves one release; on the beta track its
@@ -988,7 +1011,8 @@ def check_for_update(*, persist: bool = True) -> UpdateCheckResult:
             throttling. Failed checks never advance the success timestamp.
 
     Returns:
-        Structured comparison. ``can_apply`` is True only for a frozen
+        Structured comparison. ``release`` is ``None`` when only version 3 was
+        found and this track passes over it. ``can_apply`` is True only for a frozen
         Windows or Apple Silicon Mac install with a verified release asset.
 
     Raises:
@@ -996,13 +1020,17 @@ def check_for_update(*, persist: bool = True) -> UpdateCheckResult:
     """
     channel = detect_channel()
     track = release_track()
+    release: Optional[ReleaseInfo]
     try:
         release = fetch_latest_release(track)
+        status = compare_versions(__version__, release.version)
+    except OnlyNextAppReleased:
+        release = None
+        status = UpdateStatus.UP_TO_DATE
     except AppUpdateError:
         if persist:
             _save_check_timestamp(SettingsKey.UPDATE_LAST_FAILED_CHECK_AT)
         raise
-    status = compare_versions(__version__, release.version)
     if persist:
         mark_check_completed()
     apply_mode = resolve_release_apply_mode(channel, release)
