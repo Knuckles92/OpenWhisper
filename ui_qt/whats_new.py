@@ -31,11 +31,11 @@ class WhatsNew:
 
 WHATS_NEW: Final[WhatsNew] = WhatsNew(
     release_line="2.9",
-    updated="2026-12-31",
+    updated="2027-01-01",
     text=(
-        "On Windows, dictation can paste back into the window you started in, even "
-        "if you switch apps. Turn it on in Settings → App → General → Output. USB "
-        "microphones that were missing from the list now appear."
+        "Click × to discard a dictation while you record, the red square to stop "
+        "and transcribe, or Copy to grab the live preview. The green Copy button "
+        "stays on the overlay for three seconds after your final text is ready."
     ),
 )
 
